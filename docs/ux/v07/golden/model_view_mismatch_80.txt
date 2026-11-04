@@ -1,0 +1,7 @@
+model view: run r-0042, step 2, request 1 of 2 (edit)
+request digest: 9b1c3e5f7a20 (first 12 characters)
+body: kept, 812 bytes
+result: MODEL_VIEW_MISMATCH
+the stored body does not match the recorded digest. The body was
+changed or damaged. ract trace verify reports the run as not verified
+and exits 1.

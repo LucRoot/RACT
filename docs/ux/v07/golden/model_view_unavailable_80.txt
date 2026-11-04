@@ -1,0 +1,5 @@
+model view: run r-0042, step 2, request 1 of 2 (edit)
+request digest: 9b1c3e5f7a20 (first 12 characters)
+body: not kept (the run did not keep prompts)
+result: MODEL_VIEW_UNAVAILABLE
+this is not a failure: only the manifest is shown.
