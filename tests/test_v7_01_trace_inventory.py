@@ -10,7 +10,8 @@ production entry path registers a trace writer with ``trace.sink``.
 Gap 2: a trace-writer failure does not halt a run, because a run has no
 writer to fail. The test asks for the halt on an unwritable trace location.
 Gap 3: a stdio MCP call leaves no record in the egress ledger or the trace.
-Gap 4: ledger records carry no run, step or role (V7-08 adds them).
+Gap 4 (ledger records carry no run, step or role) is closed by V7-08 in 0.6.0 and is kept as a
+passing regression test.
 """
 
 from __future__ import annotations
@@ -117,11 +118,9 @@ def test_a_stdio_mcp_call_is_recorded() -> None:
     assert records, "the stdio MCP call left no record"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="V7-01 gap 4: ledger records carry no run, step or role (V7-08)",
-)
 def test_ledger_records_carry_run_step_and_role() -> None:
+    # Closed by V7-08 (landed in 0.6.0): the keys are present, and a model call inside a run carries
+    # its run id, step and role (docs/review/V7-01.md, the repro's ledger rows). Kept as a regression.
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json={"ok": True})
 
