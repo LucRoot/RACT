@@ -5140,7 +5140,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--profile",
         dest="profile",
-        choices=("standard", "minimal"),
+        choices=("minimal",),
         default=None,
         help="the run's profile: minimal loads no hooks, MCP servers or retrieval index; "
         "every safety check stays on (a flag only; the model cannot choose it).",
