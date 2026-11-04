@@ -18,6 +18,23 @@ import pytest
 
 from ract.cli import CLI_VERBS, main
 
+# An option token: --json, not a longer flag such as --json-out, and not the word in prose.
+JSON_FLAG = re.compile(r"(?<![\w-])--json(?![\w-])")
+
+
+def _has_json_flag(text: str) -> bool:
+    return JSON_FLAG.search(text) is not None
+
+
+@pytest.fixture(autouse=True)
+def _isolated_home(tmp_path, monkeypatch):
+    # main() runs a migration on the working folder and reads the home and state folders, so every
+    # in-process help call runs in a temporary folder with the home and state folders pointed there.
+    monkeypatch.chdir(tmp_path)
+    for key in ("LOCALAPPDATA", "APPDATA", "HOME", "USERPROFILE", "XDG_STATE_HOME"):
+        monkeypatch.setenv(key, str(tmp_path))
+
+
 TEXT_ONLY = "text output only; no --json yet"
 
 # Verbs with no --json at the verb or subcommand level. Each reason is what the
@@ -75,9 +92,9 @@ def _supports_json(verb: str) -> bool:
     named = re.search(rf"\bract (?:\S+ )*{re.escape(verb)}\b", usage)
     if verb not in ROOT_USAGE_VERBS and not named:
         return False
-    if "--json" in own:
+    if _has_json_flag(own):
         return True
-    return any("--json" in _help([verb, sub]) for sub in _subcommands(verb))
+    return any(_has_json_flag(_help([verb, sub])) for sub in _subcommands(verb))
 
 
 def test_every_verb_supports_json_or_is_exempt_with_a_reason() -> None:
