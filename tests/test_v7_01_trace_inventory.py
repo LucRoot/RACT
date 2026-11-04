@@ -17,7 +17,6 @@ passing regression test.
 from __future__ import annotations
 
 import json
-import os
 import re
 import subprocess
 from pathlib import Path
@@ -33,44 +32,47 @@ from tests.test_headless import _ract
 from tests.test_session_turn import _repo
 
 
-def _state_root() -> Path:
-    return Path(os.environ["LOCALAPPDATA"])
+def _isolate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Point the home and state folders at a temporary folder; the real ones are never read or written."""
+    state = tmp_path / "state"
+    state.mkdir()
+    for key in ("LOCALAPPDATA", "APPDATA", "HOME", "USERPROFILE", "XDG_STATE_HOME"):
+        monkeypatch.setenv(key, str(state))
+    return state
 
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="V7-01 gap 1: a one-shot run writes no events.jsonl; no entry path registers a writer",
 )
 def test_one_shot_run_writes_a_hash_chained_trace(
-    tmp_path: Path, fake_model_server: Any
+    tmp_path: Path, fake_model_server: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    state = _isolate(tmp_path, monkeypatch)
     server = fake_model_server("baseline_j4_today")
     ws = _repo(tmp_path, server.base_url)
     result = _ract(ws, "-p", "--accept-edits", "fix add")
     assert result.returncode == 0, result.stderr
-    traces = list(_state_root().rglob("events.jsonl")) + list(ws.rglob("events.jsonl"))
+    traces = list(state.rglob("events.jsonl")) + list(ws.rglob("events.jsonl"))
     assert traces, "a successful one-shot run left no events.jsonl"
 
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="V7-01 gap 2: a trace location that cannot be written does not halt a run",
 )
 def test_a_trace_writer_failure_halts_the_one_shot_run(
-    tmp_path: Path, fake_model_server: Any
+    tmp_path: Path, fake_model_server: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     server = fake_model_server("baseline_j4_today")
     ws = _repo(tmp_path, server.base_url)
     blocked = tmp_path / "not-a-directory"
     blocked.write_text("a file where the state directory should be", encoding="utf-8")
-    env_root = str(blocked)
-    original = {k: os.environ[k] for k in ("LOCALAPPDATA", "XDG_STATE_HOME")}
-    os.environ["LOCALAPPDATA"] = env_root
-    os.environ["XDG_STATE_HOME"] = env_root
-    try:
-        result = _ract(ws, "-p", "--accept-edits", "fix add")
-    finally:
-        os.environ.update(original)
+    for key in ("LOCALAPPDATA", "APPDATA", "HOME", "USERPROFILE", "XDG_STATE_HOME"):
+        monkeypatch.setenv(key, str(blocked))
+    result = _ract(ws, "-p", "--accept-edits", "fix add")
     assert result.returncode != 0
     assert re.search(r"\btrace\b", result.stderr) or "events.jsonl" in result.stderr, (
         result.stderr[-300:]
@@ -95,6 +97,7 @@ def test_a_trace_writer_error_reaches_the_caller_of_emit() -> None:
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="V7-01 gap 3: a stdio MCP call leaves no ledger record or trace event (C10, V7-19)",
 )
 def test_a_stdio_mcp_call_is_recorded() -> None:
