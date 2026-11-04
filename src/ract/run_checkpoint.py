@@ -31,6 +31,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import uuid
 from collections.abc import Iterable, Iterator
@@ -81,7 +82,24 @@ _ORIGIN_KEYS = {
     "platform",
 }
 _MAX_ORIGIN_TEXT = 256
-_CREDENTIAL_WORDS = ("key", "token", "secret", "password", "auth", "credential")
+# A setting is left out of config_digest when one segment of its name (split on _ and -)
+# names a credential: api_key, auth_token, client_secret, Authorization. max_tokens stays.
+_CREDENTIAL_SEGMENTS = frozenset(
+    {
+        "key",
+        "apikey",
+        "token",
+        "secret",
+        "password",
+        "passwd",
+        "auth",
+        "authorization",
+        "credential",
+        "credentials",
+        "bearer",
+        "cookie",
+    }
+)
 _HEX = set("0123456789abcdef")
 
 
@@ -717,7 +735,7 @@ def _without_credentials(value: object) -> object:
         return {
             str(name): _without_credentials(item)
             for name, item in value.items()
-            if not any(word in str(name).lower() for word in _CREDENTIAL_WORDS)
+            if not _CREDENTIAL_SEGMENTS & set(re.split(r"[_\-\s]+", str(name).lower()))
         }
     if isinstance(value, list):
         return [_without_credentials(item) for item in value]
@@ -769,6 +787,7 @@ class ResumeCheck:
     notices: tuple[str, ...] = ()
     refusal: str | None = None
     question: str | None = None
+    change: str | None = None
 
 
 def _major_minor(version: str) -> tuple[str, str] | None:
@@ -821,6 +840,7 @@ def resume_check(
     elif started["source_digest"] != current["source_digest"]:
         notices.append("RACT's source changed since this run started (same version)")
     question = None
+    asked: str | None = None
     used = f"{started['provider']}/{started['model']}"
     named = f"{current['provider']}/{current['model']}"
     if used != named:
@@ -829,13 +849,14 @@ def resume_check(
             notices.append(f"{change} (change accepted)")
         else:
             question = f"{change}. Resume with {named}? [y/N] "
+            asked = change
     elif started["config_digest"] != current["config_digest"]:
         notices.append("the provider settings changed since this run started")
     if started["platform"] != current["platform"]:
         notices.append(
             f"this run started on {started['platform']}; resuming on {current['platform']}"
         )
-    return ResumeCheck(notices=tuple(notices), question=question)
+    return ResumeCheck(notices=tuple(notices), question=question, change=asked)
 
 
 __all__ = [

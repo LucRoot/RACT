@@ -213,3 +213,115 @@ def test_a_refused_resume_changes_no_file_and_not_the_checkpoint(
     )
     assert {p: p.read_bytes() for p in sorted(ws.rglob("*")) if p.is_file()} == files
     assert path.read_bytes() == checkpoint
+
+
+# ---------------------------------------------------------------- after the independent review
+
+
+def test_the_settings_digest_keeps_a_setting_whose_name_only_contains_token() -> None:
+    assert rc.config_digest({"model": "m", "max_tokens": 100}) != rc.config_digest(
+        {"model": "m", "max_tokens": 200}
+    )
+    assert rc.config_digest({"model": "m", "auth_token": "a"}) == rc.config_digest(
+        {"model": "m", "auth_token": "b"}
+    )
+
+
+@pytest.mark.parametrize("odd", ["v0.7.0", "0.7rc1", "1!2.0", ""])
+def test_an_unreadable_version_is_refused_without_the_flag(
+    state: None, ws: Path, odd: str
+) -> None:
+    loaded = _saved(ws, _origin(ract_version="0.7.0"))
+    assert rc.resume_check(loaded, _origin(ract_version=odd)).refusal is not None
+    accepted = rc.resume_check(
+        loaded, _origin(ract_version=odd), accept_version_change=True
+    )
+    assert accepted.refusal is None
+
+
+def test_the_origin_uses_the_provider_the_run_resolves() -> None:
+    from ract import ract_runner
+
+    config = {
+        "providers": {"only": {"adapter": "local_http", "model": "m1", "api_key": "x"}}
+    }
+    origin = ract_runner._current_origin(config)
+    assert origin["provider"] == "only (local_http)"
+    assert origin["model"] == "m1"
+    assert origin["config_digest"] == rc.config_digest(
+        {"adapter": "local_http", "model": "m1", "api_key": "y"}
+    )
+
+
+def _interrupted_with(ws: Path, origin: dict[str, str]) -> None:
+    from tests.security.test_run_checkpoint import PLAN as THREE_STEPS
+    from tests.security.test_run_checkpoint import _write
+
+    from ract import undo_backup
+
+    checkpoint = rc.RunCheckpoint(ws, "r1", "make util", origin=origin)
+    with undo_backup.turn(ws), rc.recording(checkpoint):
+        checkpoint.plan_ready(THREE_STEPS)
+        rc.step_started(1)
+        _write(ws, "src/util.py", b"step one\n")
+        rc.step_finished(1)
+        rc.step_started(2)
+
+
+def test_with_no_terminal_a_changed_model_is_refused_naming_both(
+    state: None, ws: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ract import ract_runner
+
+    _interrupted_with(ws, _origin(model="small-model"))
+    monkeypatch.setattr(ract_runner, "_terminal_yes", lambda question: None)
+    result = ract_runner._resume_checkpoint(
+        ws / "ract.yaml", "r1", origin=_origin(model="other-model")
+    )
+    assert not isinstance(result, tuple) and result is not None
+    error = result.error or ""
+    assert "small-model" in error and "other-model" in error
+    assert "--accept-version-change" in error and "Nothing was run." in error
+    assert "?" not in error and "[y/N]" not in error
+
+
+def test_a_no_at_the_terminal_does_not_resume(
+    state: None, ws: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ract import ract_runner
+
+    _interrupted_with(ws, _origin(model="small-model"))
+    asked: list[str] = []
+    monkeypatch.setattr(
+        ract_runner, "_terminal_yes", lambda question: asked.append(question) or False
+    )
+    result = ract_runner._resume_checkpoint(
+        ws / "ract.yaml", "r1", origin=_origin(model="other-model")
+    )
+    assert asked and "other-model" in asked[0]
+    assert not isinstance(result, tuple) and "Nothing was run." in (result.error or "")
+
+
+def test_an_accepted_change_is_recorded_in_the_checkpoint(
+    state: None, ws: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ract import ract_runner
+
+    _interrupted_with(ws, _origin(model="small-model"))
+    monkeypatch.setattr(ract_runner, "_terminal_yes", lambda question: True)
+    resumed = ract_runner._resume_checkpoint(
+        ws / "ract.yaml", "r1", origin=_origin(model="other-model")
+    )
+    assert isinstance(resumed, tuple)
+    state_after, _plan = resumed
+    assert state_after["origin"]["model"] == "other-model"
+    assert state_after["schema"] == "ract.checkpoint/2"
+
+
+def test_terminal_yes_asks_no_one_without_a_terminal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ract import ract_runner
+
+    monkeypatch.setattr(ract_runner.sys.stdin, "isatty", lambda: False, raising=False)
+    assert ract_runner._terminal_yes("Resume? [y/N] ") is None

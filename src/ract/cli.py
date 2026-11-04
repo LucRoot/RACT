@@ -5106,9 +5106,10 @@ def main(argv: list[str] | None = None) -> int:
         "--accept-version-change",
         action="store_true",
         help=(
-            "With --resume: continue a run that started on another minor or major "
-            "version of RACT, or with another provider or model; the change is shown "
-            "and recorded. Without it such a resume is refused and nothing runs."
+            "With --resume: allow a version, provider or model change. A run that "
+            "started on another minor or major version of RACT, or with another "
+            "provider or model, is otherwise refused and nothing runs; the change is "
+            "shown, and the checkpoint records what the run resumed on."
         ),
     )
     parser.add_argument(
@@ -5509,6 +5510,12 @@ def main(argv: list[str] | None = None) -> int:
 
     # Every run keeps a checkpoint so a killed run can resume (D13).
     run_id = args.session_id or run_checkpoint.new_run_id()
+    if args.accept_version_change and not args.resume:
+        # V7-16: the flag only changes what a resume allows.
+        print(
+            "[ract] --accept-version-change has an effect only with --resume; ignored.",
+            file=sys.stderr,
+        )
     result = run_ract(
         args.config,
         args.intent,

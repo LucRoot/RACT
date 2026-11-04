@@ -157,16 +157,19 @@ def _note(line: str) -> None:
 
 def _current_origin(config: dict[str, Any]) -> dict[str, str]:
     """What this run starts on (V7-16, WP8): the manager provider, its model, the settings."""
+    from ract.config_check import resolve_manager_provider
+
     providers = config.get("providers")
     providers = providers if isinstance(providers, dict) else {}
-    name = str(config.get("manager_provider") or "unknown")
-    block = providers.get(name)
+    slot, _error = resolve_manager_provider(config)
+    name = slot or "unknown"
+    block = providers.get(name) if slot else None
     block = block if isinstance(block, dict) else {}
     provider = f"{name} ({block.get('adapter', 'unknown')})"
     return run_checkpoint.origin_for(
         provider=provider,
         model=str(block.get("model") or "unknown"),
-        provider_block=providers,
+        provider_block=block,
     )
 
 
@@ -235,8 +238,7 @@ def _resume_checkpoint(
             answer = _terminal_yes(visible_text(check.question))
             if answer is None:
                 refusal = (
-                    check.question.removesuffix(" [y/N] ").rstrip("?")
-                    + " Pass --accept-version-change to resume anyway."
+                    f"{check.change}. Pass --accept-version-change to resume anyway."
                 )
             elif not answer:
                 refusal = "Not resumed: the provider or model changed."
@@ -255,7 +257,13 @@ def _resume_checkpoint(
         _note(visible_text(line))
     for path, why in reset.left:
         _note(f"{visible_text(path)}: {why}")
-    return {**state, "in_progress": None}, plan
+    # V7-16: a resume that went ahead records what it now runs on, so a later resume
+    # compares with that and does not ask again about a change already accepted.
+    resumed = {**state, "in_progress": None}
+    if origin is not None:
+        resumed["schema"] = run_checkpoint.SCHEMA
+        resumed["origin"] = dict(origin)
+    return resumed, plan
 
 
 def _approvals_for_resume(
