@@ -615,6 +615,26 @@ class Harness:
             )
         return report_rooted
 
+    # V7-40 (WP4): the run's profile. ``minimal`` is set by the operator's flag, never by the model.
+    profile: str = "standard"
+    PROFILES = ("standard", "minimal")
+
+    def apply_profile(self, profile: str) -> None:
+        """Set the run's profile. ``minimal`` loads no hook, no MCP server and no retrieval index.
+
+        Every spine check stays on: the path jail, the approvals, the budgets and the ledger are not
+        touched here. An unknown name is refused.
+        """
+        if profile not in self.PROFILES:
+            raise ValueError(
+                f"unknown profile {profile!r}; choose one of {', '.join(self.PROFILES)}"
+            )
+        self.profile = profile
+        if profile == "minimal":
+            self.hook_manager = None
+            self.mcp_registry = McpToolRegistry.from_config({})
+            self.retrieval_adapter = None
+
     @classmethod
     def from_config_path(
         cls,

@@ -1,0 +1,182 @@
+"""V7-40: the minimal profile (v0.7 WP4).
+
+``--profile minimal`` is chosen by the operator's flag, never by the model. It loads no hook, no MCP
+server and no retrieval index; every spine check stays on (path jail, tier-2 approval, the budget).
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+import ract.tools.read  # noqa: F401  (registers the read-only tools)
+import ract.tools.write  # noqa: F401  (registers the write tools)
+from ract import tools as tool_layer
+from ract.harness import Harness
+from tests.test_session_turn import _repo
+
+SRC_ROOT = Path(tool_layer.__file__).resolve().parents[2]
+
+
+def _workspace(tmp_path: Path, fake_model_server):  # noqa: ANN001
+    server = fake_model_server("baseline_j4_today")
+    return _repo(tmp_path, server.base_url)
+
+
+def _harness(ws: Path) -> Harness:
+    rooted = Harness.from_config_path(ws / "ract.yaml")
+    assert rooted.is_ok(), rooted.error
+    return rooted.unwrap()
+
+
+def _child_env(state: Path) -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("RACT_")}
+    for key in ("LOCALAPPDATA", "APPDATA", "HOME", "USERPROFILE"):
+        env[key] = str(state)
+    env["PYTHONPATH"] = str(SRC_ROOT)
+    return env
+
+
+def test_minimal_profile_refuses_a_parent_path(
+    tmp_path: Path, fake_model_server
+) -> None:  # noqa: ANN001
+    ws = _workspace(tmp_path, fake_model_server)
+    _harness(ws).apply_profile("minimal")
+    (ws.parent / "outside.txt").write_text("secret\n", encoding="utf-8")
+    result = tool_layer.run_tool(ws, "read_file", {"path": "../outside.txt"})
+    assert result.error is not None, "a parent path was read under the minimal profile"
+
+
+def test_minimal_profile_still_asks_for_a_tier_2_action(
+    tmp_path: Path, fake_model_server
+) -> None:  # noqa: ANN001
+    ws = _workspace(tmp_path, fake_model_server)
+    _harness(ws).apply_profile("minimal")
+    asked: list[str] = []
+
+    def refuse(name: str, args: object) -> bool:
+        asked.append(name)
+        return False
+
+    tool_layer.run_tool(
+        ws, "write_file", {"path": "ract.yaml", "content": "x\n"}, approve_tier_2=refuse
+    )
+    assert asked == ["write_file"], (
+        "a tier-2 action under the minimal profile was not asked"
+    )
+
+
+def test_minimal_profile_loads_no_hooks_mcp_or_retrieval(
+    tmp_path: Path, fake_model_server
+) -> None:  # noqa: ANN001
+    ws = _workspace(tmp_path, fake_model_server)
+    harness = _harness(ws)
+    harness.apply_profile("minimal")
+    assert harness.profile == "minimal"
+    assert harness.hook_manager is None
+    assert harness.retrieval_adapter is None
+    assert not harness.mcp_registry.has_servers()
+
+
+def test_an_unknown_profile_is_refused(tmp_path: Path, fake_model_server) -> None:  # noqa: ANN001
+    ws = _workspace(tmp_path, fake_model_server)
+    with pytest.raises(ValueError, match="unknown profile"):
+        _harness(ws).apply_profile("everything")
+
+
+def test_minimal_profile_honors_the_budget(tmp_path: Path, fake_model_server) -> None:  # noqa: ANN001
+    ws = _workspace(tmp_path, fake_model_server)
+    state = tmp_path / "state"
+    state.mkdir()
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "ract.cli",
+            "-p",
+            "fix add",
+            "--profile",
+            "minimal",
+            "--token-budget",
+            "1",
+            "--accept-edits",
+        ],
+        cwd=ws,
+        env=_child_env(state),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=240,
+    )
+    assert result.returncode == 4, result.stderr
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="V7-01 gap 1: a one-shot run writes no events.jsonl, under any profile; closed by V7-10 and V7-11",
+)
+def test_minimal_profile_writes_events(tmp_path: Path, fake_model_server) -> None:  # noqa: ANN001
+    ws = _workspace(tmp_path, fake_model_server)
+    state = tmp_path / "state"
+    state.mkdir()
+    subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "ract.cli",
+            "-p",
+            "fix add",
+            "--profile",
+            "minimal",
+            "--accept-edits",
+        ],
+        cwd=ws,
+        env=_child_env(state),
+        capture_output=True,
+        timeout=240,
+    )
+    assert list(state.rglob("events.jsonl")), "the minimal profile left no events.jsonl"
+
+
+def test_the_model_cannot_name_a_profile() -> None:
+    offenders = [
+        name
+        for name, spec in tool_layer.REGISTRY.items()
+        if any("profile" in field.lower() for field in spec.args_model.model_fields)
+    ]
+    assert not offenders, offenders
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="V7-40 FOUND: a token-budget stop arrives wrapped (Planning failed: Provider call failed: stopped: this run used ...), so the turn prints 'The turn failed.' instead of the budget text (defect card for the senior lane)",
+)
+def test_a_token_budget_stop_says_budget(tmp_path: Path, fake_model_server) -> None:  # noqa: ANN001
+    ws = _workspace(tmp_path, fake_model_server)
+    state = tmp_path / "state"
+    state.mkdir()
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "ract.cli",
+            "-p",
+            "fix add",
+            "--token-budget",
+            "1",
+            "--accept-edits",
+        ],
+        cwd=ws,
+        env=_child_env(state),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=240,
+    )
+    assert "token budget" in result.stdout, result.stdout

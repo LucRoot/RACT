@@ -389,6 +389,7 @@ def _run_ract(
     allow_load_bearing_override: bool = False,
     allow_novelty_overrun: bool = False,
     ask: bool = False,
+    profile: str | None = None,
     run_id: str | None = None,
     grant_pin: str | None = None,
     terminal: bool = False,
@@ -561,6 +562,8 @@ def _run_ract(
         )
 
     harness: Harness = harness_rooted.unwrap()
+    if profile is not None:
+        harness.apply_profile(profile)
     stored_plan: Plan | None = None
 
     checkpoint: run_checkpoint.RunCheckpoint | None = None

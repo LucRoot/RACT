@@ -222,6 +222,14 @@ def _parser() -> argparse.ArgumentParser:
         "this and limits.wall_clock_minutes in ract.yaml applies.",
     )
     parser.add_argument(
+        "--profile",
+        dest="profile",
+        choices=("standard", "minimal"),
+        default=None,
+        help="the run's profile: minimal loads no hooks, MCP servers or retrieval index; "
+        "every safety check stays on (a flag only; the model cannot choose it).",
+    )
+    parser.add_argument(
         "--bare",
         action="store_true",
         # B-220: a trusted repository's extensions do load headless (`ract
@@ -656,6 +664,7 @@ def _run(
         refuse_changes=not args.accept_edits,
         token_budget=args.token_budget,
         max_minutes=args.max_minutes,
+        profile=args.profile,
     )
 
     # A trusted repository's extensions run (`ract trust` was the operator's

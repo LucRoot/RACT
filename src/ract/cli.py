@@ -5137,6 +5137,14 @@ def main(argv: list[str] | None = None) -> int:
         "model request and each tool call (outcome budget, exit 4). The smaller of "
         "this and limits.wall_clock_minutes in ract.yaml applies.",
     )
+    parser.add_argument(
+        "--profile",
+        dest="profile",
+        choices=("standard", "minimal"),
+        default=None,
+        help="the run's profile: minimal loads no hooks, MCP servers or retrieval index; "
+        "every safety check stays on (a flag only; the model cannot choose it).",
+    )
     # v0.5.1 wiring module_10 (Lens A N2): --yolo and --auto share a
     # single mutually-exclusive group so argparse rejects the combination
     # at parse time. Prior behavior silently let --auto win over --yolo.
@@ -5498,6 +5506,7 @@ def main(argv: list[str] | None = None) -> int:
         refuse_changes=refuse_changes,
         token_budget=args.token_budget,
         max_minutes=args.max_minutes,
+        profile=args.profile,
         dry_run=args.dry_run,
         mode=args.mode,
         session_id=args.session_id,

@@ -60,6 +60,8 @@ class TurnRequest:
     token_budget: int | None = None
     # A wall-clock limit in minutes from --max-minutes (V7-07); None uses limits.wall_clock_minutes.
     max_minutes: float | None = None
+    # The run's profile from --profile (V7-40); None is the standard profile.
+    profile: str | None = None
     # Package 3 (B-033s): returns the operator lines typed during the turn that are not yet sent.
     queued: Any = None
     # G-216 W1: the session's grant pin (ADR-0048 D3); None pins at the first load.
@@ -538,6 +540,7 @@ def run_turn(
                 request.intent,
                 token_budget=request.token_budget,
                 max_minutes=request.max_minutes,
+                profile=request.profile,
                 dry_run=request.dry_run,
                 mode=request.mode,
                 session_id=request.session_id,
