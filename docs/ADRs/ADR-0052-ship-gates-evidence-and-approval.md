@@ -1,0 +1,74 @@
+# ADR-0052: Ship gates, the evidence report and the approval record
+
+## Status
+
+Proposed, 2026-11-04, card V7-20 (v0.7 WP6). The operator ratifies it or amends it; nothing in this ADR is built until he does. It answers the v0.7 specification's question Q5 as amended by ruling R7 (signing exists in 0.6.0, so this ADR decides what is signed).
+
+## Context
+
+A developer who is about to ship asks two questions RACT cannot answer today: "did the checks I rely on run on this exact commit?" and "did a person look at the result and say yes?". The v0.7 plan adds `ract ship check` (declared gates in a fixed order), `ract ship report` (the evidence), `ract ship approve` (a person's yes) and `ract ship verify` (does the evidence hold, and is there a yes).
+
+Three facts shape the design:
+
+- The gates are named in a manifest that lives in the repository. A cloned repository is hostile input: its manifest can name any command. This is the class of S-025.
+- RACT already has the pieces: the workspace-reader rules (a checked file name, a size cap checked before parsing, `safe_load`, a closed key set; the playbook loader is the model), the trust store with item kinds (`hook`, `mcp`, `command`, `network` today), the unattended refusal of untrusted items without `--trust-project`, the operator key (encrypted, its passphrase typed at a terminal, the signer of grants), and the outbound secret patterns of S-022.
+- A passed check is easy to read as "safe". The report must say what ran and must never claim more.
+
+## Decision (proposed)
+
+### D1. The manifest is hostile input and a trust item
+
+`ract.ship.yaml` at the project root is read with the workspace-reader rules: the exact file name, at most 64 KiB checked before parsing, one YAML mapping through `safe_load`, a closed key set at every level (an unknown or missing key is refused and named). Its digest is a trust item of a new kind, `ship`. It is untrusted until `ract trust`; a change to it makes it untrusted again; an unattended run refuses it without `--trust-project`. The manifest names gates; it never names a shell string.
+
+### D2. Gates, phases and what a pass means
+
+Each gate has `id`, `phase`, `kind` (`builtin`, `adapter`, `command`) and `blocking`. Phases run in a fixed order: static, dependencies, secrets, actions, hooks, build, test, provenance, artifact; inside a phase, manifest order. Each gate ends in one word: `pass`, `fail`, `warn` or `not_run`.
+
+- **pass** means the gate ran and found nothing it looks for. A pass is never inferred: a gate that could not run (tool missing, network refused) is `not_run`.
+- **A blocking `not_run` fails the check**, exactly like a blocking `fail`.
+- A `command` gate is an argv list, run in the project folder with the scrubbed environment of S-003, a timeout and a 1 MiB output cap. It runs under the operator's authority because the operator typed `ract ship check`, and only with `--allow-commands` (headless included) until the ADR-0048 command policy covers it. No model turn can start a ship check, and there is no `/ship` in a session.
+
+### D3. Exit codes
+
+| Code | `ract ship check` | `ract ship verify` |
+|---|---|---|
+| 0 | every blocking gate passed | the report's digest holds, its commit is the one checked, and (with `--require-approval`) an approval exists and verifies |
+| 1 | a blocking gate failed or did not run | the digest, the commit or the signature does not hold |
+| 2 | the manifest is invalid or untrusted, or the usage is wrong | the report or approval file is unreadable or the usage is wrong |
+| 3 | not used | `--require-approval` and no approval exists |
+
+### D4. The report
+
+`ract ship report` writes `ract.ship/1`: the commit and whether the tree is dirty, the RACT version and source digest, the manifest digest, each gate's result and duration, the findings (`ract.finding/1`), tool versions, network use per gate, the offline flag, artifact hashes, the time, and `report_digest` (SHA-256 over the canonical report without that field). It is written to the user state folder (`<state>/ship/<repository key>/`) and, with `--out`, to a path the operator names; nothing is written into the workspace otherwise. Findings are parsed through a closed schema; a finding's evidence is a path and line or a digest, never a secret value. Every report ends with the fixed sentence: "These checks passed. This is a record of the checks listed, not a security audit." (on a failing report: "These checks did not all pass. ...").
+
+### D5. What is signed (the R7 decision)
+
+**Recommendation: the report is unsigned and identified by its digest; the approval is the signed object.**
+
+- The report carries `report_digest` and `signature: unsigned`. Anyone can recompute the digest; signing the report would only prove which machine ran the checks, which the report already states.
+- `ract ship approve <report>` is terminal-only. It shows the summary and the gate list, asks for a reason, and writes `ract.ship.approval/1`: `report_digest`, the commit, the reason, the time, the key id, and a signature by the **operator key** through the existing signing path (the passphrase typed at a terminal, never an environment variable). With no operator key the record is written with `signature: unsigned` and says so.
+- `ract ship approve` refuses a report with a blocking failure, a report for a commit that is not HEAD, and a dirty tree.
+- **No agent and no model turn can approve.** CI cannot approve either: a CI job runs `check`, then `verify --require-approval` against an approval record a person attached.
+
+### D6. What ship never does
+
+No `ract ship` command deploys, publishes, pushes, tags or merges, and none uses the network except an adapter gate that declares it and runs with `--allow-network <adapter>` (and never under `--no-network`). `ract release` consulting an approval is a later, opt-in card (V7-30) with its own ESCALATE for the key name.
+
+## Alternatives Considered
+
+- **Sign the report with the session key:** rejected. It proves only that this machine produced the bytes, and it invites reading "signed" as "safe".
+- **Sign the report with the operator key:** rejected as the default. It would need the passphrase on every check (or a key in an environment variable, which the signing rules forbid), and a CI run could never produce a signed report.
+- **Let a passing check imply approval:** rejected. A pass is evidence; a yes is a person's decision (spec invariant V7-I4 and the model-never-approves rule).
+- **Shell strings in the manifest:** rejected (S-025): argv lists only.
+
+## Consequences
+
+- V7-22 (loader, trust kind `ship`, phase runner, three built-in gates), V7-24 (report, approve, verify) and V7-29 (`command` gates behind `--allow-commands`) get their acceptance from D1 to D6.
+- The trust store gains one item kind (`ship`); adapter definitions add another later (V7-26, its own ADR).
+- The schemas `ract.ship/1`, `ract.ship.approval/1` and `ract.finding/1` and the verbs `ract ship init|check|report|approve|verify` are pre-approved names (ruling R4).
+
+## Open questions for the operator
+
+1. **D5:** approve the recommendation (report unsigned and digested; approval signed by the operator key, or labeled unsigned when no key exists)? Default: yes.
+2. **D2:** `warn` as a fourth gate word for a non-blocking finding, or only `pass`, `fail`, `not_run`? Default: keep `warn`, shown and never counted as a pass of a blocking gate.
+3. **D3:** exit 2 for an untrusted manifest (a usage problem), or exit 1 (a failed check)? Default: 2, so CI tells "not configured" from "failed".
