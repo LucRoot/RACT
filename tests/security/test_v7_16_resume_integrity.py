@@ -189,3 +189,27 @@ def test_the_origin_text_is_capped(state: None, ws: Path) -> None:
     path.write_text(json.dumps(data), encoding="utf-8")
     with pytest.raises(rc.CheckpointRefused, match="model"):
         rc.load(ws, "r1")
+
+
+def test_a_refused_resume_changes_no_file_and_not_the_checkpoint(
+    state: None, ws: Path
+) -> None:
+    """The check runs before the interrupted step is reset: a refusal leaves everything."""
+    from ract import ract_runner
+    from tests.security.test_run_checkpoint import _interrupted_run
+
+    _interrupted_run(ws)
+    files = {p: p.read_bytes() for p in sorted(ws.rglob("*")) if p.is_file()}
+    path = rc.checkpoint_path(ws, "r1")
+    checkpoint = path.read_bytes()
+    later = rc.origin_for(provider="p", model="m", provider_block={})
+    later["ract_version"] = "9.9.0"
+
+    result = ract_runner._resume_checkpoint(ws / "ract.yaml", "r1", origin=later)
+
+    assert not isinstance(result, tuple) and result is not None
+    assert "9.9.0" in (result.error or "") and "Nothing was run." in (
+        result.error or ""
+    )
+    assert {p: p.read_bytes() for p in sorted(ws.rglob("*")) if p.is_file()} == files
+    assert path.read_bytes() == checkpoint
