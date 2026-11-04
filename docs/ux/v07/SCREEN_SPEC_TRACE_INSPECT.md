@@ -56,7 +56,7 @@ meaning.
 The sample run is `r-0042`. It has two steps: step 1 is a plan request, and step 2 has two edit requests (the
 second is a retry). The halt cause is `T5 budget` (exit 4). The sample is invented; it names no model.
 
-## Tests WRIGHT adds with V7-12
+## Tests for the V7-12 build
 
 - The inspect output at 80, 60 and 40 equals the golden files, with colour off and with `NO_COLOR` set.
 - The piped output has no escape sequence and equals the plain output.
