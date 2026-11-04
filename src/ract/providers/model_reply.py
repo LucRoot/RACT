@@ -86,17 +86,15 @@ def _tool_calls(message: dict[str, Any]) -> tuple[ToolCall, ...]:
 def normalize(body: dict[str, Any]) -> ModelReply:
     """The ModelReply of one whole (non-streamed) OpenAI-compatible response body."""
     choices = body.get("choices") or []
-    choice = choices[0] if choices and isinstance(choices[0], dict) else {}
-    message = choice.get("message") if isinstance(choice.get("message"), dict) else {}
-    text = message.get("content") if isinstance(message.get("content"), str) else ""
-    reasoning = (
-        message.get("reasoning_content")
-        if isinstance(message.get("reasoning_content"), str)
-        else ""
-    )
+    first = choices[0] if choices else None
+    choice: dict[str, Any] = first if isinstance(first, dict) else {}
+    raw_message = choice.get("message")
+    message: dict[str, Any] = raw_message if isinstance(raw_message, dict) else {}
+    content = message.get("content")
+    reasoning = message.get("reasoning_content")
     return ModelReply(
-        text=text,
-        reasoning_text=reasoning,
+        text=content if isinstance(content, str) else "",
+        reasoning_text=reasoning if isinstance(reasoning, str) else "",
         tool_calls=_tool_calls(message),
         usage=_usage(body),
         finish_reason=_finish(choice.get("finish_reason")),
@@ -131,7 +129,8 @@ def from_stream_chunks(chunks: list[dict[str, Any]]) -> ModelReply:
         for choice in chunk.get("choices") or []:
             if not isinstance(choice, dict):
                 continue
-            delta = choice.get("delta") if isinstance(choice.get("delta"), dict) else {}
+            raw_delta = choice.get("delta")
+            delta: dict[str, Any] = raw_delta if isinstance(raw_delta, dict) else {}
             if isinstance(delta.get("content"), str):
                 text.append(delta["content"])
             if isinstance(delta.get("reasoning_content"), str):
@@ -140,7 +139,7 @@ def from_stream_chunks(chunks: list[dict[str, Any]]) -> ModelReply:
                 finish = choice["finish_reason"]
         if isinstance(chunk.get("usage"), dict):
             usage_body["usage"] = chunk["usage"]
-    assembled = {
+    assembled: dict[str, Any] = {
         "choices": [
             {
                 "index": 0,
