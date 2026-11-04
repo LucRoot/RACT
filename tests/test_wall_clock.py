@@ -84,7 +84,7 @@ def test_the_provider_refuses_a_request_past_the_limit(monkeypatch) -> None:
 
 
 def test_the_internal_provider_refuses_past_the_limit(monkeypatch) -> None:
-    """BUILDER's L-245 change: a run on the internal adapter has the same clock check."""
+    """The internal adapter has the same clock check: a run on it is stopped at the limit."""
     from unittest.mock import patch
 
     from ract.providers.internal_provider import InternalProvider
