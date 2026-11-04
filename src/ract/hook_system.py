@@ -3,10 +3,11 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List
+from typing import Any, Dict, List
 
 from ract.manager import Plan, Step
 
@@ -34,6 +35,126 @@ def _hook_environment(context: Dict[str, str]) -> Dict[str, str]:
     return env
 
 
+# V7-17 (spec WP2.2): a hook file comes from the repository, so it is read as hostile
+# input: a plain file name, no link, a size cap checked before parsing, one JSON object
+# with a closed set of keys. A file that fails is recorded and never run.
+MAX_HOOK_FILE_BYTES = 16 * 1024
+# A hook's stdout and stderr are kept up to this many characters each. A policy hook
+# whose stdout is longer is a denial.
+MAX_HOOK_OUTPUT_CHARS = 16 * 1024
+HOOK_TIMEOUT_SECONDS = 30
+_REQUIRED_KEYS = frozenset({"phase", "name", "command"})
+_OPTIONAL_KEYS = frozenset({"can_block"})
+_HOOK_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
+DECISIONS = ("allow", "deny", "ask")
+
+
+class HookFileRefused(ValueError):
+    """A hook file that is not run; the message says why."""
+
+
+def read_hook_file(path: Path, phase: str) -> Dict[str, Any]:
+    """The hook definition in *path*, or HookFileRefused."""
+    if path.is_symlink():
+        raise HookFileRefused("the hook file is a link")
+    if not path.is_file():
+        raise HookFileRefused("the hook file is not a file")
+    if path.stat().st_size > MAX_HOOK_FILE_BYTES:
+        raise HookFileRefused(
+            f"the hook file is larger than {MAX_HOOK_FILE_BYTES} bytes"
+        )
+    with open(path, "rb") as fh:
+        raw = fh.read(MAX_HOOK_FILE_BYTES + 1)
+    if len(raw) > MAX_HOOK_FILE_BYTES:
+        raise HookFileRefused(
+            f"the hook file is larger than {MAX_HOOK_FILE_BYTES} bytes"
+        )
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise HookFileRefused("the hook file is not JSON") from None
+    if not isinstance(data, dict):
+        raise HookFileRefused("the hook file is not one JSON object")
+    keys = set(data)
+    missing = sorted(_REQUIRED_KEYS - keys)
+    unknown = sorted(keys - _REQUIRED_KEYS - _OPTIONAL_KEYS)
+    if missing:
+        raise HookFileRefused(f"the hook file has no {', '.join(missing)}")
+    if unknown:
+        raise HookFileRefused(f"the hook file has unknown keys: {', '.join(unknown)}")
+    if data["phase"] != phase:
+        raise HookFileRefused(f"the hook file's phase is not {phase}")
+    name = data["name"]
+    if not isinstance(name, str) or not _HOOK_NAME.match(name):
+        raise HookFileRefused("the hook's name is not a plain name")
+    command = data["command"]
+    if (
+        not isinstance(command, list)
+        or not command
+        or not all(isinstance(part, str) and part for part in command)
+    ):
+        raise HookFileRefused("the hook's command is not a list of words")
+    can_block = data.get("can_block", False)
+    if not isinstance(can_block, bool):
+        raise HookFileRefused("the hook's can_block is not true or false")
+    return {
+        "phase": phase,
+        "name": name,
+        "command": list(command),
+        "can_block": can_block,
+    }
+
+
+def _kept(text: str) -> str:
+    """Hook output as the report keeps it: capped, then redacted (a hook can print a secret)."""
+    from ract.redaction import redact  # noqa: PLC0415
+
+    if len(text) > MAX_HOOK_OUTPUT_CHARS:
+        text = text[:MAX_HOOK_OUTPUT_CHARS] + "\n[output cut]"
+    return redact(text)
+
+
+def _decision_from(stdout: str, returncode: int) -> tuple[str, str]:
+    """A policy hook's decision and reason; anything but a clean answer is a denial."""
+    if returncode != 0:
+        return "deny", f"the policy hook exited {returncode}"
+    if len(stdout) > MAX_HOOK_OUTPUT_CHARS:
+        return "deny", "the policy hook printed more than the output cap"
+    try:
+        answer = json.loads(stdout)
+    except ValueError:
+        return "deny", "the policy hook did not print one JSON object"
+    if not isinstance(answer, dict) or answer.get("decision") not in DECISIONS:
+        return "deny", "the policy hook printed no allow, deny or ask decision"
+    reason = answer.get("reason", "")
+    if not isinstance(reason, str):
+        reason = ""
+    return str(answer["decision"]), reason[:500]
+
+
+def policy_decision(results: List[Dict[str, Any]]) -> tuple[str, str]:
+    """The step's decision from its policy hooks: deny wins, then ask, else allow.
+
+    Observer hooks (no can_block) never count: their exit code and output cannot
+    deny or approve anything. A policy hook can only add a denial or an approval
+    request; ``allow`` changes nothing.
+    """
+    asks: List[str] = []
+    for result in results:
+        if not result.get("can_block"):
+            continue
+        decision = result.get("decision", "deny")
+        reason = str(result.get("reason") or "")
+        name = str(result.get("name", "?"))
+        if decision == "deny":
+            return "deny", f"policy hook {name}: {reason or 'denied'}"
+        if decision == "ask":
+            asks.append(f"policy hook {name}: {reason or 'asks for approval'}")
+    if asks:
+        return "ask", "; ".join(asks)
+    return "allow", ""
+
+
 @dataclass
 class HookManager:
     """
@@ -54,64 +175,64 @@ class HookManager:
         hook = {"phase": phase, "name": name, "command": command}
         self._hook_path(phase, name).write_text(json.dumps(hook), encoding="utf-8")
 
-    def _load_hooks(self, phase: str) -> List[Dict[str, str]]:
-        hooks: List[Dict[str, str]] = []
+    def _load_hooks(self, phase: str) -> List[Dict[str, Any]]:
+        """Each hook file of *phase*, read (V7-17), or a refusal record that is never run."""
+        hooks: List[Dict[str, Any]] = []
         if not self.base_dir.exists():
             return hooks
         for path in sorted(self.base_dir.glob(f"{phase}_*.json")):
             try:
-                hooks.append(json.loads(path.read_text(encoding="utf-8")))
-            except (json.JSONDecodeError, OSError):
-                continue
+                hooks.append(read_hook_file(path, phase))
+            except (HookFileRefused, OSError) as exc:
+                hooks.append({"phase": phase, "name": path.stem, "refused": str(exc)})
         return hooks
 
-    def run_hooks(
-        self, phase: str, context: Dict[str, str]
-    ) -> List[Dict[str, str | int]]:
-        """Execute every hook for the given phase."""
-        results: List[Dict[str, str | int]] = []
+    def run_hooks(self, phase: str, context: Dict[str, str]) -> List[Dict[str, Any]]:
+        """Execute every hook for the given phase.
+
+        Each result has the exit code and the kept output (capped and redacted). A
+        refused hook file is a result with ``returncode`` -2 and the reason, and is
+        not run. A policy hook (``can_block``, pre phase only) also has its
+        ``decision`` and ``reason``; anything but a clean answer is ``deny``.
+        """
+        results: List[Dict[str, Any]] = []
         env = _hook_environment(context)
 
         for hook in self._load_hooks(phase):
-            command = hook["command"]
+            policy = bool(hook.get("can_block")) and phase == "pre"
+            result: Dict[str, Any] = {"phase": phase, "name": hook["name"]}
+            if "refused" in hook:
+                result.update(
+                    returncode=-2, stdout="", stderr=f"not run: {hook['refused']}"
+                )
+                results.append(result)
+                continue
+            stdout = ""
             try:
                 proc = subprocess.run(
-                    command,
+                    hook["command"],
                     capture_output=True,
                     text=True,
                     env=env,
                     check=False,
-                    timeout=30,
+                    timeout=HOOK_TIMEOUT_SECONDS,
                 )
-                results.append(
-                    {
-                        "phase": phase,
-                        "name": hook["name"],
-                        "returncode": proc.returncode,
-                        "stdout": proc.stdout,
-                        "stderr": proc.stderr,
-                    }
+                returncode, stdout, stderr = (
+                    proc.returncode,
+                    proc.stdout or "",
+                    proc.stderr or "",
                 )
             except subprocess.TimeoutExpired as exc:
-                results.append(
-                    {
-                        "phase": phase,
-                        "name": hook["name"],
-                        "returncode": -1,
-                        "stdout": "",
-                        "stderr": f"timed out after {exc.timeout}s",
-                    }
-                )
+                returncode, stderr = -1, f"timed out after {exc.timeout}s"
             except FileNotFoundError as exc:
-                results.append(
-                    {
-                        "phase": phase,
-                        "name": hook["name"],
-                        "returncode": 127,
-                        "stdout": "",
-                        "stderr": str(exc),
-                    }
-                )
+                returncode, stderr = 127, str(exc)
+            result.update(
+                returncode=returncode, stdout=_kept(stdout), stderr=_kept(stderr)
+            )
+            if policy:
+                decision, reason = _decision_from(stdout, returncode)
+                result.update(can_block=True, decision=decision, reason=_kept(reason))
+            results.append(result)
 
         return results
 

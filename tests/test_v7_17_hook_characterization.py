@@ -2,9 +2,9 @@
 
 Today every hook is an observer. Pre-step and post-step hooks run with a scrubbed
 environment and a 30-second timeout; their exit code, output and errors go into the
-report's ``hook_results``; nothing a hook does or prints stops a step or approves
-anything. A hook file in the hooks folder that is not JSON is skipped; one without a
-``command`` key raises (a defect this card fixes; the test below says so).
+report's ``hook_results``; nothing an observer hook does or prints stops a step or
+approves anything. A hook file that was not JSON was skipped, and one without a
+``command`` key raised; V7-17 records both as not run (the last two tests).
 """
 
 from __future__ import annotations
@@ -81,17 +81,19 @@ def test_a_missing_hook_program_is_recorded_as_127(tmp_path: Path) -> None:
     assert artifacts["hook_results"][0]["returncode"] == 127
 
 
-def test_a_hook_file_that_is_not_json_is_skipped(tmp_path: Path) -> None:
+def test_a_hook_file_that_is_not_json_is_recorded_and_not_run(tmp_path: Path) -> None:
+    """Changed by V7-17: it was skipped silently; it is now named in hook_results."""
     hooks = HookManager(tmp_path / "hooks")
     (tmp_path / "hooks" / "pre_broken.json").write_text("{not json", encoding="utf-8")
-    assert _run(hooks)["hook_results"] == []
+    [result] = _run(hooks)["hook_results"]
+    assert result["returncode"] == -2 and "not JSON" in result["stderr"]
 
 
-def test_a_hook_file_without_a_command_raises_today(tmp_path: Path) -> None:
-    """A defect: a repository can ship a hook file that crashes the run (fixed in V7-17)."""
+def test_a_hook_file_without_a_command_is_refused_not_a_crash(tmp_path: Path) -> None:
+    """Changed by V7-17: it raised KeyError and crashed the run; it is now refused."""
     hooks = HookManager(tmp_path / "hooks")
     (tmp_path / "hooks" / "pre_nocommand.json").write_text(
         json.dumps({"phase": "pre", "name": "nocommand"}), encoding="utf-8"
     )
-    with pytest.raises(KeyError):
-        hooks.run_hooks("pre", {"intent": "i"})
+    [result] = hooks.run_hooks("pre", {"intent": "i"})
+    assert result["returncode"] == -2 and "command" in result["stderr"]

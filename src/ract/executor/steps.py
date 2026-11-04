@@ -2413,6 +2413,35 @@ class Executor:
                     },
                 )
                 hook_results.extend(pre_results)
+                # V7-17 (spec WP2.2): a policy hook can deny the step or ask for an
+                # approval; it never approves. Approval and the threat-model check ran
+                # above and are not skipped by an allow.
+                from ract.hook_system import policy_decision
+                from ract.session_events import safe_text
+
+                decision, reason = policy_decision(pre_results)
+                if decision == "deny":
+                    return Rooted(
+                        value=None,
+                        assumption=f"Step {self._shown(index)} passes its policy hooks.",
+                        confidence=0.0,
+                        provenance=[f"executor.step:{index}"],
+                        error=f"Step {self._shown(index)} refused by {safe_text(reason)}",
+                        hint="policy",
+                    )
+                if decision == "ask" and (
+                    approval_callback is None or not approval_callback(step)
+                ):
+                    return Rooted(
+                        value=None,
+                        assumption=f"Step {self._shown(index)} is approved after a policy hook asked.",
+                        confidence=0.0,
+                        provenance=[f"executor.step:{index}"],
+                        error=(
+                            f"Step {self._shown(index)} not approved: {safe_text(reason)}"
+                        ),
+                        hint="approval",
+                    )
 
             raw: Any
             content: str
