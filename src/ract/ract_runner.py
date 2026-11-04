@@ -290,32 +290,51 @@ def _configured_budget(config_path: Path) -> int | None:
     return token_budget.parse(data.get(token_budget.FIELD))
 
 
+def _configured_minutes(config_path: Path) -> object:
+    """``limits.wall_clock_minutes`` from the config, or None (D-115, V7-07)."""
+    import yaml  # noqa: PLC0415 -- read once per run, before the cycle starts
+
+    try:
+        data = yaml.safe_load(Path(config_path).read_text(encoding="utf-8")) or {}
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+        return None
+    limits = data.get("limits") if isinstance(data, dict) else None
+    return limits.get("wall_clock_minutes") if isinstance(limits, dict) else None
+
+
 def run_ract(
     config_path: Path, intent: str, **kwargs: Any
 ) -> Rooted[ExecutionReport | Plan]:
-    """Run one RACT cycle inside the run's token budget (B-065).
+    """Run one RACT cycle inside the run's token budget (B-065) and wall-clock limit (D-115).
 
     The budget is read from ``token_budget`` in the config. Every request the
-    run makes counts against it; see ``ract.run_token_budget``.
+    run makes counts against it; see ``ract.run_token_budget``. The wall-clock
+    limit is ``--max-minutes`` or ``limits.wall_clock_minutes``, whichever is
+    smaller; see ``ract.wall_clock``.
     """
     from ract import run_token_budget as token_budget  # noqa: PLC0415
+    from ract import wall_clock  # noqa: PLC0415
 
     override = kwargs.pop("token_budget", None)
+    max_minutes = kwargs.pop("max_minutes", None)
     try:
         limit = (
             token_budget.parse(override)
             if override is not None
             else _configured_budget(config_path)
         )
-    except token_budget.BudgetConfigError as exc:
+        seconds = wall_clock.effective(
+            flag_minutes=max_minutes, config_minutes=_configured_minutes(config_path)
+        )
+    except (token_budget.BudgetConfigError, wall_clock.WallClockConfigError) as exc:
         return Rooted(
             value=None,
-            assumption="token_budget is valid.",
+            assumption="token_budget and limits are valid.",
             confidence=0.0,
             provenance=["ract_runner.run_ract"],
             error=str(exc),
         )
-    with token_budget.run_budget(limit):
+    with token_budget.run_budget(limit), wall_clock.run_limit(seconds):
         return _trusted_run(config_path, intent, **kwargs)
 
 

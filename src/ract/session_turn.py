@@ -295,6 +295,8 @@ _DEFAULT_HINT = "run `ract doctor --check-providers` to check the setup, then tr
 _EXIT_CODES: tuple[tuple[re.Pattern[str], int], ...] = (
     # A run that used its token_budget (B-065): exit 4, a budget was exhausted.
     (re.compile(r"stopped: this run used", re.I), 4),
+    # A run past its wall-clock limit (D-115, V7-07): the same exit, outcome budget.
+    (re.compile(r"stopped: this run reached its wall-clock limit", re.I), 4),
     (
         re.compile(
             r"actively refused|unreachable|Request failed|ConnectError|timed out"
@@ -704,7 +706,10 @@ def run_turn(
             turn=turn,
         )
         code = exit_code_for(error_text)
-        if error_text.startswith("stopped: this run used"):
+        if error_text.startswith("stopped: this run reached"):
+            # A wall-clock limit stop (V7-07): its own outcome, exit 4.
+            finished("budget", "Stopped: the run reached its wall-clock limit.", [])
+        elif error_text.startswith("stopped: this run used"):
             # A token budget stop (B-065): its own outcome, exit 4.
             finished("budget", "Stopped: the run used its token budget.", [])
         elif code == 3:

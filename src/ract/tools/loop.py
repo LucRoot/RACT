@@ -39,7 +39,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ract import turn_context
+from ract import turn_context, wall_clock
 from ract.executor.tool_gate import (
     ToolArgSchema,
     ToolArgSpec,
@@ -649,6 +649,11 @@ def _drive(
                     )
                     continue
                 if turn_context.cancelled():
+                    break
+                wall_stop = wall_clock.stop_if_exhausted()
+                if wall_stop:
+                    blocks.append(_result_block(call, False, wall_stop))
+                    summarize = True
                     break
                 stop = guard.record_call(call)
                 if stop:

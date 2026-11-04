@@ -75,6 +75,16 @@ def find_config_problems(config: dict[str, Any]) -> list[str]:
     except BudgetConfigError as exc:
         problems.append(str(exc))
 
+    from ract.wall_clock import WallClockConfigError
+    from ract.wall_clock import parse as parse_wall_clock
+
+    limits = config.get("limits")
+    if isinstance(limits, dict) and "wall_clock_minutes" in limits:
+        try:
+            parse_wall_clock(limits["wall_clock_minutes"])
+        except WallClockConfigError as exc:
+            problems.append(str(exc))
+
     from ract.review.stage import ReviewConfigError, mode
 
     try:

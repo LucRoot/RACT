@@ -5127,6 +5127,16 @@ def main(argv: list[str] | None = None) -> int:
         help="Stop before a request that would start at or over N tokens for this run. "
         "Overrides token_budget in ract.yaml.",
     )
+    parser.add_argument(
+        "--max-minutes",
+        dest="max_minutes",
+        type=float,
+        default=None,
+        metavar="N",
+        help="stop the run after N minutes of wall-clock time, checked before each "
+        "model request and each tool call (outcome budget, exit 4). The smaller of "
+        "this and limits.wall_clock_minutes in ract.yaml applies.",
+    )
     # v0.5.1 wiring module_10 (Lens A N2): --yolo and --auto share a
     # single mutually-exclusive group so argparse rejects the combination
     # at parse time. Prior behavior silently let --auto win over --yolo.
@@ -5487,6 +5497,7 @@ def main(argv: list[str] | None = None) -> int:
         args.intent,
         refuse_changes=refuse_changes,
         token_budget=args.token_budget,
+        max_minutes=args.max_minutes,
         dry_run=args.dry_run,
         mode=args.mode,
         session_id=args.session_id,
