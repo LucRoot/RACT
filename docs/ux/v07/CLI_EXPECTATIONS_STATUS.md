@@ -25,7 +25,7 @@ Verdicts: **landed** (the audit's gap is closed on the tip and the claim was rea
 | 13 | Context length and cost display | exceeds (unchanged) | not re-run in this card | none needed |
 | 14 | Interrupt during a running turn | design | QUICKSTART states the limit honestly (`Known limits in this release: Ctrl-C at the prompt clears the line, but Ctrl-C during a running turn ...`). A mid-turn interrupt that lands at the next checkpoint is a design question for the operator | V7-X1 (design note, no code) |
 | 15 | A clear first run | meets (unchanged) | not re-run in this card | none needed |
-| 16 | Colour that helps and obeys NO_COLOR | open | NO_COLOR is documented (`docs/FLAGS.md`) and obeyed by the TUI (`src/ract/tui.py`, an empty value counts as unset). The audit could not see colour through a pseudo-console. Open: one real pseudo-console run with colour on and off, recorded under `docs/ux/v07/` | to be run under this card |
+| 16 | Colour that helps and obeys NO_COLOR | landed, with a note | Verified on a pseudo-console (`docs/ux/v07/colour_probe.md`): the interactive session writes colour (4 codes) and writes none with `NO_COLOR` (0); the one-shot `-p` answer is plain in both. NO_COLOR is documented (`docs/FLAGS.md`). A physical console window was not seen. | this card (the probe and its record) |
 | 17 | A hanging server reported as a timeout | landed | `did not answer within N s` (`src/ract/providers/openai_provider.py`, `src/ract/providers/capability_probe.py`), not "connection refused" | "Batch: B-audit cheap fixes" (a loopback connect timeout is no longer called a refusal) |
 | 18 | web_fetch gating note | landed | QUICKSTART says fetching is a tier-3 tool that asks before every fetch, and points to `docs/TIER3.md` | "Batch: B-audit cheap fixes" |
 | 19 | Dead endpoint with a configured provider | meets (unchanged) | not re-run in this card | none needed |
@@ -37,7 +37,7 @@ Verdicts: **landed** (the audit's gap is closed on the tip and the claim was rea
 
 ## What is still open under this card
 
-1. **Row 16, colour on a real console.** One pseudo-console run with colour enabled and with `NO_COLOR`, recorded under `docs/ux/v07/`. The result decides whether the docs overpromise.
+1. **Row 16, colour on a physical console.** The pseudo-console probe is recorded (`docs/ux/v07/colour_probe.md`); a physical Windows Terminal window was not seen. The one-shot `-p` answer is plain: confirm that is intended.
 2. **Row 14, the mid-turn interrupt.** A design question (V7-X1, the operator decides, ruling R13). No code under this card.
 3. **Row 2, the governance of `!`.** The escape exists on the tip. Whose authority, what the command record holds, and whether its output reaches the model are the design questions of V7-X1. No code under this card.
 
