@@ -11,5 +11,5 @@ report digest:
   b84e3f01c27d9a56e10f4b8c2d7a93e5
   4f0b61d8a2c7e93f15b0d6a48c2e7f90
 
-These checks passed. This is a record of the checks listed,
-not a security audit.
+These checks did not all pass. This is a record of the
+checks listed, not a security audit.

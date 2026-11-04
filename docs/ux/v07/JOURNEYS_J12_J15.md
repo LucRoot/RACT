@@ -1,7 +1,7 @@
 # Journeys J12 to J15 (0.7): the protocol for each walkthrough
 
-These journeys extend `UX_BAR.md`. Each is run in a real terminal (a pseudo-console on Windows), with the fake
-model server for repeatable runs, following the walkthrough protocol in `UX_BAR.md`. A journey is not run until
+These journeys extend the operator's walkthrough bar. Each is run in a real terminal (a pseudo-console on Windows), with the fake
+model server for repeatable runs, following the walkthrough protocol the operator keeps. A journey is not run until
 its verb has landed; this page says what each run must show.
 
 ## J12: inspect what the model saw (`ract trace inspect`)

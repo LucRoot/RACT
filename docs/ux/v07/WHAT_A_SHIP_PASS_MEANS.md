@@ -31,8 +31,9 @@ word: `pass`, `fail`, `not_run` or `warn`.
 
 ## How to read a report
 
-Every report ends with this sentence, and the sentence does not change: **These checks passed. This is a record of
-the checks listed, not a security audit.**
+A report ends with one of two sentences, and the words do not change. When every blocking gate passed, it ends:
+**These checks passed. This is a record of the checks listed, not a security audit.** When any blocking gate failed or
+did not run, it ends: **These checks did not all pass. This is a record of the checks listed, not a security audit.**
 
 Read the list of gates before you read the result. A report that lists four gates and passes three of them and
 records one `not_run` has not passed the fourth.

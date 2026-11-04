@@ -1,12 +1,12 @@
 # Screen spec: `ract ship check`, `report`, `approve` and `verify` (V7-25)
 
 Status: spec written early, as the card asks; built after V7-22 lands. Written 2026-11-04 on `next` `06ba7af2`.
-The meaning of each gate and exit code is WP6 of `RACT_v0.7_GOVERNED_HARNESS_SPEC.md`. This file sets the words,
+The meaning of each gate and exit code is set by the v0.7 design, which is not in this repository. This file sets the words,
 the layout at 60 columns, and the plain and `NO_COLOR` rules. The captures in `golden/ship_*_60.txt` are the target.
 
 ## What a pass means (the sentence every report ends with)
 
-Every report ends with one fixed sentence, exactly: `These checks passed. This is a record of the checks listed, not a security audit.`
+Every report ends with one of two fixed sentences, exactly. A report whose blocking gates all passed ends with `These checks passed. This is a record of the checks listed, not a security audit.` Any other report ends with `These checks did not all pass. This is a record of the checks listed, not a security audit.` A report never says "passed" when a blocking gate failed or did not run.
 A screen never says "secure", "safe" or "audited". A `pass` is a gate that ran and found nothing it checks for;
 a gate that could not run is `not_run`, and a blocking `not_run` fails the check. A pass is never inferred.
 
