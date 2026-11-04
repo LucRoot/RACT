@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `limits.wall_clock_minutes` in ract.yaml and `--max-minutes N` on `ract run` and `ract -p` (v0.7 WP5, V7-07). The limit is checked before each model request and each read-only tool call. At the limit the run stops with outcome `budget` and exit 4, the same context as the iteration limit (ADR-0049 D10). The smaller of the flag and the config applies, so a config cannot raise a flag. A running subprocess is not interrupted, and the executor's write-run tool gate is not covered yet.
+
 ## [0.6.0] - 2026-11-04
 
 The Interactive Session release: the interactive session and its controls,

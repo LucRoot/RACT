@@ -58,6 +58,8 @@ class TurnRequest:
     refuse_changes: bool = False
     # A per-run token budget from --token-budget; None uses token_budget in ract.yaml (B-065).
     token_budget: int | None = None
+    # A wall-clock limit in minutes from --max-minutes (V7-07); None uses limits.wall_clock_minutes.
+    max_minutes: float | None = None
     # Package 3 (B-033s): returns the operator lines typed during the turn that are not yet sent.
     queued: Any = None
     # G-216 W1: the session's grant pin (ADR-0048 D3); None pins at the first load.
@@ -535,6 +537,7 @@ def run_turn(
                 request.config,
                 request.intent,
                 token_budget=request.token_budget,
+                max_minutes=request.max_minutes,
                 dry_run=request.dry_run,
                 mode=request.mode,
                 session_id=request.session_id,
@@ -706,7 +709,8 @@ def run_turn(
             turn=turn,
         )
         code = exit_code_for(error_text)
-        if error_text.startswith("stopped: this run reached"):
+        # The stop arrives wrapped ("Planning failed: Provider call failed: stopped: ..."), so match inside.
+        if "stopped: this run reached" in error_text:
             # A wall-clock limit stop (V7-07): its own outcome, exit 4.
             finished("budget", "Stopped: the run reached its wall-clock limit.", [])
         elif error_text.startswith("stopped: this run used"):

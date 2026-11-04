@@ -12,6 +12,11 @@ These tests were written before the code (schema test first, per D-115).
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
+from pathlib import Path
+
 import pytest
 
 from ract import wall_clock
@@ -94,3 +99,43 @@ def test_the_internal_provider_refuses_past_the_limit(monkeypatch) -> None:
     run.assert_not_called()
     assert not result.is_ok()
     assert result.error.startswith(wall_clock.STOP_PREFIX)
+
+
+def test_wall_clock_limit_stops_with_budget_and_exit_4(
+    tmp_path: Path, fake_model_server
+) -> None:
+    # The end-to-end stop: a slow model, a limit of 0.02 minutes (1.2 s), the headless path.
+    # The first request starts inside the limit; the next request is refused with exit 4.
+    from tests.test_session_turn import _repo  # noqa: PLC0415
+
+    server = fake_model_server("j6_slow")
+    ws = _repo(tmp_path, server.base_url)
+    state = tmp_path / "state"
+    state.mkdir()
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("RACT_")}
+    for key in ("LOCALAPPDATA", "APPDATA", "HOME", "USERPROFILE"):
+        env[key] = str(state)
+    env["PYTHONPATH"] = str(Path(wall_clock.__file__).resolve().parents[1])
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "ract.cli",
+            "-p",
+            "fix add",
+            "--max-minutes",
+            "0.02",
+            "--accept-edits",
+        ],
+        cwd=ws,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=240,
+    )
+    assert result.returncode == 4, result.stderr
+    assert "Stopped: the run reached its wall-clock limit." in result.stdout
+    # Timing-based: startup alone can pass a 1.2 s limit, so the count is 0 or 1, never more.
+    assert len(server.requests) <= 1, "a request started past the limit"

@@ -212,6 +212,16 @@ def _parser() -> argparse.ArgumentParser:
         help="Stop before a request that would start at or over N tokens for this run.",
     )
     parser.add_argument(
+        "--max-minutes",
+        dest="max_minutes",
+        type=float,
+        default=None,
+        metavar="N",
+        help="stop the run after N minutes of wall-clock time, checked before each "
+        "model request and each tool call (outcome budget, exit 4). The smaller of "
+        "this and limits.wall_clock_minutes in ract.yaml applies.",
+    )
+    parser.add_argument(
         "--bare",
         action="store_true",
         # B-220: a trusted repository's extensions do load headless (`ract
@@ -645,6 +655,7 @@ def _run(
         write_lock=threading.RLock(),
         refuse_changes=not args.accept_edits,
         token_budget=args.token_budget,
+        max_minutes=args.max_minutes,
     )
 
     # A trusted repository's extensions run (`ract trust` was the operator's

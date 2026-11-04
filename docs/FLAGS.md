@@ -72,6 +72,7 @@ Each flag is listed once, with the first command that accepts it and the first l
 | `--markdown` | `ract config diff` | - |
 | `--max-inconsistencies` | `ract memory verify-consistency` | Cap on returned detail entries (default 500; must be >= 1). |
 | `--max-iterations` | `ract run` | Maximum loop iterations when using --loop (default: 10). |
+| `--max-minutes` | `ract run` | stop the run after N minutes of wall-clock time, checked before each model request and each tool call (outcome budget, exit 4). The smaller of this and |
 | `--max-modules` | `ract consolidate scan` | Maximum modules to scan. |
 | `--max-turns` | `ract -p` | turns allowed; a headless run is one turn in this release |
 | `--merge-threshold` | `ract consolidate scan` | Minimum average linkage to merge clusters (0.0-1.0). |
