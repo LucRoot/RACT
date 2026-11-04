@@ -58,7 +58,7 @@ piped output has no colour codes at all.
 runs are `r-0041` (all checks pass or `unavailable`) and `r-0042` (the request digests check fails, and the
 retrieval check is `unavailable`). The sample is invented and names no model.
 
-## Tests WRIGHT adds with V7-15 and V7-14
+## Tests for the V7-15 and V7-14 build
 
 - Each golden equals the output at its width, with colour off and with `NO_COLOR` set.
 - A run with a `fail` line makes the command exit 1; a run with only `pass` and `unavailable` exits 0.
