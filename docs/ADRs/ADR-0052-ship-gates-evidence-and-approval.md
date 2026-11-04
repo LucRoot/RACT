@@ -26,33 +26,33 @@ Each gate has `id`, `phase`, `kind` (`builtin`, `adapter`, `command`) and `block
 
 - **pass** means the gate ran and found nothing it looks for. A pass is never inferred: a gate that could not run (tool missing, network refused) is `not_run`.
 - **A blocking `not_run` fails the check**, exactly like a blocking `fail`.
-- A `command` gate is an argv list, run in the project folder with the scrubbed environment of S-003, a timeout and a 1 MiB output cap. It runs under the operator's authority because the operator typed `ract ship check`, and only with `--allow-commands` (headless included) until the ADR-0048 command policy covers it. No model turn can start a ship check, and there is no `/ship` in a session.
+- A `command` gate is an argv list, run in the project folder with the scrubbed environment of S-003, a timeout and a 1 MiB output cap. It runs under the operator's authority because the operator typed `ract ship check`, and only with `--allow-commands`. That flag stays required in v0.7; a later ADR may replace it with a named policy, and until one is accepted nothing removes it. A headless check runs command gates only with both `--trust-project` and `--allow-commands`, and its report records that commands ran with no person present. No model turn can start a ship check, and there is no `/ship` in a session.
 
 ### D3. Exit codes
 
 | Code | `ract ship check` | `ract ship verify` |
 |---|---|---|
-| 0 | every blocking gate passed | the report's digest holds, its commit is the one checked, and (with `--require-approval`) an approval exists and verifies |
-| 1 | a blocking gate failed or did not run | the digest, the commit or the signature does not hold |
+| 0 | every blocking gate passed | the report's digest holds, the report itself shows every blocking gate passed, its commit is the one checked, and (with `--require-approval`) a signed approval of that `report_digest` verifies against the operator's public key |
+| 1 | a blocking gate failed or did not run | the digest, the commit or a signature does not hold, or the report shows a blocking gate that failed or did not run |
 | 2 | the manifest is invalid or untrusted, or the usage is wrong | the report or approval file is unreadable or the usage is wrong |
-| 3 | not used | `--require-approval` and no approval exists |
+| 3 | not used | `--require-approval` and no approval verifies: none exists, or the only one is unsigned |
 
 ### D4. The report
 
-`ract ship report` writes `ract.ship/1`: the commit and whether the tree is dirty, the RACT version and source digest, the manifest digest, each gate's result and duration, the findings (`ract.finding/1`), tool versions, network use per gate, the offline flag, artifact hashes, the time, and `report_digest` (SHA-256 over the canonical report without that field). It is written to the user state folder (`<state>/ship/<repository key>/`) and, with `--out`, to a path the operator names; nothing is written into the workspace otherwise. Findings are parsed through a closed schema; a finding's evidence is a path and line or a digest, never a secret value. Every report ends with the fixed sentence: "These checks passed. This is a record of the checks listed, not a security audit." (on a failing report: "These checks did not all pass. ...").
+`ract ship report` writes `ract.ship/1`: the commit and whether the tree is dirty, the RACT version and source digest, the manifest digest, each gate's result and duration, the findings (`ract.finding/1`), tool versions, network use per gate, the offline flag, artifact hashes, the time, and `report_digest` (SHA-256 over the canonical report without that field). It is written to the user state folder (`<state>/ship/<repository key>/`) and, with `--out`, to a path the operator names; nothing is written into the workspace otherwise. Findings are parsed through a closed schema; a finding's evidence is a path and line or a digest, never a secret value. Every report ends with one of two fixed sentences. A report whose blocking gates all passed: "These checks passed. This is a record of the checks listed, not a security audit." Any other report: "These checks did not all pass. This is a record of the checks listed, not a security audit." A report never says "passed" when a blocking gate failed or did not run.
 
 ### D5. What is signed (the R7 decision)
 
 **Recommendation: the report is unsigned and identified by its digest; the approval is the signed object.**
 
 - The report carries `report_digest` and `signature: unsigned`. Anyone can recompute the digest; signing the report would only prove which machine ran the checks, which the report already states.
-- `ract ship approve <report>` is terminal-only. It shows the summary and the gate list, asks for a reason, and writes `ract.ship.approval/1`: `report_digest`, the commit, the reason, the time, the key id, and a signature by the **operator key** through the existing signing path (the passphrase typed at a terminal, never an environment variable). With no operator key the record is written with `signature: unsigned` and says so.
+- `ract ship approve <report>` is terminal-only. It shows the summary and the gate list, asks for a reason, and writes `ract.ship.approval/1`: `report_digest`, the commit, the reason, the time, the key id, and a signature by the **operator key** through the existing signing path (the passphrase typed at a terminal, never an environment variable). With no operator key the record is written with `signature: unsigned` and says so. **An unsigned approval is a note, never proof: `ract ship verify --require-approval` does not accept it** (exit 3, "approval unsigned"), because any process that can write a file could write one. Approvals are read from the user state folder (`<state>/ship/<repository key>/approvals/`) or from one file the operator names with `--approval <file>`, never found by searching the workspace. The signature, checked against the operator's public key (the one `ract policy` uses, given to a CI job as a file), is what makes the record a person's yes; where the file sits does not.
 - `ract ship approve` refuses a report with a blocking failure, a report for a commit that is not HEAD, and a dirty tree.
 - **No agent and no model turn can approve.** CI cannot approve either: a CI job runs `check`, then `verify --require-approval` against an approval record a person attached.
 
 ### D6. What ship never does
 
-No `ract ship` command deploys, publishes, pushes, tags or merges, and none uses the network except an adapter gate that declares it and runs with `--allow-network <adapter>` (and never under `--no-network`). `ract release` consulting an approval is a later, opt-in card (V7-30) with its own ESCALATE for the key name.
+No `ract ship` command deploys, publishes, pushes, tags or merges. RACT itself opens no network connection during a check except for an adapter gate that declares it and runs with `--allow-network <adapter>` (never under `--no-network`). A `command` gate is a program the operator allowed; RACT does not confine its network use, and the report says so for each command gate that ran. Under `--no-network`, command gates are `not_run`. `ract release` consulting an approval is a later, opt-in card (V7-30) with its own ESCALATE for the key name.
 
 ## Alternatives Considered
 
@@ -72,3 +72,4 @@ No `ract ship` command deploys, publishes, pushes, tags or merges, and none uses
 1. **D5:** approve the recommendation (report unsigned and digested; approval signed by the operator key, or labeled unsigned when no key exists)? Default: yes.
 2. **D2:** `warn` as a fourth gate word for a non-blocking finding, or only `pass`, `fail`, `not_run`? Default: keep `warn`, shown and never counted as a pass of a blocking gate.
 3. **D3:** exit 2 for an untrusted manifest (a usage problem), or exit 1 (a failed check)? Default: 2, so CI tells "not configured" from "failed".
+4. **D5:** a CI job gets the operator's public key as a file named with `--public-key <file>` (a new flag, so an ESCALATE before V7-24 builds it), or from the repository's `ract policy` public key file? Default: `--public-key <file>`, so a repository cannot supply the key that checks its own approvals.
