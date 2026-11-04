@@ -65,7 +65,17 @@ Every harness operation returns a `Rooted` result. Common failure modes:
 - Replace `prompts/manager.txt` to change management LM behavior.
 - Add provider adapters via `register_adapter(name, AdapterClass)`.
 - Register skills in `.ract/skills/` via `SkillRegistry` (the harness loads that directory at construction).
-- Register pre/post-step hooks via `HookManager`.
+- Register pre/post-step hooks via `HookManager`. A hook is a file `.ract/hooks/<phase>_<name>.json` with
+  `phase`, `name` and `command` (a list of words, never a shell string); it loads only for a project you trusted.
+  The file is read as untrusted input (a plain name, no link, at most 16 KiB, no unknown key); a file that
+  fails is reported as not run. A hook is an observer: its exit code and output are recorded, with secrets
+  masked, and it cannot stop or approve a step.
+- A pre-step hook with `"can_block": true` is a policy hook. It prints one JSON object,
+  `{"decision": "allow" | "deny" | "ask", "reason": "..."}`. `deny` stops the step and shows the reason,
+  `ask` needs your approval (refused where no one can approve), and `allow` changes nothing: the step's
+  approval and the threat-model check run before hooks and are never skipped. A policy hook that exits
+  non-zero, times out after 30 seconds, prints anything but that object, or prints more than 16 Ki
+  characters denies the step.
 - Wrap `Harness` in a UI, scheduler, or CI step.
 
 ## Status
