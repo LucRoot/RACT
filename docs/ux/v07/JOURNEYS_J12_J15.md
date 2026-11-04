@@ -42,6 +42,6 @@ its verb has landed; this page says what each run must show.
 
 ## Rules for every run
 
-- The walker gets the repository's documents and the QUICKSTART, never the MASON notes.
+- The walker gets the repository's documents and the QUICKSTART, never the working notes of any lane.
 - Keys are throwaway values in a temporary folder; no real key is used.
 - Transcripts keep their raw form beside a colour-stripped copy.
