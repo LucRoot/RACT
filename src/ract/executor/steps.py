@@ -167,6 +167,8 @@ class Executor:
     # Added to the step numbers this executor reports, so a one-step plan run
     # by the substrate adapter carries the whole plan's numbering.
     step_number_offset: int = 0
+    # V7-41: the run's profile ("standard" or "minimal"), set by the harness; the step agent loop reads it.
+    profile: str = "standard"
     # S6-4 (H4): set by the substrate, which applies a step's files after the step
     # ran in its worktree. While set, a finished step is held and reported by
     # release_held_step once the apply result is known.
@@ -1943,6 +1945,7 @@ class Executor:
                         budgets=self.step_tools,
                         max_tokens=1024,
                         approve_tier_2=self.tier_2_approver,
+                        profile=self.profile,
                         work=work,
                     )
             except Exception as exc:  # noqa: BLE001

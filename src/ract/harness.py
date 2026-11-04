@@ -630,6 +630,7 @@ class Harness:
                 f"unknown profile {profile!r}; choose one of {', '.join(self.PROFILES)}"
             )
         self.profile = profile
+        self.executor.profile = profile
         if profile == "minimal":
             self.hook_manager = None
             self.mcp_registry = McpToolRegistry.from_config({})

@@ -128,11 +128,33 @@ def _work_system_prompt(tools: dict[str, Any]) -> str:
     )
 
 
-def work_tools() -> dict[str, Any]:
-    """Every registered tool: what the step agent loop offers (D5)."""
+# V7-41: what the step agent loop offers under the minimal profile. Edit and run, and the read tools
+# that find what to edit. No git, network, delete, move, lint, build or command tool.
+MINIMAL_WORK_TOOLS: frozenset[str] = frozenset(
+    {
+        "read_file",
+        "list_dir",
+        "glob",
+        "grep",
+        "edit_file",
+        "write_file",
+        "apply_patch",
+        "run_tests",
+    }
+)
+
+
+def work_tools(profile: str = "standard") -> dict[str, Any]:
+    """The tools the step agent loop offers (D5): every registered tool, or the minimal set (V7-41)."""
     from ract.tools import REGISTRY
 
-    return dict(REGISTRY)
+    if profile == "standard":
+        return dict(REGISTRY)
+    if profile == "minimal":
+        return {
+            name: spec for name, spec in REGISTRY.items() if name in MINIMAL_WORK_TOOLS
+        }
+    raise ValueError(f"unknown profile {profile!r}; choose standard or minimal")
 
 
 def answer_tools() -> dict[str, Any]:
@@ -481,6 +503,7 @@ def work_with_tools(
     max_tokens: int | None = None,
     approve_tier_2: Callable[[str, Any], bool] | None = None,
     work: StepWork | None = None,
+    profile: str = "standard",
 ) -> Rooted[StepWork]:
     """Carry out *instruction* in *root* (the step's worktree) with every tool (D5).
 
@@ -489,7 +512,7 @@ def work_with_tools(
     with the model's summary.
     """
     work = work if work is not None else StepWork()
-    tools = work_tools()
+    tools = work_tools(profile)
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": _work_system_prompt(tools)},
         {"role": "user", "content": instruction},
