@@ -1,0 +1,20 @@
+eval compare: r-0041 and r-0042
+
+                          r-0041        r-0042
+tool calls                     3             5
+requests: plan                 1             1
+requests: edit                 1             2
+tokens in                  1,120         2,674
+tokens out                    90           298
+gate denials                   0             1
+halt cause                  done     T5 budget
+step verdicts           done      done, failed
+verification          verified    not verified
+wall time                    41 s         118 s
+
+replay checklist
+  r-0041: pass (0 fail, 1 unavailable)
+  r-0042: fail (1 fail, 1 unavailable)
+    request digests: fail (request 3 does not match its record)
+
+result: r-0042 fails the checklist (exit 1)
