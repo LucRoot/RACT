@@ -25,7 +25,7 @@ Branch work/wright/V7-01, cut from the feature tip fbc01d2.
 
 One test passes: test_a_trace_writer_error_reaches_the_caller_of_emit. It shows the sink does not swallow a writer error. It does not show that a run halts.
 
-## Open questions for the MANAGER
+## Open questions
 
 - Gap 2 may need a card of its own: a writer has to be installed in every entry path (gap 1) before a halt on writer failure can be tested end to end.
 - Invariant 10 (trace-writer failure halts the run) is listed as checked first in V7-01 in the spec. It is not confirmed by this inventory.
