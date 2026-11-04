@@ -125,6 +125,7 @@ def from_stream_chunks(chunks: list[dict[str, Any]]) -> ModelReply:
     reasoning: list[str] = []
     finish: object = None
     usage_body: dict[str, Any] = {}
+    calls: dict[int, dict[str, str]] = {}
     for chunk in chunks:
         for choice in chunk.get("choices") or []:
             if not isinstance(choice, dict):
@@ -135,10 +136,33 @@ def from_stream_chunks(chunks: list[dict[str, Any]]) -> ModelReply:
                 text.append(delta["content"])
             if isinstance(delta.get("reasoning_content"), str):
                 reasoning.append(delta["reasoning_content"])
+            for call in delta.get("tool_calls") or []:
+                if not isinstance(call, dict):
+                    continue
+                index = call.get("index")
+                slot = calls.setdefault(
+                    index if isinstance(index, int) else 0,
+                    {"name": "", "arguments": ""},
+                )
+                function = call.get("function")
+                if isinstance(function, dict):
+                    if isinstance(function.get("name"), str):
+                        slot["name"] += function["name"]
+                    if isinstance(function.get("arguments"), str):
+                        slot["arguments"] += function["arguments"]
             if choice.get("finish_reason") is not None:
                 finish = choice["finish_reason"]
         if isinstance(chunk.get("usage"), dict):
             usage_body["usage"] = chunk["usage"]
+    streamed_calls = [
+        {
+            "function": {
+                "name": calls[index]["name"],
+                "arguments": calls[index]["arguments"],
+            }
+        }
+        for index in sorted(calls)
+    ]
     assembled: dict[str, Any] = {
         "choices": [
             {
@@ -148,6 +172,7 @@ def from_stream_chunks(chunks: list[dict[str, Any]]) -> ModelReply:
                     "role": "assistant",
                     "content": "".join(text),
                     "reasoning_content": "".join(reasoning),
+                    "tool_calls": streamed_calls,
                 },
             }
         ],

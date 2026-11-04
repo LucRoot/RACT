@@ -141,6 +141,67 @@ def test_a_streamed_and_a_whole_reply_normalize_alike() -> None:
     assert streamed.usage == whole.usage
 
 
+def test_a_streamed_tool_call_is_kept_as_the_whole_reply_has_it() -> None:
+    whole = _body(finish="tool_calls")
+    whole["choices"][0]["message"]["tool_calls"] = [
+        {
+            "id": "c1",
+            "type": "function",
+            "function": {"name": "read_file", "arguments": '{"path": "a.txt"}'},
+        }
+    ]
+    streamed = mr.from_stream_chunks(
+        [
+            {
+                "choices": [
+                    {
+                        "index": 0,
+                        "delta": {
+                            "tool_calls": [
+                                {
+                                    "index": 0,
+                                    "id": "c1",
+                                    "type": "function",
+                                    "function": {"name": "read_file", "arguments": ""},
+                                }
+                            ]
+                        },
+                        "finish_reason": None,
+                    }
+                ]
+            },
+            {
+                "choices": [
+                    {
+                        "index": 0,
+                        "delta": {
+                            "tool_calls": [
+                                {"index": 0, "function": {"arguments": '{"path": '}}
+                            ]
+                        },
+                        "finish_reason": None,
+                    }
+                ]
+            },
+            {
+                "choices": [
+                    {
+                        "index": 0,
+                        "delta": {
+                            "tool_calls": [
+                                {"index": 0, "function": {"arguments": '"a.txt"}'}}
+                            ]
+                        },
+                        "finish_reason": "tool_calls",
+                    }
+                ]
+            },
+        ]
+    )
+    assert streamed.tool_calls == mr.normalize(whole).tool_calls
+    assert streamed.finish_reason == "tool_calls"
+
+
 @pytest.mark.xfail(
     strict=True,
     reason="V7-13 FOUND: the adapters' complete() returns Rooted[dict], not a ModelReply (defect card for the senior lane)",
