@@ -1,0 +1,157 @@
+"""ModelReply: what a provider answered, normalized (v0.7 WP3, V7-13).
+
+The adapter keeps the raw dict; the loop reads this type. Usage is either reported or unreported, and an
+unreported count is None, never zero. The finish reason is a closed set; anything else is ``unknown``.
+Tool-call arguments stay the unparsed string the model sent, for the tool-call ladder to read.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import dataclass
+from typing import Any
+
+from ract.canonical import dumps_jcs
+
+FINISH_REASONS: tuple[str, ...] = (
+    "stop",
+    "length",
+    "tool_calls",
+    "content_filter",
+    "error",
+    "unknown",
+)
+MAX_BODY_BYTES = 1024 * 1024
+_FINISH_ALIASES = {"function_call": "tool_calls"}
+
+
+class ModelReplyError(ValueError):
+    """A provider body was refused. The message says why in plain words."""
+
+
+@dataclass(frozen=True)
+class Usage:
+    reported: bool
+    input_tokens: int | None
+    output_tokens: int | None
+
+
+@dataclass(frozen=True)
+class ToolCall:
+    name: str
+    arguments: str
+
+
+@dataclass(frozen=True)
+class ModelReply:
+    text: str
+    reasoning_text: str
+    tool_calls: tuple[ToolCall, ...]
+    usage: Usage
+    finish_reason: str
+    raw_digest: str
+
+
+def _finish(value: object) -> str:
+    if not isinstance(value, str):
+        return "unknown"
+    value = _FINISH_ALIASES.get(value, value)
+    return value if value in FINISH_REASONS else "unknown"
+
+
+def _usage(body: dict[str, Any]) -> Usage:
+    usage = body.get("usage")
+    if isinstance(usage, dict):
+        prompt = usage.get("prompt_tokens")
+        completion = usage.get("completion_tokens")
+        if isinstance(prompt, int) and isinstance(completion, int):
+            return Usage(reported=True, input_tokens=prompt, output_tokens=completion)
+    return Usage(reported=False, input_tokens=None, output_tokens=None)
+
+
+def _tool_calls(message: dict[str, Any]) -> tuple[ToolCall, ...]:
+    calls: list[ToolCall] = []
+    for item in message.get("tool_calls") or []:
+        function = item.get("function") if isinstance(item, dict) else None
+        if not isinstance(function, dict) or not isinstance(function.get("name"), str):
+            continue
+        arguments = function.get("arguments", "")
+        if not isinstance(arguments, str):
+            arguments = dumps_jcs(arguments).decode("utf-8")
+        calls.append(ToolCall(name=function["name"], arguments=arguments))
+    return tuple(calls)
+
+
+def normalize(body: dict[str, Any]) -> ModelReply:
+    """The ModelReply of one whole (non-streamed) OpenAI-compatible response body."""
+    choices = body.get("choices") or []
+    choice = choices[0] if choices and isinstance(choices[0], dict) else {}
+    message = choice.get("message") if isinstance(choice.get("message"), dict) else {}
+    text = message.get("content") if isinstance(message.get("content"), str) else ""
+    reasoning = (
+        message.get("reasoning_content")
+        if isinstance(message.get("reasoning_content"), str)
+        else ""
+    )
+    return ModelReply(
+        text=text,
+        reasoning_text=reasoning,
+        tool_calls=_tool_calls(message),
+        usage=_usage(body),
+        finish_reason=_finish(choice.get("finish_reason")),
+        raw_digest=hashlib.sha256(dumps_jcs(body)).hexdigest(),
+    )
+
+
+def normalize_bytes(raw: bytes) -> ModelReply:
+    """Refuse an oversized or non-JSON body in plain words, then normalize it."""
+    if len(raw) > MAX_BODY_BYTES:
+        raise ModelReplyError(
+            f"the provider's body is over the size limit of {MAX_BODY_BYTES} bytes"
+        )
+    try:
+        body = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ModelReplyError(
+            f"the provider's body is not JSON: {exc.__class__.__name__}"
+        ) from exc
+    if not isinstance(body, dict):
+        raise ModelReplyError("the provider's body is not a JSON object")
+    return normalize(body)
+
+
+def from_stream_chunks(chunks: list[dict[str, Any]]) -> ModelReply:
+    """The ModelReply of a streamed response, assembled from its chunks (text, reasoning, usage, finish)."""
+    text: list[str] = []
+    reasoning: list[str] = []
+    finish: object = None
+    usage_body: dict[str, Any] = {}
+    for chunk in chunks:
+        for choice in chunk.get("choices") or []:
+            if not isinstance(choice, dict):
+                continue
+            delta = choice.get("delta") if isinstance(choice.get("delta"), dict) else {}
+            if isinstance(delta.get("content"), str):
+                text.append(delta["content"])
+            if isinstance(delta.get("reasoning_content"), str):
+                reasoning.append(delta["reasoning_content"])
+            if choice.get("finish_reason") is not None:
+                finish = choice["finish_reason"]
+        if isinstance(chunk.get("usage"), dict):
+            usage_body["usage"] = chunk["usage"]
+    assembled = {
+        "choices": [
+            {
+                "index": 0,
+                "finish_reason": finish,
+                "message": {
+                    "role": "assistant",
+                    "content": "".join(text),
+                    "reasoning_content": "".join(reasoning),
+                },
+            }
+        ],
+        **usage_body,
+    }
+    return normalize(assembled)
