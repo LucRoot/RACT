@@ -1,7 +1,7 @@
 import subprocess
 from typing import Any
 
-from ract import egress_scan, redaction, turn_context
+from ract import egress_scan, redaction, turn_context, wall_clock
 from ract.providers.base import ProviderAdapter
 from ract.rooted import Rooted
 
@@ -52,6 +52,14 @@ class InternalProvider(ProviderAdapter):
                     "repository's ract.yaml, and an untrusted run does not run it"
                 ),
                 hint="use an HTTP provider for headless runs, or run interactively",
+            )
+        if wall_stop := wall_clock.stop_if_exhausted():
+            return Rooted(
+                value=None,
+                assumption="The run is within its wall-clock limit.",
+                confidence=0.0,
+                provenance=["internal_provider"],
+                error=wall_stop,
             )
         last_user = ""
         for msg in reversed(messages):

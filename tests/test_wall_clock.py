@@ -76,3 +76,21 @@ def test_the_provider_refuses_a_request_past_the_limit(monkeypatch) -> None:
         now[0] = 11.0
         assert wall_clock.stop_if_exhausted() == wall_clock.current().stop_message()
     assert wall_clock.stop_if_exhausted() is None
+
+
+def test_the_internal_provider_refuses_past_the_limit(monkeypatch) -> None:
+    """BUILDER's L-245 change: a run on the internal adapter has the same clock check."""
+    from unittest.mock import patch
+
+    from ract.providers.internal_provider import InternalProvider
+
+    now = [0.0]
+    monkeypatch.setattr(wall_clock, "_clock", lambda: now[0])
+    provider = InternalProvider({"command": ["echo", "hi"]})
+    with wall_clock.run_limit(10.0):
+        now[0] = 11.0
+        with patch("ract.providers.internal_provider.subprocess.run") as run:
+            result = provider.complete([{"role": "user", "content": "hi"}])
+    run.assert_not_called()
+    assert not result.is_ok()
+    assert result.error.startswith(wall_clock.STOP_PREFIX)
