@@ -2,7 +2,7 @@
 
 Status: spec for V7-15 and V7-14 to build to. Written 2026-11-04 on `next` `06ba7af2`. The golden captures
 beside it (`golden/compare_*.txt`) are the exact target at each width, with colour off. The meaning of each
-check is WP4 of `RACT_v0.7_GOVERNED_HARNESS_SPEC.md`; this file sets the words and the layout.
+check is set by the v0.7 design, which is not in this repository; this file sets the words and the layout.
 
 ## The replay checklist (V7-14)
 
