@@ -1,0 +1,16 @@
+ship check: sample project, manifest ract.ship.yaml
+
+phase static
+  workflow-pins  pass
+  hidden-text   pass
+phase dependencies
+  lockfile       fail
+    no lockfile for the python manifest at
+    pyproject.toml
+phase secrets
+  secrets        pass
+phase test
+  coverage       not_run
+    the coverage tool is not installed here
+
+result: fail (exit 1)

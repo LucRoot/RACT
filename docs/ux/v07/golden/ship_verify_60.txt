@@ -1,0 +1,8 @@
+ship verify: report b84e3f01c27d...
+
+report digest: present
+commit: HEAD (3f2a9c1)
+approval: missing
+
+result: approval is missing (exit 3)
+CI cannot approve. A person runs ship approve.

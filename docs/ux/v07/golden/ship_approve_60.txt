@@ -1,0 +1,7 @@
+ship approve: report b84e3f01c27d...
+
+summary: 3 pass, 1 fail, 1 not_run
+blocking: lockfile (fail)
+
+the report has a blocking failure, so approval is refused.
+nothing was recorded.
