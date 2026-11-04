@@ -38,9 +38,10 @@ Exit codes: 0 when neither run has a `fail`; 1 when either run has one. `unavail
 
 ## Layout
 
-- **At 80 columns:** a table with a label column of 24 and two value columns of 12, right aligned.
-- **At 60 columns:** the same table, with the value columns at 9 and the labels shortened to fit. A metric
-  whose name does not fit keeps its full name on its own line above its values.
+- **At 80 columns:** a table with a label column of 24 and two value columns of 13 (twelve characters and a gap), right aligned. The table is 50 columns wide.
+- **At 60 columns:** the same table at the same widths (50 columns). The value columns stay at 13: a verdict word
+  is up to twelve characters (`not verified`, `done, failed`), so a column of 9 would split words. A metric whose
+  name does not fit the label column keeps its full name on its own line above its values.
 - **At 40 columns:** no table. Each metric is one line per run: the metric name, then `r-0041:` and the
   value, then `r-0042:` and the value, each on its own indented line.
 - Numbers use thousands separators. Times are written with their unit (`s`).
