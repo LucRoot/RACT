@@ -5103,6 +5103,15 @@ def main(argv: list[str] | None = None) -> int:
         ),
     )
     parser.add_argument(
+        "--accept-version-change",
+        action="store_true",
+        help=(
+            "With --resume: continue a run that started on another minor or major "
+            "version of RACT, or with another provider or model; the change is shown "
+            "and recorded. Without it such a resume is refused and nothing runs."
+        ),
+    )
+    parser.add_argument(
         "--force",
         action="store_true",
         help="Overwrite an existing session (requires --session, not --resume).",
@@ -5523,6 +5532,7 @@ def main(argv: list[str] | None = None) -> int:
         allow_novelty_overrun=args.allow_novelty_overrun,
         ask=args.ask,
         run_id=run_id,
+        accept_version_change=args.accept_version_change,
     )
     from ract import plan_gate
 

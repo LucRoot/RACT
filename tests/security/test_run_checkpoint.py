@@ -258,7 +258,7 @@ def test_a_plan_hash_mismatch_is_not_trusted(ws: Path, state: None) -> None:
         pytest.param(lambda d: d.update(finished=[True]), id="bool-as-step"),
         pytest.param(lambda d: d.update(finished=[9]), id="step-out-of-range"),
         pytest.param(lambda d: d.update(finished=[1, 1]), id="step-twice"),
-        pytest.param(lambda d: d.update(schema="ract.checkpoint/2"), id="schema"),
+        pytest.param(lambda d: d.update(schema="ract.checkpoint/9"), id="schema"),
         pytest.param(lambda d: d["in_progress"].update(n=1), id="in-progress-finished"),
         pytest.param(
             lambda d: d["in_progress"].update(backup_id="../.."), id="backup-id"

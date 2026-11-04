@@ -46,7 +46,9 @@ from ract.canonical import dumps_jcs
 from ract.manager import Plan, Step
 from ract.workspace_state import check_state_path
 
-SCHEMA = "ract.checkpoint/1"
+SCHEMA = "ract.checkpoint/2"
+# V7-16: a checkpoint written before /2 is still read; it has no origin to compare.
+SCHEMA_V1 = "ract.checkpoint/1"
 MAX_CHECKPOINT_BYTES = 256 * 1024
 # Inside a turn's backup folder; no workspace path can be under `.ract`.
 _STEP_COPIES = (".ract", "steps")
@@ -68,6 +70,18 @@ _PROGRESS_KEYS = {"n", "backup_id", "worktree", "files"}
 # Optional, so a checkpoint written before it is still read.
 _ENDED = frozenset({"refused", "failed"})
 _FILE_KEYS = {"path", "before", "after", "written"}
+# V7-16 (WP8): what the run started on, compared when it resumes. Text only, no secret:
+# config_digest covers the provider block with every credential-named field removed.
+_ORIGIN_KEYS = {
+    "ract_version",
+    "source_digest",
+    "provider",
+    "model",
+    "config_digest",
+    "platform",
+}
+_MAX_ORIGIN_TEXT = 256
+_CREDENTIAL_WORDS = ("key", "token", "secret", "password", "auth", "credential")
 _HEX = set("0123456789abcdef")
 
 
@@ -170,10 +184,26 @@ def _check_keys(value: object, keys: set[str], what: str) -> dict[str, Any]:
     return value
 
 
+def _check_origin(value: object) -> dict[str, Any]:
+    origin = _check_keys(value, _ORIGIN_KEYS, "the origin")
+    for name in sorted(_ORIGIN_KEYS):
+        text = origin[name]
+        if not isinstance(text, str) or len(text) > _MAX_ORIGIN_TEXT:
+            raise CheckpointRefused(f"the origin's {name} is not short text")
+    return origin
+
+
 def _check_schema(data: object, root: Path, run_id: str) -> dict[str, Any]:
-    top = _check_keys(data, _TOP_KEYS, "the checkpoint")
-    if top["schema"] != SCHEMA:
-        raise CheckpointRefused(f"schema {top['schema']!r} is not {SCHEMA}")
+    schema = data.get("schema") if isinstance(data, dict) else None
+    if schema == SCHEMA_V1:
+        top = _check_keys(data, _TOP_KEYS, "the checkpoint")
+    else:
+        top = _check_keys(data, _TOP_KEYS | {"origin"}, "the checkpoint")
+        if top["schema"] != SCHEMA:
+            raise CheckpointRefused(
+                f"schema {top['schema']!r} is not {SCHEMA} or {SCHEMA_V1}"
+            )
+        _check_origin(top["origin"])
     if top["root"] != undo_backup.repository_key(root):
         raise CheckpointRefused("it was written for another repository")
     if top["run"] != run_id:
@@ -310,12 +340,14 @@ class RunCheckpoint:
         intent: str,
         *,
         state: dict[str, Any] | None = None,
+        origin: dict[str, str] | None = None,
     ) -> None:
         self.root = Path(os.path.realpath(root))
         self.run_id = undo_backup.require_name(run_id, "run id")
         self.path = checkpoint_path(self.root, run_id)
         self.intent = intent
         self.state = state
+        self.origin = origin
         self.broken = False
 
     # -- the run's plan and steps
@@ -341,6 +373,9 @@ class RunCheckpoint:
             "plan_hash": digest,
             "finished": [],
             "in_progress": None,
+            "origin": dict(self.origin)
+            if self.origin is not None
+            else unknown_origin(),
         }
         self._write()
 
@@ -673,27 +708,163 @@ def resume_notices(state: dict[str, Any], reset: ResetResult) -> list[str]:
     return lines
 
 
+# ------------------------------------------------------------------ origin and resume (V7-16)
+
+
+def _without_credentials(value: object) -> object:
+    """*value* with every mapping entry whose name looks like a credential removed."""
+    if isinstance(value, dict):
+        return {
+            str(name): _without_credentials(item)
+            for name, item in value.items()
+            if not any(word in str(name).lower() for word in _CREDENTIAL_WORDS)
+        }
+    if isinstance(value, list):
+        return [_without_credentials(item) for item in value]
+    return value
+
+
+def config_digest(provider_block: object) -> str:
+    """sha256 of the provider block's canonical JSON, credential-named fields removed."""
+    return hashlib.sha256(dumps_jcs(_without_credentials(provider_block))).hexdigest()
+
+
+def _platform() -> str:
+    import sys
+
+    return f"{sys.platform} python{sys.version_info.major}.{sys.version_info.minor}"
+
+
+def origin_for(*, provider: str, model: str, provider_block: object) -> dict[str, str]:
+    """What this run starts on (WP8): version, source digest, provider, model, settings, platform."""
+    from ract import __version__
+    from ract.source_digest import GOLDEN_HASH_CONSTANT
+
+    return {
+        "ract_version": __version__,
+        "source_digest": GOLDEN_HASH_CONSTANT,
+        "provider": str(provider)[:_MAX_ORIGIN_TEXT],
+        "model": str(model)[:_MAX_ORIGIN_TEXT],
+        "config_digest": config_digest(provider_block),
+        "platform": _platform(),
+    }
+
+
+def unknown_origin() -> dict[str, str]:
+    """The origin when the caller gave none: this RACT and platform, provider and model unknown."""
+    origin = origin_for(provider="unknown", model="unknown", provider_block={})
+    origin["config_digest"] = "unknown"
+    return origin
+
+
+@dataclass(frozen=True)
+class ResumeCheck:
+    """What resuming a run on this RACT means (WP8).
+
+    ``refusal`` set: do not resume (nothing has run or changed). ``question`` set: a
+    terminal asks it and resumes only on yes; a run with no terminal refuses with it.
+    ``notices`` are shown either way.
+    """
+
+    notices: tuple[str, ...] = ()
+    refusal: str | None = None
+    question: str | None = None
+
+
+def _major_minor(version: str) -> tuple[str, str] | None:
+    parts = version.split(".")
+    if len(parts) < 2 or not all(part.isdigit() for part in parts[:2]):
+        return None
+    return parts[0], parts[1]
+
+
+def resume_check(
+    state: dict[str, Any],
+    current: dict[str, str],
+    *,
+    accept_version_change: bool = False,
+) -> ResumeCheck:
+    """Compare the checkpoint's origin with *current* (WP8) before anything is reset.
+
+    Same version or a patch difference: continue with a notice. A minor or major
+    difference: refuse unless *accept_version_change* (then a notice). Provider or
+    model changed: a question, answered in a terminal (or by the flag). Platform or
+    settings changed: a notice. A /1 checkpoint: a notice, nothing to compare.
+    """
+    if state.get("schema") == SCHEMA_V1 or "origin" not in state:
+        return ResumeCheck(
+            notices=(
+                "this run started on an older version of RACT; nothing to compare",
+            )
+        )
+    started = state["origin"]
+    notices: list[str] = []
+    then, now = started["ract_version"], current["ract_version"]
+    if then != now:
+        old, new = _major_minor(then), _major_minor(now)
+        if old is None or new is None or old != new:
+            if not accept_version_change:
+                return ResumeCheck(
+                    refusal=(
+                        f"this run started on RACT {then} and this is RACT {now}; "
+                        "a minor or major version change can change what a step does. "
+                        "Resume with --accept-version-change to continue anyway, "
+                        "or start a new run."
+                    )
+                )
+            notices.append(
+                f"this run started on RACT {then}; resuming on {now} "
+                "(version change accepted)"
+            )
+        else:
+            notices.append(f"this run started on RACT {then}; resuming on {now}")
+    elif started["source_digest"] != current["source_digest"]:
+        notices.append("RACT's source changed since this run started (same version)")
+    question = None
+    used = f"{started['provider']}/{started['model']}"
+    named = f"{current['provider']}/{current['model']}"
+    if used != named:
+        change = f"this run used {used}; ract.yaml now names {named}"
+        if accept_version_change:
+            notices.append(f"{change} (change accepted)")
+        else:
+            question = f"{change}. Resume with {named}? [y/N] "
+    elif started["config_digest"] != current["config_digest"]:
+        notices.append("the provider settings changed since this run started")
+    if started["platform"] != current["platform"]:
+        notices.append(
+            f"this run started on {started['platform']}; resuming on {current['platform']}"
+        )
+    return ResumeCheck(notices=tuple(notices), question=question)
+
+
 __all__ = [
     "MAX_CHECKPOINT_BYTES",
     "SCHEMA",
+    "SCHEMA_V1",
     "CheckpointRefused",
     "ResetResult",
+    "ResumeCheck",
     "RunCheckpoint",
     "already_finished",
     "checkpoint_path",
+    "config_digest",
     "finish_deferred",
     "load",
     "new_run_id",
     "note_saving",
     "note_worktree",
     "note_written",
+    "origin_for",
     "plan_hash",
     "plan_ready",
     "recording",
     "reset_in_progress",
+    "resume_check",
     "resume_notices",
     "runs_dir",
     "step_finished",
     "step_started",
     "stored_plan",
+    "unknown_origin",
 ]

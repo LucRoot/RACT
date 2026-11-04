@@ -155,14 +155,47 @@ def _note(line: str) -> None:
         print(f"note: {line}", flush=True)
 
 
+def _current_origin(config: dict[str, Any]) -> dict[str, str]:
+    """What this run starts on (V7-16, WP8): the manager provider, its model, the settings."""
+    providers = config.get("providers")
+    providers = providers if isinstance(providers, dict) else {}
+    name = str(config.get("manager_provider") or "unknown")
+    block = providers.get(name)
+    block = block if isinstance(block, dict) else {}
+    provider = f"{name} ({block.get('adapter', 'unknown')})"
+    return run_checkpoint.origin_for(
+        provider=provider,
+        model=str(block.get("model") or "unknown"),
+        provider_block=providers,
+    )
+
+
+def _terminal_yes(question: str) -> bool | None:
+    """The operator's answer at a terminal, or None when no one can be asked."""
+    if turn_context.has_reporter() or not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return None
+    from ract.console_interrupt import read_line
+
+    try:
+        return read_line(question).strip().lower() in ("y", "yes")
+    except EOFError:
+        return False
+
+
 def _resume_checkpoint(
-    config_path: Path, run_id: str
+    config_path: Path,
+    run_id: str,
+    *,
+    origin: dict[str, str] | None = None,
+    accept_version_change: bool = False,
 ) -> tuple[dict[str, Any], Plan] | Rooted[ExecutionReport | Plan] | None:
     """Read run *run_id*'s checkpoint and reset its interrupted step (D13).
 
     Returns the checkpoint (with nothing in progress) and its plan, None
     when the run has no checkpoint, or a Rooted error when the checkpoint
-    or its plan is not trusted; then nothing was run or changed.
+    or its plan is not trusted, or when the run started on a version, a
+    provider or a model it may not resume on (V7-16); then nothing was run
+    or changed.
     """
     from ract.session_events import visible_text
 
@@ -192,6 +225,31 @@ def _resume_checkpoint(
                 f"{validation.message}. Nothing was run."
             ),
         )
+    # V7-16 (WP8): compared before anything is reset, so a refusal changes nothing.
+    if origin is not None:
+        check = run_checkpoint.resume_check(
+            state, origin, accept_version_change=accept_version_change
+        )
+        refusal = check.refusal
+        if refusal is None and check.question is not None:
+            answer = _terminal_yes(visible_text(check.question))
+            if answer is None:
+                refusal = (
+                    check.question.removesuffix(" [y/N] ").rstrip("?")
+                    + " Pass --accept-version-change to resume anyway."
+                )
+            elif not answer:
+                refusal = "Not resumed: the provider or model changed."
+        if refusal is not None:
+            return Rooted(
+                value=None,
+                assumption=f"Run '{run_id}' resumes on what it started on.",
+                confidence=0.0,
+                provenance=["ract_runner.run_ract", "run_checkpoint.resume_check"],
+                error=f"{visible_text(refusal)} Nothing was run.",
+            )
+        for line in check.notices:
+            _note(visible_text(line))
     reset = run_checkpoint.reset_in_progress(root, state)
     for line in run_checkpoint.resume_notices(state, reset):
         _note(visible_text(line))
@@ -390,6 +448,7 @@ def _run_ract(
     allow_novelty_overrun: bool = False,
     ask: bool = False,
     profile: str | None = None,
+    accept_version_change: bool = False,
     run_id: str | None = None,
     grant_pin: str | None = None,
     terminal: bool = False,
@@ -579,7 +638,17 @@ def _run_ract(
                 provenance=["ract_runner.run_ract"],
                 error=str(exc),
             )
-        resumed = _resume_checkpoint(config_path, run_id) if resume else None
+        origin = _current_origin(harness.config)
+        resumed = (
+            _resume_checkpoint(
+                config_path,
+                run_id,
+                origin=origin,
+                accept_version_change=accept_version_change,
+            )
+            if resume
+            else None
+        )
         if isinstance(resumed, Rooted):
             return resumed
         state = None
@@ -587,7 +656,7 @@ def _run_ract(
             state, resumed_plan = resumed
             intent = state["intent"]
         checkpoint = run_checkpoint.RunCheckpoint(
-            config_path.parent, run_id, intent, state=state
+            config_path.parent, run_id, intent, state=state, origin=origin
         )
 
     if resume and resumed_plan is None:

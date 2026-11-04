@@ -251,7 +251,7 @@ ract run "write a hello-world Python script" --config ract.yaml --session demo
 ract run "add a test for it" --config ract.yaml --session demo --resume
 ```
 
-The second call resumes the session: the stored intent is the one that runs (an intent typed on the command line is not used), and the run opens with a short summary of the prior outcomes and artifacts.
+The second call resumes the session: the stored intent is the one that runs (an intent typed on the command line is not used), and the run opens with a short summary of the prior outcomes and artifacts. If RACT's version, the provider or the model changed since the run started, the resume says what changed; another minor or major version of RACT, or another provider or model, is refused unless you add `--accept-version-change`.
 
 ## Use a project document
 
