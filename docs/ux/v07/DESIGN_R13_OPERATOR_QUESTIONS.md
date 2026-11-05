@@ -1,4 +1,4 @@
-# Design notes for the operator's three questions (V7-X1, ruling R13)
+# Design notes for the operator's three questions (V7-X1)
 
 Status: design only, no code. Written 2026-11-04 on `next` `06ba7af2`. The operator decides each question
 before any code is written. Each section gives the facts from the code, the options, a recommendation, and what
@@ -18,7 +18,7 @@ code. The model never reaches this path. No command record is written, and the o
    session when the line looks pasted (a bracketed paste, or a line of more than one command).
 2. What is logged? Today: nothing. Option A: keep it unlogged. Option B: append one record to
    `.ract/commands.jsonl` with the command, the folder, the exit code and the time, and no output. Option B is
-   a new record kind, so it needs an approved name (R4 does not list it): an ESCALATE is required first.
+   a new record kind, so it needs an approved name (it is not on the list of approved names): an ESCALATE is required first.
 3. Does the output reach the model? Today: no. Recommendation: keep it that way. A later explicit choice
    (`!!` or a question after the run) would send the output as untrusted data, labelled as the tool result
    labels it.
