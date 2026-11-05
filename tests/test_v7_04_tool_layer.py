@@ -62,10 +62,11 @@ def _imports(path: Path) -> set[str]:
 
 @pytest.mark.xfail(
     strict=True,
+    raises=(AssertionError, pytest.fail.Exception),
     reason="V7-04T FOUND: no pinned gate chain exists; run_tool checks arguments, tier, the tier-3 grant, prepare and the tier-2 approval in that order, with no extension slot and no audit stage (defect card for the senior lane)",
 )
 def test_gate_chain_order_is_pinned() -> None:
-    assert tool_layer.GATE_CHAIN == (
+    assert getattr(tool_layer, "GATE_CHAIN", None) == (
         "argument schema",
         "tier and policy",
         "extension slot",
@@ -76,6 +77,7 @@ def test_gate_chain_order_is_pinned() -> None:
 
 @pytest.mark.xfail(
     strict=True,
+    raises=(AssertionError, pytest.fail.Exception),
     reason="V7-04T FOUND: run_tool writes no trace event for its decision before it runs the tool (defect card for the senior lane)",
 )
 def test_decision_event_precedes_execution(tmp_path: Path) -> None:
@@ -91,6 +93,7 @@ def test_decision_event_precedes_execution(tmp_path: Path) -> None:
 
 @pytest.mark.xfail(
     strict=True,
+    raises=(AssertionError, pytest.fail.Exception),
     reason="V7-04T FOUND: ToolSpec accepts a read-only tier with a write field such as content; registration does not refuse it (defect card for the senior lane)",
 )
 def test_read_only_tool_with_a_write_field_is_refused() -> None:
@@ -107,6 +110,7 @@ def test_read_only_tool_with_a_write_field_is_refused() -> None:
 
 @pytest.mark.xfail(
     strict=True,
+    raises=(AssertionError, pytest.fail.Exception),
     reason="V7-04T FOUND: tool modules import OS APIs or read os.environ (command.py, git_tools.py, read.py, web_tools.py); the capability helpers that own those calls are not separated (defect card for the senior lane)",
 )
 def test_tool_modules_import_no_os_apis() -> None:
@@ -151,6 +155,7 @@ def test_no_model_visible_schema_carries_a_policy_field() -> None:
 
 @pytest.mark.xfail(
     strict=True,
+    raises=(AssertionError, pytest.fail.Exception),
     reason="V7-04T FOUND: no tool schema digest exists in src/ract, so a sandbox backend swap cannot be shown to leave the model-visible schema unchanged",
 )
 def test_backend_swap_keeps_the_tool_schema_digest() -> None:
@@ -159,9 +164,11 @@ def test_backend_swap_keeps_the_tool_schema_digest() -> None:
 
 def test_verifier_path_has_no_provider_import() -> None:
     verifier = [SRC / "verification.py", *sorted((SRC / "tools").glob("run_tests*.py"))]
-    for path in verifier:
-        if not path.exists():
-            continue
+    checked = [path for path in verifier if path.exists()]
+    assert checked, (
+        "the verifier path's modules were not found; the test would check nothing"
+    )
+    for path in checked:
         provider_imports = sorted(
             name
             for name in _imports(path)
@@ -174,6 +181,7 @@ def test_verifier_path_has_no_provider_import() -> None:
 
 @pytest.mark.xfail(
     strict=True,
+    raises=(AssertionError, pytest.fail.Exception),
     reason="V7-04T FOUND: no trace event kind records a reviewer finding that disagrees with the editor (defect card for the senior lane)",
 )
 def test_a_reviewer_disagreement_is_recorded_as_an_event() -> None:
