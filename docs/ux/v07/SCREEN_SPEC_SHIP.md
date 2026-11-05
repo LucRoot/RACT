@@ -21,7 +21,7 @@ a gate that could not run is `not_run`, and a blocking `not_run` fails the check
 ## `ract ship report`
 
 - A summary block: git commit (and `tree: clean` or `tree: dirty`), RACT version, the manifest hash, the number of
-  gates by result, the number of findings by severity, and `signature: unsigned` until the signing decision lands.
+  gates by result, the number of findings by severity, and `signature: unsigned` (the report is identified by its digest, ADR-0052 D5).
 - The report digest, in full, on its own line, so it can be copied. Then the closing sentence.
 - With `--out`, the path it was written to. Without it, the path under the state folder.
 
@@ -29,7 +29,9 @@ a gate that could not run is `not_run`, and a blocking `not_run` fails the check
 
 - Terminal only. It shows the summary and the gate list, then asks for a reason on one line. A refusal names the
   reason it refused in one plain sentence: a blocking failure, a commit that is not HEAD, or a dirty tree.
-- On success: `approval recorded for report <first twelve characters of the digest>...; unsigned`.
+- On success with an operator key: `approval signed for report <first twelve characters of the digest>...`.
+  With no operator key: `approval recorded as a note for report <first twelve characters of the digest>...; unsigned;
+  verify --require-approval will not accept it`. The report itself is always `signature: unsigned` (ADR-0052 D5).
 
 ## `ract ship verify <report> [--require-approval]`
 

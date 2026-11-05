@@ -25,8 +25,9 @@ word: `pass`, `fail`, `not_run` or `warn`.
 
 - Problems the gates do not look for. A gate list is a list of checks, not a promise of coverage.
 - Code that is wrong in ways no test or gate describes.
-- Whether a person should approve a release. `ract ship approve` records that a person did, and the record is
-  unsigned until the signing decision lands.
+- Whether a person should approve a release. `ract ship approve` records that a person did. When an operator key
+  exists, the record is signed by that key, which is what makes it a person's yes. With no key the record is a note,
+  and `ract ship verify --require-approval` does not accept it (as ADR-0052 proposes).
 - Anything outside the repository: the machine, the network, the hosting service.
 
 ## How to read a report
