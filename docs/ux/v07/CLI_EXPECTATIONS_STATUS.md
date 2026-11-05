@@ -1,7 +1,7 @@
 # CLI expectations: status of each row on the 0.6.0 tip
 
 Checked 2026-11-04 on the tip `06ba7af2` (CI round 7 of 0.6.0). Each row of the 2026-11-03 audit
-(`audit/phase-8/CLI_EXPECTATIONS.md`) is given a verdict from the code and the docs on this tip, not from
+(the CLI expectations audit, which is not in this repository) is given a verdict from the code and the docs on this tip, not from
 memory. A row marked landed names the commit by its message, because the 0.6.0 history was rewritten and
 hashes from before 2026-11-04 are stale.
 
