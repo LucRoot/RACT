@@ -2,7 +2,7 @@
 
 Status: spec for V7-12 to build to. Written 2026-11-04 on `next` `06ba7af2`. The golden captures beside it
 (`golden/`) are the exact target. A screen is right when its output matches a golden byte for byte at its
-width, with colour off. The spec sets the words; WP1 of `RACT_v0.7_GOVERNED_HARNESS_SPEC.md` sets the
+width, with colour off. The spec sets the words; the v0.7 design, which is not in this repository, sets the
 meaning.
 
 ## Commands
