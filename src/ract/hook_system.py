@@ -68,8 +68,11 @@ def _may_block(path: Path) -> bool:
     Surely an observer: the file decodes (UTF-8, or UTF-8, UTF-16 or UTF-32 with a
     byte order mark) as one JSON object whose can_block is absent or false. Any other
     refused file, unreadable, too large, not JSON or not an object, may have been
-    meant as a policy hook, so a pre-phase one denies instead of failing open.
+    meant as a policy hook, so a pre-phase one denies instead of failing open. A
+    link or anything but a regular file is never opened (a pipe would wait forever).
     """
+    if path.is_symlink() or not path.is_file():
+        return True
     try:
         with open(path, "rb") as fh:
             raw = fh.read(MAX_HOOK_FILE_BYTES + 1)
@@ -85,7 +88,7 @@ def _may_block(path: Path) -> bool:
             break
     try:
         data = json.loads(raw.decode(encoding))
-    except (UnicodeDecodeError, ValueError):
+    except (UnicodeDecodeError, ValueError, RecursionError):
         return True
     return not isinstance(data, dict) or data.get("can_block", False) is not False
 
@@ -108,7 +111,7 @@ def read_hook_file(path: Path, phase: str) -> Dict[str, Any]:
         )
     try:
         data = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError):
+    except (UnicodeDecodeError, ValueError, RecursionError):
         raise HookFileRefused("the hook file is not JSON") from None
     if not isinstance(data, dict):
         raise HookFileRefused("the hook file is not one JSON object")
@@ -164,7 +167,7 @@ def _decision_from(stdout: str, returncode: int) -> tuple[str, str]:
         return "deny", "the policy hook printed more than the output cap"
     try:
         answer = json.loads(stdout)
-    except ValueError:
+    except (ValueError, RecursionError):
         return "deny", "the policy hook did not print one JSON object"
     if not isinstance(answer, dict) or answer.get("decision") not in DECISIONS:
         return "deny", "the policy hook printed no allow, deny or ask decision"
@@ -174,12 +177,32 @@ def _decision_from(stdout: str, returncode: int) -> tuple[str, str]:
     return str(answer["decision"]), reason
 
 
+def _drop_typed_ahead() -> None:
+    """Drop keys typed before the question, so only an answer typed after it counts."""
+    import sys  # noqa: PLC0415
+
+    try:
+        if sys.platform == "win32":
+            import ctypes  # noqa: PLC0415
+            import msvcrt  # noqa: PLC0415
+
+            handle = msvcrt.get_osfhandle(sys.stdin.fileno())
+            ctypes.windll.kernel32.FlushConsoleInputBuffer(handle)
+        else:
+            import termios  # noqa: PLC0415
+
+            termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)
+    except (OSError, ValueError, AttributeError) as exc:
+        print(f"[hooks] could not drop typed-ahead input: {exc}", flush=True)
+
+
 def ask_operator(question: str) -> bool | None:
     """A policy hook's ask, put to the operator at a real terminal (V7-17).
 
     Returns the answer, or None when no one can be asked (no terminal, or a run
     that reports to a caller: headless, a session's event stream). It never reads
-    a mode, a plan approval or an earlier answer: an ask is a question of its own.
+    a mode, a plan approval or an earlier answer: an ask is a question of its own,
+    and keys typed before it is shown are dropped.
     """
     import sys  # noqa: PLC0415
 
@@ -189,6 +212,7 @@ def ask_operator(question: str) -> bool | None:
         return None
     from ract.console_interrupt import read_line  # noqa: PLC0415
 
+    _drop_typed_ahead()
     try:
         return read_line(question).strip().lower() in ("y", "yes")
     except EOFError:

@@ -72,16 +72,18 @@ Every harness operation returns a `Rooted` result. Common failure modes:
   (one JSON object, in UTF-8 or UTF-8, UTF-16 or UTF-32 with a byte order mark, with no `can_block` or
   `"can_block": false`), and a hooks folder that is a link denies every step and runs nothing. A hook is
   an observer: its exit code and output are recorded, with secrets masked, and it cannot stop or approve a
-  step. A hook gets no terminal (empty input, a session of its own on Linux and macOS, no console on
-  Windows), so it cannot answer a question put to you. When it ends, times out or prints past the cap on
-  either stream, every process it started is stopped too.
+  step. A hook gets empty input, a session of its own on Linux and macOS and no console on Windows,
+  and keys typed before a policy question are dropped, so a hook's output or a stray key does not
+  answer that question. A hook runs as you and is not a sandbox: these steps stop accidents, not a
+  hook written to attack you. When it ends, times out or prints past the cap on either stream, its
+  process group (Linux, macOS) or job (Windows) is stopped, with every process still in it.
 - A pre-step hook with `"can_block": true` is a policy hook. It prints one JSON object,
   `{"decision": "allow" | "deny" | "ask", "reason": "..."}`. `deny` stops the step and shows the reason,
   `ask` puts its own question to you at a terminal, which no mode, plan approval or earlier yes answers
   (where no one can be asked, the step is refused), and `allow` changes nothing: the step's
   approval, and the threat-model check where the run has a project folder, run before hooks and are
   never skipped. A policy hook that exits
-  non-zero, times out after 30 seconds, prints anything but that object, or prints more than 16 Ki
+  non-zero, times out after 30 seconds, prints anything but one such object with a known decision, or prints more than 16 Ki
   characters denies the step.
 - Wrap `Harness` in a UI, scheduler, or CI step.
 

@@ -117,9 +117,54 @@ def test_ask_operator_takes_the_answer_typed_at_a_terminal(
 
     monkeypatch.setattr(sys, "stdin", _Tty())
     monkeypatch.setattr(sys, "stdout", _Tty())
+    monkeypatch.setattr(hook_system, "_drop_typed_ahead", lambda: None)
     monkeypatch.setattr(turn_context, "has_reporter", lambda: False)
     monkeypatch.setattr(console_interrupt, "read_line", lambda question: typed)
     assert hook_system.ask_operator("Run it anyway? [y/N] ") is expected
+
+
+def test_ask_operator_drops_typed_ahead_keys_before_it_reads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ract import console_interrupt, turn_context
+
+    order: list[str] = []
+    monkeypatch.setattr(sys, "stdin", _Tty())
+    monkeypatch.setattr(sys, "stdout", _Tty())
+    monkeypatch.setattr(hook_system, "_drop_typed_ahead", lambda: None)
+    monkeypatch.setattr(turn_context, "has_reporter", lambda: False)
+    monkeypatch.setattr(hook_system, "_drop_typed_ahead", lambda: order.append("drop"))
+
+    def answer(question: str) -> str:
+        order.append("read")
+        return "n"
+
+    monkeypatch.setattr(console_interrupt, "read_line", answer)
+    assert hook_system.ask_operator("Run it anyway? [y/N] ") is False
+    assert order == ["drop", "read"]
+
+
+def test_deeply_nested_json_is_refused_not_a_crash(tmp_path: Path) -> None:
+    """Reader P1 (third read): json.loads raises RecursionError on deep nesting."""
+    hooks_dir = tmp_path / "hooks"
+    hooks_dir.mkdir()
+    (hooks_dir / "pre_deep.json").write_text("[" * 3000, encoding="utf-8")
+    result = _execute(HookManager(hooks_dir))
+    assert not result.is_ok() and "refused" in (result.error or "")
+    _policy(tmp_path / "hooks2", "deep", _py("print('[' * 3000)"))
+    result = _execute(HookManager(tmp_path / "hooks2"))
+    assert not result.is_ok() and "policy hook deep" in (result.error or "")
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="named pipes are POSIX only")
+def test_a_refused_pipe_is_not_opened(tmp_path: Path) -> None:
+    hooks_dir = tmp_path / "hooks"
+    hooks_dir.mkdir()
+    os.mkfifo(hooks_dir / "pre_pipe.json")
+    started = time.monotonic()
+    result = _execute(HookManager(hooks_dir))
+    assert time.monotonic() - started < 20
+    assert not result.is_ok() and "refused" in (result.error or "")
 
 
 def test_ask_operator_refuses_on_end_of_input(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -130,6 +175,7 @@ def test_ask_operator_refuses_on_end_of_input(monkeypatch: pytest.MonkeyPatch) -
 
     monkeypatch.setattr(sys, "stdin", _Tty())
     monkeypatch.setattr(sys, "stdout", _Tty())
+    monkeypatch.setattr(hook_system, "_drop_typed_ahead", lambda: None)
     monkeypatch.setattr(turn_context, "has_reporter", lambda: False)
     monkeypatch.setattr(console_interrupt, "read_line", eof)
     assert hook_system.ask_operator("Run it anyway? [y/N] ") is False
@@ -142,6 +188,7 @@ def test_ask_operator_asks_no_one_when_a_caller_takes_the_report(
 
     monkeypatch.setattr(sys, "stdin", _Tty())
     monkeypatch.setattr(sys, "stdout", _Tty())
+    monkeypatch.setattr(hook_system, "_drop_typed_ahead", lambda: None)
     monkeypatch.setattr(turn_context, "has_reporter", lambda: True)
     monkeypatch.setattr(console_interrupt, "read_line", lambda question: "y")
     assert hook_system.ask_operator("Run it anyway? [y/N] ") is None

@@ -34,8 +34,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   Other hooks stay observers. Hook files are read as untrusted input and a broken one is reported as
   not run instead of being skipped or stopping the run, except that a broken pre-step file denies the
   step unless it is plainly an observer's, and a linked hooks folder denies every step; hook output in
-  the report is masked. Hooks get no terminal input, and every process a hook started is stopped when
-  it ends.
+  the report is masked. Hooks get no terminal input, keys typed before a policy question are dropped,
+  and a hook's process group or job is stopped when it ends; a hook runs as you and is not a sandbox.
 
 ## [0.6.0] - 2026-11-04
 
