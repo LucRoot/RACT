@@ -165,4 +165,6 @@ def test_the_note_is_printed_before_the_change(monkeypatch, capsys) -> None:
     out = capsys.readouterr().out
     assert choice == "session"
     assert out.index("do not carry over") < out.index("Tier 2:")
-    assert "y allows it once, s for this session, N refuses" in out
+    assert (
+        "y allows it once, s for this session (this exact path only), N refuses" in out
+    )

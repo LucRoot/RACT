@@ -173,7 +173,9 @@ def console_tier_2_choice(name: str, args: object, note: str = "") -> str:
         # B-184: the change as written: indentation, double spaces and tabs kept.
         for part in wrap_exact(screen_text(line), width):
             print(part)
-    _print_wrapped("y allows it once, s for this session, N refuses")
+    _print_wrapped(
+        "y allows it once, s for this session (this exact path only), N refuses"
+    )
     question_gate.open_question()
     try:
         response = read_line("Allow this change? [y/s/N]: ").strip().lower()
@@ -329,7 +331,7 @@ def _console_command_tier_3_prompt(facts: dict) -> bool | str:
         request,
         width,
         choices=(
-            "y runs it once, s for this session, N refuses"
+            "y runs it once, s for this session (this exact command only), N refuses"
             if session
             else "y runs it once, N refuses"
         ),
