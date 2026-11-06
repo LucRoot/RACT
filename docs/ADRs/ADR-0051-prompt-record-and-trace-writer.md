@@ -23,6 +23,8 @@ Two facts constrain the design. The trace document `docs/EVENTS.md` is already a
 
 Every real run (one-shot, loop, headless, interactive session) registers one `JsonlEventWriter` at run entry and clears it at run close. Its file is `<state>/runs/<repository key>/<run id>/events.jsonl`, in the user state folder, never in the workspace, read later under the hostile-input rules (checked name, no link, size cap, closed schema). The trace is on by default because it holds digests, counts and decisions, never prompt or response text (D3). `ract trace verify <run>` and `ract verify --run <run>` then find a trace for every run made after 0.7.
 
+The trace is on by default, so the runs folder grows without anyone choosing it. Each run's `events.jsonl` has a size cap (proposed: 64 MiB, a constant with a test, unless the operator sets another number); at the cap the writer stops the run under D6 with the plain message "trace size cap reached" rather than drop events. `ract doctor` reports the size of the runs folder and of the prompts folder, and the count of runs in each. RACT never deletes a trace on its own, at run close, at start or anywhere else; deleting is the operator's, by hand, and a deleted run simply has no trace to verify.
+
 ### D2. Redaction on every event, not by choice
 
 The writer applies RACT's redactor to every string in every payload before the event is hashed and written: the secret-shaped patterns of `redaction.py` and the registered known values of V7-05 (a provider key, its URL-encoded and base64 forms). A writer cannot be built without it. A test sends a throwaway key through a full turn and asserts it appears in no event and no kept body.
@@ -70,3 +72,4 @@ The record says what RACT sent and received. It does not prove what a hosted mod
 2. **D5:** the one bump is 11 to 12 (the plan's 10 to 11 is taken)? Default: yes.
 3. **D6:** a trace that cannot be written stops the run, outcome `error`? Default: yes.
 4. **D4:** the body store is opt-in, 1 MiB per body, always on in `ract eval` (spec Q3)? Default: yes.
+5. **D1:** the per-run cap on `events.jsonl`? Default: 64 MiB (a proposal; RACT never deletes a trace).
