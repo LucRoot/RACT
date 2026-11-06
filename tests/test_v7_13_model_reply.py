@@ -204,6 +204,7 @@ def test_a_streamed_tool_call_is_kept_as_the_whole_reply_has_it() -> None:
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="V7-13 FOUND: the adapters' complete() returns Rooted[dict], not a ModelReply (defect card for the senior lane)",
 )
 def test_every_adapter_returns_a_model_reply() -> None:
