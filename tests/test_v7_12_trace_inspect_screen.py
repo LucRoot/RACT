@@ -1,8 +1,10 @@
 """V7-12: the screen spec for ``ract trace inspect`` (v0.7 WP2), as expected failures.
 
 The screen is not built yet: ``ract trace`` has replay, fork, diff, to-test, repair and verify, and no
-``inspect``. Each test below states one acceptance line from the V7-12S spec card. Each
-is an ``xfail(strict=True)`` that names V7-11, the trace writer; the mark is removed when the screen lands.
+``inspect``. The spec is docs/ux/v07/SCREEN_SPEC_TRACE_INSPECT.md and its goldens are in docs/ux/v07/golden/
+(on the spec commit 529ffd9c; not on this base). Each test is an ``xfail(strict=True)`` that names V7-11, the
+trace writer; the mark is removed when the screen lands. Every run happens in a temporary folder with the home
+and state folders pointed there, so nothing reads or writes the real ones.
 """
 
 from __future__ import annotations
@@ -16,17 +18,37 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[1]
 SRC = REPO / "src" / "ract"
-GOLDEN = REPO / "docs" / "evidence" / "v07" / "V7-12"
-WIDTHS = (80, 60, 40)
+GOLDEN = REPO / "docs" / "ux" / "v07" / "golden"
+TRACE_CAPTURES = (
+    "trace_inspect_80.txt",
+    "trace_inspect_60.txt",
+    "trace_inspect_40.txt",
+)
+MODEL_VIEW_CAPTURES = tuple(
+    f"model_view_{state}_{width}.txt"
+    for state in ("ok", "mismatch", "unavailable")
+    for width in (80, 40)
+)
 RESULT_NAMES = ("MODEL_VIEW_OK", "MODEL_VIEW_MISMATCH", "MODEL_VIEW_UNAVAILABLE")
 
 
-def _run(*args: str) -> subprocess.CompletedProcess[str]:
+def _run(tmp_path: Path, *args: str) -> subprocess.CompletedProcess[str]:
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith("RACT_")}
+    state = tmp_path / "state"
+    state.mkdir(exist_ok=True)
+    for key in (
+        "LOCALAPPDATA",
+        "APPDATA",
+        "HOME",
+        "USERPROFILE",
+        "XDG_STATE_HOME",
+        "XDG_CONFIG_HOME",
+    ):
+        env[key] = str(state)
     env["PYTHONPATH"] = str(REPO / "src")
     return subprocess.run(
         [sys.executable, "-m", "ract.cli", *args],
-        cwd=REPO,
+        cwd=tmp_path,
         env=env,
         capture_output=True,
         text=True,
@@ -41,21 +63,19 @@ def _run(*args: str) -> subprocess.CompletedProcess[str]:
     raises=AssertionError,
     reason="V7-12 gap: ract trace inspect is not built; needs the trace writer (V7-11)",
 )
-def test_trace_inspect_help_exits_zero() -> None:
-    result = _run("trace", "inspect", "--help")
+def test_trace_inspect_help_exits_zero(tmp_path: Path) -> None:
+    result = _run(tmp_path, "trace", "inspect", "--help")
     assert result.returncode == 0, result.stderr[-300:]
 
 
 @pytest.mark.xfail(
     strict=True,
     raises=AssertionError,
-    reason="V7-12 gap: no golden captures for the model view exist yet (needs V7-11)",
+    reason="V7-12 gap: the goldens are on the spec commit 529ffd9c, not on this base; needs V7-11",
 )
-@pytest.mark.parametrize("width", WIDTHS)
-@pytest.mark.parametrize("colour", ("plain", "no_color"))
-def test_model_view_golden_capture_exists(width: int, colour: str) -> None:
-    capture = GOLDEN / f"model_view_{width}_{colour}.txt"
-    assert capture.is_file(), f"missing golden capture {capture.name}"
+@pytest.mark.parametrize("name", TRACE_CAPTURES + MODEL_VIEW_CAPTURES)
+def test_golden_capture_is_on_the_branch(name: str) -> None:
+    assert (GOLDEN / name).is_file(), f"missing golden capture {name}"
 
 
 @pytest.mark.xfail(
