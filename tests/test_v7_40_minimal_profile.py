@@ -118,6 +118,7 @@ def test_minimal_profile_honors_the_budget(tmp_path: Path, fake_model_server) ->
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="V7-01 gap 1: a one-shot run writes no events.jsonl, under any profile; closed by V7-10 and V7-11",
 )
 def test_minimal_profile_writes_events(tmp_path: Path, fake_model_server) -> None:  # noqa: ANN001
@@ -154,6 +155,7 @@ def test_the_model_cannot_name_a_profile() -> None:
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="V7-40 FOUND: a token-budget stop arrives wrapped (Planning failed: Provider call failed: stopped: this run used ...), so the turn prints 'The turn failed.' instead of the budget text (defect card for the senior lane)",
 )
 def test_a_token_budget_stop_says_budget(tmp_path: Path, fake_model_server) -> None:  # noqa: ANN001
