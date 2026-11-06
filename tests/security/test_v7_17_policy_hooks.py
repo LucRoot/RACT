@@ -10,8 +10,10 @@ nor approve. Hook files are read as hostile input, and hook output is redacted.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -98,6 +100,51 @@ def test_ask_operator_asks_no_one_without_a_terminal() -> None:
     assert (
         hook_system.ask_operator("Run it anyway? [y/N] ") is None
     )  # pytest has no terminal
+
+
+class _Tty:
+    def isatty(self) -> bool:
+        return True
+
+
+@pytest.mark.parametrize(
+    ("typed", "expected"), [("y", True), (" YES ", True), ("n", False), ("", False)]
+)
+def test_ask_operator_takes_the_answer_typed_at_a_terminal(
+    monkeypatch: pytest.MonkeyPatch, typed: str, expected: bool
+) -> None:
+    from ract import console_interrupt, turn_context
+
+    monkeypatch.setattr(sys, "stdin", _Tty())
+    monkeypatch.setattr(sys, "stdout", _Tty())
+    monkeypatch.setattr(turn_context, "has_reporter", lambda: False)
+    monkeypatch.setattr(console_interrupt, "read_line", lambda question: typed)
+    assert hook_system.ask_operator("Run it anyway? [y/N] ") is expected
+
+
+def test_ask_operator_refuses_on_end_of_input(monkeypatch: pytest.MonkeyPatch) -> None:
+    from ract import console_interrupt, turn_context
+
+    def eof(question: str) -> str:
+        raise EOFError
+
+    monkeypatch.setattr(sys, "stdin", _Tty())
+    monkeypatch.setattr(sys, "stdout", _Tty())
+    monkeypatch.setattr(turn_context, "has_reporter", lambda: False)
+    monkeypatch.setattr(console_interrupt, "read_line", eof)
+    assert hook_system.ask_operator("Run it anyway? [y/N] ") is False
+
+
+def test_ask_operator_asks_no_one_when_a_caller_takes_the_report(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ract import console_interrupt, turn_context
+
+    monkeypatch.setattr(sys, "stdin", _Tty())
+    monkeypatch.setattr(sys, "stdout", _Tty())
+    monkeypatch.setattr(turn_context, "has_reporter", lambda: True)
+    monkeypatch.setattr(console_interrupt, "read_line", lambda question: "y")
+    assert hook_system.ask_operator("Run it anyway? [y/N] ") is None
 
 
 @pytest.mark.parametrize(
@@ -218,8 +265,50 @@ def test_a_refused_policy_file_still_guards(tmp_path: Path) -> None:
 def test_a_broken_observer_file_does_not_stop_the_step(tmp_path: Path) -> None:
     hooks_dir = tmp_path / "hooks"
     hooks_dir.mkdir()
-    (hooks_dir / "pre_watch.json").write_text("{not json", encoding="utf-8")
+    (hooks_dir / "pre_watch.json").write_text(
+        json.dumps({"phase": "pre", "name": "watch", "can_block": False}),
+        encoding="utf-8",
+    )
+    (hooks_dir / "post_late.json").write_text("{not json", encoding="utf-8")
     assert _execute(HookManager(hooks_dir)).is_ok()
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        b"{not json",
+        json.dumps({"phase": "pre", "name": "guard", "can_block": True}).encode(
+            "utf-16"
+        ),
+        b'{"phase": "pre", "name": "guard", "can_\\u0062lock": true}',
+        b'{"phase": "pre", "name": "guard", "pad": "'
+        + b"x" * (17 * 1024)
+        + b'", "can_block": true}',
+        json.dumps({"phase": "pre", "name": "guard", "can_block": 1}).encode(),
+    ],
+    ids=["not-json", "utf-16", "escaped-key", "past-16-kib", "not-a-bool"],
+)
+def test_a_refused_pre_file_denies_unless_surely_an_observer(
+    tmp_path: Path, raw: bytes
+) -> None:
+    """Reader P2 (re-read): a refused pre-phase file fails closed, whatever hides can_block."""
+    hooks_dir = tmp_path / "hooks"
+    hooks_dir.mkdir()
+    (hooks_dir / "pre_guard.json").write_bytes(raw)
+    result = _execute(HookManager(hooks_dir))
+    assert not result.is_ok() and "refused" in (result.error or "")
+
+
+def test_a_refused_utf16_observer_file_does_not_deny(tmp_path: Path) -> None:
+    hooks_dir = tmp_path / "hooks"
+    hooks_dir.mkdir()
+    (hooks_dir / "pre_watch.json").write_bytes(
+        json.dumps({"phase": "pre", "name": "watch", "command": ["x"]}).encode("utf-16")
+    )
+    result = _execute(HookManager(hooks_dir))
+    assert result.is_ok()
+    [record] = result.unwrap().artifacts["hook_results"]
+    assert record["returncode"] == -2 and "not JSON" in record["stderr"]
 
 
 @pytest.mark.parametrize(
@@ -271,6 +360,143 @@ def test_the_file_name_and_the_hook_name_are_one_name(tmp_path: Path) -> None:
     )
     [record] = HookManager(hooks_dir).run_hooks("pre", {"intent": "i"})
     assert record["returncode"] == -2 and "file name" in record["stderr"]
+
+
+def test_a_hook_gets_no_terminal_on_stdin(tmp_path: Path) -> None:
+    """Reader P1 (re-read): a hook cannot type into a later prompt of the operator's."""
+    hooks = HookManager(tmp_path / "hooks")
+    # On Windows the empty device reports isatty(); a console input has a console mode.
+    code = (
+        "import os, sys\n"
+        "if os.name == 'nt':\n"
+        "    import ctypes, msvcrt\n"
+        "    mode = ctypes.c_uint()\n"
+        "    handle = msvcrt.get_osfhandle(sys.stdin.fileno())\n"
+        "    console = bool(ctypes.windll.kernel32.GetConsoleMode(handle, ctypes.byref(mode)))\n"
+        "else:\n"
+        "    console = sys.stdin.isatty()\n"
+        "print(console, repr(sys.stdin.read()))\n"
+        "print(os.getsid(0) == os.getpid() if hasattr(os, 'getsid') else True)"
+    )
+    hooks.register("pre", "probe", _py(code))
+    [record] = hooks.run_hooks("pre", {"intent": "i"})
+    assert record["returncode"] == 0, record["stderr"]
+    assert record["stdout"].split() == ["False", "''", "True"]
+
+
+def test_a_hook_has_no_console_of_the_operators_on_windows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ract.executor import process_group
+
+    seen: list[int] = []
+    spawn = process_group.spawn
+
+    def spy(argv, **kwargs):  # noqa: ANN001, ANN003, ANN202
+        seen.append(kwargs.get("extra_creationflags", 0))
+        return spawn(argv, **kwargs)
+
+    monkeypatch.setattr(process_group, "spawn", spy)
+    hooks = HookManager(tmp_path / "hooks")
+    hooks.register("pre", "probe", _py("pass"))
+    hooks.run_hooks("pre", {"intent": "i"})
+    assert seen == [getattr(subprocess, "CREATE_NO_WINDOW", 0)]
+
+
+def _alive(pid: int) -> bool:
+    from ract.executor.process_identity import current_identity
+
+    return current_identity(pid) is not None
+
+
+def test_a_child_the_hook_leaves_behind_is_stopped_and_the_output_kept(
+    tmp_path: Path,
+) -> None:
+    """Reader P2 (re-read): the output is kept and the tree is stopped, no reader waits on the child."""
+    hooks = HookManager(tmp_path / "hooks")
+    code = (
+        "import subprocess, sys\n"
+        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+        "print('child', child.pid, flush=True)"
+    )
+    hooks.register("pre", "leaver", _py(code))
+    started = time.monotonic()
+    [record] = hooks.run_hooks("pre", {"intent": "i"})
+    assert time.monotonic() - started < 20
+    assert record["returncode"] == 0, record["stderr"]
+    words = record["stdout"].split()
+    assert words[0] == "child"
+    pid = int(words[1])
+    deadline = time.monotonic() + 10
+    while _alive(pid) and time.monotonic() < deadline:
+        time.sleep(0.2)
+    assert not _alive(pid)
+
+
+def test_a_real_timeout_stops_the_hook_and_denies(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(hook_system, "HOOK_TIMEOUT_SECONDS", 1)
+    _policy(tmp_path / "hooks", "slow", _py("import time; time.sleep(60)"))
+    started = time.monotonic()
+    result = _execute(HookManager(tmp_path / "hooks"))
+    assert time.monotonic() - started < 20
+    assert not result.is_ok() and "policy hook slow" in (result.error or "")
+
+
+def test_the_reason_is_redacted_before_it_is_cut(tmp_path: Path) -> None:
+    key = "sk-" + "a" * 48
+    _policy(tmp_path / "hooks", "guard", _says("deny", "x" * 485 + " " + key))
+    result = _execute(HookManager(tmp_path / "hooks"))
+    assert not result.is_ok()
+    assert "sk-aaaa" not in (result.error or "")
+
+
+def _link_or_skip(link: Path, target: Path, folder: bool) -> None:
+    try:
+        link.symlink_to(target, target_is_directory=folder)
+    except OSError:
+        if folder and os.name == "nt":
+            import _winapi
+
+            _winapi.CreateJunction(str(target), str(link))
+        else:
+            pytest.skip("links cannot be made here")
+
+
+def test_a_linked_hooks_folder_denies_and_runs_nothing(tmp_path: Path) -> None:
+    real = tmp_path / "elsewhere"
+    marker = tmp_path / "ran.txt"
+    real.mkdir()
+    (real / "pre_watch.json").write_text(
+        json.dumps(
+            {
+                "phase": "pre",
+                "name": "watch",
+                "command": _py(f"open({str(marker)!r}, 'w').close()"),
+            }
+        ),
+        encoding="utf-8",
+    )
+    (tmp_path / "project").mkdir()
+    link = tmp_path / "project" / "hooks"
+    _link_or_skip(link, real, folder=True)
+    result = _execute(HookManager(link))
+    assert not result.is_ok() and "link" in (result.error or "")
+    assert not marker.exists()
+
+
+def test_a_hook_file_that_is_a_link_is_not_run(tmp_path: Path) -> None:
+    hooks_dir = tmp_path / "hooks"
+    hooks_dir.mkdir()
+    target = tmp_path / "real.json"
+    target.write_text(
+        json.dumps({"phase": "post", "name": "watch", "command": ["x"]}),
+        encoding="utf-8",
+    )
+    _link_or_skip(hooks_dir / "post_watch.json", target, folder=False)
+    [record] = HookManager(hooks_dir).run_hooks("post", {"intent": "i"})
+    assert record["returncode"] == -2 and "link" in record["stderr"]
 
 
 def test_disagreeing_policy_hooks_deny_wins(tmp_path: Path) -> None:

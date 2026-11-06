@@ -137,6 +137,7 @@ def spawn(
     stdin: int | None = subprocess.DEVNULL,
     stdout: int | None = subprocess.PIPE,
     stderr: int | None = subprocess.PIPE,
+    extra_creationflags: int = 0,
 ) -> ProcessGroupHandle:
     """Spawn ``argv`` as a fresh process-group leader.
 
@@ -151,7 +152,9 @@ def spawn(
     ``env=None`` inherits the parent env; sandbox call sites should
     pre-compute a scrubbed env via ``ract.security.sandbox_env`` and
     pass it in. ``stdin`` defaults to DEVNULL so the child cannot
-    silently block on stdin from a headless run.
+    silently block on stdin from a headless run. ``extra_creationflags``
+    is added to the Windows creation flags (for example
+    ``CREATE_NO_WINDOW``, so the child shares no console); POSIX ignores it.
 
     Returns a ``ProcessGroupHandle`` -- callers hold it for the
     lifetime of the step, then call ``kill_tree(handle)`` on rollback.
@@ -169,6 +172,7 @@ def spawn(
         creationflags = 0
         creationflags |= getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
         creationflags |= getattr(subprocess, "CREATE_SUSPENDED", 0x00000004)
+        creationflags |= extra_creationflags
         popen = subprocess.Popen(
             argv_tuple,
             env=env,
@@ -872,11 +876,48 @@ def _wait_reap(popen: subprocess.Popen[bytes]) -> None:
         pass
 
 
+def stop_group(handle: ProcessGroupHandle) -> None:
+    """Stop every process still in *handle*'s Job Object (Windows) or group (POSIX).
+
+    For short-lived children such as hooks: it reaches the whole tree, also after
+    the parent ended, and neither lists the processes nor emits an event (use
+    :func:`kill_tree` for a step's processes). Idempotent.
+    """
+    if _IS_WINDOWS:
+        if handle.job_handle is not None:
+            try:
+                import ctypes
+
+                kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+                terminate = kernel32.TerminateJobObject
+                terminate.restype = ctypes.c_int
+                terminate.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+                terminate(handle.job_handle, 1)
+                kernel32.CloseHandle(handle.job_handle)
+            except OSError as exc:
+                _LOG.warning("could not stop the job of pid=%s: %s", handle.pid, exc)
+            handle.job_handle = None
+        elif handle.popen.poll() is None:
+            # The open process handle keeps this PID from being reused.
+            _taskkill_tree(handle.pid)
+    elif handle.pgid is not None:
+        try:
+            import signal
+
+            os.killpg(handle.pgid, signal.SIGKILL)  # type: ignore[attr-defined]
+        except ProcessLookupError:
+            _LOG.debug("process group %s already ended", handle.pgid)
+        except PermissionError as exc:
+            _LOG.warning("could not stop process group %s: %s", handle.pgid, exc)
+    _wait_reap(handle.popen)
+
+
 __all__ = [
     "ProcessGroupError",
     "ProcessGroupHandle",
     "kill_tree",
     "spawn",
+    "stop_group",
 ]
 
 

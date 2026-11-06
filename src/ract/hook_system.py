@@ -53,14 +53,41 @@ class HookFileRefused(ValueError):
     """A hook file that is not run; the message says why."""
 
 
-def _mentions_can_block(path: Path) -> bool:
-    """True when a refused hook file names can_block (it was meant as a policy hook)."""
+_BOMS: tuple[tuple[bytes, str], ...] = (
+    (b"\x00\x00\xfe\xff", "utf-32-be"),
+    (b"\xff\xfe\x00\x00", "utf-32-le"),
+    (b"\xef\xbb\xbf", "utf-8"),
+    (b"\xfe\xff", "utf-16-be"),
+    (b"\xff\xfe", "utf-16-le"),
+)
+
+
+def _may_block(path: Path) -> bool:
+    """False only when a refused hook file is surely an observer, else True (it then denies).
+
+    Surely an observer: the file decodes (UTF-8, or UTF-8, UTF-16 or UTF-32 with a
+    byte order mark) as one JSON object whose can_block is absent or false. Any other
+    refused file, unreadable, too large, not JSON or not an object, may have been
+    meant as a policy hook, so a pre-phase one denies instead of failing open.
+    """
     try:
         with open(path, "rb") as fh:
-            return b"can_block" in fh.read(MAX_HOOK_FILE_BYTES)
+            raw = fh.read(MAX_HOOK_FILE_BYTES + 1)
     except OSError as exc:
         print(f"[hooks] could not read a refused hook file: {exc}", flush=True)
-        return True  # cannot tell: a pre-phase file then guards by denying
+        return True
+    if len(raw) > MAX_HOOK_FILE_BYTES:
+        return True
+    encoding = "utf-8"
+    for bom, name in _BOMS:
+        if raw.startswith(bom):
+            raw, encoding = raw[len(bom) :], name
+            break
+    try:
+        data = json.loads(raw.decode(encoding))
+    except (UnicodeDecodeError, ValueError):
+        return True
+    return not isinstance(data, dict) or data.get("can_block", False) is not False
 
 
 def read_hook_file(path: Path, phase: str) -> Dict[str, Any]:
@@ -120,7 +147,7 @@ def read_hook_file(path: Path, phase: str) -> Dict[str, Any]:
 
 
 def _kept(text: str) -> str:
-    """Hook output as the report keeps it: capped, then redacted (a hook can print a secret)."""
+    """Hook output as the report keeps it: redacted (a hook can print a secret), then capped."""
     from ract.redaction import redact  # noqa: PLC0415
 
     text = redact(text)
@@ -144,7 +171,7 @@ def _decision_from(stdout: str, returncode: int) -> tuple[str, str]:
     reason = answer.get("reason", "")
     if not isinstance(reason, str):
         reason = ""
-    return str(answer["decision"]), reason[:500]
+    return str(answer["decision"]), reason
 
 
 def ask_operator(question: str) -> bool | None:
@@ -171,21 +198,42 @@ def ask_operator(question: str) -> bool | None:
 def _run_bounded(command: List[str], env: Dict[str, str]) -> tuple[int, str, str, bool]:
     """Run *command* keeping at most the output cap of each stream (P2: bounded memory).
 
-    A hook that prints past the cap is stopped and its result says so. Undecodable
-    bytes are replaced, never raised.
+    The hook gets no terminal: stdin is empty, and it runs in a session of its own
+    (POSIX) or with no console (Windows), so it cannot type into a later prompt. A
+    hook that prints past the cap is stopped and its result says so. When it ends,
+    is stopped or times out, its whole process tree is stopped, so a child it left
+    behind neither holds the output pipes nor outlives it. Undecodable bytes are
+    replaced, never raised. A flood on stderr stops the hook as stdout would.
     """
     import threading  # noqa: PLC0415
 
+    from ract.executor import process_group  # noqa: PLC0415
+
     limit = MAX_HOOK_OUTPUT_CHARS * 4 + 1  # bytes; enough for the cap in any encoding
-    proc = subprocess.Popen(
-        command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env
+    handle = process_group.spawn(
+        command,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        extra_creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
+    proc = handle.popen
     kept: Dict[str, bytearray] = {"out": bytearray(), "err": bytearray()}
     over = threading.Event()
+    stopping = threading.Lock()
+
+    def stop_tree() -> None:
+        with stopping:
+            process_group.stop_group(handle)
 
     def drain(stream: Any, key: str) -> None:
         while True:
-            chunk = stream.read(8192)
+            try:
+                chunk = os.read(
+                    stream.fileno(), 8192
+                )  # returns what is there, no wait for a full block
+            except (OSError, ValueError) as exc:
+                print(f"[hooks] a hook's output stream closed: {exc}", flush=True)
+                return
             if not chunk:
                 return
             room = limit - len(kept[key])
@@ -193,10 +241,7 @@ def _run_bounded(command: List[str], env: Dict[str, str]) -> tuple[int, str, str
                 kept[key] += chunk[:room]
             if len(chunk) > room:
                 over.set()
-                try:
-                    proc.kill()
-                except OSError as exc:  # already gone
-                    print(f"[hooks] could not stop an over-cap hook: {exc}", flush=True)
+                stop_tree()
                 return
 
     readers = [
@@ -208,12 +253,18 @@ def _run_bounded(command: List[str], env: Dict[str, str]) -> tuple[int, str, str
     try:
         returncode = proc.wait(timeout=HOOK_TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired:
-        proc.kill()
-        proc.wait()
+        stop_tree()
         raise
     finally:
         for reader in readers:
+            reader.join(timeout=1)
+        stop_tree()
+        for reader in readers:
             reader.join(timeout=5)
+        if not any(reader.is_alive() for reader in readers):
+            for stream in (proc.stdout, proc.stderr):
+                if stream is not None:
+                    stream.close()
     stdout = kept["out"].decode("utf-8", errors="replace")
     stderr = kept["err"].decode("utf-8", errors="replace")
     if over.is_set():
@@ -292,7 +343,7 @@ class HookManager:
                         "phase": phase,
                         "name": path.stem[:64],
                         "refused": str(exc),
-                        "policy_file": phase == "pre" and _mentions_can_block(path),
+                        "policy_file": phase == "pre" and _may_block(path),
                     }
                 )
         return hooks
@@ -345,7 +396,9 @@ class HookManager:
                 )
             if policy:
                 decision, reason = _decision_from(stdout, returncode)
-                result.update(can_block=True, decision=decision, reason=_kept(reason))
+                result.update(
+                    can_block=True, decision=decision, reason=_kept(reason)[:500]
+                )
             results.append(result)
 
         return results
