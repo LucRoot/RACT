@@ -39,6 +39,10 @@ change, in plain mode:
 
 {{sample plain_three_steps.txt 6 26}}
 
+## Resume after an upgrade
+
+A resumed run checks what changed since it started. If RACT's minor or major version changed, `ract run --resume` stops, because a version change can change what a step does. Add `--accept-version-change` to resume anyway. The same flag also accepts a provider or model change, which otherwise waits for an answer in a terminal. A changed platform or settings gives a notice, and the run continues. Without `--resume`, the flag has no effect.
+
 ## See your earlier sessions
 
 `/sessions` lists the saved sessions, newest first, with the id, the time, and
