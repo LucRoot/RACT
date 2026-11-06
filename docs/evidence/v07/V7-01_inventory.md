@@ -2,7 +2,7 @@
 
 Status: review note. No code under src/ract changed. Four gaps, each with one strict expected failure in tests/test_v7_01_trace_inventory.py. The gate stays green while the gaps are open, and each mark comes off when its gap closes.
 
-Branch work/wright/V7-01, cut from the feature tip fbc01d2.
+Cut from the feature tip fbc01d2.
 
 ## What was checked
 
