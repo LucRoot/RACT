@@ -88,3 +88,8 @@ def test_to_dict_is_canonical_and_its_digest_moves_with_any_field() -> None:
     assert sf.finding_digest(first) == sf.finding_digest(again)
     assert sf.finding_digest(first) != sf.finding_digest(other)
     assert tuple(first.to_dict()) == FIELDS
+
+
+def test_evidence_refuses_a_trailing_newline() -> None:
+    with pytest.raises(sf.FindingError, match="evidence"):
+        _finding(evidence_ref=DIGEST + "\n")

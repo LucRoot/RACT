@@ -46,7 +46,8 @@ class Finding:
         if self.severity not in SEVERITIES:
             raise FindingError(f"severity must be one of {', '.join(SEVERITIES)}")
         if self.evidence_ref is not None and not (
-            _DIGEST.match(self.evidence_ref) or _PATH_LINE.match(self.evidence_ref)
+            _DIGEST.fullmatch(self.evidence_ref)
+            or _PATH_LINE.fullmatch(self.evidence_ref)
         ):
             raise FindingError(
                 "evidence must be a sha256 digest or path:<file>:<line>, never the value"
