@@ -68,5 +68,11 @@ def test_replay_checklist_is_printed_with_named_lines() -> None:
     assert result.returncode == 0, result.stderr[-300:]
     checklist = GOLDEN / "replay_checklist.txt"
     assert checklist.is_file(), "missing replay checklist capture"
-    lines = [line for line in checklist.read_text(encoding="utf-8").splitlines() if line.strip()]
-    assert lines and all(":" in line for line in lines), "a checklist line names no check"
+    lines = [
+        line
+        for line in checklist.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    assert lines and all(":" in line for line in lines), (
+        "a checklist line names no check"
+    )
