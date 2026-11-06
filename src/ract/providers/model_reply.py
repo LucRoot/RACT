@@ -72,7 +72,10 @@ def _usage(body: dict[str, Any]) -> Usage:
 
 def _tool_calls(message: dict[str, Any]) -> tuple[ToolCall, ...]:
     calls: list[ToolCall] = []
-    for item in message.get("tool_calls") or []:
+    raw_calls = message.get("tool_calls") or []
+    if not isinstance(raw_calls, list):
+        raise ModelReplyError("the provider's tool_calls is not a list")
+    for item in raw_calls:
         function = item.get("function") if isinstance(item, dict) else None
         if not isinstance(function, dict) or not isinstance(function.get("name"), str):
             continue
@@ -86,6 +89,8 @@ def _tool_calls(message: dict[str, Any]) -> tuple[ToolCall, ...]:
 def normalize(body: dict[str, Any]) -> ModelReply:
     """The ModelReply of one whole (non-streamed) OpenAI-compatible response body."""
     choices = body.get("choices") or []
+    if not isinstance(choices, list):
+        raise ModelReplyError("the provider's choices is not a list")
     first = choices[0] if choices else None
     choice: dict[str, Any] = first if isinstance(first, dict) else {}
     raw_message = choice.get("message")
@@ -154,6 +159,12 @@ def from_stream_chunks(chunks: list[dict[str, Any]]) -> ModelReply:
                 finish = choice["finish_reason"]
         if isinstance(chunk.get("usage"), dict):
             usage_body["usage"] = chunk["usage"]
+    streamed_size = sum(len(x) for x in text) + sum(len(x) for x in reasoning)
+    streamed_size += sum(len(c["arguments"]) + len(c["name"]) for c in calls.values())
+    if streamed_size > MAX_BODY_BYTES:
+        raise ModelReplyError(
+            f"the streamed reply is over the size limit of {MAX_BODY_BYTES} bytes"
+        )
     streamed_calls = [
         {
             "function": {
