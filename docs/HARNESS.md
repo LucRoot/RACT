@@ -68,13 +68,19 @@ Every harness operation returns a `Rooted` result. Common failure modes:
 - Register pre/post-step hooks via `HookManager`. A hook is a file `.ract/hooks/<phase>_<name>.json` with
   `phase`, `name` and `command` (a list of words, never a shell string); it loads only for a project you trusted.
   The file is read as untrusted input (a plain name, no link, at most 16 KiB, no unknown key); a file that
-  fails is reported as not run. A hook is an observer: its exit code and output are recorded, with secrets
-  masked, and it cannot stop or approve a step.
+  fails is reported as not run. A failed pre-step file denies the step unless it is plainly an observer's
+  (one JSON object, in UTF-8 or UTF-8, UTF-16 or UTF-32 with a byte order mark, with no `can_block` or
+  `"can_block": false`), and a hooks folder that is a link denies every step and runs nothing. A hook is
+  an observer: its exit code and output are recorded, with secrets masked, and it cannot stop or approve a
+  step. A hook gets no terminal (empty input, a session of its own on Linux and macOS, no console on
+  Windows), so it cannot answer a question put to you. When it ends, times out or prints past the cap on
+  either stream, every process it started is stopped too.
 - A pre-step hook with `"can_block": true` is a policy hook. It prints one JSON object,
   `{"decision": "allow" | "deny" | "ask", "reason": "..."}`. `deny` stops the step and shows the reason,
   `ask` puts its own question to you at a terminal, which no mode, plan approval or earlier yes answers
   (where no one can be asked, the step is refused), and `allow` changes nothing: the step's
-  approval and the threat-model check run before hooks and are never skipped. A policy hook that exits
+  approval, and the threat-model check where the run has a project folder, run before hooks and are
+  never skipped. A policy hook that exits
   non-zero, times out after 30 seconds, prints anything but that object, or prints more than 16 Ki
   characters denies the step.
 - Wrap `Harness` in a UI, scheduler, or CI step.
