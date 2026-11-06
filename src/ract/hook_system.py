@@ -53,6 +53,16 @@ class HookFileRefused(ValueError):
     """A hook file that is not run; the message says why."""
 
 
+def _mentions_can_block(path: Path) -> bool:
+    """True when a refused hook file names can_block (it was meant as a policy hook)."""
+    try:
+        with open(path, "rb") as fh:
+            return b"can_block" in fh.read(MAX_HOOK_FILE_BYTES)
+    except OSError as exc:
+        print(f"[hooks] could not read a refused hook file: {exc}", flush=True)
+        return True  # cannot tell: a pre-phase file then guards by denying
+
+
 def read_hook_file(path: Path, phase: str) -> Dict[str, Any]:
     """The hook definition in *path*, or HookFileRefused."""
     if path.is_symlink():
@@ -87,6 +97,10 @@ def read_hook_file(path: Path, phase: str) -> Dict[str, Any]:
     name = data["name"]
     if not isinstance(name, str) or not _HOOK_NAME.match(name):
         raise HookFileRefused("the hook's name is not a plain name")
+    if path.name != f"{phase}_{name}.json":
+        raise HookFileRefused(
+            f"the hook's name is not the one in its file name {path.name}"
+        )
     command = data["command"]
     if (
         not isinstance(command, list)
@@ -109,9 +123,10 @@ def _kept(text: str) -> str:
     """Hook output as the report keeps it: capped, then redacted (a hook can print a secret)."""
     from ract.redaction import redact  # noqa: PLC0415
 
+    text = redact(text)
     if len(text) > MAX_HOOK_OUTPUT_CHARS:
         text = text[:MAX_HOOK_OUTPUT_CHARS] + "\n[output cut]"
-    return redact(text)
+    return text
 
 
 def _decision_from(stdout: str, returncode: int) -> tuple[str, str]:
@@ -130,6 +145,80 @@ def _decision_from(stdout: str, returncode: int) -> tuple[str, str]:
     if not isinstance(reason, str):
         reason = ""
     return str(answer["decision"]), reason[:500]
+
+
+def ask_operator(question: str) -> bool | None:
+    """A policy hook's ask, put to the operator at a real terminal (V7-17).
+
+    Returns the answer, or None when no one can be asked (no terminal, or a run
+    that reports to a caller: headless, a session's event stream). It never reads
+    a mode, a plan approval or an earlier answer: an ask is a question of its own.
+    """
+    import sys  # noqa: PLC0415
+
+    from ract import turn_context  # noqa: PLC0415
+
+    if turn_context.has_reporter() or not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return None
+    from ract.console_interrupt import read_line  # noqa: PLC0415
+
+    try:
+        return read_line(question).strip().lower() in ("y", "yes")
+    except EOFError:
+        return False
+
+
+def _run_bounded(command: List[str], env: Dict[str, str]) -> tuple[int, str, str, bool]:
+    """Run *command* keeping at most the output cap of each stream (P2: bounded memory).
+
+    A hook that prints past the cap is stopped and its result says so. Undecodable
+    bytes are replaced, never raised.
+    """
+    import threading  # noqa: PLC0415
+
+    limit = MAX_HOOK_OUTPUT_CHARS * 4 + 1  # bytes; enough for the cap in any encoding
+    proc = subprocess.Popen(
+        command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env
+    )
+    kept: Dict[str, bytearray] = {"out": bytearray(), "err": bytearray()}
+    over = threading.Event()
+
+    def drain(stream: Any, key: str) -> None:
+        while True:
+            chunk = stream.read(8192)
+            if not chunk:
+                return
+            room = limit - len(kept[key])
+            if room > 0:
+                kept[key] += chunk[:room]
+            if len(chunk) > room:
+                over.set()
+                try:
+                    proc.kill()
+                except OSError as exc:  # already gone
+                    print(f"[hooks] could not stop an over-cap hook: {exc}", flush=True)
+                return
+
+    readers = [
+        threading.Thread(target=drain, args=(proc.stdout, "out"), daemon=True),
+        threading.Thread(target=drain, args=(proc.stderr, "err"), daemon=True),
+    ]
+    for reader in readers:
+        reader.start()
+    try:
+        returncode = proc.wait(timeout=HOOK_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
+        raise
+    finally:
+        for reader in readers:
+            reader.join(timeout=5)
+    stdout = kept["out"].decode("utf-8", errors="replace")
+    stderr = kept["err"].decode("utf-8", errors="replace")
+    if over.is_set():
+        return (returncode if returncode != 0 else -3), stdout, stderr, True
+    return returncode, stdout, stderr, False
 
 
 def policy_decision(results: List[Dict[str, Any]]) -> tuple[str, str]:
@@ -180,11 +269,32 @@ class HookManager:
         hooks: List[Dict[str, Any]] = []
         if not self.base_dir.exists():
             return hooks
+        base = os.path.realpath(self.base_dir)
+        expected = os.path.join(
+            os.path.realpath(self.base_dir.parent), self.base_dir.name
+        )
+        if os.path.normcase(base) != os.path.normcase(expected):
+            # The hooks folder is a link or junction: nothing in it is read.
+            return [
+                {
+                    "phase": phase,
+                    "name": "hooks-folder",
+                    "refused": "the hooks folder is a link",
+                    "policy_file": phase == "pre",
+                }
+            ]
         for path in sorted(self.base_dir.glob(f"{phase}_*.json")):
             try:
                 hooks.append(read_hook_file(path, phase))
             except (HookFileRefused, OSError) as exc:
-                hooks.append({"phase": phase, "name": path.stem, "refused": str(exc)})
+                hooks.append(
+                    {
+                        "phase": phase,
+                        "name": path.stem[:64],
+                        "refused": str(exc),
+                        "policy_file": phase == "pre" and _mentions_can_block(path),
+                    }
+                )
         return hooks
 
     def run_hooks(self, phase: str, context: Dict[str, str]) -> List[Dict[str, Any]]:
@@ -205,30 +315,34 @@ class HookManager:
                 result.update(
                     returncode=-2, stdout="", stderr=f"not run: {hook['refused']}"
                 )
+                if hook.get("policy_file"):
+                    # A policy file that cannot be read still guards: it denies.
+                    result.update(
+                        can_block=True,
+                        decision="deny",
+                        reason=f"its file was refused ({hook['refused']})",
+                    )
                 results.append(result)
                 continue
             stdout = ""
+            over = False
             try:
-                proc = subprocess.run(
-                    hook["command"],
-                    capture_output=True,
-                    text=True,
-                    env=env,
-                    check=False,
-                    timeout=HOOK_TIMEOUT_SECONDS,
-                )
-                returncode, stdout, stderr = (
-                    proc.returncode,
-                    proc.stdout or "",
-                    proc.stderr or "",
-                )
-            except subprocess.TimeoutExpired as exc:
-                returncode, stderr = -1, f"timed out after {exc.timeout}s"
+                returncode, stdout, stderr, over = _run_bounded(hook["command"], env)
+            except subprocess.TimeoutExpired:
+                returncode, stderr = -1, f"timed out after {HOOK_TIMEOUT_SECONDS}s"
             except FileNotFoundError as exc:
                 returncode, stderr = 127, str(exc)
+            except (OSError, ValueError) as exc:
+                # A command that cannot be started (a folder, no permission, a null
+                # byte): recorded, never a crash of the run (P2).
+                returncode, stderr = 126, f"the hook could not be started: {exc}"
             result.update(
                 returncode=returncode, stdout=_kept(stdout), stderr=_kept(stderr)
             )
+            if over:
+                result["stdout"] += (
+                    "\n[the hook printed more than the output cap and was stopped]"
+                )
             if policy:
                 decision, reason = _decision_from(stdout, returncode)
                 result.update(can_block=True, decision=decision, reason=_kept(reason))

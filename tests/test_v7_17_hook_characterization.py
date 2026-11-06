@@ -68,7 +68,7 @@ def test_a_timed_out_hook_is_recorded_and_the_step_runs(
     def timeout(*args: object, **kwargs: object) -> object:
         raise subprocess.TimeoutExpired(cmd="hook", timeout=30)
 
-    monkeypatch.setattr(hook_system.subprocess, "run", timeout)
+    monkeypatch.setattr(hook_system, "_run_bounded", timeout)
     artifacts = _run(hooks)
     result = artifacts["hook_results"][0]
     assert result["returncode"] == -1 and "timed out" in result["stderr"]

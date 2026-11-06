@@ -29,6 +29,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   a notice that there is nothing to compare.
 - Policy hooks (V7-17): a pre-step hook with `"can_block": true` can deny a step or ask for approval
   and can never approve one; a hook that errors, times out or prints anything but its decision denies.
+- Policy hooks (V7-17): a pre-step hook with `"can_block": true` can deny a step or ask you about it at
+  a terminal (no mode or earlier approval answers that question), and can never approve one; a hook that errors, times out or prints anything but its decision denies.
   Other hooks stay observers. Hook files are read as untrusted input and a broken one is reported as
   not run instead of being skipped or stopping the run; hook output in the report is masked.
 

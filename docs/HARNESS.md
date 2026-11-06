@@ -72,7 +72,8 @@ Every harness operation returns a `Rooted` result. Common failure modes:
   masked, and it cannot stop or approve a step.
 - A pre-step hook with `"can_block": true` is a policy hook. It prints one JSON object,
   `{"decision": "allow" | "deny" | "ask", "reason": "..."}`. `deny` stops the step and shows the reason,
-  `ask` needs your approval (refused where no one can approve), and `allow` changes nothing: the step's
+  `ask` puts its own question to you at a terminal, which no mode, plan approval or earlier yes answers
+  (where no one can be asked, the step is refused), and `allow` changes nothing: the step's
   approval and the threat-model check run before hooks and are never skipped. A policy hook that exits
   non-zero, times out after 30 seconds, prints anything but that object, or prints more than 16 Ki
   characters denies the step.

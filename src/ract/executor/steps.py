@@ -169,6 +169,10 @@ class Executor:
     step_number_offset: int = 0
     # V7-41: the run's profile ("standard" or "minimal"), set by the harness; the step agent loop reads it.
     profile: str = "standard"
+    # V7-17: who answers a policy hook's ask. None means the operator at a real
+    # terminal (hook_system.ask_operator); a mode, a plan approval or the step's
+    # approval callback never answers it.
+    policy_question: Callable[[str], bool | None] | None = None
     # S6-4 (H4): set by the substrate, which applies a step's files after the step
     # ran in its worktree. While set, a finished step is held and reported by
     # release_held_step once the apply result is known.
@@ -2416,6 +2420,7 @@ class Executor:
                 # V7-17 (spec WP2.2): a policy hook can deny the step or ask for an
                 # approval; it never approves. Approval and the threat-model check ran
                 # above and are not skipped by an allow.
+                from ract import hook_system
                 from ract.hook_system import policy_decision
                 from ract.session_events import safe_text
 
@@ -2429,8 +2434,12 @@ class Executor:
                         error=f"Step {self._shown(index)} refused by {safe_text(reason)}",
                         hint="policy",
                     )
+                ask = self.policy_question or hook_system.ask_operator
                 if decision == "ask" and (
-                    approval_callback is None or not approval_callback(step)
+                    ask(
+                        f"{safe_text(reason)}. Run step {self._shown(index)} anyway? [y/N] "
+                    )
+                    is not True
                 ):
                     return Rooted(
                         value=None,
