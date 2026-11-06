@@ -246,14 +246,18 @@ def test_an_odd_provider_body_is_refused_in_plain_words() -> None:
     with pytest.raises(mr.ModelReplyError, match="choices"):
         mr.normalize({"choices": {"not": "a list"}})
     with pytest.raises(mr.ModelReplyError, match="tool_calls"):
-        mr.normalize(
-            {"choices": [{"message": {"role": "assistant", "tool_calls": 7}}]}
-        )
+        mr.normalize({"choices": [{"message": {"role": "assistant", "tool_calls": 7}}]})
 
 
 def test_a_streamed_body_over_the_size_limit_is_refused() -> None:
     big = "x" * (mr.MAX_BODY_BYTES + 1)
     with pytest.raises(mr.ModelReplyError, match="size"):
         mr.from_stream_chunks(
-            [{"choices": [{"index": 0, "delta": {"content": big}, "finish_reason": None}]}]
+            [
+                {
+                    "choices": [
+                        {"index": 0, "delta": {"content": big}, "finish_reason": None}
+                    ]
+                }
+            ]
         )
