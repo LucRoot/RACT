@@ -169,6 +169,10 @@ ALLOWED_IMPORT_ROOTS = {
     # Both are stdlib platform-conditional imports.
     "msvcrt",
     "fcntl",
+    # Policy hooks (``ract.hook_system._drop_typed_ahead``): keys typed before
+    # a policy question are dropped with ``termios.tcflush`` on POSIX
+    # (``msvcrt`` on Windows). Stdlib, platform-conditional.
+    "termios",
     # Interactive session (``ract.repl``): stdlib ``readline`` gives line
     # editing, history and tab completion where the platform has it. The
     # import is optional and falls back to plain ``input()``.
