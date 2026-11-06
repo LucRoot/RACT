@@ -165,6 +165,9 @@ def test_ract_auction_reports_zero_dead_modules():
     # entry stays to keep the auction quiet; the install claim was
     # stale.
     allowlist.add("otel.py")
+    # V7-21 (v0.7 WP6): the finding schema is consumed by the ship gates and the report
+    # (V7-22, V7-24), which are not built yet. The entry is removed when the first caller lands.
+    allowlist.add("ship_finding.py")
     # G3 (audit round 3, seam 5): the legacy ``antilazy/sycophancy.py``
     # and ``antilazy/investigator.py`` are test-only — the LoopController
     # wiring that landed uses ``sycophancy_v2``, and
