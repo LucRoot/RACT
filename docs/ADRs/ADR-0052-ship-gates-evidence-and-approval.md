@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed, 2026-11-04, card V7-20 (v0.7 WP6). The operator ratifies it or amends it; nothing in this ADR is built until he does. It answers the v0.7 specification's question Q5 as amended by ruling R7 (signing exists in 0.6.0, so this ADR decides what is signed).
+Accepted, 2026-11-06, option A of D5 (the operator's ruling, recorded as D-205). Proposed 2026-11-04, card V7-20 (v0.7 WP6). The open questions below were answered with their defaults, and `--public-key <file>` (question 4) is an approved flag. It answers the v0.7 specification's question Q5 as amended by ruling R7 (signing exists in 0.6.0, so this ADR decides what is signed).
 
 ## Context
 
@@ -67,7 +67,7 @@ No `ract ship` command deploys, publishes, pushes, tags or merges. RACT itself o
 - The trust store gains one item kind (`ship`); adapter definitions add another later (V7-26, its own ADR).
 - The schemas `ract.ship/1`, `ract.ship.approval/1` and `ract.finding/1` and the verbs `ract ship init|check|report|approve|verify` are pre-approved names (ruling R4).
 
-## Open questions for the operator
+## Open questions for the operator (answered 2026-11-06 with the defaults, D-205)
 
 1. **D5:** approve the recommendation (report unsigned and digested; approval signed by the operator key, or labeled unsigned when no key exists)? Default: yes.
 2. **D2:** `warn` as a fourth gate word for a non-blocking finding, or only `pass`, `fail`, `not_run`? Default: keep `warn`, shown and never counted as a pass of a blocking gate.
