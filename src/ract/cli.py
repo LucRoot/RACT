@@ -223,6 +223,10 @@ _JSON_INCOMPATIBLE = (
     ("project_doc", "--project-doc"),
     ("force", "--force"),
     ("rollback", "--rollback"),
+    ("reload", "--reload"),
+    ("allow_debt", "--allow-debt"),
+    ("allow_load_bearing", "--allow-load-bearing"),
+    ("allow_novelty_overrun", "--allow-novelty-overrun"),
 )
 
 
@@ -248,8 +252,8 @@ def _intent_as_json(parser: argparse.ArgumentParser, args: argparse.Namespace) -
     # its --json form keeps that (B-034: only `ract -p` itself starts in
     # `default`).
     flags = ["--ask"] if getattr(args, "ask", False) else ["--accept-edits"]
-    # The run flags `ract -p` also takes are passed on, never dropped: a profile, a
-    # wall-clock limit or a token budget given to `ract run --json` applies.
+    # The run flags `ract -p` also takes (a profile, a wall-clock limit, a token budget)
+    # are passed on; the ones it does not take are refused above.
     if getattr(args, "profile", None) is not None:
         flags += ["--profile", args.profile]
     if getattr(args, "max_minutes", None) is not None:
@@ -5152,7 +5156,7 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         metavar="N",
         help="stop the run after N minutes of wall-clock time, checked before each "
-        "model request and each tool call (outcome budget, exit 4). The smaller of "
+        "model request and each step tool call (outcome budget, exit 4). The smaller of "
         "this and limits.wall_clock_minutes in ract.yaml applies.",
     )
     parser.add_argument(
@@ -5160,8 +5164,8 @@ def main(argv: list[str] | None = None) -> int:
         dest="profile",
         choices=("minimal",),
         default=None,
-        help="the run's profile: minimal loads no hooks, MCP servers or retrieval index; "
-        "every safety check stays on (a flag only; the model cannot choose it).",
+        help="the run's profile: minimal starts no hooks, MCP servers or retrieval adapter; "
+        "every safety check stays on (a flag only; the model cannot choose it; not with --loop).",
     )
     # v0.5.1 wiring module_10 (Lens A N2): --yolo and --auto share a
     # single mutually-exclusive group so argparse rejects the combination

@@ -9,8 +9,11 @@ is its number of tests, or, with ``--weights``, the seconds a previous run's
 tests at 0.5 s each). Each group runs as
 ``python -m pytest -q -o addopts= -p no:cacheprovider <files>`` with its
 output in ``<out>/shard_<n>.txt``. The result line adds the groups' passed,
-skipped and failed counts, and the count check (passed + skipped + failed =
-collected + 2, the gate's rule) is printed with it. Exit 0 only when every
+skipped, xfailed and failed counts, and the count check (passed + skipped +
+xfailed + xpassed + failed = collected) is printed with it. A serial run counts two
+more: a test file skipped at module level (``pytest.importorskip``) collects no
+item but reports one skip when run, and a shard runs only files that collected
+items. Exit 0 only when every
 group exits 0 and no test failed.
 
 No test is left out: every collected file is in exactly one group, and the
@@ -130,11 +133,14 @@ def main(argv: list[str]) -> int:
         print(f"shard {n}: {len(groups[n - 1])} files, exit {exits[n]}, {shard}")
         for kind, number in shard.items():
             total[kind] += number
-    ran = total["passed"] + total["skipped"] + total["failed"]
+    ran = sum(
+        total[kind] for kind in ("passed", "skipped", "xfailed", "xpassed", "failed")
+    )
     print(
-        f"total: {total['passed']} passed, {total['skipped']} skipped, {total['failed']} failed,"
-        f" {total['errors']} errors in {elapsed:.0f} s; collected {collected};"
-        f" count check {ran} = {collected} + 2: {'holds' if ran == collected + 2 else 'DOES NOT HOLD'}"
+        f"total: {total['passed']} passed, {total['skipped']} skipped, {total['xfailed']} xfailed,"
+        f" {total['failed']} failed, {total['errors']} errors in {elapsed:.0f} s;"
+        f" collected {collected}; count check {ran} = {collected}:"
+        f" {'holds' if ran == collected else 'DOES NOT HOLD'}"
     )
     ok = (
         all(code == 0 for code in exits.values())

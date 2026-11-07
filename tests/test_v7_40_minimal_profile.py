@@ -241,6 +241,35 @@ def test_json_passes_the_profile_and_the_limits_on(
     assert argv[argv.index("--token-budget") + 1] == "100"
 
 
+@pytest.mark.parametrize(
+    "flag",
+    ["--reload", "--allow-debt", "--allow-load-bearing", "--allow-novelty-overrun"],
+)
+def test_json_refuses_a_run_flag_ract_p_does_not_take(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flag: str
+) -> None:
+    """A run flag the --json path cannot honor is refused, not dropped."""
+    from ract import cli, headless
+
+    monkeypatch.setattr(headless, "run_headless", lambda argv: 0)
+    monkeypatch.chdir(tmp_path)
+    for key in (
+        "HOME",
+        "USERPROFILE",
+        "LOCALAPPDATA",
+        "APPDATA",
+        "XDG_STATE_HOME",
+        "XDG_CONFIG_HOME",
+    ):
+        monkeypatch.setenv(key, str(tmp_path / "state"))
+    (tmp_path / "ract.yaml").write_text("project:\n  name: demo\n", encoding="utf-8")
+    with pytest.raises(SystemExit) as stop:
+        cli.main(
+            ["run", "fix add", "--json", "--config", str(tmp_path / "ract.yaml"), flag]
+        )
+    assert stop.value.code == 2
+
+
 def test_loop_and_profile_are_refused_together(
     tmp_path: Path, fake_model_server
 ) -> None:  # noqa: ANN001

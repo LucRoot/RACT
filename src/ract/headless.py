@@ -218,7 +218,7 @@ def _parser() -> argparse.ArgumentParser:
         default=None,
         metavar="N",
         help="stop the run after N minutes of wall-clock time, checked before each "
-        "model request and each tool call (outcome budget, exit 4). The smaller of "
+        "model request and each step tool call (outcome budget, exit 4). The smaller of "
         "this and limits.wall_clock_minutes in ract.yaml applies.",
     )
     parser.add_argument(
@@ -226,7 +226,7 @@ def _parser() -> argparse.ArgumentParser:
         dest="profile",
         choices=("minimal",),
         default=None,
-        help="the run's profile: minimal loads no hooks, MCP servers or retrieval index; "
+        help="the run's profile: minimal starts no hooks, MCP servers or retrieval adapter; "
         "every safety check stays on (a flag only; the model cannot choose it).",
     )
     parser.add_argument(
