@@ -619,10 +619,54 @@ def run_command(
     )
 
 
-def _record(project: Path, result: CommandResult) -> None:
-    """Append the D10 record to this project's ``commands.jsonl`` in the user state folder."""
+SHELL_ESCAPE_SCHEMA = "ract.shell_escape/1"
+
+
+def commands_file(project: Path | str) -> Path:
+    """This project's ``commands.jsonl`` in the user state folder."""
     from ract.key_paths import repo_key_dir
 
+    return repo_key_dir(project, "commands").parent / "commands.jsonl"
+
+
+def record_shell_escape(
+    project: Path | str,
+    command: str,
+    *,
+    folder: str,
+    exit_code: int | None,
+    started: str,
+    duration_ms: int,
+) -> None:
+    """Append one ``shell_escape`` record for a ``!`` line (D-206 (1)).
+
+    The line as typed, redacted (B-201); the folder it ran in, relative to the
+    project ("." for the root); the exit code (null when it could not start);
+    when it started (ISO 8601 UTC) and how long it took. No output and no
+    output digest. A run-command record (D10) has no ``kind``; this one does.
+    """
+    from ract.redaction import redact
+
+    record = {
+        "kind": "shell_escape",
+        "schema": SHELL_ESCAPE_SCHEMA,
+        "command": redact(command),
+        "folder": folder,
+        "exit_code": exit_code,
+        "started": started,
+        "duration_ms": duration_ms,
+    }
+    path = commands_file(project)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(record) + "\n")
+    except OSError as exc:
+        print(f"[command] the shell escape record was not written: {exc}", flush=True)
+
+
+def _record(project: Path, result: CommandResult) -> None:
+    """Append the D10 record to this project's ``commands.jsonl`` in the user state folder."""
     from ract.redaction import redact_values
 
     record = asdict(result)
@@ -631,7 +675,7 @@ def _record(project: Path, result: CommandResult) -> None:
     # B-201: an argv can hold a key (a token flag, a URL with one); the record
     # keeps the shape and never the value.
     record = redact_values(record)
-    path = repo_key_dir(project, "commands").parent / "commands.jsonl"
+    path = commands_file(project)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a", encoding="utf-8") as fh:
@@ -652,5 +696,7 @@ __all__ = [
     "default_runner",
     "cap_output",
     "command_env",
+    "commands_file",
+    "record_shell_escape",
     "run_command",
 ]

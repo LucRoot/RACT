@@ -392,11 +392,17 @@ class ReplSession:
             self._console.print("usage: !<command>  (runs it in this project, as you)")
             return True
         import subprocess
+        import time
+        from datetime import datetime, timezone
+
+        from ract.tools.command import record_shell_escape
 
         project = self.state.config.resolve().parent
         self._console.print(f"running as you, in {project}: {command}")
         print("[ract] best effort here: this machine cannot confine the command")
         print("[ract] its output is not redacted; do not print secrets with it")
+        started = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        clock = time.monotonic()
         try:
             proc = subprocess.run(
                 command,
@@ -408,8 +414,25 @@ class ReplSession:
                 errors="replace",
             )
         except OSError as exc:
+            # D-206 (1): one record per escape, a command that could not start too.
+            record_shell_escape(
+                project,
+                command,
+                folder=".",
+                exit_code=None,
+                started=started,
+                duration_ms=int((time.monotonic() - clock) * 1000),
+            )
             self._console.print(f"not run: {exc}")
             return True
+        record_shell_escape(
+            project,
+            command,
+            folder=".",
+            exit_code=proc.returncode,
+            started=started,
+            duration_ms=int((time.monotonic() - clock) * 1000),
+        )
         if proc.stdout:
             for out_line in proc.stdout.splitlines()[:60]:
                 print(out_line)

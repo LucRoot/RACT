@@ -10,6 +10,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Each `!<command>` shell escape in a session leaves one record in the project's `commands.jsonl` in
+  the user state folder (v0.7, V7-X1a): `kind: shell_escape`, schema `ract.shell_escape/1`, the line as
+  typed (redacted), the folder it ran in, the exit code (null when it could not start), when it started
+  and how long it took. The output is never recorded. A run-command record has no `kind`.
 - A run keeps a hash-chained trace of what the model saw (v0.7 WP1, ADR-0051, V7-11). `ract run`,
   `ract -p`, each session turn and a `--loop` run (one trace for the whole loop) write
   `<state>/runs/<repository key>/<run id>/events.jsonl` in the
