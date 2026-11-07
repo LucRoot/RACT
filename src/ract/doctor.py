@@ -83,6 +83,7 @@ class RactDoctor:
         results.append(self._check_prompt_file(config))
         results.append(self._check_skills(config))
         results.append(self._check_operator_key())
+        results.append(self._check_trace_storage())
         self.advice = advise(config, _memory(), self.probes, _key_facts(config))
         return results
 
@@ -313,6 +314,27 @@ class RactDoctor:
             name="operator_key",
             passed=True,
             message=f"Operator key: {protection()}." + (f" {note}." if note else ""),
+        )
+
+    def _check_trace_storage(self) -> CheckResult:
+        """How much the kept run traces and prompt bodies take (ADR-0051 D1, D4)."""
+        from ract.trace import run_trace
+
+        summary = run_trace.storage_summary()
+
+        def describe(runs: int, size: int) -> str:
+            return (
+                f"{runs} run{'s' if runs != 1 else ''}, {size / (1024 * 1024):.1f} MiB"
+            )
+
+        return CheckResult(
+            name="trace_storage",
+            passed=True,
+            message=(
+                f"Run traces: {describe(*summary['runs'])} in {run_trace.runs_root()}; "
+                f"kept prompts: {describe(*summary['prompts'])} in {run_trace.prompts_root()}. "
+                "RACT never deletes them; remove old runs by hand."
+            ),
         )
 
     def _check_skills(self, config: dict[str, Any]) -> CheckResult:

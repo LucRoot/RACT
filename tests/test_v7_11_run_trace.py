@@ -196,3 +196,18 @@ def test_ract_trace_and_ract_verify_find_a_run_in_the_state_folder(
     report = VerifyReport()
     assert verify_run(repo, RUN, tmp_path / "evals" / "runs", report) is True
     assert "valid" in report.trace_line
+
+
+def test_doctor_reports_the_runs_and_prompts_folders(tmp_path: Path) -> None:
+    from ract.doctor import RactDoctor
+
+    with run_trace.run_trace(tmp_path, RUN):
+        sink.emit("prompt.sent", {"n": 1})
+    with run_trace.run_trace(tmp_path, "e" * 32):
+        sink.emit("prompt.sent", {"n": 2})
+    assert run_trace.storage_summary()["runs"][0] == 2
+    assert run_trace.storage_summary()["prompts"] == (0, 0)
+    check = RactDoctor(tmp_path / "ract.yaml")._check_trace_storage()
+    assert check.passed and check.name == "trace_storage"
+    assert "Run traces: 2 runs" in check.message
+    assert "never deletes" in check.message

@@ -54,6 +54,43 @@ def trace_path(repo_root: Path | str, run_id_hex: str) -> Path:
     return repository_folder(repo_root) / run_id_hex / TRACE_FILE
 
 
+def prompts_root() -> Path:
+    """The body store's folder (ADR-0051 D4), in the user state folder."""
+    from ract.core.keys import _default_state_dir  # noqa: PLC0415
+
+    return _default_state_dir() / "prompts"
+
+
+def _folder_summary(root: Path, depth: int) -> tuple[int, int]:
+    """(runs, bytes) under *root*: a run is a folder *depth* levels down; links are not followed."""
+    runs = 0
+    size = 0
+    if not root.is_dir() or root.is_symlink():
+        return 0, 0
+    level = [root]
+    for _ in range(depth):
+        level = [
+            child
+            for folder in level
+            for child in folder.iterdir()
+            if child.is_dir() and not child.is_symlink()
+        ]
+    for run in level:
+        runs += 1
+        for path in run.rglob("*"):
+            if path.is_file() and not path.is_symlink():
+                size += path.stat().st_size
+    return runs, size
+
+
+def storage_summary() -> dict[str, tuple[int, int]]:
+    """How many runs the runs folder and the prompts folder hold, and their size in bytes."""
+    return {
+        "runs": _folder_summary(runs_root(), 2),
+        "prompts": _folder_summary(prompts_root(), 1),
+    }
+
+
 def find_trace(repo_root: Path | str, run_id: str) -> Path | None:
     """The trace of run *run_id* of this repository in the state folder, or None.
 
