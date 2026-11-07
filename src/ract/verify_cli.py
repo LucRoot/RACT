@@ -510,6 +510,11 @@ def verify_run(repo: Path, run_id: str, runs_root: Path, report: VerifyReport) -
     report.run_id = run_id
     log_path = runs_root / run_id / "events.jsonl"
     if not log_path.is_file():
+        # V7-11 (ADR-0051 D1): a real run keeps its trace in the user state folder.
+        from ract.trace.run_trace import find_trace  # noqa: PLC0415
+
+        log_path = find_trace(repo, run_id) or log_path
+    if not log_path.is_file():
         report.trace_line = TRACE_NONE.replace("trace: ", "")
         return False
     from ract.trace.verify import verify_trace

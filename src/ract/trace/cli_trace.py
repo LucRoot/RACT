@@ -49,7 +49,16 @@ def _run_events_path(runs_root: Path, run_id: str) -> Path:
         return given
     if (given / "events.jsonl").is_file():
         return given / "events.jsonl"
-    return runs_root / run_id / "events.jsonl"
+    under_root = runs_root / run_id / "events.jsonl"
+    if not under_root.is_file():
+        # V7-11 (ADR-0051 D1): a real run keeps its trace in the user state
+        # folder, filed under this repository (the current folder).
+        from ract.trace.run_trace import find_trace  # noqa: PLC0415
+
+        in_state = find_trace(Path.cwd(), run_id)
+        if in_state is not None:
+            return in_state
+    return under_root
 
 
 def _load_events(path: Path) -> list[Event]:

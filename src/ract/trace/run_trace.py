@@ -54,6 +54,24 @@ def trace_path(repo_root: Path | str, run_id_hex: str) -> Path:
     return repository_folder(repo_root) / run_id_hex / TRACE_FILE
 
 
+def find_trace(repo_root: Path | str, run_id: str) -> Path | None:
+    """The trace of run *run_id* of this repository in the state folder, or None.
+
+    Read as untrusted input (ADR-0051 D1): the id must be 32 lowercase hex, the
+    run folder and the file must not be links, and a file over the cap is not
+    offered for reading.
+    """
+    try:
+        path = trace_path(repo_root, run_id)
+    except ValueError:
+        return None
+    if path.parent.is_symlink() or path.is_symlink() or not path.is_file():
+        return None
+    if path.stat().st_size > TRACE_MAX_BYTES:
+        return None
+    return path
+
+
 class RunTraceWriter(JsonlEventWriter):
     """A run's writer: every payload redacted, the size capped, a failure remembered."""
 

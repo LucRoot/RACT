@@ -167,3 +167,32 @@ def test_a_run_whose_trace_folder_cannot_be_made_is_refused(
     assert not result.is_ok()
     assert "Nothing was run" in (result.error or "")
     assert server.requests == [] if hasattr(server, "requests") else True
+
+
+def test_find_trace_reads_the_state_folder_as_untrusted_input(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with run_trace.run_trace(tmp_path, RUN) as writer:
+        sink.emit("prompt.sent", {"n": 1})
+    assert run_trace.find_trace(tmp_path, RUN) == writer.path
+    assert run_trace.find_trace(tmp_path, "../" + RUN) is None
+    assert run_trace.find_trace(tmp_path, "f" * 32) is None
+    monkeypatch.setattr(run_trace, "TRACE_MAX_BYTES", 10)
+    assert run_trace.find_trace(tmp_path, RUN) is None
+
+
+def test_ract_trace_and_ract_verify_find_a_run_in_the_state_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ract.trace.cli_trace import _run_events_path
+    from ract.verify_cli import VerifyReport, verify_run
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    with run_trace.run_trace(repo, RUN) as writer:
+        sink.emit("prompt.sent", {"n": 1})
+    monkeypatch.chdir(repo)
+    assert _run_events_path(tmp_path / "evals" / "runs", RUN) == writer.path
+    report = VerifyReport()
+    assert verify_run(repo, RUN, tmp_path / "evals" / "runs", report) is True
+    assert "valid" in report.trace_line
