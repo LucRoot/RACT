@@ -36,7 +36,11 @@ def test_nothing_bound_is_no_stop() -> None:
 
 def test_a_step_cut_at_a_checkpoint_is_interrupted_never_done() -> None:
     assert (
-        unfinished_step_outcome("x", cancelled=False, stop_requested=True)
+        unfinished_step_outcome(
+            "Interrupted at the next checkpoint, before step 2.",
+            cancelled=False,
+            stop_requested=True,
+        )
         == "interrupted"
     )
     assert (
@@ -144,3 +148,109 @@ def test_ract_p_one_press_says_so_and_ends_on_its_own(
         recording = session.close()
     assert "Traceback" not in recording.plain
     assert len(server.chat_requests) == 1, "a request was made after the press"
+
+
+def test_the_step_loop_stops_at_its_checkpoints_and_the_turn_exits_5(tmp_path) -> None:
+    """Reader P1: the step loop's stop said "Interrupted; ..." and the turn exited 1."""
+    import json
+
+    from ract.rooted import Rooted
+    from ract.session_turn import exit_code_for
+    from ract.tools.loop import LoopBudgets, answer_with_tools
+
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "calc.py").write_bytes(b"def add(a, b):\n    return a - b\n")
+    signal = turn_context.CancelSignal()
+    requests: list[int] = []
+    events: list[tuple[str, dict]] = []
+
+    def model(messages):  # noqa: ANN001, ANN202
+        requests.append(1)
+        signal.request_stop()  # the first Ctrl-C while this request is in hand
+        calls = [{"tool": "read_file", "arguments": {"path": "src/calc.py"}}] * 2
+        return Rooted(
+            value={"choices": [{"message": {"content": json.dumps(calls[0])}}]},
+            assumption="scripted",
+            confidence=1.0,
+        )
+
+    turn_context.bind(signal, lambda kind, data: events.append((kind, data)))
+    try:
+        result = answer_with_tools(model, "q", tmp_path, budgets=LoopBudgets())
+    finally:
+        turn_context.bind(None)
+    assert len(requests) == 1  # no request after the press
+    assert [k for k, _ in events if k == "tool.call.started"] == []  # no tool after it
+    assert "Interrupted at the next checkpoint" in (result.error or "")
+    wrapped = f"Step 2: {result.error} Nothing was applied to your files."
+    assert exit_code_for(wrapped) == 5
+
+
+def test_a_real_failure_after_the_press_stays_a_failure() -> None:
+    """Reader P3: a stop request no longer relabels an HTTP 500 as interrupted."""
+    assert (
+        unfinished_step_outcome(
+            "Provider call failed: HTTP 500", cancelled=False, stop_requested=True
+        )
+        == "failed"
+    )
+    assert (
+        unfinished_step_outcome(
+            "Interrupted at the next checkpoint, before step 2.",
+            cancelled=False,
+            stop_requested=True,
+        )
+        == "interrupted"
+    )
+
+
+def test_ract_p_one_press_before_a_step_exits_5_with_outcome_interrupted(
+    tmp_path, fake_model_server, monkeypatch
+) -> None:  # noqa: ANN001
+    """Reader P2: the turn finished "failed", and headless ignored the turn's own result."""
+    import _thread
+    import io
+    import json
+    import threading
+
+    from ract.headless import run_headless
+    from tests.fixtures.fake_model_server import Scenario
+    from tests.test_session_turn import _plan, _repo
+
+    server = fake_model_server(
+        Scenario.from_dict(
+            {
+                "turns": [
+                    {
+                        "reply": {
+                            "kind": "text",
+                            "content": _plan("src/calc.py"),
+                            "first_byte_delay": 2,
+                        },
+                        "repeat": True,
+                    }
+                ]
+            }
+        )
+    )
+    ws = _repo(tmp_path, server.base_url)
+    monkeypatch.chdir(ws)
+
+    def press() -> None:
+        deadline = time.monotonic() + 60
+        while not server.chat_requests and time.monotonic() < deadline:
+            time.sleep(0.01)
+        _thread.interrupt_main()
+
+    threading.Thread(target=press, daemon=True).start()
+    out, err = io.StringIO(), io.StringIO()
+    code = run_headless(
+        ["-p", "--accept-edits", "fix add", "--output-format", "json"],
+        stdin=io.StringIO(""),
+        stdout=out,
+        stderr=err,
+    )
+    obj = json.loads(out.getvalue())
+    assert (code, obj["exit_code"], obj["outcome"]) == (5, 5, "interrupted"), obj
+    assert len(server.chat_requests) == 1
+    assert "interrupted at the next checkpoint" in err.getvalue()

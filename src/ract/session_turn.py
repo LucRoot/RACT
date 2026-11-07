@@ -305,6 +305,8 @@ _EXIT_CODES: tuple[tuple[re.Pattern[str], int], ...] = (
     (re.compile(r"stopped: this run reached its wall-clock limit", re.I), 4),
     # V7-X1c: stopped at a checkpoint after the first Ctrl-C, the interrupted exit.
     (re.compile(r"Interrupted at the next checkpoint", re.I), 5),
+    # The hard stop's own words from the step loop (the session exits 5 for it too).
+    (re.compile(r"Interrupted; no further request was made", re.I), 5),
     (
         re.compile(
             r"actively refused|unreachable|Request failed|ConnectError|timed out"
@@ -728,6 +730,9 @@ def run_turn(
             # B-196: exit 3 is a refusal, and the loop path says refused for
             # it; the turn path said failed. One word for one exit code.
             finished("refused", "The turn was refused.", [])
+        elif code == 5:
+            # V7-X1c: stopped at a checkpoint; exit 5 is interrupted, never failed.
+            finished("interrupted", "Interrupted at the next checkpoint.", [])
         else:
             finished("failed", "The turn failed.", [])
         return code

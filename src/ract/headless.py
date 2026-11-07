@@ -628,6 +628,43 @@ def run_headless(
     return _run(stream, events, args, prompt, session, out, err)
 
 
+def _stop_at_checkpoint(
+    stream: Any,
+    cancel: Any,
+    done: threading.Event,
+    terminated: threading.Event,
+    err: Any,
+) -> bool:
+    """The first Ctrl-C (V7-X1c): ask for a stop and wait for the turn's own end.
+
+    True when the turn ended (or a SIGTERM arrived) without a second Ctrl-C;
+    False when a second Ctrl-C asks for the hard stop.
+    """
+    if not hasattr(cancel, "request_stop"):
+        return False
+    try:
+        stream.emit(
+            "turn.interrupting",
+            {
+                "elapsed_ms": 0,
+                "cancellable": True,
+                "stage": "checkpoint",
+                "detail": "interrupted at the next checkpoint",
+            },
+            turn=1,
+        )
+        cancel.request_stop()
+        print(
+            "interrupted at the next checkpoint (Ctrl-C again stops at once)", file=err
+        )
+        while not done.wait(0.05):
+            if terminated.is_set():
+                return True
+    except KeyboardInterrupt:
+        return False
+    return True
+
+
 def _run(
     stream: EventStream,
     events: list[SessionEvent],
@@ -747,33 +784,28 @@ def _run(
                 break
     except KeyboardInterrupt:
         # V7-X1c (D-206 (3)): the first Ctrl-C asks the run to stop at its next
-        # checkpoint; a second one is the hard stop below.
-        if hasattr(cancel, "request_stop"):
-            cancel.request_stop()
-            print(
-                "interrupted at the next checkpoint (Ctrl-C again stops at once)",
-                file=err,
+        # checkpoint and the run ends with its own result; a second Ctrl-C is
+        # the hard stop below.
+        hard = not _stop_at_checkpoint(stream, cancel, done, terminated, err)
+        if hard:
+            stream.emit(
+                "turn.interrupting",
+                {"elapsed_ms": 0, "cancellable": False, "detail": "stopping"},
+                turn=1,
             )
-            try:
-                while not done.wait(0.05):
-                    if terminated.is_set():
-                        break
-            except KeyboardInterrupt:
-                cancel.set()
-        else:
             cancel.set()
-        done.wait(_INTERRUPT_GRACE_SECONDS)
-        return _finish(
-            stream,
-            events,
-            args,
-            session,
-            out,
-            EXIT_INTERRUPTED,
-            "interrupted",
-            started,
-            ledger_start=ledger_start,
-        )
+            done.wait(_INTERRUPT_GRACE_SECONDS)
+            return _finish(
+                stream,
+                events,
+                args,
+                session,
+                out,
+                EXIT_INTERRUPTED,
+                "interrupted",
+                started,
+                ledger_start=ledger_start,
+            )
     finally:
         _restore_handlers(previous)
     if terminated.is_set():

@@ -161,9 +161,13 @@ The first Ctrl-C in a turn (and in `ract -p`) emits it with `stage: checkpoint`:
 nothing in flight is aborted, the model call or tool in hand finishes and its
 result is kept, and the turn stops at its next checkpoint (before a step
 starts, before a model request in the step loop, before a tool call). The
-step cut there finishes with outcome `interrupted`, and the turn exits 5. A
-second Ctrl-C is the hard stop: `turn.interrupting` again without `stage`,
-the work in flight is aborted, and an unfinished step is `skipped`.
+step cut there finishes with outcome `interrupted`, the turn finishes with
+outcome `interrupted` and exits 5. A step cut inside its tool loop applies
+nothing of its own (as for any unfinished step); the steps that finished
+before the press keep their changes. A turn whose last model call was in hand
+when the key was pressed, with no checkpoint after it, finishes with its own
+outcome. A second Ctrl-C is the hard stop: `turn.interrupting` again without
+`stage`, the work in flight is aborted, and an unfinished step is `skipped`.
 
 ### Plan and steps
 

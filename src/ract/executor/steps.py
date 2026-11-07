@@ -139,7 +139,8 @@ def unfinished_step_outcome(
     """
     if cancelled:
         return "skipped"
-    if stop_requested:
+    if stop_requested and "nterrupted" in error:
+        # Cut at a checkpoint; a real failure after the press stays a failure.
         return "interrupted"
     return step_outcome(error)
 
@@ -1261,7 +1262,7 @@ class Executor:
                 candidates, step, user_content, index, temperature
             )
         for adapter in candidates:
-            if turn_context.cancelled():
+            if turn_context.at_checkpoint():
                 break  # an interrupted turn tries no further provider
 
             def request(msgs: list[dict[str, str]], _adapter=adapter) -> Rooted:
@@ -1274,7 +1275,7 @@ class Executor:
             try:
                 response_rooted = request(messages)
                 cut = self._cut_off(response_rooted, step)
-                if cut and not turn_context.cancelled():
+                if cut and not turn_context.at_checkpoint():
                     # B-095: one more request, inside the D5 bound of two.
                     self._step_retries += 1
                     if turn_context.has_reporter():
@@ -2375,7 +2376,7 @@ class Executor:
                     assumption=f"Step {self._shown(index)} runs in a turn that was not interrupted.",
                     confidence=0.0,
                     provenance=[f"executor.step:{index}"],
-                    error=f"Interrupted at the next checkpoint, before step {index}.",
+                    error=f"Interrupted at the next checkpoint, before step {self._shown(index)}.",
                     hint="interrupted",
                 )
             if turn_context.cancelled():

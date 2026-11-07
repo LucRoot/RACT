@@ -403,6 +403,7 @@ class ReplSession:
         print("[ract] its output is not redacted; do not print secrets with it")
         started = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         clock = time.monotonic()
+        exit_code: int | None = None
         try:
             proc = subprocess.run(
                 command,
@@ -413,26 +414,21 @@ class ReplSession:
                 encoding="utf-8",
                 errors="replace",
             )
-        except OSError as exc:
-            # D-206 (1): one record per escape, a command that could not start too.
+            exit_code = proc.returncode
+        except (OSError, ValueError) as exc:
+            self._console.print(f"not run: {exc}")
+            return True
+        finally:
+            # D-206 (1): one record per escape, also one that could not start
+            # or was cut by Ctrl-C (exit code null).
             record_shell_escape(
                 project,
                 command,
                 folder=".",
-                exit_code=None,
+                exit_code=exit_code,
                 started=started,
                 duration_ms=int((time.monotonic() - clock) * 1000),
             )
-            self._console.print(f"not run: {exc}")
-            return True
-        record_shell_escape(
-            project,
-            command,
-            folder=".",
-            exit_code=proc.returncode,
-            started=started,
-            duration_ms=int((time.monotonic() - clock) * 1000),
-        )
         if proc.stdout:
             for out_line in proc.stdout.splitlines()[:60]:
                 print(out_line)
@@ -1903,18 +1899,18 @@ class ReplSession:
         kept. A second Ctrl-C while it finishes is the hard stop below.
         """
         if box is not None and hasattr(cancel, "request_stop"):
-            self._events.emit(
-                "turn.interrupting",
-                {
-                    "elapsed_ms": 0,
-                    "cancellable": True,
-                    "stage": "checkpoint",
-                    "detail": "interrupted at the next checkpoint",
-                },
-                turn=turn_no,
-            )
-            cancel.request_stop()
             try:
+                self._events.emit(
+                    "turn.interrupting",
+                    {
+                        "elapsed_ms": 0,
+                        "cancellable": True,
+                        "stage": "checkpoint",
+                        "detail": "interrupted at the next checkpoint",
+                    },
+                    turn=turn_no,
+                )
+                cancel.request_stop()
                 # A timed wait, so a second Ctrl-C is delivered (B-033 item 1).
                 while not done.wait(0.05):
                     pass
