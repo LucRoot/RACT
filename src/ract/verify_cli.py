@@ -508,18 +508,32 @@ def verify_range(repo: Path, range_expr: str, report: VerifyReport) -> None:
 def verify_run(repo: Path, run_id: str, runs_root: Path, report: VerifyReport) -> bool:
     """Check the run's trace when it has one. Returns whether it had one."""
     report.run_id = run_id
-    log_path = runs_root / run_id / "events.jsonl"
-    if not log_path.is_file():
-        # V7-11 (ADR-0051 D1): a real run keeps its trace in the user state folder.
-        from ract.trace.run_trace import find_trace  # noqa: PLC0415
+    # V7-11: one reader for every trace path (the state folder first, D1); a
+    # link, a junction, an oversized or an unreadable trace is refused in words.
+    from ract.trace.run_trace import TraceRefused, locate_trace  # noqa: PLC0415
 
-        log_path = find_trace(repo, run_id) or log_path
-    if not log_path.is_file():
+    try:
+        found = locate_trace(repo, run_id, runs_root)
+    except (TraceRefused, OSError) as exc:
+        report.trace_line = f"refused ({exc})"
+        report.trace_failed = True
+        return True
+    if found is None:
         report.trace_line = TRACE_NONE.replace("trace: ", "")
         return False
+    log_path = found
     from ract.trace.verify import verify_trace
 
-    result = verify_trace(log_path, run_id_hex=run_id, force_cold=True)
+    try:
+        result = verify_trace(log_path, run_id_hex=run_id, force_cold=True)
+    except (UnicodeDecodeError, RecursionError, ValueError, OSError) as exc:
+        report.trace_line = f"unreadable ({type(exc).__name__}: {str(exc)[:120]})"
+        report.trace_failed = True
+        return True
+    if result.status in {"VALID", "TORN_TAIL"} and result.events_verified == 0:
+        report.trace_line = f"empty (no events; status {result.status})"
+        report.trace_failed = True
+        return True
     if result.status in {"VALID", "TORN_TAIL"}:
         report.trace_line = (
             f"valid ({result.events_verified} events; status {result.status})"
@@ -527,7 +541,10 @@ def verify_run(repo: Path, run_id: str, runs_root: Path, report: VerifyReport) -
         # V7-11 (ADR-0051 D4): each kept body against its request digest in the trace.
         from ract.trace.model_record import verify_kept_bodies  # noqa: PLC0415
 
-        problems = verify_kept_bodies(log_path)
+        try:
+            problems = verify_kept_bodies(log_path)
+        except (UnicodeDecodeError, RecursionError, ValueError, OSError) as exc:
+            problems = [f"the trace could not be read again: {type(exc).__name__}"]
         if problems:
             report.trace_line += f"; kept bodies: {'; '.join(problems)}"
             report.trace_failed = True
@@ -550,7 +567,7 @@ def verify_run(repo: Path, run_id: str, runs_root: Path, report: VerifyReport) -
             payload = _json_load(line).get("payload") or {}
             if isinstance(payload, dict) and payload.get("output_digest"):
                 checked += 1
-    except OSError:
+    except (OSError, UnicodeDecodeError, RecursionError, ValueError):
         report.could_not_check.append(
             "the trace's command records could not be read for output digests"
         )

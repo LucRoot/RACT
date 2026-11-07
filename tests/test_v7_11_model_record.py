@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -305,7 +306,7 @@ def test_the_body_store_refuses_a_foreign_or_oversized_file(tmp_path: Path) -> N
     with pytest.raises(ValueError, match="not a"):
         model_record.load_body("d" * 32, foreign.name)
     big = folder / ("b" * 64 + ".json")
-    big.write_bytes(b" " * (2 * model_record.MAX_KEPT_BODY_BYTES + 1))
+    big.write_bytes(b" " * (model_record.MAX_BODY_FILE_BYTES + 1))
     with pytest.raises(ValueError, match="size cap"):
         model_record.load_body("d" * 32, big.name)
 
@@ -576,3 +577,60 @@ def test_a_non_streamed_http_error_is_recorded_as_an_error(tmp_path: Path) -> No
         if e.kind == "model.response"
     ]
     assert responses and all(r.payload["finish_reason"] == "error" for r in responses)
+
+
+def test_a_junctioned_prompt_folder_keeps_no_body(tmp_path: Path) -> None:
+    """Reader P2 (G-340): the body store refuses a junction as it refuses a link."""
+    from tests.test_v7_11_run_trace import _junction
+
+    outside = tmp_path / "outside"
+    _junction(run_trace.prompts_root() / ("d" * 32), outside)
+    _writer, events = _record(tmp_path, b'{"messages": ["a"]}', keep=True)
+    assert events[1].payload["body_kept"] is False
+    assert events[1].payload["body_reason"] == "link"
+    assert not any(outside.iterdir())
+
+
+def test_a_full_size_body_that_json_escaping_grows_still_reads_back(
+    tmp_path: Path,
+) -> None:
+    """Reader P3 (G-340): a 1 MiB body of control bytes is about 6 MiB as JSON."""
+    from ract.trace import model_record
+
+    body = b"\x01" * (model_record.MAX_KEPT_BODY_BYTES - 64)
+    writer, events = _record(tmp_path, body, keep=True)
+    assert events[1].payload["body_kept"] is True
+    record = model_record.load_body("d" * 32, events[1].payload["body_ref"])
+    assert len(record["body"]) == len(body)
+    assert model_record.verify_kept_bodies(writer.path) == []
+
+
+def test_each_kept_body_write_uses_its_own_temporary_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    temps: list[str] = []
+    real = os.replace
+
+    def replace(src, dst):  # noqa: ANN001, ANN202
+        temps.append(Path(src).name)
+        return real(src, dst)
+
+    monkeypatch.setattr(os, "replace", replace)
+    _record(tmp_path, b'{"messages": ["a"]}', keep=True)
+    sink.clear_writer()
+    _record(tmp_path, b'{"messages": ["a"]}', keep=True)
+    tmp = [n for n in temps if n.endswith(".tmp")]
+    assert len(tmp) == 2 and tmp[0] != tmp[1], tmp
+    assert not list(run_trace.prompts_root().rglob("*.tmp"))
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file modes")
+def test_the_prompts_folder_is_private_on_posix(tmp_path: Path) -> None:
+    import stat
+
+    _writer, events = _record(tmp_path, b'{"messages": ["a"]}', keep=True)
+    folder = run_trace.prompts_root() / ("d" * 32)
+    for path in (run_trace.prompts_root(), folder):
+        assert stat.S_IMODE(path.stat().st_mode) == 0o700, path

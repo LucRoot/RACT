@@ -1141,7 +1141,13 @@ One per reply, as received. Fields: `finish_reason` (one of `stop`,
 (object: `input_tokens` (int or null), `output_tokens` (int or null),
 `reported` (bool; false when the provider sent no usage, and then both
 counts are null, never zero)), `response_digest` (hex; SHA-256 of the
-response body bytes exactly as received).
+response body bytes as the HTTP client hands them over: after it removes a
+`gzip` or `deflate` transfer encoding, so the digest covers the decoded reply,
+not the compressed bytes on the wire).
+
+In this build `ract eval` makes no model request of its own, so an eval run
+records no `model.*` events and keeps no bodies; ADR-0051 D4's "always on in
+`ract eval`" has no code to apply to yet.
 
 ```json
 {

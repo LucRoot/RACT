@@ -207,7 +207,10 @@ def _child_env() -> dict[str, str]:
         if key.startswith("RACT_") or key.endswith(("_KEY", "_TOKEN")):
             continue
         env[key] = value
-    return env
+    from tests.driver_state import isolated_state
+
+    # V7-11: a doc command never writes into the operator's own state folder.
+    return isolated_state(env)
 
 
 def run_allowed(block: Block, workdir: Path, timeout: float = 120.0) -> Result:

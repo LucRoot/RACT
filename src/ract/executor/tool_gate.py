@@ -395,6 +395,9 @@ class ToolInvocationGate:
                 "budget_max": self._budget.max_invocations,
             },
         )
+        # ADR-0051 D6: the sink error above is suppressed for the step, but a
+        # trace that could not take the pre-event has failed; the tool never runs.
+        require_trace()
 
         # Execute. A crash inside the tool still leaves the pre-event
         # on record; the post-event records ok=False + exception name.

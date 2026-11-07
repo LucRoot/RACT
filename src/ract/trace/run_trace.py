@@ -23,6 +23,7 @@ from typing import Any
 
 from ract.canonical import dumps_jcs
 from ract.trace import sink
+from ract.workspace_path import _is_link_or_junction as _is_link
 from ract.trace.events import Event, EventKind
 from ract.trace.writer import JsonlEventWriter
 
@@ -98,7 +99,7 @@ def _folder_summary(root: Path, depth: int) -> tuple[int, int]:
 def _walk_summary(root: Path, depth: int) -> tuple[int, int]:
     runs = 0
     size = 0
-    if not root.is_dir() or root.is_symlink():
+    if not root.is_dir() or _is_link(root):
         return 0, 0
     level = [root]
     for _ in range(depth):
@@ -106,13 +107,20 @@ def _walk_summary(root: Path, depth: int) -> tuple[int, int]:
             child
             for folder in level
             for child in folder.iterdir()
-            if child.is_dir() and not child.is_symlink()
+            if child.is_dir() and not _is_link(child)
         ]
     for run in level:
         runs += 1
-        for path in run.rglob("*"):
-            if path.is_file() and not path.is_symlink():
-                size += path.stat().st_size
+        # Not rglob: it would walk into a junction, which is_symlink does not see.
+        stack = [run]
+        while stack:
+            for path in stack.pop().iterdir():
+                if _is_link(path):
+                    continue
+                if path.is_dir():
+                    stack.append(path)
+                elif path.is_file():
+                    size += path.stat().st_size
     return runs, size
 
 
@@ -136,6 +144,62 @@ def trace_id_for(run_id: str) -> str:
     return hashlib.sha256(run_id.encode("utf-8")).hexdigest()[:32]
 
 
+class TraceRefused(ValueError):
+    """A trace that was found but is not read: a link or junction, or over the size cap."""
+
+
+def _readable(path: Path, *, folders: int) -> Path:
+    """*path* when it is a plain file under the cap, with *folders* plain parent folders."""
+    chain = [path, *list(path.parents)[:folders]]
+    if any(_is_link(p) for p in chain):
+        raise TraceRefused(
+            f"{path} is reached through a link or junction; it is not read"
+        )
+    if not path.is_file():
+        raise TraceRefused(f"{path} is not a file")
+    if path.stat().st_size > TRACE_MAX_BYTES:
+        raise TraceRefused(
+            f"{path} is over the trace size cap ({TRACE_MAX_BYTES // (1024 * 1024)} MiB)"
+        )
+    return path
+
+
+def locate_trace(
+    repo_root: Path | str,
+    run_id: str,
+    runs_root: Path | None = None,
+    *,
+    allow_path: bool = False,
+) -> Path | None:
+    """The one way ``ract verify --run`` and ``ract trace`` reach a run's trace (V7-11).
+
+    With *allow_path*, *run_id* may be an events file or a run's folder. Else it is
+    a run id: the trace in the user state folder comes first (where a real run
+    keeps it, D1), then ``<runs_root>/<id>/events.jsonl``. ``None`` when there is
+    none; :class:`TraceRefused` when one is there but is reached through a link or
+    junction, or is over the size cap. Every path is checked the same way.
+    """
+    if allow_path:
+        given = Path(run_id)
+        if os.path.lexists(given) and not given.is_dir():
+            return _readable(given, folders=1)
+        if os.path.lexists(given / "events.jsonl"):
+            return _readable(given / "events.jsonl", folders=1)
+    if not run_id or len(run_id) > 200 or any(c in run_id for c in "/\\\0"):
+        return None
+    try:
+        in_state = trace_path(repo_root, trace_id_for(run_id))
+    except ValueError:
+        in_state = None
+    if in_state is not None and os.path.lexists(in_state):
+        return _readable(in_state, folders=2)
+    if runs_root is not None:
+        under = runs_root / run_id / "events.jsonl"
+        if os.path.lexists(under):
+            return _readable(under, folders=2)
+    return None
+
+
 def find_trace(repo_root: Path | str, run_id: str) -> Path | None:
     """The trace of run *run_id* of this repository in the state folder, or None.
 
@@ -149,7 +213,10 @@ def find_trace(repo_root: Path | str, run_id: str) -> Path | None:
         path = trace_path(repo_root, trace_id_for(run_id))
     except ValueError:
         return None
-    if path.parent.is_symlink() or path.is_symlink() or not path.is_file():
+    if (
+        any(_is_link(p) for p in (path.parent.parent, path.parent, path))
+        or not path.is_file()
+    ):
         return None
     if path.stat().st_size > TRACE_MAX_BYTES:
         return None
@@ -232,13 +299,13 @@ def run_trace(
         return
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        if path.parent.is_symlink() or path.is_symlink():
-            raise OSError("the trace folder or file is a link")
+        if any(_is_link(p) for p in (path.parent.parent, path.parent, path)):
+            raise OSError("the trace folder or file is a link or junction")
+        writer = RunTraceWriter(path, bytes.fromhex(run_id_hex))
     except OSError as exc:
         raise TraceUnavailable(
             f"the trace folder {path.parent} cannot be created: {exc}. Nothing was run."
         ) from exc
-    writer = RunTraceWriter(path, bytes.fromhex(run_id_hex))
     writer.keep_prompts = keep_prompts
     sink.set_writer(writer)
     try:

@@ -44,9 +44,13 @@ RACT = Path(sysconfig.get_path("scripts")) / ("ract.exe" if os.name == "nt" else
 
 
 def _env() -> dict[str, str]:
+    from tests.driver_state import isolated_state
+
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith("RACT_")}
     env.pop("NO_COLOR", None)
-    return env
+    # V7-11: a run started by this driver keeps its trace in a temporary state
+    # folder, never in the operator's own (run as a script there is no conftest).
+    return isolated_state(env)
 
 
 def _workspace(

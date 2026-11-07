@@ -2565,6 +2565,9 @@ class Executor:
                         # Event sink failures must not fail the step;
                         # the WARN log above still records the bypass.
                         pass
+                    # ADR-0051 D6: a trace that could not take the bypass event
+                    # has failed; the tool never runs.
+                    require_trace()
                     tool_result = self.mcp_registry.call_tool(tool_name, tool_args)
                     if not tool_result.is_ok():
                         return Rooted(

@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Any
 
 from ract.git_run import run_git
-from ract.trace.events import Event
+from ract.trace.events import ChainBrokenError, Event
 from ract.trace.repair import repair as repair_events
 from ract.trace.writer import EventReader, JsonlEventWriter
 
@@ -44,25 +44,19 @@ from ract.trace.writer import EventReader, JsonlEventWriter
 def _run_events_path(runs_root: Path, run_id: str) -> Path:
     """Return the event-log path for ``run_id``: a run id under ``runs_root``, a run's
     folder, or the events file itself (B-220: a path was refused with rc 2 or 3)."""
-    given = Path(run_id)
-    if given.is_file():
-        return given
-    if (given / "events.jsonl").is_file():
-        return given / "events.jsonl"
-    under_root = runs_root / run_id / "events.jsonl"
-    if not under_root.is_file():
-        # V7-11 (ADR-0051 D1): a real run keeps its trace in the user state
-        # folder, filed under this repository (the current folder).
-        from ract.trace.run_trace import find_trace  # noqa: PLC0415
+    # V7-11: the same reader as ``ract verify --run`` (state folder first, every
+    # path checked for links, junctions and the size cap); the repository is the
+    # current folder or the nearest one above it with a ract.yaml.
+    from ract.trace.run_trace import TraceRefused, locate_trace  # noqa: PLC0415
 
-        here = Path.cwd().resolve()
-        repo = next(
-            (p for p in (here, *here.parents) if (p / "ract.yaml").is_file()), here
-        )
-        in_state = find_trace(repo, run_id)
-        if in_state is not None:
-            return in_state
-    return under_root
+    here = Path.cwd().resolve()
+    repo = next((p for p in (here, *here.parents) if (p / "ract.yaml").is_file()), here)
+    try:
+        found = locate_trace(repo, run_id, runs_root, allow_path=True)
+    except (TraceRefused, OSError) as exc:
+        print(f"[ract] trace refused: {exc}", file=sys.stderr)
+        raise SystemExit(2) from exc
+    return found if found is not None else runs_root / run_id / "events.jsonl"
 
 
 def _load_events(path: Path) -> list[Event]:
@@ -70,7 +64,12 @@ def _load_events(path: Path) -> list[Event]:
     # -- the CLI trace subcommands render everything at once and
     # the file lives within a single run's events.jsonl (bounded
     # size in practice).
-    return EventReader.read_all_events(path)
+    try:
+        return EventReader.read_all_events(path)
+    except (UnicodeDecodeError, RecursionError, ValueError, ChainBrokenError) as exc:
+        # V7-11: a trace that is not UTF-8 JSON lines is refused in words.
+        print(f"[ract] trace unreadable: {path}: {type(exc).__name__}", file=sys.stderr)
+        raise SystemExit(2) from exc
 
 
 def _events_up_to_step(events: list[Event], step_hex: str) -> list[Event]:

@@ -17,10 +17,14 @@ from typing import Any
 from ract.canonical import dumps_jcs
 from ract.trace import sink
 from ract.trace.run_trace import require_trace
+from ract.workspace_path import _is_link_or_junction as _is_link
 
 ADAPTER_RECORD_VERSION = "1"
 # ADR-0051 D4: the largest request body the body store keeps.
 MAX_KEPT_BODY_BYTES = 1024 * 1024
+# A kept body's file: the body JSON-escaped (up to six bytes per byte, as a control
+# byte becomes \u00XX) plus its few other keys.
+MAX_BODY_FILE_BYTES = 6 * MAX_KEPT_BODY_BYTES + 4096
 BODY_SCHEMA = "ract.prompt_body/1"
 _BODY_KEYS = {"schema", "request_digest", "redacted", "body"}
 _ROLE_SOURCE = {"system": "system", "tool": "tool_result"}
@@ -86,7 +90,7 @@ def _keep_body(
     root = prompts_root()
     folder = root / writer.run_id.hex()
     name = f"{digest}.json"
-    if root.is_symlink() or folder.is_symlink() or (folder / name).is_symlink():
+    if _is_link(root) or _is_link(folder) or _is_link(folder / name):
         return False, None, "link", None
     record = {
         "schema": BODY_SCHEMA,
@@ -96,10 +100,15 @@ def _keep_body(
     }
     try:
         folder.mkdir(parents=True, exist_ok=True)
-        if folder.is_symlink():
+        if os.name != "nt":
+            # Kept bodies are the run's own words: readable by the user only.
+            os.chmod(root, 0o700)
+            os.chmod(folder, 0o700)
+        if _is_link(folder):
             return False, None, "link", None
-        temp = folder / f".{name}.tmp"
-        if temp.is_symlink():
+        # One temporary name per write, so two writers never share one.
+        temp = folder / f".{name}.{os.getpid()}.{os.urandom(4).hex()}.tmp"
+        if _is_link(temp):
             return False, None, "link", None
         temp.write_text(json.dumps(record), encoding="utf-8")
         try:
@@ -125,9 +134,9 @@ def load_body(run_id_hex: str, name: str) -> dict[str, Any]:
     ):
         raise ValueError("a kept body is named by a run id and a request digest")
     path = prompts_root() / run_id_hex / name
-    if path.parent.is_symlink() or path.is_symlink() or not path.is_file():
+    if _is_link(path.parent) or _is_link(path) or not path.is_file():
         raise ValueError(f"no kept body {name}")
-    if path.stat().st_size > 2 * MAX_KEPT_BODY_BYTES:
+    if path.stat().st_size > MAX_BODY_FILE_BYTES:
         raise ValueError(f"the kept body {name} is over the size cap")
     record = json.loads(path.read_text(encoding="utf-8"))
     if (
@@ -137,6 +146,32 @@ def load_body(run_id_hex: str, name: str) -> dict[str, Any]:
     ):
         raise ValueError(f"the kept body {name} is not a {BODY_SCHEMA} record")
     return record
+
+
+# The closed key sets of the model events (EVENTS.md, schema 12): a payload with
+# any other key is reported by ``ract verify --run``.
+MODEL_EVENT_KEYS = {
+    "context.assembled": frozenset(
+        {"step_id", "items", "template_digest", "total_bytes"}
+    ),
+    "model.request": frozenset(
+        {
+            "provider",
+            "model",
+            "adapter",
+            "request_digest",
+            "context_digest",
+            "tool_schema_digest",
+            "purpose",
+            "attempt",
+            "body_kept",
+            "body_ref",
+            "body_reason",
+            "body_digest",
+        }
+    ),
+    "model.response": frozenset({"finish_reason", "usage", "response_digest"}),
+}
 
 
 def verify_kept_bodies(trace: Any) -> list[str]:
@@ -152,6 +187,13 @@ def verify_kept_bodies(trace: Any) -> list[str]:
 
     problems: list[str] = []
     for event in EventReader.read_all_events(trace):
+        allowed = MODEL_EVENT_KEYS.get(event.kind)
+        if allowed is not None:
+            extra = sorted(set(event.payload) - allowed - {"step_id_hex"})
+            if extra:
+                problems.append(
+                    f"{event.kind} has keys outside its record: {', '.join(extra)}"
+                )
         if event.kind != "model.request" or not event.payload.get("body_kept"):
             continue
         ref = str(event.payload.get("body_ref"))
