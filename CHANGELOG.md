@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- The tier-2 approval prompt says what "s for this session" covers: this exact path only. The tier-3 choice says this exact command only. A new session asks again.
 
 - `limits.wall_clock_minutes` in ract.yaml and `--max-minutes N` on `ract run` and `ract -p` (v0.7 WP5, V7-07). The limit is checked before each model request and each read-only tool call. At the limit the run stops with outcome `budget` and exit 4, the same context as the iteration limit (ADR-0049 D10). The smaller of the flag and the config applies, so a config cannot raise a flag. A running subprocess is not interrupted, and the executor's write-run tool gate is not covered yet.
 - A resumed run checks what it started on (V7-16): the run checkpoint (`ract.checkpoint/2`) records
