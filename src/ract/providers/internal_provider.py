@@ -90,7 +90,12 @@ class InternalProvider(ProviderAdapter):
                 check=False,
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
-            model_record.record_response(b"", None)
+            try:
+                model_record.record_response(b"", None)
+            except OSError as record_exc:  # the trace marked itself failed
+                print(
+                    f"[internal_provider] reply not recorded: {record_exc}", flush=True
+                )
             return Rooted(
                 value=None,
                 assumption="Internal command executes successfully.",

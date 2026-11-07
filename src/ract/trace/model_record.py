@@ -58,8 +58,15 @@ def context_items(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return items
 
 
-def _keep_body(body: bytes, digest: str) -> tuple[bool, str | None, str | None]:
-    """Keep *body* in the body store when the run asked for it: (kept, ref, reason)."""
+def _keep_body(
+    body: bytes, digest: str
+) -> tuple[bool, str | None, str | None, str | None]:
+    """Keep *body* in the body store when the run asked for it.
+
+    Returns (kept, ref, reason, body_digest); ``body_digest`` is the digest of the
+    body exactly as stored (after the redactor), which the trace records so that
+    a later check never trusts the stored file for anything.
+    """
     import json  # noqa: PLC0415
 
     from ract.redaction import redact  # noqa: PLC0415
@@ -67,9 +74,9 @@ def _keep_body(body: bytes, digest: str) -> tuple[bool, str | None, str | None]:
 
     writer = sink.current_writer()
     if not getattr(writer, "keep_prompts", False):
-        return False, None, None
+        return False, None, None, None
     if len(body) > MAX_KEPT_BODY_BYTES:
-        return False, None, "over_cap"
+        return False, None, "over_cap", None
     import os  # noqa: PLC0415
 
     from ract.trace.run_trace import TraceUnavailable  # noqa: PLC0415
@@ -80,7 +87,7 @@ def _keep_body(body: bytes, digest: str) -> tuple[bool, str | None, str | None]:
     folder = root / writer.run_id.hex()
     name = f"{digest}.json"
     if root.is_symlink() or folder.is_symlink() or (folder / name).is_symlink():
-        return False, None, "link"
+        return False, None, "link", None
     record = {
         "schema": BODY_SCHEMA,
         "request_digest": digest,
@@ -90,16 +97,20 @@ def _keep_body(body: bytes, digest: str) -> tuple[bool, str | None, str | None]:
     try:
         folder.mkdir(parents=True, exist_ok=True)
         if folder.is_symlink():
-            return False, None, "link"
+            return False, None, "link", None
         temp = folder / f".{name}.tmp"
         if temp.is_symlink():
-            return False, None, "link"
+            return False, None, "link", None
         temp.write_text(json.dumps(record), encoding="utf-8")
-        os.replace(temp, folder / name)
+        try:
+            os.replace(temp, folder / name)
+        except OSError:
+            temp.unlink(missing_ok=True)
+            raise
     except OSError as exc:
         writer.failure = f"the prompt store cannot be written to {folder}: {exc}"
         raise TraceUnavailable(writer.failure) from exc
-    return True, name, None
+    return True, name, None, _sha256(clean.encode("utf-8"))
 
 
 def load_body(run_id_hex: str, name: str) -> dict[str, Any]:
@@ -132,10 +143,10 @@ def verify_kept_bodies(trace: Any) -> list[str]:
     """Problems with the kept bodies of a run's trace: each against the trace's own digest.
 
     For every ``model.request`` that says a body was kept, the body is read as
-    untrusted data and its digest compared with the digest in the trace (not the
-    one in the body's own record, which an edit can change too). Empty when all
-    match. A body the redactor changed when it was kept cannot match by design;
-    it is skipped here and counted by :func:`redacted_kept_bodies`.
+    untrusted data and its digest compared with ``body_digest`` in the trace, the
+    digest of the body as it was stored (redacted or not); nothing in the stored
+    file, its ``redacted`` flag included, decides whether it is checked. Empty
+    when all match.
     """
     from ract.trace.writer import EventReader  # noqa: PLC0415
 
@@ -144,15 +155,17 @@ def verify_kept_bodies(trace: Any) -> list[str]:
         if event.kind != "model.request" or not event.payload.get("body_kept"):
             continue
         ref = str(event.payload.get("body_ref"))
-        expected = str(event.payload.get("request_digest"))
+        # The digest of the body as stored, from the trace (not the file); a log
+        # written before body_digest existed falls back to the request digest.
+        expected = str(
+            event.payload.get("body_digest") or event.payload.get("request_digest")
+        )
         try:
             record = load_body(event.run_id.hex(), ref)
         except (ValueError, OSError) as exc:
             problems.append(f"{ref}: {exc}")
             continue
-        if record.get("redacted"):
-            continue  # kept after the redactor changed it (D4): not comparable, not tampered
-        elif _sha256(str(record["body"]).encode("utf-8")) != expected:
+        if _sha256(str(record["body"]).encode("utf-8")) != expected:
             problems.append(f"{ref}: does not match the request digest in the trace")
     return problems
 
@@ -195,7 +208,7 @@ def record_request(
     """Emit ``context.assembled`` and ``model.request`` for one request about to be sent."""
     require_trace()
     digest = _sha256(body)
-    kept, ref, reason = _keep_body(body, digest)
+    kept, ref, reason, body_digest = _keep_body(body, digest)
     items = context_items(messages)
     system = b"".join(
         str(m.get("content", "")).encode("utf-8")
@@ -225,6 +238,7 @@ def record_request(
             "body_kept": kept,
             "body_ref": ref,
             "body_reason": reason,
+            "body_digest": body_digest,
         },
     )
 

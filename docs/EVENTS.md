@@ -1120,7 +1120,9 @@ the request body bytes exactly as sent, after the outbound secret scan),
 `tool_schema_digest` (hex or null), `purpose` (string), `attempt` (int,
 from 1), `body_kept` (bool), `body_ref` (string or null; the kept body's
 name in the body store, D4), `body_reason` (string or null; why a body the
-run asked to keep was not kept: `over_cap` past 1 MiB, or `link`).
+run asked to keep was not kept: `over_cap` past 1 MiB, or `link`),
+`body_digest` (hex or null; the digest of the kept body exactly as stored,
+after the redactor, which `ract verify --run` compares the stored file with).
 
 ```json
 {
@@ -1128,7 +1130,7 @@ run asked to keep was not kept: `over_cap` past 1 MiB, or `link`).
   "adapter": {"name": "openai_compatible", "version": "1"},
   "request_digest": "c0ffee...", "context_digest": "beef...",
   "tool_schema_digest": null, "purpose": "plan", "attempt": 1,
-  "body_kept": false, "body_ref": null, "body_reason": null
+  "body_kept": false, "body_ref": null, "body_reason": null, "body_digest": null
 }
 ```
 

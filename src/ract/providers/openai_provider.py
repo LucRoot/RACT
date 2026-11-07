@@ -635,7 +635,10 @@ class OpenAICompatibleProvider(ProviderAdapter):
         raw = getattr(response, "content", None)
         if not isinstance(raw, (bytes, bytearray)):
             raw = str(getattr(response, "text", "")).encode("utf-8")
-        model_record.record_response(bytes(raw), parsed)
+        status = getattr(response, "status_code", 200)
+        model_record.record_response(
+            bytes(raw), parsed if isinstance(status, int) and status < 400 else None
+        )
         response.raise_for_status()
         return response.json()
 

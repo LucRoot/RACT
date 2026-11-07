@@ -5503,6 +5503,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         from ract.trace.run_trace import TraceUnavailable  # noqa: PLC0415
 
+        controller.keep_prompts = bool(getattr(args, "keep_prompts", False))
         try:
             loop_result = controller.run(args.intent)
         except TraceUnavailable as exc:

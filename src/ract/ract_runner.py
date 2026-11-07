@@ -428,7 +428,7 @@ def run_ract(
             wall_clock.run_limit(seconds),
             run_trace.run_trace(
                 Path(config_path).resolve().parent,
-                _trace_run_id(),
+                _trace_run_id(kwargs.get("run_id")),
                 keep_prompts=keep_prompts,
             ),
         ):
@@ -454,8 +454,13 @@ def _current_trace_run_id() -> str | None:
     return run_id.hex() if isinstance(run_id, bytes) else None
 
 
-def _trace_run_id() -> str:
-    """The run id its trace is filed under: the ambient one when it is 32 hex, else a new one.
+def _trace_run_id(run_id: object = None) -> str:
+    """The run id its trace is filed under.
+
+    The run's own id when it has one (``ract run`` passes its checkpoint id, which
+    :func:`run_trace.trace_id_for` maps to 32 hex, so the id the operator sees finds
+    the trace and a resume appends to it); else the ambient one when it is 32 hex;
+    else a new one.
 
     The id is not bound as the ambient run id: code that compares stamps with the
     ambient id keeps the behaviour it had.
@@ -463,7 +468,10 @@ def _trace_run_id() -> str:
     import uuid  # noqa: PLC0415
 
     from ract.runtime import get_current_run_id  # noqa: PLC0415
+    from ract.trace.run_trace import trace_id_for  # noqa: PLC0415
 
+    if isinstance(run_id, str) and run_id:
+        return trace_id_for(run_id)
     ambient = get_current_run_id() or ""
     if len(ambient) == 32 and all(c in "0123456789abcdef" for c in ambient):
         return ambient

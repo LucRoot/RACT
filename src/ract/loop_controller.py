@@ -139,6 +139,8 @@ class LoopController:
         memory_root: Path | str | None = None,
     ) -> None:
         self.config_path = Path(config_path)
+        # V7-11: keep request bodies in the body store (`--keep-prompts`).
+        self.keep_prompts = False
         self.max_iterations = max(max_iterations, 1)
         self.stagnation_limit = max(stagnation_limit, 1)
         self.tunneling_limit = max(tunneling_limit, 1)
@@ -726,9 +728,12 @@ class LoopController:
             and all(c in "0123456789abcdef" for c in resolved_run_id)
             else uuid.uuid4().hex
         )
+        from ract.ract_runner import _configured_keep_prompts  # noqa: PLC0415
+
+        keep = self.keep_prompts or _configured_keep_prompts(self.config_path)
         with (
             bind_run_id(resolved_run_id),
-            run_trace.run_trace(self.project_dir, trace_id),
+            run_trace.run_trace(self.project_dir, trace_id, keep_prompts=keep),
         ):
             return self._run_bound(intent, done_callback=done_callback)
 

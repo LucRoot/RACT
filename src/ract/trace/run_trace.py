@@ -83,7 +83,19 @@ def prompts_root() -> Path:
 
 
 def _folder_summary(root: Path, depth: int) -> tuple[int, int]:
-    """(runs, bytes) under *root*: a run is a folder *depth* levels down; links are not followed."""
+    """(runs, bytes) under *root*: a run is a folder *depth* levels down; links are not followed.
+
+    A folder that cannot be read counts as far as it could be read (``ract doctor``
+    reports, it does not fail on this).
+    """
+    try:
+        return _walk_summary(root, depth)
+    except OSError as exc:
+        print(f"[trace] could not read {root} fully: {exc}", flush=True)
+        return 0, 0
+
+
+def _walk_summary(root: Path, depth: int) -> tuple[int, int]:
     runs = 0
     size = 0
     if not root.is_dir() or root.is_symlink():
@@ -112,6 +124,18 @@ def storage_summary() -> dict[str, tuple[int, int]]:
     }
 
 
+def trace_id_for(run_id: str) -> str:
+    """The 32-hex id a run's trace is filed under: the id itself when it is one, else its digest.
+
+    ``ract run`` names a run ``run-<time>-<suffix>`` (its checkpoint id); its trace
+    is filed under the first 32 hex characters of that name's SHA-256, so the id
+    the operator sees finds the trace and a resume of the run appends to it.
+    """
+    if len(run_id) == 32 and all(c in "0123456789abcdef" for c in run_id):
+        return run_id
+    return hashlib.sha256(run_id.encode("utf-8")).hexdigest()[:32]
+
+
 def find_trace(repo_root: Path | str, run_id: str) -> Path | None:
     """The trace of run *run_id* of this repository in the state folder, or None.
 
@@ -119,8 +143,10 @@ def find_trace(repo_root: Path | str, run_id: str) -> Path | None:
     run folder and the file must not be links, and a file over the cap is not
     offered for reading.
     """
+    if not run_id or len(run_id) > 200 or any(c in run_id for c in "/\\\0"):
+        return None
     try:
-        path = trace_path(repo_root, run_id)
+        path = trace_path(repo_root, trace_id_for(run_id))
     except ValueError:
         return None
     if path.parent.is_symlink() or path.is_symlink() or not path.is_file():

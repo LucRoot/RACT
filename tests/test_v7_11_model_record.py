@@ -540,3 +540,39 @@ def test_ract_verify_fails_on_a_tampered_kept_body(tmp_path: Path) -> None:
     bad = VerifyReport()
     verify_run(repo, run, tmp_path / "evals" / "runs", bad)
     assert bad.trace_failed and "kept bodies" in (bad.trace_line or "")
+
+
+def test_a_tampered_body_marked_redacted_is_still_caught(tmp_path: Path) -> None:
+    """Final-tip reader P1: the stored file's redacted flag decides nothing."""
+    from ract.trace import model_record
+
+    writer, events = _record(tmp_path, b'{"messages": ["a"]}', keep=True)
+    assert events[1].payload["body_digest"]
+    path = run_trace.prompts_root() / ("d" * 32) / events[1].payload["body_ref"]
+    record = json.loads(path.read_text(encoding="utf-8"))
+    record["body"] = "TAMPERED"
+    record["redacted"] = True
+    path.write_text(json.dumps(record), encoding="utf-8")
+    [problem] = model_record.verify_kept_bodies(writer.path)
+    assert "does not match" in problem
+
+
+def test_a_non_streamed_http_error_is_recorded_as_an_error(tmp_path: Path) -> None:
+    from unittest.mock import patch
+
+    import httpx
+
+    from ract.providers.local_http_provider import LocalHttpProvider
+
+    provider = LocalHttpProvider({"url": "http://127.0.0.1:11434/v1", "model": "m"})
+    request = httpx.Request("POST", "http://127.0.0.1:11434/v1/chat/completions")
+    reply = httpx.Response(500, json={"error": {"message": "boom"}}, request=request)
+    with run_trace.run_trace(tmp_path, "7" * 32) as writer:
+        with patch.object(provider.client, "post", return_value=reply):
+            provider.complete([{"role": "user", "content": "hi"}])
+    responses = [
+        e
+        for e in EventReader.read_all_events(writer.path)
+        if e.kind == "model.response"
+    ]
+    assert responses and all(r.payload["finish_reason"] == "error" for r in responses)

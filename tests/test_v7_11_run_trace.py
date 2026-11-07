@@ -321,3 +321,33 @@ def test_a_run_that_closes_with_a_failed_trace_ends_as_an_error(tmp_path: Path) 
             except Exception:  # noqa: BLE001  (a best-effort audit emit swallows it)
                 pass
     assert not sink.has_writer()
+
+
+def test_a_named_run_files_its_trace_under_its_name(tmp_path: Path) -> None:
+    """Final-tip reader P2: `ract verify --run run-...` finds the run ract run named."""
+    from ract.ract_runner import _trace_run_id
+    from ract.verify_cli import VerifyReport, verify_run
+
+    name = "run-20261107T100000Z-abc123"
+    trace_id = _trace_run_id(name)
+    assert trace_id == run_trace.trace_id_for(name) and len(trace_id) == 32
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    with run_trace.run_trace(repo, trace_id):
+        sink.emit("prompt.sent", {"n": 1})
+    assert run_trace.find_trace(repo, name) is not None
+    assert run_trace.find_trace(repo, "../" + name) is None
+    report = VerifyReport()
+    assert verify_run(repo, name, tmp_path / "evals" / "runs", report) is True
+
+
+def test_a_loop_keeps_bodies_when_asked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def body(intent: str, done_callback: object = None) -> str:
+        assert sink.current_writer().keep_prompts is True
+        return "done"
+
+    _repo, controller = _controller(tmp_path, monkeypatch, body)
+    controller.keep_prompts = True
+    assert controller.run("intent") == "done"
