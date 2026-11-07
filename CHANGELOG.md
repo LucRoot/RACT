@@ -13,10 +13,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `limits.wall_clock_minutes` in ract.yaml and `--max-minutes N` on `ract run` and `ract -p` (v0.7 WP5, V7-07). The limit is checked before each model request and each read-only tool call. At the limit the run stops with outcome `budget` and exit 4, the same context as the iteration limit (ADR-0049 D10). The smaller of the flag and the config applies, so a config cannot raise a flag. A running subprocess is not interrupted, and the executor's write-run tool gate is not covered yet.
 - A resumed run checks what it started on (V7-16): the run checkpoint (`ract.checkpoint/2`) records
   RACT's version, the provider, the model, a digest of the provider settings without credentials, and
-  the platform. Another minor or major version of RACT, or another provider or model, is refused before
-  anything is reset unless `ract run --resume` is given `--accept-version-change`; a changed provider
-  or model is asked about at a terminal. A checkpoint written before this version still resumes, with
-  a notice that there is nothing to compare.
+  the platform. Another minor or major version of RACT is refused before anything is reset unless
+  `ract run --resume` is given `--accept-version-change`. Another provider or model is asked about at a
+  terminal (and refused where no one can answer); the same flag accepts it. A changed platform or
+  settings gives a notice. A checkpoint written before this version still resumes, with a notice that
+  there is nothing to compare.
 
 ## [0.6.0] - 2026-11-04
 
