@@ -85,6 +85,16 @@ class CancelSignal(threading.Event):
         super().__init__()
         self._aborts_lock = threading.Lock()
         self._aborts: list[Callable[[], object]] = []
+        # V7-X1c (D-206 (3)): the first Ctrl-C asks the turn to stop at its next
+        # checkpoint; nothing in flight is aborted. ``set()`` is the hard stop.
+        self._stop = threading.Event()
+
+    def request_stop(self) -> None:
+        """Ask the turn to stop at its next checkpoint, aborting nothing in flight."""
+        self._stop.set()
+
+    def stop_requested(self) -> bool:
+        return self._stop.is_set()
 
     def add_abort(self, abort: Callable[[], object]) -> None:
         with self._aborts_lock:
@@ -339,6 +349,22 @@ def cancelled() -> bool:
     """True when the current context's turn has been interrupted."""
     event = _cancel.get()
     return bool(event is not None and event.is_set())
+
+
+def stop_requested() -> bool:
+    """True when the turn was asked to stop at its next checkpoint (V7-X1c)."""
+    event = _cancel.get()
+    asked = getattr(event, "stop_requested", None)
+    return bool(callable(asked) and asked())
+
+
+def at_checkpoint() -> bool:
+    """True when the turn must stop here: cancelled, or a stop was requested.
+
+    Called only at a checkpoint (before a step starts, before a model request,
+    before a tool call), so a stop request never cuts work in flight.
+    """
+    return cancelled() or stop_requested()
 
 
 def cancelled_within(seconds: float) -> bool:

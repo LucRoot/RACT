@@ -243,7 +243,19 @@ def test_exit_5_on_sigint(
 
     ws, server = _held_run(tmp_path, fake_model_server, monkeypatch)
     out, err = io.StringIO(), io.StringIO()
-    _when_requested(server, _thread.interrupt_main)
+
+    def two_presses() -> None:
+        # V7-X1c: the first Ctrl-C waits for the call in hand (held here for
+        # good); the second is the hard stop this test checks.
+        _thread.interrupt_main()
+        deadline = time.monotonic() + 10
+        while "interrupted at the next checkpoint" not in err.getvalue():
+            if time.monotonic() > deadline:
+                break
+            time.sleep(0.01)
+        _thread.interrupt_main()
+
+    _when_requested(server, two_presses)
 
     code = run_headless(
         ["-p", "--accept-edits", "fix add", "--output-format", "json"],

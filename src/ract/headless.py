@@ -746,7 +746,22 @@ def _run(
             if terminated.is_set():
                 break
     except KeyboardInterrupt:
-        cancel.set()
+        # V7-X1c (D-206 (3)): the first Ctrl-C asks the run to stop at its next
+        # checkpoint; a second one is the hard stop below.
+        if hasattr(cancel, "request_stop"):
+            cancel.request_stop()
+            print(
+                "interrupted at the next checkpoint (Ctrl-C again stops at once)",
+                file=err,
+            )
+            try:
+                while not done.wait(0.05):
+                    if terminated.is_set():
+                        break
+            except KeyboardInterrupt:
+                cancel.set()
+        else:
+            cancel.set()
         done.wait(_INTERRUPT_GRACE_SECONDS)
         return _finish(
             stream,

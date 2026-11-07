@@ -10,6 +10,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- The first Ctrl-C in a session turn or in `ract -p` stops the turn at its next checkpoint (v0.7,
+  V7-X1c): the screen says `interrupted at the next checkpoint` at once, the model call or tool in hand
+  finishes and its result is kept, and the turn stops before the next step, model request or tool
+  call. The step cut there is recorded as `interrupted`, never done, and the turn exits 5. A second
+  Ctrl-C is the hard stop it always was. A resumed run runs an interrupted step again.
 - Each `!<command>` shell escape in a session leaves one record in the project's `commands.jsonl` in
   the user state folder (v0.7, V7-X1a): `kind: shell_escape`, schema `ract.shell_escape/1`, the line as
   typed (redacted), the folder it ran in, the exit code (null when it could not start), when it started

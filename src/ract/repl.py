@@ -1743,7 +1743,7 @@ class ReplSession:
         except KeyboardInterrupt:
             self._interrupted.append(done)
             self._queue_held = True
-            return self._interrupt(done, cancel, turn_no, started)
+            return self._interrupt(done, cancel, turn_no, started, box=box)
         finally:
             if ahead is not None:
                 ahead.stop()
@@ -1893,8 +1893,44 @@ class ReplSession:
         cancel: threading.Event,
         turn_no: int,
         started: float,
+        *,
+        box: dict[str, int] | None = None,
     ) -> int:
-        """Ctrl-C during a turn: acknowledge now, stop writes, prompt within 2 s."""
+        """Ctrl-C during a turn.
+
+        V7-X1c (D-206 (3)): the first Ctrl-C asks the turn to stop at its next
+        checkpoint; the model call or tool in hand finishes and its result is
+        kept. A second Ctrl-C while it finishes is the hard stop below.
+        """
+        if box is not None and hasattr(cancel, "request_stop"):
+            self._events.emit(
+                "turn.interrupting",
+                {
+                    "elapsed_ms": 0,
+                    "cancellable": True,
+                    "stage": "checkpoint",
+                    "detail": "interrupted at the next checkpoint",
+                },
+                turn=turn_no,
+            )
+            cancel.request_stop()
+            try:
+                # A timed wait, so a second Ctrl-C is delivered (B-033 item 1).
+                while not done.wait(0.05):
+                    pass
+            except KeyboardInterrupt:
+                return self._hard_stop(done, cancel, turn_no, started)
+            return box.get("code", 5)
+        return self._hard_stop(done, cancel, turn_no, started)
+
+    def _hard_stop(
+        self,
+        done: threading.Event,
+        cancel: threading.Event,
+        turn_no: int,
+        started: float,
+    ) -> int:
+        """The hard stop: acknowledge now, stop writes, prompt within 2 s."""
         received = time.monotonic()
         self._events.emit(
             "turn.interrupting",

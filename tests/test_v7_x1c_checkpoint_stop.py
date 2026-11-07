@@ -1,0 +1,146 @@
+"""V7-X1c (D-206 (3), stage one): the first Ctrl-C stops the turn at its next checkpoint.
+
+The model call or tool in hand finishes and its result is kept; the turn stops
+before the next step, model request or tool call; a step cut there is
+``interrupted``, never done. A second Ctrl-C is the hard stop it always was.
+"""
+
+from __future__ import annotations
+
+import time
+
+from ract import turn_context
+from ract.executor.steps import unfinished_step_outcome
+
+
+def test_a_stop_request_aborts_nothing_in_flight() -> None:
+    signal = turn_context.CancelSignal()
+    aborted: list[str] = []
+    signal.add_abort(lambda: aborted.append("socket closed"))
+    turn_context.bind(signal)
+    try:
+        signal.request_stop()
+        assert aborted == []
+        assert not turn_context.cancelled()
+        assert turn_context.stop_requested() and turn_context.at_checkpoint()
+        signal.set()  # the second Ctrl-C
+        assert aborted == ["socket closed"] and turn_context.cancelled()
+    finally:
+        turn_context.bind(None)
+
+
+def test_nothing_bound_is_no_stop() -> None:
+    turn_context.bind(None)
+    assert not turn_context.stop_requested() and not turn_context.at_checkpoint()
+
+
+def test_a_step_cut_at_a_checkpoint_is_interrupted_never_done() -> None:
+    assert (
+        unfinished_step_outcome("x", cancelled=False, stop_requested=True)
+        == "interrupted"
+    )
+    assert (
+        unfinished_step_outcome("x", cancelled=True, stop_requested=True) == "skipped"
+    )
+    assert unfinished_step_outcome("x", cancelled=False) == "failed"
+
+
+def test_the_checklist_knows_the_word() -> None:
+    from ract.plan_state import STATES, VERDICTS
+
+    assert "interrupted" in STATES and VERDICTS["interrupted"] == "interrupted"
+
+
+def test_one_press_keeps_the_reply_in_hand_and_starts_no_further_step() -> None:
+    """Through the executor: Ctrl-C arrives while step 1's model call is in hand."""
+    from tests.test_executor import FakeAdapter, FakeRouter, _make_plan
+
+    from ract.executor import Executor
+    from ract.manager import Step
+
+    signal = turn_context.CancelSignal()
+    events: list[tuple[str, dict]] = []
+
+    class PressedDuringCall(FakeAdapter):
+        calls = 0
+
+        def complete(self, messages, **kwargs):  # noqa: ANN001, ANN003, ANN201
+            PressedDuringCall.calls += 1
+            signal.request_stop()  # the first Ctrl-C, mid-call
+            return super().complete(messages, **kwargs)
+
+    adapter = PressedDuringCall("mock", response_content="first answer")
+    steps = [
+        Step(action=f"step {n}", provider_hint="mock", expected_artifact="")
+        for n in (1, 2, 3)
+    ]
+    turn_context.bind(signal, lambda kind, data: events.append((kind, data)))
+    try:
+        result = Executor(FakeRouter(adapter)).execute(
+            intent="three steps", plan=_make_plan(steps)
+        )
+    finally:
+        turn_context.bind(None)
+
+    assert PressedDuringCall.calls == 1  # no request after the press
+    assert not result.is_ok()
+    assert "Interrupted at the next checkpoint" in (result.error or "")
+    finished = [d for k, d in events if k == "step.finished"]
+    outcomes = [d.get("outcome") for d in finished]
+    assert "done" in outcomes[:1], outcomes  # the call in hand finished and was kept
+    assert "interrupted" in outcomes, outcomes
+    started = [d for k, d in events if k == "step.started"]
+    assert len(started) <= 2, started  # step 3 never started
+    assert not signal.is_set()  # nothing was hard-stopped
+
+
+def test_ract_p_one_press_says_so_and_ends_on_its_own(
+    tmp_path, fake_model_server
+) -> None:  # noqa: ANN001
+    """`ract -p`: the first Ctrl-C is acknowledged, the call in hand finishes, the run ends."""
+    import os
+
+    from tests.fixtures.fake_model_server import Scenario
+    from tests.test_session_turn import _plan, _repo
+    from tests.ux import run_baseline as rb
+    from tests.ux.terminal_driver import spawn
+
+    slow = Scenario.from_dict(
+        {
+            "turns": [
+                {
+                    "reply": {
+                        "kind": "text",
+                        "content": _plan(""),
+                        "first_byte_delay": 3,
+                    },
+                    "repeat": True,
+                }
+            ]
+        }
+    )
+    server = fake_model_server(slow)
+    ws = _repo(tmp_path, server.base_url)
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("RACT_")}
+    session = spawn(
+        [str(rb.RACT), "-p", "explain this project"],
+        cwd=str(ws),
+        env=env,
+        cols=100,
+        rows=30,
+    )
+    try:
+        deadline = time.monotonic() + 30
+        while not server.chat_requests and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert server.chat_requests, "the model never got the question"
+        session.ctrl_c()
+        assert session.expect("interrupted at the next checkpoint", 5)
+        deadline = time.monotonic() + 30
+        while session.alive() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        assert not session.alive(), "one press must not need a second to end the run"
+    finally:
+        recording = session.close()
+    assert "Traceback" not in recording.plain
+    assert len(server.chat_requests) == 1, "a request was made after the press"

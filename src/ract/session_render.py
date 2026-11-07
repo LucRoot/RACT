@@ -225,6 +225,13 @@ class PlainRenderer:
             self._line(f"running queued: {d.get('input', '')}")
 
     def _on_turn_interrupting(self, d: dict[str, Any]) -> None:
+        if d.get("stage") == "checkpoint":
+            # V7-X1c: the first Ctrl-C; the call in hand finishes and is kept.
+            self._line("interrupted at the next checkpoint")
+            self._line(
+                "  what is running now finishes and is kept; Ctrl-C again stops at once"
+            )
+            return
         self._stop_requested = True
         self._line("stopping...")
         if not d.get("cancellable", True):

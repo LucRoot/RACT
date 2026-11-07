@@ -303,6 +303,8 @@ _EXIT_CODES: tuple[tuple[re.Pattern[str], int], ...] = (
     (re.compile(r"stopped: this run used", re.I), 4),
     # A run past its wall-clock limit (D-115, V7-07): the same exit, outcome budget.
     (re.compile(r"stopped: this run reached its wall-clock limit", re.I), 4),
+    # V7-X1c: stopped at a checkpoint after the first Ctrl-C, the interrupted exit.
+    (re.compile(r"Interrupted at the next checkpoint", re.I), 5),
     (
         re.compile(
             r"actively refused|unreachable|Request failed|ConnectError|timed out"

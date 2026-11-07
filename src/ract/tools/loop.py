@@ -606,7 +606,7 @@ def _drive(
     summarize = False
     tokens = 0
     for _turn in range(budgets.max_turns):
-        if turn_context.cancelled():
+        if turn_context.at_checkpoint():
             return _stopped("Interrupted; no further request was made.", "interrupted")
         if time.monotonic() > deadline:
             return _stopped(
@@ -671,7 +671,7 @@ def _drive(
                         )
                     )
                     continue
-                if turn_context.cancelled():
+                if turn_context.at_checkpoint():
                     break
                 wall_stop = wall_clock.stop_if_exhausted()
                 if wall_stop:

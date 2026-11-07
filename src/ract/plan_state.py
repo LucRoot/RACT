@@ -13,12 +13,13 @@ from typing import Any
 from ract.session_events import SessionEvent, safe_text
 
 # The checklist state words (B-053a), and the harness verdict word for each.
-STATES = ("pending", "running", "done", "failed", "refused", "skipped")
+STATES = ("pending", "running", "done", "failed", "refused", "skipped", "interrupted")
 VERDICTS = {
     "done": "passed",
     "failed": "failed",
     "refused": "refused",
     "skipped": "skipped",
+    "interrupted": "interrupted",
 }
 
 
