@@ -66,8 +66,14 @@ def _load_events(path: Path) -> list[Event]:
     # size in practice).
     try:
         return EventReader.read_all_events(path)
-    except (UnicodeDecodeError, RecursionError, ValueError, ChainBrokenError) as exc:
-        # V7-11: a trace that is not UTF-8 JSON lines is refused in words.
+    except (
+        UnicodeDecodeError,
+        RecursionError,
+        ValueError,
+        ChainBrokenError,
+        OSError,
+    ) as exc:
+        # V7-11: a trace that is not UTF-8 JSON lines, or cannot be read, is refused in words.
         print(f"[ract] trace unreadable: {path}: {type(exc).__name__}", file=sys.stderr)
         raise SystemExit(2) from exc
 
@@ -523,11 +529,29 @@ def cmd_verify(args: argparse.Namespace) -> int:
     if not log_path.is_file():
         print(f"[ract] no event log at {log_path}", file=sys.stderr)
         return 3
-    result = _verify_trace(
-        log_path,
-        run_id_hex=args.run_id,
-        force_cold=args.cold,
-    )
+    # The warm-verify sidecar is named by the run: the id when one was given,
+    # else the run folder's own name (a path argument never names a file).
+    from ract.trace.run_trace import _plain_name  # noqa: PLC0415
+
+    sidecar_id = args.run_id if _plain_name(args.run_id) else log_path.parent.name
+    try:
+        result = _verify_trace(
+            log_path,
+            run_id_hex=sidecar_id,
+            force_cold=args.cold,
+        )
+    except (
+        UnicodeDecodeError,
+        RecursionError,
+        ValueError,
+        ChainBrokenError,
+        OSError,
+    ) as exc:
+        print(
+            f"[ract] trace unreadable: {log_path}: {type(exc).__name__}",
+            file=sys.stderr,
+        )
+        return 1
     payload = {
         "run_id": args.run_id,
         "log_path": str(log_path),
@@ -572,11 +596,11 @@ def _trace_command(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="ract trace",
         description=(
-            "Operate on the event trace (SUBSTRATE §6). The event log at "
-            "evals/runs/<run_id>/events.jsonl is replayable, forkable, "
-            "diffable, and convertible to regression tests. No shipped "
-            "command writes one in this build; the verbs read or repair a "
-            "file made by other tooling."
+            "Operate on the event trace (SUBSTRATE §6). Every run writes its "
+            "trace to events.jsonl under runs/ in the user state folder; a run "
+            "id finds it there, then under evals/runs/<run_id>/, and a path to "
+            "an events file or a run folder is read as given. The verbs replay, "
+            "fork, diff, verify, repair and convert it to regression tests."
         ),
     )
     parser.add_argument(

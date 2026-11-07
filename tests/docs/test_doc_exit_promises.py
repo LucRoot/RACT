@@ -77,8 +77,9 @@ def test_memory_verify_consistency_on_a_fresh_repo_is_unavailable(
     assert "UNAVAILABLE" in proc.stdout + proc.stderr
 
 
-def test_trace_help_names_no_writer(tmp_path: Path) -> None:
-    """README and the verb index: no shipped command writes an event log."""
+def test_trace_help_says_where_a_run_writes_its_trace(tmp_path: Path) -> None:
+    """V7-11: every run writes a trace; the help says where, not that none is written."""
     proc = _ract(tmp_path, "trace", "--help")
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "No shipped command writes one" in proc.stdout
+    assert "user state folder" in proc.stdout
+    assert "No shipped command writes one" not in proc.stdout

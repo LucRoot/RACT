@@ -723,9 +723,8 @@ class LoopController:
         from ract.trace import run_trace  # noqa: PLC0415
 
         trace_id = (
-            resolved_run_id
-            if len(resolved_run_id) == 32
-            and all(c in "0123456789abcdef" for c in resolved_run_id)
+            run_trace.trace_id_for(resolved_run_id)
+            if resolved_run_id
             else uuid.uuid4().hex
         )
         from ract.ract_runner import _configured_keep_prompts  # noqa: PLC0415

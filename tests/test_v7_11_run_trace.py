@@ -625,3 +625,167 @@ def test_a_trace_that_cannot_be_opened_refuses_the_run_in_words(
         with run_trace.run_trace(tmp_path, RUN):
             ran.append(True)
     assert ran == [] and not sink.has_writer()
+
+
+def test_a_trace_copied_from_another_run_does_not_pass_as_this_one(
+    tmp_path: Path,
+) -> None:
+    """Fresh reader P2 (round 5): the cold check took the run id from the trace itself."""
+    import shutil
+
+    from ract.verify_cli import VerifyReport, verify_run
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    with run_trace.run_trace(repo, "e" * 32) as other:
+        sink.emit("prompt.sent", {"n": 1})
+    mine = run_trace.trace_path(repo, RUN)
+    mine.parent.mkdir(parents=True)
+    shutil.copyfile(other.path, mine)
+    report = VerifyReport()
+    assert verify_run(repo, RUN, tmp_path / "evals" / "runs", report) is True
+    assert report.trace_failed and "another run" in report.trace_line, report.trace_line
+
+
+def test_a_loop_named_by_a_non_hex_id_is_found_by_that_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fresh reader P2 (round 5): the loop used a random id for a non-hex name."""
+
+    def body(intent: str, done_callback: object = None) -> str:
+        sink.emit("prompt.sent", {"step": "planning"})
+        return "done"
+
+    repo, controller = _controller(tmp_path, monkeypatch, body)
+    monkeypatch.setattr(controller, "_resolve_or_mint_run_id", lambda: "loop-run-7")
+    controller.run("intent")
+    assert run_trace.find_trace(repo, "loop-run-7") is not None
+
+
+@pytest.mark.parametrize("name", ["C:x", "..", ".", "a:b"])
+def test_a_run_id_that_is_a_drive_or_dot_folder_finds_nothing(
+    tmp_path: Path, name: str
+) -> None:
+    """Fresh reader P3: on Windows "C:x" left runs_root; ".." read its parent."""
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    (tmp_path / "events.jsonl").write_bytes(b"{}\n")
+    assert run_trace.locate_trace(tmp_path, name, runs) is None
+
+
+def test_the_storage_summary_counts_past_an_unreadable_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fresh reader P3: one unreadable folder made ract doctor report zero."""
+    for key in ("a" * 16, "b" * 16):
+        run = run_trace.runs_root() / key / RUN
+        run.mkdir(parents=True)
+        (run / "events.jsonl").write_bytes(b"x" * 10)
+    real = Path.iterdir
+
+    def iterdir(self: Path):  # noqa: ANN202
+        if self.name == "b" * 16:
+            raise PermissionError(13, "Access is denied")
+        return real(self)
+
+    monkeypatch.setattr(Path, "iterdir", iterdir)
+    assert run_trace.storage_summary()["runs"] == (1, 10)
+
+
+def test_a_tool_does_not_run_when_its_event_fails_before_the_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fresh reader P3: a failure in the redactor set no failure, so the tool ran."""
+    from ract import redaction as redaction_module
+    from ract.executor.tool_gate import (
+        ToolArgSchema,
+        ToolBudget,
+        ToolDefinition,
+        ToolInvocationGate,
+        ToolRegistry,
+    )
+
+    ran: list[str] = []
+    registry = ToolRegistry()
+    registry.register(
+        ToolDefinition(
+            tool_id="t", schema=ToolArgSchema(), call=lambda: ran.append("t")
+        )
+    )
+    gate = ToolInvocationGate(
+        registry=registry, declared_tool_ids=frozenset({"t"}), budget=ToolBudget()
+    )
+
+    def broken(payload: object) -> object:
+        raise ValueError("redactor failed")
+
+    monkeypatch.setattr(redaction_module, "redact_values", broken)
+    with (
+        pytest.raises(run_trace.TraceUnavailable),
+        run_trace.run_trace(tmp_path, RUN),
+        pytest.raises(run_trace.TraceUnavailable),
+    ):
+        gate.invoke("t", {})
+    assert ran == []
+
+
+def test_ract_trace_refuses_a_log_it_cannot_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from ract.trace import cli_trace
+
+    def denied(path: object) -> list:
+        raise PermissionError(13, "Access is denied")
+
+    monkeypatch.setattr(EventReader, "read_all_events", staticmethod(denied))
+    with pytest.raises(SystemExit) as stop:
+        cli_trace._load_events(tmp_path / "events.jsonl")
+    assert stop.value.code == 2
+    assert "unreadable" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "data",
+    [b"\xff\xfe\x00\n{}\n", b"[" * 200000 + b"\n{}\n"],
+    ids=["not-utf-8", "deep-nesting"],
+)
+def test_ract_trace_verify_refuses_an_unreadable_log_in_words(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], data: bytes
+) -> None:
+    import argparse
+
+    from ract.trace import cli_trace
+
+    log = tmp_path / "events.jsonl"
+    log.write_bytes(data)
+    args = argparse.Namespace(
+        runs_root=tmp_path / "runs", run_id=str(log), cold=True, json_output=False
+    )
+    assert cli_trace.cmd_verify(args) in (1, 2)
+    captured = capsys.readouterr()
+    assert "Traceback" not in captured.err
+
+
+def test_ract_trace_verify_given_a_path_writes_its_sidecar_in_the_run_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A path argument names no file: the warm-verify sidecar stays beside the log."""
+    import argparse
+
+    from ract.trace import cli_trace
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    with run_trace.run_trace(repo, RUN) as writer:
+        sink.emit("prompt.sent", {"n": 1})
+    run_folder = tmp_path / "a" / "b" / "run1"
+    run_folder.mkdir(parents=True)
+    (run_folder / "events.jsonl").write_bytes(writer.path.read_bytes())
+    monkeypatch.chdir(tmp_path / "a" / "b")
+    before = {p for p in tmp_path.rglob("*") if p.is_file()}
+    args = argparse.Namespace(
+        runs_root=tmp_path / "runs", run_id="../b/run1", cold=False, json_output=True
+    )
+    assert cli_trace.cmd_verify(args) == 0
+    written = {p for p in tmp_path.rglob("*") if p.is_file()} - before
+    assert written and all(p.parent == run_folder for p in written), written

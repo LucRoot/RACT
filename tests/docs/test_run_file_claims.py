@@ -94,9 +94,11 @@ def test_every_run_created_name_a_document_mentions_is_allowed() -> None:
                 ), f"{doc.name}: {name!r} is not in the measured run-file list"
 
 
-def test_the_trace_verbs_say_no_shipped_command_writes_a_log() -> None:
+def test_the_trace_verbs_say_every_run_writes_a_trace() -> None:
+    """V7-11: every run writes a trace in the state folder; the old "no writer" line is gone."""
     from ract import cli_help
 
-    assert "No shipped command writes one" in cli_help.VERB_DESCRIPTIONS["trace"]
+    assert "Every run writes one" in cli_help.VERB_DESCRIPTIONS["trace"]
     readme = (REPO / "README.md").read_text(encoding="utf-8")
-    assert "No shipped command writes one in this build" in readme
+    assert "Every run writes one under runs/ in the user state folder" in readme
+    assert "No shipped command writes one" not in readme

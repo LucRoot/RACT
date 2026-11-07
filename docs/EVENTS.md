@@ -17,8 +17,9 @@ is recorded as `context.assembled`, `model.request` and `model.response`
 every iteration included. A process holds one run writer at a time: a run
 started inside another run writes into the outer run's trace, and one that asks
 to keep bodies turns the body store on for the rest of the outer run.
-`ract verify --run` also checks each kept body against the request digest in
-the trace. The egress ledger, the signed sidecars
+`ract verify --run` also checks each kept body against the body digest in the
+trace (`body_digest`, the digest of the body as stored), and that every event
+of the trace belongs to the run it is filed under. The egress ledger, the signed sidecars
 and the rootknot store keep their records, and `--output-format
 stream-json` still gives the session events
 ([`EVENTS_SESSION.md`](EVENTS_SESSION.md)). A 0.6.0 run wrote no trace

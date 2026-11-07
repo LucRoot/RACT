@@ -208,7 +208,7 @@ def verify_kept_bodies(trace: Any) -> list[str]:
             problems.append(f"{ref}: {exc}")
             continue
         if _sha256(str(record["body"]).encode("utf-8")) != expected:
-            problems.append(f"{ref}: does not match the request digest in the trace")
+            problems.append(f"{ref}: does not match the body digest in the trace")
     return problems
 
 

@@ -522,6 +522,26 @@ def verify_run(repo: Path, run_id: str, runs_root: Path, report: VerifyReport) -
         report.trace_line = TRACE_NONE.replace("trace: ", "")
         return False
     log_path = found
+    from ract.trace.run_trace import runs_root as _state_runs, trace_id_for  # noqa: PLC0415
+
+    if log_path.resolve().is_relative_to(_state_runs().resolve()):
+        # The cold check takes the run id from the trace itself; a trace copied in
+        # from another run must not pass as this one's (ADR-0051 D1).
+        from ract.trace.writer import EventReader  # noqa: PLC0415
+
+        expected = trace_id_for(run_id)
+        try:
+            others = {e.run_id.hex() for e in EventReader.read_all_events(log_path)} - {
+                expected
+            }
+        except (UnicodeDecodeError, RecursionError, ValueError, RuntimeError, OSError):
+            others = set()  # the chain check below reports an unreadable trace
+        if others:
+            report.trace_line = (
+                f"belongs to another run (events of {', '.join(sorted(others))[:80]})"
+            )
+            report.trace_failed = True
+            return True
     from ract.trace.verify import verify_trace
 
     try:

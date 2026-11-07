@@ -262,7 +262,7 @@ module_10, Lens A M8 closure).
 - `ract explain`: Explain a plan, step, or artifact with its provenance chain.
 - `ract consolidate`: Scan for consolidation candidates and propose merges.
 - `ract report`: Render run reports in markdown or HTML.
-- `ract trace`: Inspect an events.jsonl trace file, if one exists. No shipped command writes one in this build.
+- `ract trace`: Inspect a run's events.jsonl trace. Every run writes one under runs/ in the user state folder.
 - `ract quality`: Compute the plan quality scorecard.
 - `ract load-bearing`: Inspect or manage load-bearing annotations across the workspace.
 - `ract novelty`: Report novelty budget usage and scan for overruns.

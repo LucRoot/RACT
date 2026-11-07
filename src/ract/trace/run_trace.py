@@ -86,19 +86,9 @@ def prompts_root() -> Path:
 def _folder_summary(root: Path, depth: int) -> tuple[int, int]:
     """(runs, bytes) under *root*: a run is a folder *depth* levels down; links are not followed.
 
-    A folder that cannot be read counts as far as it could be read (``ract doctor``
-    reports, it does not fail on this).
+    A folder or file that cannot be read is skipped with a note, and the rest is
+    counted (``ract doctor`` reports, it does not fail on this).
     """
-    try:
-        return _walk_summary(root, depth)
-    except OSError as exc:
-        print(f"[trace] could not read {root} fully: {exc}", flush=True)
-        return 0, 0
-
-
-def _walk_summary(root: Path, depth: int) -> tuple[int, int]:
-    runs = 0
-    size = 0
     if not root.is_dir() or _is_link(root):
         return 0, 0
     level = [root]
@@ -106,22 +96,36 @@ def _walk_summary(root: Path, depth: int) -> tuple[int, int]:
         level = [
             child
             for folder in level
-            for child in folder.iterdir()
+            for child in _entries(folder)
             if child.is_dir() and not _is_link(child)
         ]
+    runs = 0
+    size = 0
     for run in level:
         runs += 1
         # Not rglob: it would walk into a junction, which is_symlink does not see.
         stack = [run]
         while stack:
-            for path in stack.pop().iterdir():
+            for path in _entries(stack.pop()):
                 if _is_link(path):
                     continue
                 if path.is_dir():
                     stack.append(path)
                 elif path.is_file():
-                    size += path.stat().st_size
+                    try:
+                        size += path.stat().st_size
+                    except OSError as exc:
+                        print(f"[trace] could not read {path}: {exc}", flush=True)
     return runs, size
+
+
+def _entries(folder: Path) -> list[Path]:
+    """The entries of *folder*, or none (with a note) when it cannot be read."""
+    try:
+        return list(folder.iterdir())
+    except OSError as exc:
+        print(f"[trace] could not read {folder}: {exc}", flush=True)
+        return []
 
 
 def storage_summary() -> dict[str, tuple[int, int]]:
@@ -164,6 +168,16 @@ def _readable(path: Path, *, folders: int) -> Path:
     return path
 
 
+def _plain_name(run_id: str) -> bool:
+    """A run id that names a folder and nothing else (no path, drive, or dot folder)."""
+    return (
+        bool(run_id)
+        and len(run_id) <= 200
+        and run_id not in (".", "..")
+        and not any(c in run_id for c in "/\\:\0")
+    )
+
+
 def locate_trace(
     repo_root: Path | str,
     run_id: str,
@@ -185,7 +199,7 @@ def locate_trace(
             return _readable(given, folders=1)
         if os.path.lexists(given / "events.jsonl"):
             return _readable(given / "events.jsonl", folders=1)
-    if not run_id or len(run_id) > 200 or any(c in run_id for c in "/\\\0"):
+    if not _plain_name(run_id):
         return None
     try:
         in_state = trace_path(repo_root, trace_id_for(run_id))
@@ -207,20 +221,10 @@ def find_trace(repo_root: Path | str, run_id: str) -> Path | None:
     run folder and the file must not be links, and a file over the cap is not
     offered for reading.
     """
-    if not run_id or len(run_id) > 200 or any(c in run_id for c in "/\\\0"):
-        return None
     try:
-        path = trace_path(repo_root, trace_id_for(run_id))
-    except ValueError:
+        return locate_trace(repo_root, run_id)
+    except (TraceRefused, OSError):
         return None
-    if (
-        any(_is_link(p) for p in (path.parent.parent, path.parent, path))
-        or not path.is_file()
-    ):
-        return None
-    if path.stat().st_size > TRACE_MAX_BYTES:
-        return None
-    return path
 
 
 class RunTraceWriter(JsonlEventWriter):
@@ -249,13 +253,22 @@ class RunTraceWriter(JsonlEventWriter):
 
         if self.failure is not None:
             raise TraceWriteError(self.failure)
-        return super().emit(
-            kind,
-            redact_values(payload),
-            step_id=step_id,
-            parent_id=parent_id,
-            timestamp_ns=timestamp_ns,
-        )
+        try:
+            return super().emit(
+                kind,
+                redact_values(payload),
+                step_id=step_id,
+                parent_id=parent_id,
+                timestamp_ns=timestamp_ns,
+            )
+        except TraceWriteError:
+            raise
+        except Exception as exc:
+            # A caller may swallow this; the next require_trace() still stops (D6).
+            self.failure = (
+                f"a {kind} event could not be recorded: {type(exc).__name__}: {exc}"
+            )
+            raise TraceWriteError(self.failure) from exc
 
     def _write_line(self, event: Event) -> None:
         line = len(dumps_jcs(event.to_canonical_dict())) + 1

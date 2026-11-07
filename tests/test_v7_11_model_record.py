@@ -449,7 +449,7 @@ def test_editing_a_kept_body_and_its_digest_is_still_caught(tmp_path: Path) -> N
     path.write_text(json.dumps(record), encoding="utf-8")
     assert model_record.body_matches(model_record.load_body("d" * 32, ref))
     [problem] = model_record.verify_kept_bodies(writer.path)
-    assert "does not match the request digest in the trace" in problem
+    assert "does not match the body digest in the trace" in problem
 
 
 def test_a_nested_run_asked_to_keep_turns_the_store_on(tmp_path: Path) -> None:
