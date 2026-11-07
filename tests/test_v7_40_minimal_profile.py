@@ -82,6 +82,46 @@ def test_minimal_profile_loads_no_hooks_mcp_or_retrieval(
     assert not harness.mcp_registry.has_servers()
 
 
+class _ServersRegistry:
+    def has_servers(self) -> bool:
+        return True
+
+
+def _as_a_trusted_repository(harness: Harness, hooks_dir: Path) -> None:
+    from ract.hook_system import HookManager
+
+    hooks = HookManager(hooks_dir)
+    hooks.register("pre", "marker", [sys.executable, "-c", "pass"])
+    harness.hook_manager = hooks
+    harness.executor.hook_manager = hooks
+    harness.mcp_registry = _ServersRegistry()  # type: ignore[assignment]
+    harness.executor.mcp_registry = harness.mcp_registry  # type: ignore[assignment]
+
+
+def test_minimal_profile_clears_the_executors_hooks_and_mcp(
+    tmp_path: Path, fake_model_server
+) -> None:  # noqa: ANN001
+    """The executor runs the hooks and the tool_call steps, so it is what minimal must clear."""
+    ws = _workspace(tmp_path, fake_model_server)
+    harness = _harness(ws)
+    _as_a_trusted_repository(harness, tmp_path / "hooks")
+    harness.apply_profile("minimal")
+    assert harness.executor.hook_manager is None
+    assert harness.executor.mcp_registry is not None
+    assert not harness.executor.mcp_registry.has_servers()
+
+
+def test_standard_profile_keeps_the_executors_hooks_and_mcp(
+    tmp_path: Path, fake_model_server
+) -> None:  # noqa: ANN001
+    ws = _workspace(tmp_path, fake_model_server)
+    harness = _harness(ws)
+    _as_a_trusted_repository(harness, tmp_path / "hooks")
+    harness.apply_profile("standard")
+    assert harness.executor.hook_manager is not None
+    assert harness.executor.mcp_registry.has_servers()
+
+
 def test_an_unknown_profile_is_refused(tmp_path: Path, fake_model_server) -> None:  # noqa: ANN001
     ws = _workspace(tmp_path, fake_model_server)
     with pytest.raises(ValueError, match="unknown profile"):

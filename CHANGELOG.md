@@ -9,9 +9,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
-- The tier-2 approval prompt says what "s for this session" covers: this exact path only. The tier-3 choice says this exact command only. A new session asks again.
 
-- `limits.wall_clock_minutes` in ract.yaml and `--max-minutes N` on `ract run` and `ract -p` (v0.7 WP5, V7-07). The limit is checked before each model request and each read-only tool call. At the limit the run stops with outcome `budget` and exit 4, the same context as the iteration limit (ADR-0049 D10). The smaller of the flag and the config applies, so a config cannot raise a flag. A running subprocess is not interrupted, and the executor's write-run tool gate is not covered yet.
+- `--profile minimal` on `ract run` and `ract -p` (v0.7 WP4, V7-40, V7-41): the run loads no hook, no
+  MCP server and no retrieval index, and the step agent loop offers only the read, search, edit, write,
+  patch and run-tests tools. Every safety check stays on (the path jail, the approvals, the budgets). It
+  is a flag only; the model cannot choose it.
+- `limits.wall_clock_minutes` in ract.yaml and `--max-minutes N` on `ract run` and `ract -p` (v0.7 WP5, V7-07). The limit is checked before each model request and each tool call. At the limit the run stops with outcome `budget` and exit 4, the same context as the iteration limit (ADR-0049 D10). The smaller of the flag and the config applies, so a config cannot raise a flag. A running subprocess is not interrupted, and the executor's write-run tool gate is not covered yet.
 - A resumed run checks what it started on (V7-16): the run checkpoint (`ract.checkpoint/2`) records
   RACT's version, the provider, the model, a digest of the provider settings without credentials, and
   the platform. Another minor or major version of RACT is refused before anything is reset unless
@@ -19,6 +22,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   terminal (and refused where no one can answer); the same flag accepts it. A changed platform or
   settings gives a notice. A checkpoint written before this version still resumes, with a notice that
   there is nothing to compare.
+- The tier-2 approval prompt says what "s for this session" covers: this exact path only. The tier-3 choice says this exact command only. A new session asks again.
 
 ## [0.6.0] - 2026-11-04
 

@@ -635,6 +635,11 @@ class Harness:
             self.hook_manager = None
             self.mcp_registry = McpToolRegistry.from_config({})
             self.retrieval_adapter = None
+            # The executor was built with the harness's hooks and MCP registry; it keeps its own
+            # references, so they are cleared there too. With no MCP server the executor refuses
+            # every tool_call step, so the MCP tools wired into the substrate loop are not reached.
+            self.executor.hook_manager = None
+            self.executor.mcp_registry = self.mcp_registry
 
     @classmethod
     def from_config_path(
