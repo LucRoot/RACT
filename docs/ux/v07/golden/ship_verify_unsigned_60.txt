@@ -1,0 +1,8 @@
+ship verify: report b84e3f01c27d...
+
+report digest: present
+commit: HEAD (3f2a9c1)
+approval: unsigned (a note, no operator signature)
+
+result: approval unsigned (exit 3)
+a note is not proof; --require-approval does not accept it

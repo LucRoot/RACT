@@ -35,9 +35,11 @@ a gate that could not run is `not_run`, and a blocking `not_run` fails the check
 
 ## `ract ship verify <report> [--require-approval]`
 
-- Three checks, each on a line: the report digest, the commit (HEAD or `--commit`), and the approval (`present` or
-  `missing`). The result line gives the exit code: `0` all present, `1` a check failed, `3` the approval is missing
-  under `--require-approval`.
+- Three checks, each on a line: the report digest, the commit (HEAD or `--commit`), and the approval (`present`,
+  `missing`, or `unsigned`: a note with no operator signature). The result line gives the exit code: `0` all present, `1` a
+  check failed, `3` the approval is missing or unsigned under `--require-approval`.
+- An unsigned note is never proof. Under `--require-approval` the screen says why it is refused, in one line:
+  `a note is not proof; --require-approval does not accept it` (ADR-0052 D5).
 - An approval is never read from a report the model wrote, and CI cannot approve: the screen says so when the
   approval is missing.
 
@@ -55,7 +57,7 @@ colour codes. Words carry the meaning in every mode.
 
 ## Golden captures
 
-`golden/ship_check_60.txt`, `ship_report_60.txt`, `ship_approve_60.txt` and `ship_verify_60.txt` show one sample
+`golden/ship_check_60.txt`, `ship_report_60.txt`, `ship_approve_60.txt`, `ship_verify_60.txt` and `ship_verify_unsigned_60.txt` show one sample
 project (invented, no real name), a check that fails on one blocking gate.
 
 ## Tests the screen card adds

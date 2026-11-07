@@ -8,7 +8,8 @@ its verb has landed; this page says what each run must show.
 
 - **Steps:** run a session turn with two requests; list the run; inspect it; inspect one step with `--model-view`.
 - **Done looks like:** the timeline names each step and request; the model view shows `MODEL_VIEW_OK` for a kept
-  body, or `MODEL_VIEW_UNAVAILABLE` (plainly, not as a failure) when prompts were not kept.
+  body, `MODEL_VIEW_UNAVAILABLE` (plainly, not as a failure) when the body was not kept, and `MODEL_VIEW_MISMATCH` (exit 1 from
+  `ract trace verify`) only when a kept body was changed. Colour, if any, only marks the word; the word is always written in full.
 - **Fails if:** a request is missing from the timeline; a key appears in any output; a result word is not one of
   the three words; a line is wider than the terminal.
 - **Record:** `docs/ux/v07/J12/` with the raw transcript and a colour-stripped copy; time to first output.
@@ -16,7 +17,8 @@ its verb has landed; this page says what each run must show.
 ## J13: compare two runs (`ract eval compare`)
 
 - **Steps:** make two runs (one passing, one with a failing request digest); compare them.
-- **Done looks like:** one table, one checklist line per run, and the result line; exit 1 only when a run fails.
+- **Done looks like:** one table; one checklist line per run, each `pass`, `fail` or `unavailable` with the counts of
+  `fail` and `unavailable`; the result line says both runs pass (exit 0), or names the failing run (exit 1).
 - **Fails if:** `unavailable` is printed as `pass`; the exit code does not match the checklist; the table is wider
   than the terminal at 60 columns.
 - **Record:** `docs/ux/v07/J13/`.
