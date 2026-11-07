@@ -255,6 +255,9 @@ The second call resumes the session: the stored intent is the one that runs (an 
 
 A resumed run checks what changed since it started. If RACT's minor or major version changed, `--resume` stops, because a version change can change what a step does. Add `--accept-version-change` to resume anyway. The same flag also accepts a provider or model change, which otherwise waits for an answer in a terminal, and is refused where no terminal can answer. A changed platform or settings gives a notice, and the run continues. Without `--resume`, the flag has no effect and RACT says so.
 
+A run can take `--profile minimal`. It starts no hooks, no MCP servers and no retrieval adapter, so nothing the repository
+names runs before the first step. Every safety check stays on. The profile is a flag you pass; the model cannot choose it.
+
 ## Use a project document
 
 Create `project.json`:
