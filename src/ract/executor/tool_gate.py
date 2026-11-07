@@ -653,11 +653,8 @@ _EXEMPT_SITES: dict[str, str] = {
         "too would emit two tool.invocation.pre events per call."
     ),
     # ---- operator-invoked-diagnostic ---------------------------------
-    "hook_system.py": (
-        "operator-invoked-diagnostic: operator-configured hooks "
-        "(pre/post step callbacks). Not a model tool_use. v0.6: "
-        "per-hook capability declaration in manifest."
-    ),
+    # hook_system.py is no longer listed: since V7-17 it starts hooks through
+    # process_group.spawn (the process-group primitive above), not subprocess.
     "repl.py": (
         "operator-invoked-diagnostic: the session's ! shell escape "
         "(CLI_EXPECTATIONS.md row 2, 2026-11-03) runs a command the "
