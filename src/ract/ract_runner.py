@@ -621,6 +621,7 @@ def _run_ract(
         config_path,
         allow_load_bearing_override=allow_load_bearing_override,
         allow_novelty_overrun=allow_novelty_overrun,
+        profile=profile or "standard",
     )
     if not harness_rooted.is_ok():
         return cast(
@@ -629,8 +630,6 @@ def _run_ract(
         )
 
     harness: Harness = harness_rooted.unwrap()
-    if profile is not None:
-        harness.apply_profile(profile)
     stored_plan: Plan | None = None
 
     checkpoint: run_checkpoint.RunCheckpoint | None = None

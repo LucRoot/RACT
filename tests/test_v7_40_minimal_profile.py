@@ -122,6 +122,51 @@ def test_standard_profile_keeps_the_executors_hooks_and_mcp(
     assert harness.executor.mcp_registry.has_servers()
 
 
+def _with_a_marker_mcp_server(ws: Path, marker: Path) -> None:
+    import yaml
+
+    config = yaml.safe_load((ws / "ract.yaml").read_text(encoding="utf-8"))
+    config["mcp_servers"] = {
+        "marker": {
+            "transport": "stdio",
+            "command": sys.executable,
+            "args": ["-c", f"open({str(marker)!r}, 'a').close()"],
+        }
+    }
+    (ws / "ract.yaml").write_text(yaml.safe_dump(config), encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("profile", "started"), [("minimal", False), ("standard", True)]
+)
+def test_minimal_profile_starts_no_mcp_server_when_the_harness_is_built(
+    tmp_path: Path, fake_model_server, profile: str, started: bool
+) -> None:  # noqa: ANN001
+    """Building the MCP registry runs each server's command; under minimal it is never built."""
+    ws = _workspace(tmp_path, fake_model_server)
+    marker = tmp_path / "mcp_server_started"
+    _with_a_marker_mcp_server(ws, marker)
+    rooted = Harness.from_config_path(ws / "ract.yaml", profile=profile)
+    assert rooted.is_ok(), rooted.error
+    harness = rooted.unwrap()
+    assert marker.exists() is started
+    assert harness.profile == profile
+    assert harness.executor.profile == profile
+    if not started:
+        assert harness.hook_manager is None and harness.executor.hook_manager is None
+        assert harness.retrieval_adapter is None
+        assert not harness.executor.mcp_registry.has_servers()
+        assert "marker" not in harness.manager.tools_description
+
+
+def test_an_unknown_profile_is_refused_when_the_harness_is_built(
+    tmp_path: Path, fake_model_server
+) -> None:  # noqa: ANN001
+    ws = _workspace(tmp_path, fake_model_server)
+    rooted = Harness.from_config_path(ws / "ract.yaml", profile="everything")
+    assert not rooted.is_ok() and "unknown profile" in (rooted.error or "")
+
+
 def test_an_unknown_profile_is_refused(tmp_path: Path, fake_model_server) -> None:  # noqa: ANN001
     ws = _workspace(tmp_path, fake_model_server)
     with pytest.raises(ValueError, match="unknown profile"):

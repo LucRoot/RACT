@@ -14,7 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   MCP server and no retrieval index, and the step agent loop offers only the read, search, edit, write,
   patch and run-tests tools. Every safety check stays on (the path jail, the approvals, the budgets). It
   is a flag only; the model cannot choose it.
-- `limits.wall_clock_minutes` in ract.yaml and `--max-minutes N` on `ract run` and `ract -p` (v0.7 WP5, V7-07). The limit is checked before each model request and each tool call. At the limit the run stops with outcome `budget` and exit 4, the same context as the iteration limit (ADR-0049 D10). The smaller of the flag and the config applies, so a config cannot raise a flag. A running subprocess is not interrupted, and the executor's write-run tool gate is not covered yet.
+- `limits.wall_clock_minutes` in ract.yaml and `--max-minutes N` on `ract run` and `ract -p` (v0.7 WP5, V7-07). The limit is checked before each model request and each tool call of the step agent loop. At the limit the run stops with outcome `budget` and exit 4, the same context as the iteration limit (ADR-0049 D10). The smaller of the flag and the config applies, so a config cannot raise a flag. A running subprocess is not interrupted, and the executor's write-run tool gate and MCP `tool_call` steps are not covered yet.
 - A resumed run checks what it started on (V7-16): the run checkpoint (`ract.checkpoint/2`) records
   RACT's version, the provider, the model, a digest of the provider settings without credentials, and
   the platform. Another minor or major version of RACT is refused before anything is reset unless

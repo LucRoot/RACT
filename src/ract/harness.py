@@ -295,7 +295,13 @@ class Harness:
         allow_load_bearing_override: bool = False,
         allow_novelty_overrun: bool = False,
         legacy_whisperer: LegacyWhisperer | None = None,
+        profile: str = "standard",
     ) -> None:
+        if profile not in self.PROFILES:
+            raise ValueError(
+                f"unknown profile {profile!r}; choose one of {', '.join(self.PROFILES)}"
+            )
+        self.profile = profile
         self.config = config
         self.project_dir = project_dir
         self.router = router
@@ -307,23 +313,29 @@ class Harness:
         # Repository-supplied hooks, MCP servers and the configured skill are
         # not loaded in an untrusted (headless) run (turn_context).
         untrusted = turn_context.extensions_off()
+        # V7-40: the minimal profile builds no hook, no MCP server and no retrieval index, so
+        # nothing the repository names is started before the first step.
+        minimal = profile == "minimal"
         self.hook_manager: HookManager | None = (
-            None if untrusted else HookManager(hooks_dir)
+            None if untrusted or minimal else HookManager(hooks_dir)
         )
         self.skills_registry = project_registry(project_dir)
         self.git_mode = GitMode()
         if config.get("git_mode"):
             self.git_mode.enable()
         self.mcp_registry = mcp_registry or McpToolRegistry.from_config(
-            {} if untrusted else config
+            {} if untrusted or minimal else config
         )
         # Web retrieval sends the operator's intent to an endpoint the
         # repository's ract.yaml names; an untrusted run does not (S-025).
         retrieval_config = config
         if untrusted and (config.get("retrieval") or {}).get("adapter") == "web":
             retrieval_config = {k: v for k, v in config.items() if k != "retrieval"}
-        self.retrieval_adapter = retrieval_adapter or _build_retrieval_adapter(
-            retrieval_config, project_dir
+        self.retrieval_adapter = (
+            None
+            if minimal
+            else retrieval_adapter
+            or _build_retrieval_adapter(retrieval_config, project_dir)
         )
         self.diff_applier = DiffApplier(self.project_dir)
         self.duplication_guard = None
@@ -407,6 +419,7 @@ class Harness:
             compression_novelty_detector=self.compression_novelty_detector,
             handshake_registry=self.handshake_registry,
         )
+        self.executor.profile = profile
         # B-011a (decision C, D-050): answer steps may read the project with
         # the tier-0 tools, within the budgets in ract.yaml (``agent``).
         self.executor.read_tools = _read_tools_budgets(self.config)
@@ -635,9 +648,9 @@ class Harness:
             self.hook_manager = None
             self.mcp_registry = McpToolRegistry.from_config({})
             self.retrieval_adapter = None
-            # The executor was built with the harness's hooks and MCP registry; it keeps its own
-            # references, so they are cleared there too. With no MCP server the executor refuses
-            # every tool_call step, so the MCP tools wired into the substrate loop are not reached.
+            # For a harness built with another profile: the executor keeps its own references,
+            # so they are cleared there too. A run passes the profile to from_config_path
+            # instead, so nothing is started in the first place.
             self.executor.hook_manager = None
             self.executor.mcp_registry = self.mcp_registry
 
@@ -648,6 +661,7 @@ class Harness:
         *,
         allow_load_bearing_override: bool = False,
         allow_novelty_overrun: bool = False,
+        profile: str = "standard",
     ) -> Rooted["Harness"]:
         """Build a Harness from a YAML config path.
 
@@ -655,6 +669,14 @@ class Harness:
         than silently falling back to defaults. Callers who want defaults can
         explicitly use _default_config().
         """
+        if profile not in cls.PROFILES:
+            return Rooted(
+                value=None,
+                assumption="The run's profile is a known one.",
+                confidence=0.0,
+                provenance=["harness.from_config_path"],
+                error=f"unknown profile {profile!r}; choose one of {', '.join(cls.PROFILES)}",
+            )
         config_rooted = _load_config(path)
         if not config_rooted.is_ok():
             return Rooted(
@@ -694,8 +716,10 @@ class Harness:
         # runs each stdio command). This ran before the constructor's
         # untrusted-run check, so a headless run started the repository's MCP
         # servers after all (S-025; the check below was added for it).
+        # V7-40: a minimal run builds no MCP registry, so no server is started and the
+        # manager is offered no MCP tool.
         mcp_registry = McpToolRegistry.from_config(
-            {} if turn_context.extensions_off() else config
+            {} if turn_context.extensions_off() or profile == "minimal" else config
         )
         tools_desc = ""
         tools_rooted = mcp_registry.list_all_tools()
@@ -756,6 +780,7 @@ class Harness:
                 allow_load_bearing_override=allow_lb_override,
                 allow_novelty_overrun=allow_nb_overrun,
                 legacy_whisperer=whisperer,
+                profile=profile,
             ),
             assumption="Harness initialized from configuration.",
             confidence=1.0,
