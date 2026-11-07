@@ -273,6 +273,49 @@ def test_loop_and_profile_are_refused_together(
     assert "--loop and --profile" in result.stderr
 
 
+def _with_keyword_retrieval(ws: Path) -> None:
+    import yaml
+
+    config = yaml.safe_load((ws / "ract.yaml").read_text(encoding="utf-8"))
+    config["retrieval"] = {"adapter": "keyword"}
+    (ws / "ract.yaml").write_text(yaml.safe_dump(config), encoding="utf-8")
+
+
+@pytest.mark.parametrize(("profile", "built"), [("minimal", False), ("standard", True)])
+def test_minimal_profile_never_constructs_a_hook_manager_or_retrieval_adapter(
+    tmp_path: Path,
+    fake_model_server,
+    monkeypatch: pytest.MonkeyPatch,
+    profile: str,
+    built: bool,
+) -> None:  # noqa: ANN001
+    """The constructors themselves are watched, not the attributes left after the build."""
+    from ract import harness as harness_module
+
+    ws = _workspace(tmp_path, fake_model_server)
+    _with_keyword_retrieval(ws)
+    calls: list[str] = []
+    real_hooks = harness_module.HookManager
+    real_retrieval = harness_module._build_retrieval_adapter
+
+    def hooks_spy(*args: object, **kwargs: object) -> object:
+        calls.append("HookManager")
+        return real_hooks(*args, **kwargs)  # type: ignore[arg-type]
+
+    def retrieval_spy(*args: object, **kwargs: object) -> object:
+        calls.append("retrieval")
+        return real_retrieval(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(harness_module, "HookManager", hooks_spy)
+    monkeypatch.setattr(harness_module, "_build_retrieval_adapter", retrieval_spy)
+    rooted = Harness.from_config_path(ws / "ract.yaml", profile=profile)
+    assert rooted.is_ok(), rooted.error
+    if built:
+        assert "HookManager" in calls and "retrieval" in calls, calls
+    else:
+        assert calls == [], calls
+
+
 def test_an_unknown_profile_is_refused_when_the_harness_is_built(
     tmp_path: Path, fake_model_server
 ) -> None:  # noqa: ANN001
