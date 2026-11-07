@@ -249,6 +249,7 @@ module_10, Lens A M8 closure).
 - `ract trust`: Trust this repository's own commands and endpoints (hooks, MCP servers, gates), or list and remove trust.
 - `ract policy`: The operator key and the signed tier-3 grant: keygen, init --guided, add-rule, sign, status, revoke.
 - `ract setup`: Check this machine, choose a local or cloud model, and write a working ract.yaml.
+- `ract ship`: Run the gates in ract.ship.yaml; never deploys or pushes.
 - `ract undo`: Reverse the last RACT turn: restore the files it replaced, remove the files it created.
 - `ract redo`: Reverse the last undo.
 - `ract skills`: List and inspect builtin and installed skills.

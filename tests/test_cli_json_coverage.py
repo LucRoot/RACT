@@ -40,6 +40,8 @@ TEXT_ONLY = "text output only; no --json yet"
 # Verbs with no --json at the verb or subcommand level. Each reason is what the
 # verb does today. Remove the entry when the verb gains --json.
 EXEMPT: dict[str, str] = {
+    "ship": "the check prints one line per gate for people; its machine-readable record is "
+    "ract.ship/1, written by `ract ship report` (V7-24)",
     "setup": "interactive setup that writes ract.yaml; it asks questions, it does not report a result",
     "undo": "changes files (restores them); its output is a status line",
     "redo": "changes files (reapplies an undo); its output is a status line",

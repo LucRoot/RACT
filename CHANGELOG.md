@@ -10,6 +10,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `ract ship check` (v0.7 WP6, ADR-0052, V7-22) reads `ract.ship.yaml` at the project root as hostile
+  input (64 KiB, one YAML mapping, a closed key set; an unknown or missing key is refused and named),
+  refuses it until the project is trusted (`ract trust`, or `--trust-project` for one run), and runs
+  its gates in a fixed phase order. Each gate ends `pass`, `fail`, `warn` or `not_run`; a gate that
+  could not run is never a pass, and a blocking `fail` or `not_run` exits 1. An invalid, missing or
+  untrusted manifest exits 2. The manifest's digest is a new trust item, so any change to it asks
+  again. No built-in gate ships in this build yet, so a manifest that names one is refused; command
+  and adapter gates come with later cards. Nothing in `ract ship` deploys, publishes, pushes, tags or
+  merges.
 - The first Ctrl-C in a session turn, in `ract -p` or in a plain `ract run` stops the turn at its next checkpoint (v0.7,
   V7-X1c): the screen says `interrupted at the next checkpoint` at once, the model call or tool in hand
   finishes and its result is kept, and the turn stops before the next step, model request or tool

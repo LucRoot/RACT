@@ -131,7 +131,7 @@ def compute_golden_hash(repo_root: Path | None = None) -> str:
 
 
 # The pinned value. Update through ``ract source-digest --lock``.
-GOLDEN_HASH_CONSTANT: str = "c470f18c6b6443da5defcd033ce0940e1afd937eb78e56f998b046e444f9cb9d"  # fmt: skip
+GOLDEN_HASH_CONSTANT: str = "134dac6f7c84b119fc8ff33a9660dc5b09ddb062eb6f50d519548798f4001abb"  # fmt: skip
 
 
 def rewrite_golden_hash_constant(new_hash: str) -> Path:
