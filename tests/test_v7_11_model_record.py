@@ -207,3 +207,96 @@ def test_the_internal_command_provider_is_recorded(tmp_path: Path) -> None:
     assert events[1].payload["request_digest"] == hashlib.sha256(b"hello").hexdigest()
     assert events[2].payload["response_digest"] == hashlib.sha256(b"HELLO").hexdigest()
     assert events[2].payload["usage"]["reported"] is False
+
+
+def _record(tmp_path: Path, body: bytes, *, keep: bool) -> tuple[object, list]:
+    from ract.trace import model_record
+
+    run = "d" * 32
+    with run_trace.run_trace(tmp_path, run, keep_prompts=keep) as writer:
+        model_record.record_request(
+            provider="p",
+            model="m",
+            adapter="A",
+            body=body,
+            messages=[{"role": "user", "content": "hello"}],
+        )
+    return writer, EventReader.read_all_events(writer.path)
+
+
+def test_the_body_store_is_off_unless_the_run_asks(tmp_path: Path) -> None:
+    _writer, events = _record(tmp_path, b'{"messages": []}', keep=False)
+    request = events[1].payload
+    assert (request["body_kept"], request["body_ref"], request["body_reason"]) == (
+        False,
+        None,
+        None,
+    )
+    assert not run_trace.prompts_root().exists()
+
+
+def test_a_kept_body_is_stored_and_matches_its_digest(tmp_path: Path) -> None:
+    from ract.trace import model_record
+
+    body = b'{"messages": [{"role": "user", "content": "hello"}]}'
+    _writer, events = _record(tmp_path, body, keep=True)
+    request = events[1].payload
+    assert request["body_kept"] is True
+    record = model_record.load_body("d" * 32, request["body_ref"])
+    assert record["request_digest"] == request["request_digest"]
+    assert model_record.body_matches(record)
+
+
+def test_a_tampered_kept_body_no_longer_matches(tmp_path: Path) -> None:
+    from ract.trace import model_record
+
+    _writer, events = _record(tmp_path, b'{"messages": ["a"]}', keep=True)
+    ref = events[1].payload["body_ref"]
+    path = run_trace.prompts_root() / ("d" * 32) / ref
+    record = json.loads(path.read_text(encoding="utf-8"))
+    record["body"] = record["body"].replace("a", "b")
+    path.write_text(json.dumps(record), encoding="utf-8")
+    assert not model_record.body_matches(model_record.load_body("d" * 32, ref))
+
+
+def test_a_body_over_one_mib_is_not_kept(tmp_path: Path) -> None:
+    from ract.trace import model_record
+
+    body = b"x" * (model_record.MAX_KEPT_BODY_BYTES + 1)
+    _writer, events = _record(tmp_path, body, keep=True)
+    request = events[1].payload
+    assert (request["body_kept"], request["body_reason"]) == (False, "over_cap")
+
+
+def test_a_kept_body_has_no_key_in_it(tmp_path: Path) -> None:
+    from ract.trace import model_record
+
+    key = "throwaway-key-" + "q" * 28
+    redaction.register_known(key)
+    _writer, events = _record(tmp_path, json.dumps({"k": key}).encode(), keep=True)
+    record = model_record.load_body("d" * 32, events[1].payload["body_ref"])
+    assert key not in record["body"] and record["redacted"] is True
+    assert not model_record.body_matches(record)
+
+
+@pytest.mark.parametrize("bad", ["../x.json", "z" * 64 + ".json", "a" * 64 + ".txt"])
+def test_the_body_store_refuses_names_it_did_not_make(tmp_path: Path, bad: str) -> None:
+    from ract.trace import model_record
+
+    with pytest.raises(ValueError):
+        model_record.load_body("d" * 32, bad)
+
+
+def test_the_body_store_refuses_a_foreign_or_oversized_file(tmp_path: Path) -> None:
+    from ract.trace import model_record
+
+    folder = run_trace.prompts_root() / ("d" * 32)
+    folder.mkdir(parents=True)
+    foreign = folder / ("a" * 64 + ".json")
+    foreign.write_text(json.dumps({"schema": "other", "x": 1}), encoding="utf-8")
+    with pytest.raises(ValueError, match="not a"):
+        model_record.load_body("d" * 32, foreign.name)
+    big = folder / ("b" * 64 + ".json")
+    big.write_bytes(b" " * (2 * model_record.MAX_KEPT_BODY_BYTES + 1))
+    with pytest.raises(ValueError, match="size cap"):
+        model_record.load_body("d" * 32, big.name)

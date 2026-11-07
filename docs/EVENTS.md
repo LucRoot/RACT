@@ -1115,7 +1115,8 @@ the request body bytes exactly as sent, after the outbound secret scan),
 `context_digest` (hex; of the `context.assembled` manifest),
 `tool_schema_digest` (hex or null), `purpose` (string), `attempt` (int,
 from 1), `body_kept` (bool), `body_ref` (string or null; the kept body's
-name in the body store, D4).
+name in the body store, D4), `body_reason` (string or null; why a body the
+run asked to keep was not kept: `over_cap` past 1 MiB, or `link`).
 
 ```json
 {
@@ -1123,7 +1124,7 @@ name in the body store, D4).
   "adapter": {"name": "openai_compatible", "version": "1"},
   "request_digest": "c0ffee...", "context_digest": "beef...",
   "tool_schema_digest": null, "purpose": "plan", "attempt": 1,
-  "body_kept": false, "body_ref": null
+  "body_kept": false, "body_ref": null, "body_reason": null
 }
 ```
 

@@ -19,6 +19,10 @@ from ract.trace import sink
 from ract.trace.run_trace import require_trace
 
 ADAPTER_RECORD_VERSION = "1"
+# ADR-0051 D4: the largest request body the body store keeps.
+MAX_KEPT_BODY_BYTES = 1024 * 1024
+BODY_SCHEMA = "ract.prompt_body/1"
+_BODY_KEYS = {"schema", "request_digest", "redacted", "body"}
 _ROLE_SOURCE = {"system": "system", "tool": "tool_result"}
 _ROLE_TRUST = {
     "system": "owned",
@@ -54,6 +58,68 @@ def context_items(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return items
 
 
+def _keep_body(body: bytes, digest: str) -> tuple[bool, str | None, str | None]:
+    """Keep *body* in the body store when the run asked for it: (kept, ref, reason)."""
+    import json  # noqa: PLC0415
+
+    from ract.redaction import redact  # noqa: PLC0415
+    from ract.trace.run_trace import prompts_root  # noqa: PLC0415
+
+    writer = sink.current_writer()
+    if not getattr(writer, "keep_prompts", False):
+        return False, None, None
+    if len(body) > MAX_KEPT_BODY_BYTES:
+        return False, None, "over_cap"
+    text = body.decode("utf-8", errors="replace")
+    clean = redact(text)
+    folder = prompts_root() / writer.run_id.hex()
+    folder.mkdir(parents=True, exist_ok=True)
+    if folder.is_symlink():
+        return False, None, "link"
+    name = f"{digest}.json"
+    record = {
+        "schema": BODY_SCHEMA,
+        "request_digest": digest,
+        "redacted": clean != text,
+        "body": clean,
+    }
+    (folder / name).write_text(json.dumps(record), encoding="utf-8")
+    return True, name, None
+
+
+def load_body(run_id_hex: str, name: str) -> dict[str, Any]:
+    """A kept body, read as untrusted data (D4): checked name, no link, size cap, closed schema."""
+    import json  # noqa: PLC0415
+    import re  # noqa: PLC0415
+
+    from ract.trace.run_trace import prompts_root  # noqa: PLC0415
+
+    if not re.fullmatch(r"[0-9a-f]{32}", run_id_hex) or not re.fullmatch(
+        r"[0-9a-f]{64}\.json", name
+    ):
+        raise ValueError("a kept body is named by a run id and a request digest")
+    path = prompts_root() / run_id_hex / name
+    if path.parent.is_symlink() or path.is_symlink() or not path.is_file():
+        raise ValueError(f"no kept body {name}")
+    if path.stat().st_size > 2 * MAX_KEPT_BODY_BYTES:
+        raise ValueError(f"the kept body {name} is over the size cap")
+    record = json.loads(path.read_text(encoding="utf-8"))
+    if (
+        not isinstance(record, dict)
+        or set(record) != _BODY_KEYS
+        or record["schema"] != BODY_SCHEMA
+    ):
+        raise ValueError(f"the kept body {name} is not a {BODY_SCHEMA} record")
+    return record
+
+
+def body_matches(record: dict[str, Any]) -> bool:
+    """True when a kept, unredacted body still digests to its request digest."""
+    if record.get("redacted"):
+        return False
+    return _sha256(str(record["body"]).encode("utf-8")) == record["request_digest"]
+
+
 def record_request(
     *,
     provider: str,
@@ -67,6 +133,8 @@ def record_request(
 ) -> None:
     """Emit ``context.assembled`` and ``model.request`` for one request about to be sent."""
     require_trace()
+    digest = _sha256(body)
+    kept, ref, reason = _keep_body(body, digest)
     items = context_items(messages)
     system = b"".join(
         str(m.get("content", "")).encode("utf-8")
@@ -88,13 +156,14 @@ def record_request(
             "provider": provider,
             "model": model,
             "adapter": {"name": adapter, "version": ADAPTER_RECORD_VERSION},
-            "request_digest": _sha256(body),
+            "request_digest": digest,
             "context_digest": _sha256(dumps_jcs(items)),
             "tool_schema_digest": _sha256(dumps_jcs(tools)) if tools else None,
             "purpose": purpose,
             "attempt": attempt,
-            "body_kept": False,
-            "body_ref": None,
+            "body_kept": kept,
+            "body_ref": ref,
+            "body_reason": reason,
         },
     )
 

@@ -115,6 +115,8 @@ class RunTraceWriter(JsonlEventWriter):
     def __init__(self, path: Path | str, run_id: bytes) -> None:
         super().__init__(path, run_id)
         self.failure: str | None = None
+        # ADR-0051 D4: the body store is off unless the run asks for it.
+        self.keep_prompts = False
         try:
             self._size = self.path.stat().st_size
         except FileNotFoundError:
@@ -163,7 +165,9 @@ def require_trace() -> None:
 
 
 @contextmanager
-def run_trace(repo_root: Path | str, run_id_hex: str) -> Iterator[RunTraceWriter]:
+def run_trace(
+    repo_root: Path | str, run_id_hex: str, *, keep_prompts: bool = False
+) -> Iterator[RunTraceWriter]:
     """Register this run's writer for the duration of the block, then clear it.
 
     The folder is created first; a folder that cannot be created refuses the
@@ -183,6 +187,7 @@ def run_trace(repo_root: Path | str, run_id_hex: str) -> Iterator[RunTraceWriter
         yield sink.current_writer()
         return
     writer = RunTraceWriter(path, bytes.fromhex(run_id_hex))
+    writer.keep_prompts = keep_prompts
     sink.set_writer(writer)
     try:
         yield writer
