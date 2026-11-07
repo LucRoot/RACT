@@ -30,8 +30,14 @@ TRACE_MAX_BYTES = 64 * 1024 * 1024
 TRACE_FILE = "events.jsonl"
 
 
-class TraceUnavailable(RuntimeError):
-    """The run's trace cannot be written; the message names the folder or the cap."""
+class TraceUnavailable(BaseException):
+    """The run's trace cannot be written; the message names the folder or the cap.
+
+    It derives from ``BaseException``, as ``KeyboardInterrupt`` does, so that no
+    ``except Exception`` between the failing write and the run (a retry policy,
+    an adapter fallback) can swallow it: the run stops with outcome error (D6),
+    caught by name in ``run_ract`` and in ``ract run --loop``.
+    """
 
 
 def runs_root() -> Path:

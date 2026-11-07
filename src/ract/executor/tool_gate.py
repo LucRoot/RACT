@@ -319,7 +319,13 @@ class ToolInvocationGate:
         return self._budget
 
     def invoke(self, tool_id: str, args: Mapping[str, Any]) -> Any:
-        """Run ``tool_id`` with ``args`` through the four-gate check."""
+        """Run ``tool_id`` with ``args`` through the four-gate check.
+
+        A run whose trace has failed runs no tool (ADR-0051 D6).
+        """
+        from ract.trace.run_trace import require_trace  # noqa: PLC0415
+
+        require_trace()
         args_repr = _bounded_repr(args)
 
         # Gate 1: manifest-declared.

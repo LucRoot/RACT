@@ -120,7 +120,11 @@ def run_tool(
     The tier gate (ADR-0047 D1, D3): a call's tier is the tool's tier raised by
     the paths it touches. A tier-2 call runs only when *approve_tier_2* (the
     operator's answer, never a model's) says yes; a tier-3 call never runs here.
+    A run whose trace has failed runs no tool (ADR-0051 D6; this raises then).
     """
+    from ract.trace.run_trace import require_trace  # noqa: PLC0415
+
+    require_trace()
     spec = REGISTRY.get(name)
     if spec is None:
         return Rooted(

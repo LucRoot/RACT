@@ -114,8 +114,9 @@ def test_a_failed_trace_sends_no_further_request(
     provider = LocalHttpProvider({"url": server.base_url, "model": "fake-coder"})
     with run_trace.run_trace(tmp_path, "a" * 32) as writer:
         writer.failure = "trace size cap reached (64 MiB): somewhere"
-        result = provider.complete([{"role": "user", "content": "hi"}])
-    assert not result.is_ok()
+        # The stop is raised past the adapter's handlers (D6), not returned as an error.
+        with pytest.raises(run_trace.TraceUnavailable, match="trace size cap reached"):
+            provider.complete([{"role": "user", "content": "hi"}])
     assert server.chat_requests == []
 
 
@@ -364,3 +365,37 @@ def test_json_passes_keep_prompts_on(
     )
     [argv] = seen
     assert "--keep-prompts" in argv
+
+
+def test_a_trace_failure_stops_the_run_through_every_handler(
+    tmp_path: Path, fake_model_server, monkeypatch: pytest.MonkeyPatch
+) -> None:  # noqa: ANN001
+    """Reader P1: the stop passes the retry policy and the adapter fallback (D6)."""
+    from ract.ract_runner import run_ract
+    from tests.test_session_turn import _repo
+
+    real_init = run_trace.RunTraceWriter.__init__
+
+    def failing(self, path, run_id):  # noqa: ANN001, ANN202
+        real_init(self, path, run_id)
+        self.failure = f"the trace cannot be written to {self.path.parent}: disk full"
+
+    monkeypatch.setattr(run_trace.RunTraceWriter, "__init__", failing)
+    server = fake_model_server("baseline_j4_today")
+    ws = _repo(tmp_path, server.base_url)
+    result = run_ract(ws / "ract.yaml", "fix add", dry_run=True)
+    assert not result.is_ok()
+    assert (result.error or "").startswith("Run stopped: the trace cannot be written")
+    assert server.chat_requests == []
+    assert not sink.has_writer()
+
+
+def test_no_tool_runs_once_the_trace_has_failed(tmp_path: Path) -> None:
+    from ract import tools as tool_layer
+    import ract.tools.read  # noqa: F401
+
+    (tmp_path / "a.txt").write_text("x", encoding="utf-8")
+    with run_trace.run_trace(tmp_path, "9" * 32) as writer:
+        writer.failure = "trace size cap reached (64 MiB): somewhere"
+        with pytest.raises(run_trace.TraceUnavailable):
+            tool_layer.run_tool(tmp_path, "read_file", {"path": "a.txt"})

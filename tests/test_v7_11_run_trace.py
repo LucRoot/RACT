@@ -166,7 +166,7 @@ def test_a_run_whose_trace_folder_cannot_be_made_is_refused(
     result = run_ract(ws / "ract.yaml", "fix add", dry_run=True)
     assert not result.is_ok()
     assert "Nothing was run" in (result.error or "")
-    assert server.requests == [] if hasattr(server, "requests") else True
+    assert server.chat_requests == []
 
 
 def test_find_trace_reads_the_state_folder_as_untrusted_input(

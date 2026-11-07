@@ -2456,6 +2456,9 @@ class Executor:
             content: str
             metrics: dict[str, Any] = {}
             if step.tool_call is not None:
+                from ract.trace.run_trace import require_trace  # noqa: PLC0415
+
+                require_trace()  # ADR-0051 D6: no tool call once the trace has failed
                 if self.mcp_registry is None or not self.mcp_registry.has_servers():
                     return Rooted(
                         value=None,
