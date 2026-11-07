@@ -418,6 +418,10 @@ class ReplSession:
         except (OSError, ValueError) as exc:
             self._console.print(f"not run: {exc}")
             return True
+        except KeyboardInterrupt:
+            # Ctrl-C ends the command (subprocess.run stopped it), never the session.
+            self._console.print("interrupted")
+            return True
         finally:
             # D-206 (1): one record per escape, also one that could not start
             # or was cut by Ctrl-C (exit code null).
@@ -1915,6 +1919,9 @@ class ReplSession:
                 while not done.wait(0.05):
                     pass
             except KeyboardInterrupt:
+                if done.is_set():
+                    # The turn finished (and reported) as the second key arrived.
+                    return box.get("code", 5)
                 return self._hard_stop(done, cancel, turn_no, started)
             return box.get("code", 5)
         return self._hard_stop(done, cancel, turn_no, started)

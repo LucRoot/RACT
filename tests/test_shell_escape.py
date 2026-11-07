@@ -131,15 +131,13 @@ def test_an_escape_cut_by_ctrl_c_is_still_recorded(tmp_path, capsys, monkeypatch
     """Reader P2: a KeyboardInterrupt during the command skipped the record."""
     import subprocess
 
-    import pytest
-
     session, _, _ = _ready(tmp_path)
 
     def interrupted(*args, **kwargs):
         raise KeyboardInterrupt
 
     monkeypatch.setattr(subprocess, "run", interrupted)
-    with pytest.raises(KeyboardInterrupt):
-        session.handle("!sleep 100")
+    # Reader (X1c round 2) P2: Ctrl-C ends the command, never the session.
+    assert session.handle("!sleep 100") is True
     [record] = _escapes(tmp_path)
     assert record["exit_code"] is None and record["command"] == "sleep 100"

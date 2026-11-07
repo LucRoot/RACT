@@ -732,7 +732,12 @@ def run_turn(
             finished("refused", "The turn was refused.", [])
         elif code == 5:
             # V7-X1c: stopped at a checkpoint; exit 5 is interrupted, never failed.
-            finished("interrupted", "Interrupted at the next checkpoint.", [])
+            verdict = (
+                "Interrupted at the next checkpoint."
+                if "next checkpoint" in error_text
+                else "Interrupted."
+            )
+            finished("interrupted", verdict, [])
         else:
             finished("failed", "The turn failed.", [])
         return code

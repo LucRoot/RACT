@@ -254,3 +254,102 @@ def test_ract_p_one_press_before_a_step_exits_5_with_outcome_interrupted(
     assert (code, obj["exit_code"], obj["outcome"]) == (5, 5, "interrupted"), obj
     assert len(server.chat_requests) == 1
     assert "interrupted at the next checkpoint" in err.getvalue()
+
+
+def _pressing_adapter(
+    signal, content: str, finish: str | None = None, *, fails: bool = False
+):
+    from tests.test_executor import FakeAdapter
+
+    from ract.rooted import Rooted
+
+    class Pressing(FakeAdapter):
+        calls = 0
+
+        def complete(self, messages, **kwargs):  # noqa: ANN001, ANN003, ANN201
+            Pressing.calls += 1
+            signal.request_stop()  # the first Ctrl-C while this request is in hand
+            if fails:
+                return Rooted(
+                    value=None,
+                    assumption="the provider answers",
+                    confidence=0.0,
+                    provenance=["test"],
+                    error="Provider call failed: HTTP 500",
+                    hint="provider",
+                )
+            choice = {"message": {"content": content}}
+            if finish:
+                choice["finish_reason"] = finish
+            return Rooted(
+                value={"choices": [choice]},
+                assumption="scripted",
+                confidence=1.0,
+                provenance=["test"],
+            )
+
+    return Pressing("mock")
+
+
+def test_a_cut_off_reply_after_the_press_is_not_written(tmp_path) -> None:
+    """Reader (X1c round 2) P1: the B-095 retry was skipped and the cut reply was written."""
+    from tests.test_executor import FakeRouter, _make_plan
+
+    from ract.executor import Executor
+    from ract.manager import Step
+
+    signal = turn_context.CancelSignal()
+    adapter = _pressing_adapter(signal, "line one\nline tw", finish="length")
+    step = Step(
+        action="write notes", provider_hint="mock", expected_artifact="notes.txt"
+    )
+    events: list[tuple[str, dict]] = []
+    turn_context.bind(signal, lambda kind, data: events.append((kind, data)))
+    try:
+        result = Executor(FakeRouter(adapter), project_dir=tmp_path).execute(
+            intent="notes", plan=_make_plan([step])
+        )
+    finally:
+        turn_context.bind(None)
+    assert not (tmp_path / "notes.txt").exists()
+    assert "Interrupted at the next checkpoint" in (result.error or "")
+    outcomes = [d.get("outcome") for k, d in events if k == "step.finished"]
+    assert outcomes == ["interrupted"], outcomes
+
+
+def test_a_provider_failure_after_the_press_tries_no_other_and_is_interrupted(
+    tmp_path,
+) -> None:
+    """Reader (X1c round 2) P2: the provider loop's checkpoint said "All providers failed"."""
+    from tests.test_executor import FakeRouter, _make_plan
+
+    from ract.executor import Executor
+    from ract.manager import Step
+    from ract.session_turn import exit_code_for
+
+    signal = turn_context.CancelSignal()
+    adapter = _pressing_adapter(signal, "", fails=True)
+    step = Step(
+        action="write notes", provider_hint="mock", expected_artifact="notes.txt"
+    )
+    turn_context.bind(signal)
+    try:
+        result = Executor(FakeRouter(adapter), project_dir=tmp_path).execute(
+            intent="notes", plan=_make_plan([step])
+        )
+    finally:
+        turn_context.bind(None)
+    assert "Interrupted at the next checkpoint" in (result.error or "")
+    assert exit_code_for(result.error or "") == 5
+
+
+def test_only_the_checkpoint_words_make_a_step_interrupted() -> None:
+    """Reader (X1c round 2) P3: "connection interrupted" is a failure, not the stop."""
+    assert (
+        unfinished_step_outcome(
+            "Provider call failed: connection interrupted",
+            cancelled=False,
+            stop_requested=True,
+        )
+        != "interrupted"
+    )
