@@ -159,6 +159,63 @@ def test_minimal_profile_starts_no_mcp_server_when_the_harness_is_built(
         assert "marker" not in harness.manager.tools_description
 
 
+@pytest.mark.parametrize(
+    ("profile", "started"), [("minimal", False), ("standard", True)]
+)
+def test_a_minimal_run_starts_no_mcp_server_through_the_runner(
+    tmp_path: Path,
+    fake_model_server,
+    monkeypatch: pytest.MonkeyPatch,
+    profile: str,
+    started: bool,
+) -> None:  # noqa: ANN001
+    """The run path itself (ract run and ract -p go through run_ract) passes the profile on."""
+    from ract import ract_runner
+    from ract.ract_runner import run_ract
+
+    # The repository counts as trusted (as after `ract trust`), so its MCP servers would load;
+    # the real trust store is not touched.
+    monkeypatch.setattr(ract_runner.trust, "decide", lambda root, interactive: True)
+
+    ws = _workspace(tmp_path, fake_model_server)
+    marker = tmp_path / "mcp_server_started"
+    _with_a_marker_mcp_server(ws, marker)
+    run_ract(ws / "ract.yaml", "fix add", profile=profile, dry_run=True)
+    assert marker.exists() is started
+
+
+def test_loop_and_profile_are_refused_together(
+    tmp_path: Path, fake_model_server
+) -> None:  # noqa: ANN001
+    ws = _workspace(tmp_path, fake_model_server)
+    state = tmp_path / "state"
+    state.mkdir()
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "ract.cli",
+            "run",
+            "fix add",
+            "--config",
+            str(ws / "ract.yaml"),
+            "--loop",
+            "--yolo",
+            "--profile",
+            "minimal",
+        ],
+        cwd=ws,
+        env=_child_env(state),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=120,
+    )
+    assert result.returncode == 2, result.stderr
+    assert "--loop and --profile" in result.stderr
+
+
 def test_an_unknown_profile_is_refused_when_the_harness_is_built(
     tmp_path: Path, fake_model_server
 ) -> None:  # noqa: ANN001

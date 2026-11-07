@@ -323,8 +323,11 @@ class Harness:
         self.git_mode = GitMode()
         if config.get("git_mode"):
             self.git_mode.enable()
-        self.mcp_registry = mcp_registry or McpToolRegistry.from_config(
-            {} if untrusted or minimal else config
+        self.mcp_registry = (
+            McpToolRegistry.from_config({})
+            if minimal
+            else mcp_registry
+            or McpToolRegistry.from_config({} if untrusted else config)
         )
         # Web retrieval sends the operator's intent to an endpoint the
         # repository's ract.yaml names; an untrusted run does not (S-025).
