@@ -1,0 +1,137 @@
+"""One trace writer per real run (ADR-0051 D1, D2, D6; V7-11).
+
+Every real run registers a :class:`RunTraceWriter` at its entry and clears it
+at its close. The file is ``<state>/runs/<repository key>/<run id>/events.jsonl``
+in the user state folder, never in the workspace. The writer redacts every
+string of every payload before the event is hashed (D2), so no writer for a
+run can be built without redaction. A write that fails, or one that would
+pass :data:`TRACE_MAX_BYTES`, marks the trace failed and raises
+:class:`TraceUnavailable`; :func:`require_trace` then stops the run before its
+next model request or tool call (D6). Nothing here deletes a trace.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+
+from ract.canonical import dumps_jcs
+from ract.trace import sink
+from ract.trace.events import Event, EventKind
+from ract.trace.writer import JsonlEventWriter
+
+# The per-run cap on events.jsonl (ADR-0051 D1 as amended, R15). A real run is
+# expected to stay far below it; reaching it stops the run (D6).
+TRACE_MAX_BYTES = 64 * 1024 * 1024
+TRACE_FILE = "events.jsonl"
+
+
+class TraceUnavailable(RuntimeError):
+    """The run's trace cannot be written; the message names the folder or the cap."""
+
+
+def runs_root() -> Path:
+    """The folder that holds every repository's run traces, in the user state folder."""
+    from ract.core.keys import _default_state_dir  # noqa: PLC0415
+
+    return _default_state_dir() / "runs"
+
+
+def repository_folder(repo_root: Path | str) -> Path:
+    """This repository's run traces: one folder per repository, whatever path reached it."""
+    key = os.path.normcase(os.path.realpath(os.fspath(repo_root)))
+    return runs_root() / hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
+
+
+def trace_path(repo_root: Path | str, run_id_hex: str) -> Path:
+    """Where run *run_id_hex* of this repository keeps its trace."""
+    if len(run_id_hex) != 32 or any(c not in "0123456789abcdef" for c in run_id_hex):
+        raise ValueError(f"a run id is 32 lowercase hex characters, not {run_id_hex!r}")
+    return repository_folder(repo_root) / run_id_hex / TRACE_FILE
+
+
+class RunTraceWriter(JsonlEventWriter):
+    """A run's writer: every payload redacted, the size capped, a failure remembered."""
+
+    def __init__(self, path: Path | str, run_id: bytes) -> None:
+        super().__init__(path, run_id)
+        self.failure: str | None = None
+        try:
+            self._size = self.path.stat().st_size
+        except FileNotFoundError:
+            self._size = 0
+
+    def emit(
+        self,
+        kind: EventKind,
+        payload: dict[str, Any],
+        *,
+        step_id: bytes | None = None,
+        parent_id: bytes | None = None,
+        timestamp_ns: int | None = None,
+    ) -> Event:
+        from ract.redaction import redact_values  # noqa: PLC0415
+
+        if self.failure is not None:
+            raise TraceUnavailable(self.failure)
+        return super().emit(
+            kind,
+            redact_values(payload),
+            step_id=step_id,
+            parent_id=parent_id,
+            timestamp_ns=timestamp_ns,
+        )
+
+    def _write_line(self, event: Event) -> None:
+        line = len(dumps_jcs(event.to_canonical_dict())) + 1
+        if self._size + line > TRACE_MAX_BYTES:
+            self.failure = f"trace size cap reached ({TRACE_MAX_BYTES // (1024 * 1024)} MiB): {self.path}"
+            raise TraceUnavailable(self.failure)
+        try:
+            super()._write_line(event)
+        except OSError as exc:
+            self.failure = f"the trace cannot be written to {self.path.parent}: {exc}"
+            raise TraceUnavailable(self.failure) from exc
+        self._size += line
+
+
+def require_trace() -> None:
+    """Stop here if the run's trace has failed (D6): before a model request or a tool call."""
+    writer = sink.current_writer()
+    failure = getattr(writer, "failure", None)
+    if failure:
+        raise TraceUnavailable(failure)
+
+
+@contextmanager
+def run_trace(repo_root: Path | str, run_id_hex: str) -> Iterator[RunTraceWriter]:
+    """Register this run's writer for the duration of the block, then clear it.
+
+    The folder is created first; a folder that cannot be created refuses the
+    run before anything runs (D6). A writer already registered (a nested run
+    inside an outer one) is kept: the inner run writes to the outer run's trace.
+    """
+    path = trace_path(repo_root, run_id_hex)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if path.parent.is_symlink() or path.is_symlink():
+            raise OSError("the trace folder or file is a link")
+    except OSError as exc:
+        raise TraceUnavailable(
+            f"the trace folder {path.parent} cannot be created: {exc}. Nothing was run."
+        ) from exc
+    if sink.has_writer():
+        yield sink.current_writer()
+        return
+    writer = RunTraceWriter(path, bytes.fromhex(run_id_hex))
+    sink.set_writer(writer)
+    try:
+        yield writer
+    finally:
+        if sink.current_writer() is writer:
+            sink.clear_writer()
+        writer.close()

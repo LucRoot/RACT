@@ -41,11 +41,7 @@ def _isolate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return state
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="V7-01 gap 1: a one-shot run writes no events.jsonl; no entry path registers a writer",
-)
+# V7-01 gap 1, closed by V7-11 (ADR-0051 D1): every real run registers a writer.
 def test_one_shot_run_writes_a_hash_chained_trace(
     tmp_path: Path, fake_model_server: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -58,11 +54,7 @@ def test_one_shot_run_writes_a_hash_chained_trace(
     assert traces, "a successful one-shot run left no events.jsonl"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="V7-01 gap 2: a trace location that cannot be written does not halt a run",
-)
+# V7-01 gap 2, closed by V7-11 (ADR-0051 D6): a trace that cannot be written stops the run.
 def test_a_trace_writer_failure_halts_the_one_shot_run(
     tmp_path: Path, fake_model_server: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:

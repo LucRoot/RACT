@@ -376,7 +376,9 @@ def run_ract(
     The budget is read from ``token_budget`` in the config. Every request the
     run makes counts against it; see ``ract.run_token_budget``. The wall-clock
     limit is ``--max-minutes`` or ``limits.wall_clock_minutes``, whichever is
-    smaller; see ``ract.wall_clock``.
+    smaller; see ``ract.wall_clock``. The run keeps a hash-chained trace in the
+    user state folder (ADR-0051 D1, ``ract.trace.run_trace``); a trace that
+    cannot be written stops the run with outcome error (D6).
     """
     from ract import run_token_budget as token_budget  # noqa: PLC0415
     from ract import wall_clock  # noqa: PLC0415
@@ -400,8 +402,39 @@ def run_ract(
             provenance=["ract_runner.run_ract"],
             error=str(exc),
         )
-    with token_budget.run_budget(limit), wall_clock.run_limit(seconds):
-        return _trusted_run(config_path, intent, **kwargs)
+    from ract.trace import run_trace  # noqa: PLC0415
+
+    try:
+        with (
+            token_budget.run_budget(limit),
+            wall_clock.run_limit(seconds),
+            run_trace.run_trace(Path(config_path).resolve().parent, _trace_run_id()),
+        ):
+            return _trusted_run(config_path, intent, **kwargs)
+    except run_trace.TraceUnavailable as exc:
+        return Rooted(
+            value=None,
+            assumption="The run's trace can be written (ADR-0051 D6).",
+            confidence=0.0,
+            provenance=["ract_runner.run_ract", "trace.run_trace"],
+            error=f"Run stopped: {exc}",
+        )
+
+
+def _trace_run_id() -> str:
+    """The run id its trace is filed under: the ambient one when it is 32 hex, else a new one.
+
+    The id is not bound as the ambient run id: code that compares stamps with the
+    ambient id keeps the behaviour it had.
+    """
+    import uuid  # noqa: PLC0415
+
+    from ract.runtime import get_current_run_id  # noqa: PLC0415
+
+    ambient = get_current_run_id() or ""
+    if len(ambient) == 32 and all(c in "0123456789abcdef" for c in ambient):
+        return ambient
+    return uuid.uuid4().hex
 
 
 def _trusted_run(

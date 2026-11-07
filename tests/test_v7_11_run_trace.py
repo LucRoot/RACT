@@ -1,0 +1,169 @@
+"""V7-11 slice: one trace writer per real run (ADR-0051 D1, D2, D6).
+
+The writer lives in the user state folder, redacts every payload string,
+stops at the size cap and on a failed write, and is cleared at run close.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import pytest
+
+from ract import redaction
+from ract.trace import run_trace, sink
+from ract.trace.writer import EventReader, JsonlEventWriter
+
+RUN = "0123456789abcdef0123456789abcdef"
+
+
+@pytest.fixture(autouse=True)
+def _state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for key in ("LOCALAPPDATA", "XDG_STATE_HOME"):
+        monkeypatch.setenv(key, str(tmp_path / "state"))
+    sink.clear_writer()
+    yield
+    sink.clear_writer()
+    redaction.clear_known()
+
+
+def test_the_trace_lives_in_the_state_folder_not_the_workspace(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    path = run_trace.trace_path(repo, RUN)
+    assert path.name == "events.jsonl" and path.parent.name == RUN
+    assert (tmp_path / "state") in path.parents
+    assert repo not in path.parents
+
+
+def test_a_run_id_that_is_not_32_hex_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="32 lowercase hex"):
+        run_trace.trace_path(tmp_path, "../escape")
+
+
+def test_the_writer_is_registered_for_the_run_and_cleared_after(tmp_path: Path) -> None:
+    with run_trace.run_trace(tmp_path, RUN) as writer:
+        assert sink.current_writer() is writer
+        sink.emit("prompt.sent", {"provider": "fake", "chars": 3})
+    assert not sink.has_writer()
+    events = EventReader.read_all_events(writer.path)
+    assert [event.kind for event in events] == ["prompt.sent"]
+
+
+def test_every_payload_string_is_redacted_before_it_is_written(tmp_path: Path) -> None:
+    key = "throwaway-" + "k" * 30
+    redaction.register_known(key)
+    shaped = "sk-" + "a" * 40
+    with run_trace.run_trace(tmp_path, RUN) as writer:
+        sink.emit("prompt.sent", {"note": f"key {key}", "nested": {"s": shaped}})
+    text = writer.path.read_text(encoding="utf-8")
+    assert key not in text and shaped not in text
+
+
+def test_the_size_cap_stops_the_run_and_keeps_the_trace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(run_trace, "TRACE_MAX_BYTES", 600)
+    with run_trace.run_trace(tmp_path, RUN) as writer:
+        sink.emit("prompt.sent", {"n": 1})
+        with pytest.raises(run_trace.TraceUnavailable, match="trace size cap reached"):
+            for n in range(50):
+                sink.emit("prompt.sent", {"n": n, "pad": "x" * 100})
+        with pytest.raises(run_trace.TraceUnavailable, match="trace size cap reached"):
+            run_trace.require_trace()
+        assert writer.path.stat().st_size <= 600
+    assert writer.path.is_file()
+    assert EventReader.verify(writer.path)[0]
+
+
+def test_a_write_that_fails_stops_the_run_and_names_the_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def full(self: JsonlEventWriter, event: object) -> None:
+        raise OSError(28, "No space left on device")
+
+    with run_trace.run_trace(tmp_path, RUN) as writer:
+        monkeypatch.setattr(JsonlEventWriter, "_write_line", full)
+        with pytest.raises(run_trace.TraceUnavailable, match="cannot be written to"):
+            sink.emit("prompt.sent", {"n": 1})
+        with pytest.raises(
+            run_trace.TraceUnavailable,
+            match=str(writer.path.parent).replace("\\", "\\\\"),
+        ):
+            run_trace.require_trace()
+
+
+def test_a_trace_folder_that_cannot_be_created_refuses_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    blocker = tmp_path / "state_file"
+    blocker.write_text("not a folder", encoding="utf-8")
+    monkeypatch.setattr(run_trace, "runs_root", lambda: blocker / "runs")
+    ran = []
+    with pytest.raises(run_trace.TraceUnavailable, match="Nothing was run"):
+        with run_trace.run_trace(tmp_path, RUN):
+            ran.append(True)
+    assert ran == [] and not sink.has_writer()
+
+
+def test_a_nested_run_writes_to_the_outer_runs_trace(tmp_path: Path) -> None:
+    with run_trace.run_trace(tmp_path, RUN) as outer:
+        with run_trace.run_trace(tmp_path, "f" * 32) as inner:
+            assert inner is outer
+        assert sink.current_writer() is outer
+
+
+def test_require_trace_is_quiet_without_a_failure(tmp_path: Path) -> None:
+    run_trace.require_trace()
+    with run_trace.run_trace(tmp_path, RUN):
+        run_trace.require_trace()
+
+
+def test_the_cap_constant_is_64_mib() -> None:
+    assert run_trace.TRACE_MAX_BYTES == 64 * 1024 * 1024
+
+
+def test_nothing_deletes_a_trace(tmp_path: Path) -> None:
+    with run_trace.run_trace(tmp_path, RUN) as writer:
+        sink.emit("prompt.sent", {"n": 1})
+    with run_trace.run_trace(tmp_path, RUN):
+        sink.emit("prompt.sent", {"n": 2})
+    assert len(EventReader.read_all_events(writer.path)) == 2
+    assert os.path.getsize(writer.path) > 0
+
+
+def test_a_real_run_opens_its_trace_in_the_state_folder(
+    tmp_path: Path, fake_model_server
+) -> None:  # noqa: ANN001
+    from ract.ract_runner import run_ract
+    from tests.test_session_turn import _repo
+
+    server = fake_model_server("baseline_j4_today")
+    ws = _repo(tmp_path, server.base_url)
+    run_ract(ws / "ract.yaml", "fix add", dry_run=True)
+    assert not sink.has_writer()
+    # The run's folder is made at entry; its events.jsonl appears with the first event
+    # (the model request events of a later slice).
+    runs = [p for p in run_trace.repository_folder(ws).iterdir() if p.is_dir()]
+    assert len(runs) == 1 and len(runs[0].name) == 32, runs
+    for trace in runs[0].glob("events.jsonl"):
+        assert EventReader.verify(trace)[0]
+    assert not list(ws.rglob("events.jsonl")), "a trace was written in the workspace"
+
+
+def test_a_run_whose_trace_folder_cannot_be_made_is_refused(
+    tmp_path: Path, fake_model_server, monkeypatch: pytest.MonkeyPatch
+) -> None:  # noqa: ANN001
+    from ract.ract_runner import run_ract
+    from tests.test_session_turn import _repo
+
+    server = fake_model_server("baseline_j4_today")
+    ws = _repo(tmp_path, server.base_url)
+    blocker = tmp_path / "state_file"
+    blocker.write_text("not a folder", encoding="utf-8")
+    monkeypatch.setattr(run_trace, "runs_root", lambda: blocker / "runs")
+    result = run_ract(ws / "ract.yaml", "fix add", dry_run=True)
+    assert not result.is_ok()
+    assert "Nothing was run" in (result.error or "")
+    assert server.requests == [] if hasattr(server, "requests") else True

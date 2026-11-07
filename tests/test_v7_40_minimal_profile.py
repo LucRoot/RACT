@@ -387,11 +387,7 @@ def test_minimal_profile_honors_the_budget(tmp_path: Path, fake_model_server) ->
     assert result.returncode == 4, result.stderr
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="V7-01 gap 1: a one-shot run writes no events.jsonl, under any profile; closed by V7-10 and V7-11",
-)
+# V7-01 gap 1 under the minimal profile, closed by V7-11 (ADR-0051 D1).
 def test_minimal_profile_writes_events(tmp_path: Path, fake_model_server) -> None:  # noqa: ANN001
     ws = _workspace(tmp_path, fake_model_server)
     state = tmp_path / "state"
