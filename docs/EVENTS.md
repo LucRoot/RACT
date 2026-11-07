@@ -4,14 +4,21 @@ schema_version: "12"
 
 # RACT event schema
 
-**Status in this build (D-166).** The hash-chained trace below is the
-designed record, and its writer is not wired: no shipped command writes
-`evals/runs/<run_id>/events.jsonl`, so a real run records its audit
-trail in the egress ledger, the signed sidecars and the rootknot store,
-and, on request, the session events from `--output-format stream-json`
-(those are specified in [`EVENTS_SESSION.md`](EVENTS_SESSION.md)). The
-vocabulary, the schemas and the tools in this document describe the
-subsystem as designed; `ract trace --help` names no shipped writer.
+**Status in this build (v0.7, ADR-0051).** A real run (`ract run`,
+`ract -p` and each turn of the interactive session) keeps one hash-chained
+trace at `<state>/runs/<repository key>/<run id>/events.jsonl`, in the user
+state folder, never in the workspace. One writer per run redacts every
+string before the event is hashed, stops the run when the trace cannot be
+written or would pass 64 MiB, and never deletes a trace. Each model request
+is recorded as `context.assembled`, `model.request` and `model.response`
+(digests and counts, never prompt or response text; schema_version 12).
+`ract trace` and `ract verify --run` find a run's trace by its id. Each
+iteration of a `--loop` run is recorded as a run of its own; the loop's
+planning step is not recorded yet. The egress ledger, the signed sidecars
+and the rootknot store keep their records, and `--output-format
+stream-json` still gives the session events
+([`EVENTS_SESSION.md`](EVENTS_SESSION.md)). A 0.6.0 run wrote no trace
+(D-166).
 
 **Origin.** SUBSTRATE spec §6 (Substrate Layer 5: The Trace is the
 Product) and §11 signals 9, 10, 11. Every load-bearing decision a run

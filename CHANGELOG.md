@@ -10,6 +10,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- A run keeps a hash-chained trace of what the model saw (v0.7 WP1, ADR-0051, V7-11). `ract run`,
+  `ract -p` and each session turn write `<state>/runs/<repository key>/<run id>/events.jsonl` in the
+  user state folder, never in the workspace. Each model request leaves `context.assembled`,
+  `model.request` (a digest of the request body exactly as sent) and `model.response` (a digest of
+  the reply as received, its finish reason and token use): digests and counts, never prompt or
+  response text. Every string is redacted before it is written. A trace that cannot be written, or
+  that would pass 64 MiB, stops the run with outcome error; RACT never deletes a trace.
+  `ract trace` and `ract verify --run` find a run by its id. `docs/EVENTS.md` is now schema 12.
 - `--profile minimal` on `ract run` and `ract -p` (v0.7 WP4, V7-40, V7-41): the run loads no hook, no
   MCP server and no retrieval adapter, and the step agent loop offers only the read, search, edit, write,
   patch and run-tests tools. Every safety check stays on (the path jail, the approvals, the budgets). It

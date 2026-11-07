@@ -18,8 +18,8 @@ Cut from the feature tip fbc01d2.
 
 | Gap | Test | State |
 |---|---|---|
-| 1. One-shot run writes no hash-chained trace | test_one_shot_run_writes_a_hash_chained_trace | xfail (strict) |
-| 2. A trace location that cannot be written does not halt a run | test_a_trace_writer_failure_halts_the_one_shot_run | xfail (strict); the assertion names the trace, not the undo backup |
+| 1. One-shot run writes no hash-chained trace | test_one_shot_run_writes_a_hash_chained_trace | passes since V7-11 (ADR-0051 D1) |
+| 2. A trace location that cannot be written does not halt a run | test_a_trace_writer_failure_halts_the_one_shot_run | passes since V7-11 (ADR-0051 D6); the assertion names the trace, not the undo backup |
 | 3. Stdio MCP call not recorded | test_a_stdio_mcp_call_is_recorded | xfail (strict) |
 | 4. Ledger records lack run, step, role | test_ledger_records_carry_run_step_and_role | xfail (strict) |
 
