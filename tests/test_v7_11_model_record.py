@@ -112,7 +112,11 @@ def test_a_failed_trace_sends_no_further_request(
 
     server = fake_model_server("baseline_j4_today")
     provider = LocalHttpProvider({"url": server.base_url, "model": "fake-coder"})
-    with run_trace.run_trace(tmp_path, "a" * 32) as writer:
+    # The failed trace also ends the run when it closes (D6).
+    with (
+        pytest.raises(run_trace.TraceUnavailable),
+        run_trace.run_trace(tmp_path, "a" * 32) as writer,
+    ):
         writer.failure = "trace size cap reached (64 MiB): somewhere"
         # The stop is raised past the adapter's handlers (D6), not returned as an error.
         with pytest.raises(run_trace.TraceUnavailable, match="trace size cap reached"):
@@ -278,6 +282,9 @@ def test_a_kept_body_has_no_key_in_it(tmp_path: Path) -> None:
     record = model_record.load_body("d" * 32, events[1].payload["body_ref"])
     assert key not in record["body"] and record["redacted"] is True
     assert not model_record.body_matches(record)
+    # Redacted when kept is not tampering: ract verify does not fail on it.
+    assert model_record.verify_kept_bodies(_writer.path) == []
+    assert model_record.redacted_kept_bodies(_writer.path) == 1
 
 
 @pytest.mark.parametrize("bad", ["../x.json", "z" * 64 + ".json", "a" * 64 + ".txt"])
@@ -395,7 +402,11 @@ def test_no_tool_runs_once_the_trace_has_failed(tmp_path: Path) -> None:
     import ract.tools.read  # noqa: F401
 
     (tmp_path / "a.txt").write_text("x", encoding="utf-8")
-    with run_trace.run_trace(tmp_path, "9" * 32) as writer:
+    # The failed trace also ends the run when it closes (D6).
+    with (
+        pytest.raises(run_trace.TraceUnavailable),
+        run_trace.run_trace(tmp_path, "9" * 32) as writer,
+    ):
         writer.failure = "trace size cap reached (64 MiB): somewhere"
         with pytest.raises(run_trace.TraceUnavailable):
             tool_layer.run_tool(tmp_path, "read_file", {"path": "a.txt"})
@@ -463,7 +474,11 @@ def test_a_store_write_error_stops_the_run(
     def fail(*args: object, **kwargs: object) -> None:
         raise OSError(28, "No space left on device")
 
-    with run_trace.run_trace(tmp_path, "d" * 32, keep_prompts=True) as writer:
+    # The failed trace also ends the run when it closes (D6).
+    with (
+        pytest.raises(run_trace.TraceUnavailable),
+        run_trace.run_trace(tmp_path, "d" * 32, keep_prompts=True) as writer,
+    ):
         monkeypatch.setattr(Path, "write_text", fail)
         with pytest.raises(
             run_trace.TraceUnavailable, match="prompt store cannot be written"

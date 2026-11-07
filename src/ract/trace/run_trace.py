@@ -6,8 +6,10 @@ in the user state folder, never in the workspace. The writer redacts every
 string of every payload before the event is hashed (D2), so no writer for a
 run can be built without redaction. A write that fails, or one that would
 pass :data:`TRACE_MAX_BYTES`, marks the trace failed and raises
-:class:`TraceUnavailable`; :func:`require_trace` then stops the run before its
-next model request or tool call (D6). Nothing here deletes a trace.
+:class:`TraceWriteError`; :func:`require_trace` then stops the run before its
+next model request or tool call, and a run that closes with a failed trace
+ends with :class:`TraceUnavailable` all the same (D6). Nothing here deletes a
+trace.
 """
 
 from __future__ import annotations
@@ -33,10 +35,13 @@ TRACE_FILE = "events.jsonl"
 class TraceUnavailable(BaseException):
     """The run's trace cannot be written; the message names the folder or the cap.
 
-    It derives from ``BaseException``, as ``KeyboardInterrupt`` does, so that no
-    ``except Exception`` between the failing write and the run (a retry policy,
-    an adapter fallback) can swallow it: the run stops with outcome error (D6),
-    caught by name in ``run_ract`` and in ``ract run --loop``.
+    Raised by :func:`require_trace` before a model request or a tool call, by a
+    body store that cannot be written, by a trace folder that cannot be made,
+    and when a run closes with a failed trace. It derives from
+    ``BaseException``, as ``KeyboardInterrupt`` does, so that no ``except
+    Exception`` between the check and the run (a retry policy, an adapter
+    fallback) can swallow it: the run stops with outcome error (D6), caught by
+    name in ``run_ract`` and in ``ract run --loop``.
     """
 
 
@@ -212,6 +217,10 @@ def run_trace(
     sink.set_writer(writer)
     try:
         yield writer
+        if writer.failure is not None:
+            # A write failed after the last request or tool call (a swallowed
+            # audit emit): the run still ends as an error, not a success (D6).
+            raise TraceUnavailable(writer.failure)
     finally:
         if sink.current_writer() is writer:
             sink.clear_writer()

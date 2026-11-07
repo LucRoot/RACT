@@ -134,7 +134,8 @@ def verify_kept_bodies(trace: Any) -> list[str]:
     For every ``model.request`` that says a body was kept, the body is read as
     untrusted data and its digest compared with the digest in the trace (not the
     one in the body's own record, which an edit can change too). Empty when all
-    match; a redacted body is reported, since it cannot match by design.
+    match. A body the redactor changed when it was kept cannot match by design;
+    it is skipped here and counted by :func:`redacted_kept_bodies`.
     """
     from ract.trace.writer import EventReader  # noqa: PLC0415
 
@@ -150,10 +151,27 @@ def verify_kept_bodies(trace: Any) -> list[str]:
             problems.append(f"{ref}: {exc}")
             continue
         if record.get("redacted"):
-            problems.append(f"{ref}: redacted when kept, so it cannot be compared")
+            continue  # kept after the redactor changed it (D4): not comparable, not tampered
         elif _sha256(str(record["body"]).encode("utf-8")) != expected:
             problems.append(f"{ref}: does not match the request digest in the trace")
     return problems
+
+
+def redacted_kept_bodies(trace: Any) -> int:
+    """How many kept bodies of a run's trace were redacted when kept (not comparable)."""
+    from ract.trace.writer import EventReader  # noqa: PLC0415
+
+    count = 0
+    for event in EventReader.read_all_events(trace):
+        if event.kind == "model.request" and event.payload.get("body_kept"):
+            try:
+                record = load_body(
+                    event.run_id.hex(), str(event.payload.get("body_ref"))
+                )
+            except (ValueError, OSError):
+                continue
+            count += bool(record.get("redacted"))
+    return count
 
 
 def body_matches(record: dict[str, Any]) -> bool:

@@ -954,7 +954,8 @@ class OpenAICompatibleProvider(ProviderAdapter):
                 # A broken stream, a failed attempt or a caller that stops reading
                 # still leaves a reply in the trace, recorded as an error.
                 if not responded:
-                    model_record.record_response(bytes(received), None)
+                    with contextlib.suppress(OSError):
+                        model_record.record_response(bytes(received), None)
 
     def _stream_failure(self, exc: Exception) -> Rooted[dict[str, Any]]:
         """The Rooted error that ends a failed stream."""
