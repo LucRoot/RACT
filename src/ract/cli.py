@@ -248,6 +248,14 @@ def _intent_as_json(parser: argparse.ArgumentParser, args: argparse.Namespace) -
     # its --json form keeps that (B-034: only `ract -p` itself starts in
     # `default`).
     flags = ["--ask"] if getattr(args, "ask", False) else ["--accept-edits"]
+    # The run flags `ract -p` also takes are passed on, never dropped: a profile, a
+    # wall-clock limit or a token budget given to `ract run --json` applies.
+    if getattr(args, "profile", None) is not None:
+        flags += ["--profile", args.profile]
+    if getattr(args, "max_minutes", None) is not None:
+        flags += ["--max-minutes", str(args.max_minutes)]
+    if getattr(args, "token_budget", None) is not None:
+        flags += ["--token-budget", str(args.token_budget)]
     return run_headless(
         [
             "-p",

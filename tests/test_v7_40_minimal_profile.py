@@ -184,6 +184,63 @@ def test_a_minimal_run_starts_no_mcp_server_through_the_runner(
     assert marker.exists() is started
 
 
+def test_minimal_ignores_an_mcp_registry_a_caller_supplies(
+    tmp_path: Path, fake_model_server
+) -> None:  # noqa: ANN001
+    ws = _workspace(tmp_path, fake_model_server)
+    built = _harness(ws)
+    harness = Harness(
+        built.config,
+        built.project_dir,
+        built.router,
+        built.manager,
+        mcp_registry=_ServersRegistry(),  # type: ignore[arg-type]
+        profile="minimal",
+    )
+    assert not harness.mcp_registry.has_servers()
+    assert not harness.executor.mcp_registry.has_servers()
+
+
+def test_json_passes_the_profile_and_the_limits_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`ract run --json` is `ract -p`; the run flags that path takes are passed on, not dropped."""
+    from ract import cli, headless
+
+    seen: list[list[str]] = []
+    monkeypatch.setattr(headless, "run_headless", lambda argv: seen.append(argv) or 0)
+    monkeypatch.chdir(tmp_path)
+    for key in (
+        "HOME",
+        "USERPROFILE",
+        "LOCALAPPDATA",
+        "APPDATA",
+        "XDG_STATE_HOME",
+        "XDG_CONFIG_HOME",
+    ):
+        monkeypatch.setenv(key, str(tmp_path / "state"))
+    (tmp_path / "ract.yaml").write_text("project:\n  name: demo\n", encoding="utf-8")
+    cli.main(
+        [
+            "run",
+            "fix add",
+            "--json",
+            "--config",
+            str(tmp_path / "ract.yaml"),
+            "--profile",
+            "minimal",
+            "--max-minutes",
+            "5",
+            "--token-budget",
+            "100",
+        ]
+    )
+    [argv] = seen
+    assert argv[argv.index("--profile") + 1] == "minimal"
+    assert float(argv[argv.index("--max-minutes") + 1]) == 5
+    assert argv[argv.index("--token-budget") + 1] == "100"
+
+
 def test_loop_and_profile_are_refused_together(
     tmp_path: Path, fake_model_server
 ) -> None:  # noqa: ANN001
