@@ -1,7 +1,7 @@
 """V7-15: the screen for ``ract eval compare`` (v0.7 WP2), as an expected failure.
 
 Nothing is built yet: ``ract eval`` has a runner and no ``compare``. The compare goldens (docs/ux/v07/golden/
-compare_{80,60,40}.txt) and the replay checklist (docs/ux/guide/checklist_three_steps.txt) are named by D-210; their
+compare_{80,60,40}.txt) and the replay checklist (docs/ux/guide/checklist_three_steps.txt) are the paths to use; their
 content tests are written when the screens exist. The test is an ``xfail(strict=True)`` that names V7-11, the trace
 writer; the mark is removed when the screen lands. The run happens in a temporary folder with the home and state
 folders pointed there.
