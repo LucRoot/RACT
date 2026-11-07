@@ -55,7 +55,11 @@ def _run_events_path(runs_root: Path, run_id: str) -> Path:
         # folder, filed under this repository (the current folder).
         from ract.trace.run_trace import find_trace  # noqa: PLC0415
 
-        in_state = find_trace(Path.cwd(), run_id)
+        here = Path.cwd().resolve()
+        repo = next(
+            (p for p in (here, *here.parents) if (p / "ract.yaml").is_file()), here
+        )
+        in_state = find_trace(repo, run_id)
         if in_state is not None:
             return in_state
     return under_root

@@ -70,20 +70,33 @@ def _keep_body(body: bytes, digest: str) -> tuple[bool, str | None, str | None]:
         return False, None, None
     if len(body) > MAX_KEPT_BODY_BYTES:
         return False, None, "over_cap"
+    import os  # noqa: PLC0415
+
+    from ract.trace.run_trace import TraceUnavailable  # noqa: PLC0415
+
     text = body.decode("utf-8", errors="replace")
     clean = redact(text)
-    folder = prompts_root() / writer.run_id.hex()
-    folder.mkdir(parents=True, exist_ok=True)
-    if folder.is_symlink():
-        return False, None, "link"
+    root = prompts_root()
+    folder = root / writer.run_id.hex()
     name = f"{digest}.json"
+    if root.is_symlink() or folder.is_symlink() or (folder / name).is_symlink():
+        return False, None, "link"
     record = {
         "schema": BODY_SCHEMA,
         "request_digest": digest,
         "redacted": clean != text,
         "body": clean,
     }
-    (folder / name).write_text(json.dumps(record), encoding="utf-8")
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        if folder.is_symlink():
+            return False, None, "link"
+        temp = folder / f".{name}.tmp"
+        temp.write_text(json.dumps(record), encoding="utf-8")
+        os.replace(temp, folder / name)
+    except OSError as exc:
+        writer.failure = f"the prompt store cannot be written to {folder}: {exc}"
+        raise TraceUnavailable(writer.failure) from exc
     return True, name, None
 
 
@@ -111,6 +124,34 @@ def load_body(run_id_hex: str, name: str) -> dict[str, Any]:
     ):
         raise ValueError(f"the kept body {name} is not a {BODY_SCHEMA} record")
     return record
+
+
+def verify_kept_bodies(trace: Any) -> list[str]:
+    """Problems with the kept bodies of a run's trace: each against the trace's own digest.
+
+    For every ``model.request`` that says a body was kept, the body is read as
+    untrusted data and its digest compared with the digest in the trace (not the
+    one in the body's own record, which an edit can change too). Empty when all
+    match; a redacted body is reported, since it cannot match by design.
+    """
+    from ract.trace.writer import EventReader  # noqa: PLC0415
+
+    problems: list[str] = []
+    for event in EventReader.read_all_events(trace):
+        if event.kind != "model.request" or not event.payload.get("body_kept"):
+            continue
+        ref = str(event.payload.get("body_ref"))
+        expected = str(event.payload.get("request_digest"))
+        try:
+            record = load_body(event.run_id.hex(), ref)
+        except (ValueError, OSError) as exc:
+            problems.append(f"{ref}: {exc}")
+            continue
+        if record.get("redacted"):
+            problems.append(f"{ref}: redacted when kept, so it cannot be compared")
+        elif _sha256(str(record["body"]).encode("utf-8")) != expected:
+            problems.append(f"{ref}: does not match the request digest in the trace")
+    return problems
 
 
 def body_matches(record: dict[str, Any]) -> bool:

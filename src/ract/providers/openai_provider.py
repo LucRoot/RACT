@@ -617,9 +617,13 @@ class OpenAICompatibleProvider(ProviderAdapter):
             tools=payload.get("tools"),
             attempt=self._attempt,
         )
-        response = self.client.post(
-            f"{self.url}/chat/completions", headers=headers, content=body
-        )
+        try:
+            response = self.client.post(
+                f"{self.url}/chat/completions", headers=headers, content=body
+            )
+        except Exception:
+            model_record.record_response(b"", None)  # no reply: recorded as an error
+            raise
         try:
             parsed: Any = response.json()
         except ValueError:
@@ -848,6 +852,7 @@ class OpenAICompatibleProvider(ProviderAdapter):
             received = bytearray()
             finish: object = None
             usage: object = None
+            responded = False
             try:
                 with (
                     turn_context.on_abort(_aborter(self.client)),
@@ -863,6 +868,7 @@ class OpenAICompatibleProvider(ProviderAdapter):
                         # failure can quote it (an unread body raises on .text).
                         response.read()
                         model_record.record_response(response.content, None)
+                        responded = True
                     response.raise_for_status()
                     for line in _recorded_lines(response, received):
                         line = line.strip()
@@ -905,6 +911,7 @@ class OpenAICompatibleProvider(ProviderAdapter):
                 if usage is not None:
                     reply["usage"] = usage
                 model_record.record_response(bytes(received), reply)
+                responded = True
                 return
             except egress_ledger.NetworkRefused as refused:
                 # V7-06: refused before any connection; no retry.
@@ -939,6 +946,11 @@ class OpenAICompatibleProvider(ProviderAdapter):
                 if turn_context.cancelled():
                     yield self._stream_failure(exc)
                     return
+            finally:
+                # A broken stream, a failed attempt or a caller that stops reading
+                # still leaves a reply in the trace, recorded as an error.
+                if not responded:
+                    model_record.record_response(bytes(received), None)
 
     def _stream_failure(self, exc: Exception) -> Rooted[dict[str, Any]]:
         """The Rooted error that ends a failed stream."""

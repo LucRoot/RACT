@@ -181,6 +181,14 @@ def run_trace(
     inside an outer one) is kept: the inner run writes to the outer run's trace.
     """
     path = trace_path(repo_root, run_id_hex)
+    if sink.has_writer():
+        # One writer per process: a run inside a run (each iteration of a --loop
+        # run) writes into the outer run's trace and asks it to keep bodies.
+        outer = sink.current_writer()
+        if keep_prompts and hasattr(outer, "keep_prompts"):
+            outer.keep_prompts = True
+        yield outer
+        return
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         if path.parent.is_symlink() or path.is_symlink():
@@ -189,9 +197,6 @@ def run_trace(
         raise TraceUnavailable(
             f"the trace folder {path.parent} cannot be created: {exc}. Nothing was run."
         ) from exc
-    if sink.has_writer():
-        yield sink.current_writer()
-        return
     writer = RunTraceWriter(path, bytes.fromhex(run_id_hex))
     writer.keep_prompts = keep_prompts
     sink.set_writer(writer)

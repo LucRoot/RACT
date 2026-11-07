@@ -399,3 +399,104 @@ def test_no_tool_runs_once_the_trace_has_failed(tmp_path: Path) -> None:
         writer.failure = "trace size cap reached (64 MiB): somewhere"
         with pytest.raises(run_trace.TraceUnavailable):
             tool_layer.run_tool(tmp_path, "read_file", {"path": "a.txt"})
+
+
+def test_a_transport_failure_leaves_an_error_reply(tmp_path: Path) -> None:
+    from unittest.mock import patch
+
+    import httpx
+
+    from ract.providers.local_http_provider import LocalHttpProvider
+
+    provider = LocalHttpProvider({"url": "http://127.0.0.1:11434/v1", "model": "m"})
+    with run_trace.run_trace(tmp_path, "8" * 32) as writer:
+        with patch.object(
+            provider.client, "post", side_effect=httpx.ConnectError("reset")
+        ):
+            provider.complete([{"role": "user", "content": "hi"}])
+    kinds = [e.kind for e in EventReader.read_all_events(writer.path)]
+    assert kinds.count("model.request") == kinds.count("model.response") >= 1
+    responses = [
+        e
+        for e in EventReader.read_all_events(writer.path)
+        if e.kind == "model.response"
+    ]
+    assert all(r.payload["finish_reason"] == "error" for r in responses)
+
+
+def test_editing_a_kept_body_and_its_digest_is_still_caught(tmp_path: Path) -> None:
+    from ract.trace import model_record
+
+    writer, events = _record(tmp_path, b'{"messages": ["a"]}', keep=True)
+    ref = events[1].payload["body_ref"]
+    assert model_record.verify_kept_bodies(writer.path) == []
+    path = run_trace.prompts_root() / ("d" * 32) / ref
+    record = json.loads(path.read_text(encoding="utf-8"))
+    record["body"] = '{"messages": ["b"]}'
+    record["request_digest"] = hashlib.sha256(record["body"].encode()).hexdigest()
+    path.write_text(json.dumps(record), encoding="utf-8")
+    assert model_record.body_matches(model_record.load_body("d" * 32, ref))
+    [problem] = model_record.verify_kept_bodies(writer.path)
+    assert "does not match the request digest in the trace" in problem
+
+
+def test_a_nested_run_asked_to_keep_turns_the_store_on(tmp_path: Path) -> None:
+    from ract.trace import model_record
+
+    with run_trace.run_trace(tmp_path, "d" * 32) as outer:
+        with run_trace.run_trace(tmp_path, "e" * 32, keep_prompts=True):
+            model_record.record_request(
+                provider="p", model="m", adapter="A", body=b"{}", messages=[]
+            )
+    request = [
+        e for e in EventReader.read_all_events(outer.path) if e.kind == "model.request"
+    ][0]
+    assert request.payload["body_kept"] is True
+    assert not (run_trace.repository_folder(tmp_path) / ("e" * 32)).exists()
+
+
+def test_a_store_write_error_stops_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ract.trace import model_record
+
+    def fail(*args: object, **kwargs: object) -> None:
+        raise OSError(28, "No space left on device")
+
+    with run_trace.run_trace(tmp_path, "d" * 32, keep_prompts=True) as writer:
+        monkeypatch.setattr(Path, "write_text", fail)
+        with pytest.raises(
+            run_trace.TraceUnavailable, match="prompt store cannot be written"
+        ):
+            model_record.record_request(
+                provider="p", model="m", adapter="A", body=b"{}", messages=[]
+            )
+        assert writer.failure and "prompt store" in writer.failure
+
+
+def test_the_store_does_not_write_through_a_link(tmp_path: Path) -> None:
+    import os
+
+    from ract.trace import model_record
+
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    run_trace.prompts_root().mkdir(parents=True)
+    try:
+        os.symlink(
+            elsewhere, run_trace.prompts_root() / ("d" * 32), target_is_directory=True
+        )
+    except OSError:
+        pytest.skip("links cannot be made here")
+    with run_trace.run_trace(tmp_path, "d" * 32, keep_prompts=True) as writer:
+        model_record.record_request(
+            provider="p", model="m", adapter="A", body=b"{}", messages=[]
+        )
+    request = [
+        e for e in EventReader.read_all_events(writer.path) if e.kind == "model.request"
+    ][0]
+    assert (request.payload["body_kept"], request.payload["body_reason"]) == (
+        False,
+        "link",
+    )
+    assert list(elsewhere.iterdir()) == []

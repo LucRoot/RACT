@@ -440,6 +440,15 @@ def run_ract(
         )
 
 
+def _current_trace_run_id() -> str | None:
+    """The run id of the trace open for this run, or None."""
+    from ract.trace import sink  # noqa: PLC0415
+
+    writer = sink.current_writer()
+    run_id = getattr(writer, "run_id", None)
+    return run_id.hex() if isinstance(run_id, bytes) else None
+
+
 def _trace_run_id() -> str:
     """The run id its trace is filed under: the ambient one when it is 32 hex, else a new one.
 
@@ -843,7 +852,11 @@ def _run_ract(
                 executor,
                 config_path.parent,
                 intent,
-                run_id=run_id or get_current_run_id() or uuid.uuid4().hex,
+                # V7-11: the files this run signs carry its trace's run id.
+                run_id=run_id
+                or get_current_run_id()
+                or _current_trace_run_id()
+                or uuid.uuid4().hex,
             )
     if plan_approval is console_plan_approval:
         plan_approval = _remembering_approval(plan_approval, config_path, session_id)

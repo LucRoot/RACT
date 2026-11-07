@@ -145,8 +145,9 @@ def test_a_line_no_step_wrote_is_not_written_by_ract(signed_repo, capsys) -> Non
 
 
 def test_a_run_without_a_trace_prints_the_fact(signed_repo, capsys) -> None:
-    ws, _before, _after, run_id = signed_repo
-    code = verify_command(["--repo", str(ws), "--run", run_id])
+    ws, _before, _after, _run_id = signed_repo
+    # Since V7-11 a real run keeps a trace; a run id with none still prints the fact.
+    code = verify_command(["--repo", str(ws), "--run", "0" * 32])
     out = capsys.readouterr().out
     assert TRACE_NONE in out
     assert out.rstrip().endswith(CLOSE_STATEMENT)
@@ -161,7 +162,8 @@ def test_the_report_shows_range_and_run(signed_repo, capsys) -> None:
     assert code == 0, out
     assert before[:12] in out and after[:12] in out
     assert run_id in out
-    assert TRACE_NONE in out  # no trace was written for this run (D-166)
+    # V7-11 (ADR-0051 D1): the run's trace is found by its id and verifies.
+    assert "trace: valid" in out
     assert out.rstrip().endswith(CLOSE_STATEMENT)
 
 
