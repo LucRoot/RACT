@@ -90,7 +90,7 @@ def test_size_is_checked_before_parsing(
     import yaml
 
     parsed: list[str] = []
-    monkeypatch.setattr(yaml, "safe_load_all", lambda text: parsed.append(text) or [])
+    monkeypatch.setattr(yaml, "load_all", lambda *a, **k: parsed.append(a) or [])
     (tmp_path / "ract.ship.yaml").write_bytes(b"#" * (MAX_MANIFEST_BYTES + 1))
     with pytest.raises(ManifestError, match="larger than"):
         load_manifest(tmp_path, KNOWN)
@@ -144,3 +144,44 @@ def test_an_oversized_manifest_is_shown_as_refused_in_the_trust_list(
     (tmp_path / "ract.ship.yaml").write_bytes(b"#" * (MAX_MANIFEST_BYTES + 1))
     [item] = [i for i in trust.trust_items(tmp_path) if i.kind == "ship"]
     assert item.detail.startswith("(refused:")
+
+
+@pytest.mark.parametrize(
+    ("text", "named"),
+    [
+        ("gates: " + "[" * 3000 + "]" * 3000 + "\n", "not valid YAML"),
+        ("gates: " + "{a: " * 3000 + "1" + "}" * 3000 + "\n", "not valid YAML"),
+        ("gates:\n" + _gate("alpha", "static", blocking="1" * 5000), "not valid YAML"),
+        (
+            "gates:\n" + _gate("alpha", "static") + "    blocking: false\n",
+            "appears twice",
+        ),
+        ("gates:\n" + _gate("alpha", "static") + "gates: []\n", "appears twice"),
+        (
+            "base: &b {phase: static, kind: builtin, blocking: true}\n"
+            "gates:\n  - id: alpha\n    <<: *b\n",
+            "alias",
+        ),
+        ("gates:\n" + _gate("alpha", "static", blocking="yes"), "true or false"),
+        ("gates:\n" + _gate("alpha", "static", blocking="On"), "true or false"),
+        ("gates:\n" + _gate("alрha", "static"), "letters, digits"),
+    ],
+    ids=[
+        "deep-list",
+        "deep-map",
+        "huge-int",
+        "duplicate-gate-key",
+        "duplicate-top-key",
+        "merge-and-alias",
+        "yes-is-not-a-bool",
+        "on-is-not-a-bool",
+        "non-ascii-id",
+    ],
+)
+def test_a_hostile_manifest_is_refused_in_words(
+    tmp_path: Path, text: str, named: str
+) -> None:
+    """Fresh reader (V7-22) P1 and P2: no traceback, no silent last-value-wins."""
+    _write(tmp_path, text)
+    with pytest.raises(ManifestError, match=named):
+        load_manifest(tmp_path, KNOWN)

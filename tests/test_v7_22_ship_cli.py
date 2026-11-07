@@ -84,3 +84,102 @@ def test_the_verb_is_wired(
     monkeypatch.chdir(_project(tmp_path, beta_blocking=True))
     assert main(["ship", "check", "--trust-project"]) == 1
     assert main(["ship"]) == 2
+
+
+def test_the_screen_matches_the_golden_capture(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fresh reader (V7-22) P3: compared line by line with docs/ux/v07/golden/ship_check_60.txt."""
+    golden = (
+        Path(__file__).resolve().parents[1]
+        / "docs"
+        / "ux"
+        / "v07"
+        / "golden"
+        / "ship_check_60.txt"
+    ).read_text(encoding="utf-8")
+    registry = {
+        "workflow-pins": lambda r: GateOutcome("pass"),
+        "hidden-text": lambda r: GateOutcome("pass"),
+        "lockfile": lambda r: GateOutcome(
+            "fail", note="no lockfile for the python manifest at pyproject.toml"
+        ),
+        "secrets": lambda r: GateOutcome("pass"),
+        "coverage": lambda r: GateOutcome(
+            "not_run", note="the coverage tool is not installed here"
+        ),
+    }
+    monkeypatch.setattr(ship_check, "BUILTINS", registry)
+    root = tmp_path / "sample project"
+    root.mkdir()
+    rows = [
+        ("workflow-pins", "static"),
+        ("hidden-text", "static"),
+        ("lockfile", "dependencies"),
+        ("secrets", "secrets"),
+        ("coverage", "test"),
+    ]
+    (root / "ract.ship.yaml").write_text(
+        "gates:\n"
+        + "".join(
+            f"  - id: {g}\n    phase: {p}\n    kind: builtin\n    blocking: true\n"
+            for g, p in rows
+        ),
+        encoding="utf-8",
+    )
+    code, text = _check(root)
+    assert code == 1
+    want = [line for line in golden.splitlines() if "hidden-text" not in line]
+    got = [line for line in text.splitlines() if "hidden-text" not in line]
+    assert got == want
+
+
+def test_check_finds_the_manifest_from_a_subfolder(
+    tmp_path: Path, gates: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fresh reader (V7-22) P3: the manifest is at the project root, not the current folder."""
+    from ract.cli import main
+
+    root = _project(tmp_path, beta_blocking=False)
+    (root / "ract.yaml").write_text("project:\n  name: t\n", encoding="utf-8")
+    (root / "src").mkdir()
+    monkeypatch.chdir(root / "src")
+    assert main(["ship", "check", "--trust-project"]) == 0
+
+
+def test_the_gates_that_run_are_the_bytes_that_were_trusted(
+    tmp_path: Path, gates: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fresh reader (V7-22) P2: a manifest swapped between the read and the trust check."""
+    from ract import trust
+
+    root = _project(tmp_path, beta_blocking=False)
+    trust.trust(root)
+    ran: list[str] = []
+    gates["alpha"] = lambda r: ran.append("alpha") or GateOutcome("pass")
+    real_items = trust.trust_items
+
+    def swapped(where):  # noqa: ANN001, ANN202
+        items = real_items(where)
+        return [
+            trust.TrustItem(i.kind, i.name, "sha256 " + "0" * 64)
+            if i.kind == "ship"
+            else i
+            for i in items
+        ]
+
+    monkeypatch.setattr(trust, "allowed_now", lambda where: True)
+    monkeypatch.setattr(trust, "trust_items", swapped)
+    code, text = _check(root, trust_project=False)
+    assert code == 2 and ran == []
+    assert "changed" in text
+
+
+def test_a_hostile_manifest_through_the_command_is_exit_2(
+    tmp_path: Path, gates: dict
+) -> None:
+    (tmp_path / "ract.ship.yaml").write_text(
+        "gates: " + "[" * 3000 + "]" * 3000 + "\n", encoding="utf-8"
+    )
+    code, text = _check(tmp_path)
+    assert code == 2 and text.rstrip().endswith("manifest: invalid (exit 2)")

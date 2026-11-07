@@ -10,6 +10,7 @@ repository's manifest is untrusted until ``ract trust`` and a change to it makes
 from __future__ import annotations
 
 import hashlib
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -32,6 +33,7 @@ PHASES: tuple[str, ...] = (
 )
 KINDS: tuple[str, ...] = ("builtin", "adapter", "command")
 _TOP_KEYS = frozenset({"gates"})
+_GATE_ID = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 _GATE_KEYS = frozenset({"id", "phase", "kind", "blocking"})
 # Gate kinds whose card has not landed: named so the refusal says where they come from.
 _NOT_IN_THIS_BUILD = {
@@ -105,8 +107,12 @@ def parse_manifest(data: bytes, path: Path, known_builtins: frozenset[str]) -> M
     except UnicodeDecodeError:
         raise ManifestError(f"{MANIFEST_NAME} is not UTF-8") from None
     try:
-        documents = list(yaml.safe_load_all(text))
-    except yaml.YAMLError as exc:
+        documents = list(yaml.load_all(text, Loader=_strict_loader()))
+    except ManifestError:
+        raise
+    except (yaml.YAMLError, RecursionError, ValueError, TypeError) as exc:
+        # Deep nesting (RecursionError) and a huge integer (ValueError) are refusals
+        # in words, never a traceback and never exit 1 (D3).
         raise ManifestError(
             f"{MANIFEST_NAME} is not valid YAML: {_first_line(exc)}"
         ) from None
@@ -132,7 +138,7 @@ def parse_manifest(data: bytes, path: Path, known_builtins: frozenset[str]) -> M
         )
         if not isinstance(gate_id, str) or not gate_id or len(gate_id) > 64:
             raise ManifestError(f"{where}: id must be a name of 1 to 64 characters")
-        if not all(c.isalnum() or c in "_-." for c in gate_id):
+        if not _GATE_ID.match(gate_id):
             raise ManifestError(
                 f"{where}: id {gate_id!r} may hold letters, digits, _ - . only"
             )
@@ -158,6 +164,48 @@ def parse_manifest(data: bytes, path: Path, known_builtins: frozenset[str]) -> M
             raise ManifestError(f"{where} ({gate_id}): blocking must be true or false")
         gates.append(Gate(gate_id, phase, kind, blocking))
     return Manifest(path=path, digest=manifest_digest(data), gates=tuple(gates))
+
+
+def _strict_loader() -> Any:
+    """``safe_load`` with the YAML features a hostile manifest could hide behind removed.
+
+    A key given twice is refused (``safe_load`` keeps the last silently), as are merge
+    keys and aliases (a gate's fields must be written under it), keys that are not plain
+    names, and the YAML 1.1 booleans: only ``true`` and ``false`` are booleans here.
+    """
+    import yaml
+
+    class Strict(yaml.SafeLoader):
+        def compose_node(self, parent: Any, index: Any) -> Any:
+            if self.check_event(yaml.AliasEvent):
+                raise ManifestError(
+                    f"{MANIFEST_NAME}: anchors and aliases are not allowed"
+                )
+            return super().compose_node(parent, index)
+
+        def construct_mapping(self, node: Any, deep: bool = False) -> Any:
+            seen: set[str] = set()
+            for key, _value in node.value:
+                if key.tag == "tag:yaml.org,2002:merge":
+                    raise ManifestError(
+                        f"{MANIFEST_NAME}: merge keys (<<) are not allowed"
+                    )
+                if not isinstance(key, yaml.ScalarNode):
+                    raise ManifestError(f"{MANIFEST_NAME}: a key must be a plain name")
+                if key.value in seen:
+                    raise ManifestError(
+                        f"{MANIFEST_NAME}: key {key.value!r} appears twice"
+                    )
+                seen.add(key.value)
+            return super().construct_mapping(node, deep=deep)
+
+    bool_tag = "tag:yaml.org,2002:bool"
+    Strict.yaml_implicit_resolvers = {
+        first: [(tag, rx) for tag, rx in resolvers if tag != bool_tag]
+        for first, resolvers in yaml.SafeLoader.yaml_implicit_resolvers.items()
+    }
+    Strict.add_implicit_resolver(bool_tag, re.compile(r"^(?:true|false)$"), list("tf"))
+    return Strict
 
 
 def _closed(mapping: dict[Any, Any], keys: frozenset[str], where: str) -> None:

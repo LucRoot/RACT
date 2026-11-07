@@ -79,9 +79,27 @@ def test_a_pass_is_never_inferred(tmp_path: Path) -> None:
     assert result.exit_code == EXIT_FAILED
 
 
-def test_a_warning_never_fails_the_check(tmp_path: Path) -> None:
-    manifest = _manifest(("a", "static", True))
+def test_an_advisory_warning_never_fails_the_check(tmp_path: Path) -> None:
+    manifest = _manifest(("a", "static", False))
     assert (
         run_check(tmp_path, manifest, {"a": lambda r: GateOutcome("warn")}).exit_code
         == EXIT_PASSED
     )
+
+
+def test_a_blocking_warning_is_not_a_pass(tmp_path: Path) -> None:
+    """Fresh reader (V7-22) P1: D-205 Q2, warn is never counted as a pass of a blocking gate."""
+    blocking = _manifest(("a", "static", True))
+    advisory = _manifest(("a", "static", False))
+    warn = {"a": lambda r: GateOutcome("warn")}
+    assert run_check(tmp_path, blocking, warn).exit_code == EXIT_FAILED
+    assert run_check(tmp_path, advisory, warn).exit_code == EXIT_PASSED
+
+
+def test_a_gate_that_exits_the_process_is_not_run(tmp_path: Path) -> None:
+    """Fresh reader (V7-22) P3: SystemExit from a gate is not_run, never an inferred pass."""
+    import sys
+
+    manifest = _manifest(("a", "static", True))
+    result = run_check(tmp_path, manifest, {"a": lambda r: sys.exit(0)})
+    assert result.results[0].word == "not_run" and result.exit_code == EXIT_FAILED

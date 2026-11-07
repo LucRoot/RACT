@@ -2,7 +2,8 @@
 
 Each gate ends in one word: ``pass``, ``fail``, ``warn`` or ``not_run``. A pass is never inferred:
 a gate that could not run (it raised, a tool was missing, the network was refused) is ``not_run``.
-A blocking ``not_run`` fails the check exactly as a blocking ``fail`` does. Exit codes (D3): 0 when
+A blocking gate passes only with ``pass``: a blocking ``fail``, ``not_run`` or ``warn`` fails the
+check (D-205, question 2: ``warn`` is never counted as a pass of a blocking gate). Exit codes (D3): 0 when
 every blocking gate passed, 1 when a blocking gate failed or did not run, 2 when the manifest is
 invalid or untrusted or the usage is wrong.
 """
@@ -47,9 +48,8 @@ class CheckResult:
 
     @property
     def exit_code(self) -> int:
-        blocked = any(
-            r.gate.blocking and r.word in ("fail", "not_run") for r in self.results
-        )
+        # D-205 Q2: a blocking gate passes only with pass; warn is never a pass of one.
+        blocked = any(r.gate.blocking and r.word != "pass" for r in self.results)
         return EXIT_FAILED if blocked else EXIT_PASSED
 
     @property
@@ -100,7 +100,9 @@ def _run_gate(
         )
     try:
         outcome = run(root)
-    except Exception as exc:  # noqa: BLE001 -- a gate that could not run is not_run, never pass
+    except KeyboardInterrupt:
+        raise
+    except BaseException as exc:  # noqa: BLE001 -- a gate that could not run is not_run, never pass
         return GateOutcome(
             "not_run", note=f"the gate could not run: {type(exc).__name__}: {exc}"
         )

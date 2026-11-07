@@ -19,6 +19,8 @@ from ract.ship_check import EXIT_INVALID, CheckResult, builtin_ids, run_check
 from ract.ship_manifest import MANIFEST_NAME, Manifest, ManifestError, load_manifest
 
 WIDTH = 60
+# A gate's note, indented four spaces under it (SCREEN_SPEC_SHIP golden).
+NOTE_WIDTH = 40
 
 
 def ship_command(argv: list[str], *, out: TextIO | None = None) -> int:
@@ -35,8 +37,8 @@ def ship_command(argv: list[str], *, out: TextIO | None = None) -> int:
     check.add_argument(
         "--trust-project",
         action="store_true",
-        help="Use this project's ract.ship.yaml for this run without `ract trust` "
-        "(nothing is stored).",
+        help="run this repository's own commands (hooks, MCP servers, gates) "
+        "for this run, as if trusted; a setting in the repository cannot do this",
     )
     try:
         args = parser.parse_args(argv)
@@ -45,7 +47,15 @@ def ship_command(argv: list[str], *, out: TextIO | None = None) -> int:
     if args.verb != "check":
         parser.print_help(stream)
         return EXIT_INVALID
-    return check_project(Path.cwd(), trust_project=args.trust_project, out=stream)
+    return check_project(
+        _project_root(Path.cwd()), trust_project=args.trust_project, out=stream
+    )
+
+
+def _project_root(here: Path) -> Path:
+    """The nearest folder with a ract.yaml (where ract.ship.yaml sits, D1), else *here*."""
+    here = here.resolve()
+    return next((p for p in (here, *here.parents) if (p / "ract.yaml").is_file()), here)
 
 
 def check_project(root: Path, *, trust_project: bool, out: TextIO) -> int:
@@ -67,9 +77,25 @@ def check_project(root: Path, *, trust_project: bool, out: TextIO) -> int:
             f"{MANIFEST_NAME} is not trusted here; review it, then run `ract trust`, "
             "or pass --trust-project for this run",
         )
+    if not _trusted_bytes(root, manifest):
+        return _manifest_refused(
+            out,
+            "untrusted",
+            f"{MANIFEST_NAME} changed while it was being read; run the check again",
+        )
     result = run_check(root, manifest)
     _print_check(out, root, manifest, result)
     return result.exit_code
+
+
+def _trusted_bytes(root: Path, manifest: Manifest) -> bool:
+    """The gates that run come from the bytes the trust check saw (no swap between reads)."""
+    from ract import trust
+
+    return any(
+        item.kind == "ship" and f"sha256 {manifest.digest}" in item.detail
+        for item in trust.trust_items(root)
+    )
 
 
 def _manifest_refused(out: TextIO, state: str, reason: str) -> int:
@@ -83,6 +109,7 @@ def _print_check(
     out: TextIO, root: Path, manifest: Manifest, result: CheckResult
 ) -> None:
     print(f"ship check: {root.name}, manifest {MANIFEST_NAME}", file=out)
+    print("", file=out)
     width = max(len(r.gate.id) for r in result.results) + 2
     phase = None
     for r in result.results:
@@ -91,7 +118,7 @@ def _print_check(
             print(f"phase {phase}", file=out)
         print(f"  {r.gate.id.ljust(width)}{r.word}", file=out)
         if r.note:
-            for line in textwrap.wrap(r.note, WIDTH - 4):
+            for line in textwrap.wrap(r.note, NOTE_WIDTH):
                 print(f"    {line}", file=out)
     word = "pass" if result.passed else "fail"
     print("", file=out)
