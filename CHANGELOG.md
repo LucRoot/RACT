@@ -11,7 +11,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 
 - A run keeps a hash-chained trace of what the model saw (v0.7 WP1, ADR-0051, V7-11). `ract run`,
-  `ract -p` and each session turn write `<state>/runs/<repository key>/<run id>/events.jsonl` in the
+  `ract -p`, each session turn and a `--loop` run (one trace for the whole loop) write
+  `<state>/runs/<repository key>/<run id>/events.jsonl` in the
   user state folder, never in the workspace. Each model request leaves `context.assembled`,
   `model.request` (a digest of the request body exactly as sent) and `model.response` (a digest of
   the reply as received, its finish reason and token use): digests and counts, never prompt or

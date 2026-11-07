@@ -713,7 +713,23 @@ class LoopController:
         from ract.runtime import bind_run_id
 
         resolved_run_id = self._resolve_or_mint_run_id()
-        with bind_run_id(resolved_run_id):
+        # V7-11 (ADR-0051 D1): one trace for the whole loop run, its planning step
+        # included; each iteration's run_ract writes into it (a nested run keeps
+        # the outer writer). TraceUnavailable reaches the caller (D6).
+        import uuid  # noqa: PLC0415
+
+        from ract.trace import run_trace  # noqa: PLC0415
+
+        trace_id = (
+            resolved_run_id
+            if len(resolved_run_id) == 32
+            and all(c in "0123456789abcdef" for c in resolved_run_id)
+            else uuid.uuid4().hex
+        )
+        with (
+            bind_run_id(resolved_run_id),
+            run_trace.run_trace(self.project_dir, trace_id),
+        ):
             return self._run_bound(intent, done_callback=done_callback)
 
     def _resolve_or_mint_run_id(self) -> str:

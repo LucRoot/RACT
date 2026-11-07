@@ -211,3 +211,53 @@ def test_doctor_reports_the_runs_and_prompts_folders(tmp_path: Path) -> None:
     assert check.passed and check.name == "trace_storage"
     assert "Run traces: 2 runs" in check.message
     assert "never deletes" in check.message
+
+
+def _controller(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body):  # noqa: ANN001, ANN202
+    from ract.loop_controller import LoopController
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "ract.yaml").write_text("project:\n  name: demo\n", encoding="utf-8")
+    controller = LoopController(repo / "ract.yaml", max_iterations=1)
+    monkeypatch.setattr(controller, "_run_bound", body)
+    return repo, controller
+
+
+def test_a_loop_run_keeps_one_trace_for_the_whole_loop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def body(intent: str, done_callback: object = None) -> str:
+        assert sink.has_writer()
+        sink.emit("prompt.sent", {"step": "planning"})
+        with run_trace.run_trace(
+            Path(intent), "f" * 32
+        ) as inner:  # an iteration's run_ract
+            assert inner is sink.current_writer()
+            sink.emit("prompt.sent", {"step": "iteration"})
+        return "done"
+
+    repo, controller = _controller(tmp_path, monkeypatch, body)
+    assert controller.run(str(repo)) == "done"
+    assert not sink.has_writer()
+    [trace] = list(run_trace.repository_folder(repo).glob("*/events.jsonl"))
+    steps = [e.payload["step"] for e in EventReader.read_all_events(trace)]
+    assert steps == ["planning", "iteration"]
+
+
+def test_a_loop_whose_trace_cannot_be_made_does_not_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ran: list[bool] = []
+
+    def body(intent: str, done_callback: object = None) -> str:
+        ran.append(True)
+        return "done"
+
+    blocker = tmp_path / "state_file"
+    blocker.write_text("not a folder", encoding="utf-8")
+    monkeypatch.setattr(run_trace, "runs_root", lambda: blocker / "runs")
+    _repo, controller = _controller(tmp_path, monkeypatch, body)
+    with pytest.raises(run_trace.TraceUnavailable, match="Nothing was run"):
+        controller.run("intent")
+    assert ran == []

@@ -5501,7 +5501,14 @@ def main(argv: list[str] | None = None) -> int:
             allow_load_bearing_override=args.allow_load_bearing,
             allow_novelty_overrun=args.allow_novelty_overrun,
         )
-        loop_result = controller.run(args.intent)
+        from ract.trace.run_trace import TraceUnavailable  # noqa: PLC0415
+
+        try:
+            loop_result = controller.run(args.intent)
+        except TraceUnavailable as exc:
+            # ADR-0051 D6: a run whose trace cannot be written stops, outcome error.
+            console.error(f"loop stopped: {exc}")
+            return 1
         if loop_result.final_decision == "regression":
             console.error(f"loop finished: {loop_result.final_decision}")
         elif loop_result.final_decision == "done":

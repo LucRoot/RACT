@@ -12,9 +12,9 @@ string before the event is hashed, stops the run when the trace cannot be
 written or would pass 64 MiB, and never deletes a trace. Each model request
 is recorded as `context.assembled`, `model.request` and `model.response`
 (digests and counts, never prompt or response text; schema_version 12).
-`ract trace` and `ract verify --run` find a run's trace by its id. Each
-iteration of a `--loop` run is recorded as a run of its own; the loop's
-planning step is not recorded yet. The egress ledger, the signed sidecars
+`ract trace` and `ract verify --run` find a run's trace by its id. A
+`--loop` run keeps one trace for the whole loop, its planning step and
+every iteration included. The egress ledger, the signed sidecars
 and the rootknot store keep their records, and `--output-format
 stream-json` still gives the session events
 ([`EVENTS_SESSION.md`](EVENTS_SESSION.md)). A 0.6.0 run wrote no trace
