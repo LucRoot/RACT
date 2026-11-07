@@ -179,3 +179,31 @@ def test_a_streamed_reply_is_recorded_over_the_bytes_received(tmp_path: Path) ->
         "output_tokens": 2,
         "reported": True,
     }
+
+
+def test_the_internal_command_provider_is_recorded(tmp_path: Path) -> None:
+    import sys
+
+    from ract.providers.internal_provider import InternalProvider
+
+    provider = InternalProvider(
+        {
+            "command": [
+                sys.executable,
+                "-c",
+                "import sys; sys.stdout.write(sys.stdin.read().upper())",
+            ]
+        }
+    )
+    with run_trace.run_trace(tmp_path, "c" * 32) as writer:
+        result = provider.complete([{"role": "user", "content": "hello"}])
+    assert result.is_ok()
+    events = EventReader.read_all_events(writer.path)
+    assert [e.kind for e in events] == [
+        "context.assembled",
+        "model.request",
+        "model.response",
+    ]
+    assert events[1].payload["request_digest"] == hashlib.sha256(b"hello").hexdigest()
+    assert events[2].payload["response_digest"] == hashlib.sha256(b"HELLO").hexdigest()
+    assert events[2].payload["usage"]["reported"] is False

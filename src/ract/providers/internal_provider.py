@@ -69,15 +69,28 @@ class InternalProvider(ProviderAdapter):
         # S-022: the same last-line scan as every other provider request.
         last_user, redacted = egress_scan.scan_text(last_user)
         egress_scan.notify(redacted, "the internal provider command")
+        # V7-11 (ADR-0051 D3): the bytes given to the command are the request
+        # body; its stdout is the reply. The trace is checked first (D6).
+        from ract.trace import model_record  # noqa: PLC0415
+
+        body = last_user.encode("utf-8")
+        model_record.record_request(
+            provider=self.name,
+            model="internal",
+            adapter=type(self).__name__,
+            body=body,
+            messages=list(messages),
+        )
         try:
             proc = subprocess.run(
                 self.command,
-                input=last_user.encode("utf-8"),
+                input=body,
                 capture_output=True,
                 timeout=60,
                 check=False,
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
+            model_record.record_response(b"", None)
             return Rooted(
                 value=None,
                 assumption="Internal command executes successfully.",
@@ -85,6 +98,10 @@ class InternalProvider(ProviderAdapter):
                 provenance=["internal_provider"],
                 error=f"Internal command failed: {redaction.redact(str(exc))}",
             )
+        model_record.record_response(
+            proc.stdout,
+            {"choices": [{"finish_reason": "stop"}]} if proc.returncode == 0 else None,
+        )
         stdout = proc.stdout.decode("utf-8", errors="replace").strip()
         if proc.returncode != 0:
             stderr = proc.stderr.decode("utf-8", errors="replace").strip()
