@@ -117,3 +117,65 @@ def test_a_failed_trace_sends_no_further_request(
         result = provider.complete([{"role": "user", "content": "hi"}])
     assert not result.is_ok()
     assert server.chat_requests == []
+
+
+class _ByteStream:
+    """A streamed reply whose bytes arrive in pieces that cut lines and characters."""
+
+    def __init__(self, data: bytes, size: int) -> None:
+        self._pieces = [data[i : i + size] for i in range(0, len(data), size)]
+        self.is_error = False
+        self.status_code = 200
+
+    def __enter__(self) -> "_ByteStream":
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        return None
+
+    def raise_for_status(self) -> None:
+        return None
+
+    def iter_bytes(self):  # noqa: ANN201
+        yield from self._pieces
+
+
+def test_a_streamed_reply_is_recorded_over_the_bytes_received(tmp_path: Path) -> None:
+    from unittest.mock import patch
+
+    from ract.providers.local_http_provider import LocalHttpProvider
+
+    first = {
+        "choices": [{"index": 0, "delta": {"content": "hé"}, "finish_reason": None}]
+    }
+    last = {
+        "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": 7, "completion_tokens": 2},
+    }
+    data = (
+        f"data: {json.dumps(first, ensure_ascii=False)}\r\n\r\n"
+        f": keep-alive\n\ndata: {json.dumps(last)}\n\ndata: [DONE]\n\n"
+    ).encode("utf-8")
+    provider = LocalHttpProvider(
+        {"url": "http://127.0.0.1:11434/v1", "model": "local-model"}
+    )
+    with run_trace.run_trace(tmp_path, "b" * 32) as writer:
+        with patch.object(provider.client, "stream", return_value=_ByteStream(data, 5)):
+            chunks = list(
+                provider.complete_stream([{"role": "user", "content": "hello"}])
+            )
+    assert [c.value for c in chunks] == [first, last]
+    events = EventReader.read_all_events(writer.path)
+    assert [e.kind for e in events] == [
+        "context.assembled",
+        "model.request",
+        "model.response",
+    ]
+    response = events[-1].payload
+    assert response["response_digest"] == hashlib.sha256(data).hexdigest()
+    assert response["finish_reason"] == "stop"
+    assert response["usage"] == {
+        "input_tokens": 7,
+        "output_tokens": 2,
+        "reported": True,
+    }

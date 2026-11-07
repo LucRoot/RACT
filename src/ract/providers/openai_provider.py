@@ -209,6 +209,34 @@ USERINFO_REFUSED = (
 _body = redaction.body  # B-165: one helper for every printer of a response body
 
 
+def _recorded_lines(response: Any, received: bytearray) -> Iterator[str]:
+    """The response's lines, as ``iter_lines`` gives them, keeping every byte in *received*.
+
+    V7-11 (ADR-0051 D3): ``model.response`` digests the reply bytes exactly as
+    received, so the stream is read as bytes and split here.
+    """
+    if not hasattr(response, "iter_bytes"):
+        for text in response.iter_lines():
+            received += (text + "\n").encode("utf-8")
+            yield text
+        return
+    pending = b""
+    for piece in response.iter_bytes():
+        received += piece
+        pending += piece
+        while True:
+            cut = min(
+                (i for i in (pending.find(b"\n"), pending.find(b"\r")) if i >= 0),
+                default=-1,
+            )
+            if cut < 0:
+                break
+            line, pending = pending[:cut], pending[cut + 1 :]
+            yield line.decode("utf-8", errors="replace")
+    if pending:
+        yield pending.decode("utf-8", errors="replace")
+
+
 def _aborter(client: httpx.Client):  # type: ignore[no-untyped-def]
     """The cancel abort for a request on ``client``: end its blocked read now.
 
@@ -798,11 +826,28 @@ class OpenAICompatibleProvider(ProviderAdapter):
             temperature=temperature,
             stream=True,
         )
+        from ract.trace import model_record  # noqa: PLC0415
+
+        # V7-11 (ADR-0051 D3): the body is serialized once, recorded, and sent as
+        # those bytes; the reply's bytes as received are digested at the end.
+        body = json.dumps(payload).encode("utf-8")
         attempt = 0
         while True:
             # A retry is only safe before the first chunk: after text has
             # reached the user, a second attempt would repeat it (B-055).
             streamed = False
+            model_record.record_request(
+                provider=self.name,
+                model=str(payload.get("model", "")),
+                adapter=type(self).__name__,
+                body=body,
+                messages=list(payload.get("messages") or []),
+                tools=payload.get("tools"),
+                attempt=attempt + 1,
+            )
+            received = bytearray()
+            finish: object = None
+            usage: object = None
             try:
                 with (
                     turn_context.on_abort(_aborter(self.client)),
@@ -810,15 +855,16 @@ class OpenAICompatibleProvider(ProviderAdapter):
                         "POST",
                         f"{self.url}/chat/completions",
                         headers=self._stream_headers(),
-                        json=payload,
+                        content=body,
                     ) as response,
                 ):
                     if response.is_error:
                         # Read the error body while the stream is open, so the
                         # failure can quote it (an unread body raises on .text).
                         response.read()
+                        model_record.record_response(response.content, None)
                     response.raise_for_status()
-                    for line in response.iter_lines():
+                    for line in _recorded_lines(response, received):
                         line = line.strip()
                         if not line or line.startswith(":"):
                             continue
@@ -831,6 +877,13 @@ class OpenAICompatibleProvider(ProviderAdapter):
                             except json.JSONDecodeError:
                                 continue
                             streamed = True
+                            if chunk.get("usage"):
+                                usage = chunk["usage"]
+                            for choice in chunk.get("choices") or []:
+                                if isinstance(choice, dict) and choice.get(
+                                    "finish_reason"
+                                ):
+                                    finish = choice["finish_reason"]
                             if budget is not None and chunk.get("usage"):
                                 budget.add_usage(chunk["usage"], self.name)
                             yield Rooted(
@@ -848,6 +901,10 @@ class OpenAICompatibleProvider(ProviderAdapter):
                                 provenance=["openai.complete_stream"],
                                 error=f"Unexpected SSE line: {_body(line)}",
                             )
+                reply: dict[str, Any] = {"choices": [{"finish_reason": finish}]}
+                if usage is not None:
+                    reply["usage"] = usage
+                model_record.record_response(bytes(received), reply)
                 return
             except egress_ledger.NetworkRefused as refused:
                 # V7-06: refused before any connection; no retry.
