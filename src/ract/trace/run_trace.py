@@ -40,6 +40,16 @@ class TraceUnavailable(BaseException):
     """
 
 
+class TraceWriteError(OSError):
+    """A write to the run's trace failed (or would pass the cap); the failure is recorded.
+
+    An ``OSError``, so the best-effort ``except Exception`` around an emit in cleanup
+    code (reaping processes, rolling back a worktree) still runs to the end; the
+    run then stops at its next model request or tool call, where
+    :func:`require_trace` raises :class:`TraceUnavailable` (D6).
+    """
+
+
 def runs_root() -> Path:
     """The folder that holds every repository's run traces, in the user state folder."""
     from ract.core.keys import _default_state_dir  # noqa: PLC0415
@@ -140,7 +150,7 @@ class RunTraceWriter(JsonlEventWriter):
         from ract.redaction import redact_values  # noqa: PLC0415
 
         if self.failure is not None:
-            raise TraceUnavailable(self.failure)
+            raise TraceWriteError(self.failure)
         return super().emit(
             kind,
             redact_values(payload),
@@ -153,12 +163,12 @@ class RunTraceWriter(JsonlEventWriter):
         line = len(dumps_jcs(event.to_canonical_dict())) + 1
         if self._size + line > TRACE_MAX_BYTES:
             self.failure = f"trace size cap reached ({TRACE_MAX_BYTES // (1024 * 1024)} MiB): {self.path}"
-            raise TraceUnavailable(self.failure)
+            raise TraceWriteError(self.failure)
         try:
             super()._write_line(event)
         except OSError as exc:
             self.failure = f"the trace cannot be written to {self.path.parent}: {exc}"
-            raise TraceUnavailable(self.failure) from exc
+            raise TraceWriteError(self.failure) from exc
         self._size += line
 
 

@@ -67,7 +67,7 @@ def test_the_size_cap_stops_the_run_and_keeps_the_trace(
     monkeypatch.setattr(run_trace, "TRACE_MAX_BYTES", 600)
     with run_trace.run_trace(tmp_path, RUN) as writer:
         sink.emit("prompt.sent", {"n": 1})
-        with pytest.raises(run_trace.TraceUnavailable, match="trace size cap reached"):
+        with pytest.raises(run_trace.TraceWriteError, match="trace size cap reached"):
             for n in range(50):
                 sink.emit("prompt.sent", {"n": n, "pad": "x" * 100})
         with pytest.raises(run_trace.TraceUnavailable, match="trace size cap reached"):
@@ -85,7 +85,7 @@ def test_a_write_that_fails_stops_the_run_and_names_the_folder(
 
     with run_trace.run_trace(tmp_path, RUN) as writer:
         monkeypatch.setattr(JsonlEventWriter, "_write_line", full)
-        with pytest.raises(run_trace.TraceUnavailable, match="cannot be written to"):
+        with pytest.raises(run_trace.TraceWriteError, match="cannot be written to"):
             sink.emit("prompt.sent", {"n": 1})
         with pytest.raises(
             run_trace.TraceUnavailable,
@@ -261,3 +261,35 @@ def test_a_loop_whose_trace_cannot_be_made_does_not_run(
     with pytest.raises(run_trace.TraceUnavailable, match="Nothing was run"):
         controller.run("intent")
     assert ran == []
+
+
+def test_a_failed_write_does_not_break_best_effort_cleanup(tmp_path: Path) -> None:
+    """Reader P1 (second read): a failed write is an OSError, so cleanup code goes on."""
+    reaped: list[str] = []
+    with run_trace.run_trace(tmp_path, RUN) as writer:
+        writer.failure = "trace size cap reached (64 MiB): somewhere"
+        for handle in ("a", "b"):
+            try:
+                sink.emit("prompt.sent", {"reaped": handle})
+            except Exception:  # noqa: BLE001  (the best-effort pattern of the substrate loop)
+                pass
+            reaped.append(handle)
+        with pytest.raises(run_trace.TraceUnavailable):
+            run_trace.require_trace()
+    assert reaped == ["a", "b"]
+
+
+def test_a_nested_run_raises_its_trace_stop_to_the_outer_run(
+    tmp_path: Path, fake_model_server
+) -> None:  # noqa: ANN001
+    """Reader P1 (second read): a --loop iteration does not turn the stop into an error."""
+    from ract.ract_runner import run_ract
+    from tests.test_session_turn import _repo
+
+    server = fake_model_server("baseline_j4_today")
+    ws = _repo(tmp_path, server.base_url)
+    with run_trace.run_trace(ws, RUN) as outer:
+        outer.failure = "trace size cap reached (64 MiB): somewhere"
+        with pytest.raises(run_trace.TraceUnavailable, match="trace size cap reached"):
+            run_ract(ws / "ract.yaml", "fix add", dry_run=True)
+    assert server.chat_requests == []

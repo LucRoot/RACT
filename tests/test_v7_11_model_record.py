@@ -500,3 +500,28 @@ def test_the_store_does_not_write_through_a_link(tmp_path: Path) -> None:
         "link",
     )
     assert list(elsewhere.iterdir()) == []
+
+
+def test_ract_verify_fails_on_a_tampered_kept_body(tmp_path: Path) -> None:
+    from ract.verify_cli import VerifyReport, verify_run
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    from ract.trace import model_record
+
+    run = "d" * 32
+    with run_trace.run_trace(repo, run, keep_prompts=True):
+        model_record.record_request(
+            provider="p", model="m", adapter="A", body=b'{"x": 1}', messages=[]
+        )
+    good = VerifyReport()
+    assert verify_run(repo, run, tmp_path / "evals" / "runs", good)
+    assert not good.trace_failed
+    [kept] = list((run_trace.prompts_root() / run).glob("*.json"))
+    record = json.loads(kept.read_text(encoding="utf-8"))
+    record["body"] = '{"x": 2}'
+    record["request_digest"] = hashlib.sha256(record["body"].encode()).hexdigest()
+    kept.write_text(json.dumps(record), encoding="utf-8")
+    bad = VerifyReport()
+    verify_run(repo, run, tmp_path / "evals" / "runs", bad)
+    assert bad.trace_failed and "kept bodies" in (bad.trace_line or "")

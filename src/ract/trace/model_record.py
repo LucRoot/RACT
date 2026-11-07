@@ -92,6 +92,8 @@ def _keep_body(body: bytes, digest: str) -> tuple[bool, str | None, str | None]:
         if folder.is_symlink():
             return False, None, "link"
         temp = folder / f".{name}.tmp"
+        if temp.is_symlink():
+            return False, None, "link"
         temp.write_text(json.dumps(record), encoding="utf-8")
         os.replace(temp, folder / name)
     except OSError as exc:

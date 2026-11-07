@@ -417,8 +417,11 @@ def run_ract(
             provenance=["ract_runner.run_ract"],
             error=str(exc),
         )
-    from ract.trace import run_trace  # noqa: PLC0415
+    from ract.trace import run_trace, sink  # noqa: PLC0415
 
+    # A run inside another run (an iteration of a --loop run) writes into the
+    # outer run's trace; its stop is the outer run's to report, so it is raised on.
+    nested = sink.has_writer()
     try:
         with (
             token_budget.run_budget(limit),
@@ -431,6 +434,8 @@ def run_ract(
         ):
             return _trusted_run(config_path, intent, **kwargs)
     except run_trace.TraceUnavailable as exc:
+        if nested:
+            raise
         return Rooted(
             value=None,
             assumption="The run's trace can be written (ADR-0051 D6).",

@@ -7,6 +7,7 @@ Works with OpenAI, Azure OpenAI, and any server that exposes an OpenAI-compatibl
 chat completions endpoint (e.g., llama-server, vLLM, or a local proxy).
 """
 
+import contextlib
 import json
 import os
 import re
@@ -621,8 +622,11 @@ class OpenAICompatibleProvider(ProviderAdapter):
             response = self.client.post(
                 f"{self.url}/chat/completions", headers=headers, content=body
             )
-        except Exception:
-            model_record.record_response(b"", None)  # no reply: recorded as an error
+        except BaseException:
+            # No reply: recorded as an error. A trace that cannot take the record
+            # has marked itself failed, and the next request or tool call stops.
+            with contextlib.suppress(OSError):
+                model_record.record_response(b"", None)
             raise
         try:
             parsed: Any = response.json()

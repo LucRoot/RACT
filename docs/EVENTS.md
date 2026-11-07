@@ -15,7 +15,10 @@ is recorded as `context.assembled`, `model.request` and `model.response`
 `ract trace` and `ract verify --run` find a run's trace by its id. A
 `--loop` run keeps one trace for the whole loop, its planning step and
 every iteration included. A process holds one run writer at a time: a run
-started inside another run writes into the outer run's trace. The egress ledger, the signed sidecars
+started inside another run writes into the outer run's trace, and one that asks
+to keep bodies turns the body store on for the rest of the outer run.
+`ract verify --run` also checks each kept body against the request digest in
+the trace. The egress ledger, the signed sidecars
 and the rootknot store keep their records, and `--output-format
 stream-json` still gives the session events
 ([`EVENTS_SESSION.md`](EVENTS_SESSION.md)). A 0.6.0 run wrote no trace

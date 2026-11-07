@@ -524,6 +524,13 @@ def verify_run(repo: Path, run_id: str, runs_root: Path, report: VerifyReport) -
         report.trace_line = (
             f"valid ({result.events_verified} events; status {result.status})"
         )
+        # V7-11 (ADR-0051 D4): each kept body against its request digest in the trace.
+        from ract.trace.model_record import verify_kept_bodies  # noqa: PLC0415
+
+        problems = verify_kept_bodies(log_path)
+        if problems:
+            report.trace_line += f"; kept bodies: {'; '.join(problems)}"
+            report.trace_failed = True
     else:
         report.trace_line = (
             f"broken at event {result.tamper_details.get('offset') if result.tamper_details else '?'} "
