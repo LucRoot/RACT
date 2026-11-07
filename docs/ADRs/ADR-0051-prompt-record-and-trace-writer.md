@@ -2,7 +2,9 @@
 
 ## Status
 
-Proposed, 2026-11-04, card V7-10 (v0.7 WP1, ruling R5). The operator ratifies it or amends it; V7-11 builds it only after he does. It reverses D-166 for 0.7, as R5 says: 0.6.0 real runs write no hash-chained trace, and the record of what the model saw cannot exist without one.
+Accepted, 2026-11-06, as amended (the adjudication of that day, R15). Proposed 2026-11-04, card V7-10 (v0.7 WP1, ruling R5); built by V7-11. It reverses D-166 for 0.7, as R5 says: 0.6.0 real runs write no hash-chained trace, and the record of what the model saw cannot exist without one. The open questions below were answered with their defaults.
+
+**Amendment (R15).** (a) Each run's `events.jsonl` has a size cap; the number is set by V7-11 with its reasoning, and reaching the cap is the same stop as a trace that cannot be written (D6), with a message that names the cap. (b) RACT never deletes a trace on its own, and `ract doctor` reports the size of the runs folder. D1 below already states both; the cap's number is the constant V7-11 adds.
 
 ## Context
 
@@ -17,7 +19,7 @@ Today `prompt.sent` carries a provider name, a response shape, an intent id and 
 
 Two facts constrain the design. The trace document `docs/EVENTS.md` is already at `schema_version: 11` (0.6.0 registered seven emitted kinds as 11, S-002), so the one bump v0.7 makes is **11 to 12**, not the 10 to 11 the plan was written with. And `JsonlEventWriter` redacts only through an optional regex profile: a writer built without one writes payloads as they are. Every new event is a new place a secret could be written (the audit found six such sinks once).
 
-## Decision (proposed)
+## Decision
 
 ### D1. One writer per real run, always on
 
