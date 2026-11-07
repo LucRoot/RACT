@@ -1,0 +1,124 @@
+"""ract ship check: run the manifest's gates in phase order (v0.7 WP6, ADR-0052 D2, D3, V7-22).
+
+Each gate ends in one word: ``pass``, ``fail``, ``warn`` or ``not_run``. A pass is never inferred:
+a gate that could not run (it raised, a tool was missing, the network was refused) is ``not_run``.
+A blocking ``not_run`` fails the check exactly as a blocking ``fail`` does. Exit codes (D3): 0 when
+every blocking gate passed, 1 when a blocking gate failed or did not run, 2 when the manifest is
+invalid or untrusted or the usage is wrong.
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from ract.ship_manifest import Gate, Manifest
+
+WORDS: tuple[str, ...] = ("pass", "fail", "warn", "not_run")
+EXIT_PASSED = 0
+EXIT_FAILED = 1
+EXIT_INVALID = 2
+
+
+@dataclass(frozen=True)
+class GateOutcome:
+    """What a built-in gate returns: its word, its findings (``ract.finding/1``) and a note."""
+
+    word: str
+    findings: tuple[Any, ...] = ()
+    note: str = ""
+
+
+@dataclass(frozen=True)
+class GateResult:
+    gate: Gate
+    word: str
+    duration_ms: int
+    findings: tuple[Any, ...] = ()
+    note: str = ""
+
+
+@dataclass
+class CheckResult:
+    results: list[GateResult] = field(default_factory=list)
+
+    @property
+    def exit_code(self) -> int:
+        blocked = any(
+            r.gate.blocking and r.word in ("fail", "not_run") for r in self.results
+        )
+        return EXIT_FAILED if blocked else EXIT_PASSED
+
+    @property
+    def passed(self) -> bool:
+        return self.exit_code == EXIT_PASSED
+
+
+BuiltinGate = Callable[[Path], GateOutcome]
+
+# The built-in gates this build has, by id (ADR-0052: three come with V7-22; their ids are open).
+BUILTINS: dict[str, BuiltinGate] = {}
+
+
+def builtin_ids() -> frozenset[str]:
+    return frozenset(BUILTINS)
+
+
+def run_check(
+    root: Path | str,
+    manifest: Manifest,
+    gates: Mapping[str, BuiltinGate] | None = None,
+) -> CheckResult:
+    """Run every gate of *manifest* in run order and record each one's word."""
+    registry = BUILTINS if gates is None else gates
+    result = CheckResult()
+    for gate in manifest.ordered():
+        started = time.monotonic()
+        outcome = _run_gate(Path(root), gate, registry)
+        result.results.append(
+            GateResult(
+                gate=gate,
+                word=outcome.word,
+                duration_ms=int((time.monotonic() - started) * 1000),
+                findings=outcome.findings,
+                note=outcome.note,
+            )
+        )
+    return result
+
+
+def _run_gate(
+    root: Path, gate: Gate, registry: Mapping[str, BuiltinGate]
+) -> GateOutcome:
+    run = registry.get(gate.id)
+    if run is None:
+        return GateOutcome(
+            "not_run", note=f"no built-in gate {gate.id!r} in this build"
+        )
+    try:
+        outcome = run(root)
+    except Exception as exc:  # noqa: BLE001 -- a gate that could not run is not_run, never pass
+        return GateOutcome(
+            "not_run", note=f"the gate could not run: {type(exc).__name__}: {exc}"
+        )
+    if not isinstance(outcome, GateOutcome) or outcome.word not in WORDS:
+        return GateOutcome("not_run", note="the gate gave no result word")
+    return outcome
+
+
+__all__ = [
+    "BUILTINS",
+    "BuiltinGate",
+    "CheckResult",
+    "EXIT_FAILED",
+    "EXIT_INVALID",
+    "EXIT_PASSED",
+    "GateOutcome",
+    "GateResult",
+    "WORDS",
+    "builtin_ids",
+    "run_check",
+]

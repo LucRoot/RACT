@@ -37,7 +37,7 @@ STORE_NAME = "trusted_repositories.json"
 class TrustItem:
     """One thing a repository asks RACT to run or contact."""
 
-    kind: str  # hook, mcp, command, network
+    kind: str  # hook, mcp, command, network, env, ship
     name: str
     detail: str  # the exact command or endpoint, shown to the operator
 
@@ -200,7 +200,32 @@ def trust_items(root: Path | str) -> list[TrustItem]:
         items.append(
             TrustItem("network", "web retrieval", str(retrieval.get("endpoint", "")))
         )
+    items.extend(_ship_items(root))
     return items
+
+
+def _ship_items(root: Path) -> list[TrustItem]:
+    """The ship manifest (ADR-0052 D1): its digest is the item, so any change asks again."""
+    from ract.ship_manifest import (
+        MANIFEST_NAME,
+        ManifestError,
+        manifest_digest,
+        read_manifest_bytes,
+    )
+
+    try:
+        data = read_manifest_bytes(root)
+    except ManifestError as exc:
+        return [TrustItem("ship", MANIFEST_NAME, f"(refused: {exc})")]
+    if data is None:
+        return []
+    return [
+        TrustItem(
+            "ship",
+            MANIFEST_NAME,
+            f"the gates ract ship check runs (sha256 {manifest_digest(data)})",
+        )
+    ]
 
 
 def digest(root: Path | str, items: list[TrustItem] | None = None) -> str:
