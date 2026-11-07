@@ -63,6 +63,7 @@ Each flag is listed once, with the first command that accepts it and the first l
 | `--json` | `ract` | Emit machine-readable JSON for commands that support it. |
 | `--json-review` | `ract handshakes` | Emit JSON output (review alias; --json_review is a deprecated alias). |
 | `--json_review` | `ract handshakes` | Emit JSON output (review alias; --json_review is a deprecated alias). |
+| `--keep-prompts` | `ract run` | keep each request body (redacted, at most 1 MiB) in the user state folder's prompts store for this run; trace.keep_prompts in ract.yaml does the same. |
 | `--last` | `ract report` | Show the last loop report. |
 | `--lines` | `ract fence` | Line range as 'start-end' (e.g., 10-25). |
 | `--list` | `ract trust` | list trusted repositories |

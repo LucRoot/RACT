@@ -300,3 +300,67 @@ def test_the_body_store_refuses_a_foreign_or_oversized_file(tmp_path: Path) -> N
     big.write_bytes(b" " * (2 * model_record.MAX_KEPT_BODY_BYTES + 1))
     with pytest.raises(ValueError, match="size cap"):
         model_record.load_body("d" * 32, big.name)
+
+
+def _kept_bodies() -> list[Path]:
+    root = run_trace.prompts_root()
+    return list(root.glob("*/*.json")) if root.exists() else []
+
+
+@pytest.mark.parametrize("how", ["flag", "config", "neither"])
+def test_a_run_keeps_its_bodies_only_when_asked(
+    tmp_path: Path, fake_model_server, how: str
+) -> None:  # noqa: ANN001
+    import yaml
+
+    from ract.ract_runner import run_ract
+    from tests.test_session_turn import _repo
+
+    server = fake_model_server("baseline_j4_today")
+    ws = _repo(tmp_path, server.base_url)
+    if how == "config":
+        config = yaml.safe_load((ws / "ract.yaml").read_text(encoding="utf-8"))
+        config["trace"] = {"keep_prompts": True}
+        (ws / "ract.yaml").write_text(yaml.safe_dump(config), encoding="utf-8")
+    run_ract(ws / "ract.yaml", "fix add", dry_run=True, keep_prompts=how == "flag")
+    kept = _kept_bodies()
+    if how == "neither":
+        assert kept == []
+    else:
+        assert len(kept) == len(server.chat_requests) >= 1
+
+
+def test_trace_keep_prompts_must_be_true_or_false() -> None:
+    from ract.config_check import find_config_problems as config_problems
+
+    problems = config_problems({"trace": {"keep_prompts": "yes"}})
+    assert any("trace.keep_prompts" in p for p in problems)
+    assert not any(
+        "trace.keep_prompts" in p
+        for p in config_problems({"trace": {"keep_prompts": True}})
+    )
+
+
+def test_json_passes_keep_prompts_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ract import cli, headless
+
+    seen: list[list[str]] = []
+    monkeypatch.setattr(headless, "run_headless", lambda argv: seen.append(argv) or 0)
+    monkeypatch.chdir(tmp_path)
+    for key in ("HOME", "USERPROFILE", "APPDATA", "XDG_CONFIG_HOME"):
+        monkeypatch.setenv(key, str(tmp_path / "state"))
+    (tmp_path / "ract.yaml").write_text("project:\n  name: demo\n", encoding="utf-8")
+    cli.main(
+        [
+            "run",
+            "fix add",
+            "--json",
+            "--config",
+            str(tmp_path / "ract.yaml"),
+            "--keep-prompts",
+        ]
+    )
+    [argv] = seen
+    assert "--keep-prompts" in argv

@@ -62,6 +62,8 @@ class TurnRequest:
     max_minutes: float | None = None
     # The run's profile from --profile (V7-40); None is the standard profile.
     profile: str | None = None
+    # --keep-prompts (V7-11, ADR-0051 D4): keep each request body in the body store.
+    keep_prompts: bool = False
     # Package 3 (B-033s): returns the operator lines typed during the turn that are not yet sent.
     queued: Any = None
     # G-216 W1: the session's grant pin (ADR-0048 D3); None pins at the first load.
@@ -541,6 +543,7 @@ def run_turn(
                 token_budget=request.token_budget,
                 max_minutes=request.max_minutes,
                 profile=request.profile,
+                keep_prompts=request.keep_prompts,
                 dry_run=request.dry_run,
                 mode=request.mode,
                 session_id=request.session_id,

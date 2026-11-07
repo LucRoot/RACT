@@ -230,6 +230,13 @@ def _parser() -> argparse.ArgumentParser:
         "every safety check stays on (a flag only; the model cannot choose it).",
     )
     parser.add_argument(
+        "--keep-prompts",
+        dest="keep_prompts",
+        action="store_true",
+        help="keep each request body (redacted, at most 1 MiB) in the user state folder's "
+        "prompts store for this run; trace.keep_prompts in ract.yaml does the same.",
+    )
+    parser.add_argument(
         "--bare",
         action="store_true",
         # B-220: a trusted repository's extensions do load headless (`ract
@@ -665,6 +672,7 @@ def _run(
         token_budget=args.token_budget,
         max_minutes=args.max_minutes,
         profile=args.profile,
+        keep_prompts=args.keep_prompts,
     )
 
     # A trusted repository's extensions run (`ract trust` was the operator's

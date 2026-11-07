@@ -85,6 +85,13 @@ def find_config_problems(config: dict[str, Any]) -> list[str]:
         except WallClockConfigError as exc:
             problems.append(str(exc))
 
+    trace = config.get("trace")
+    if isinstance(trace, dict) and "keep_prompts" in trace:
+        if not isinstance(trace["keep_prompts"], bool):
+            problems.append(
+                "trace.keep_prompts must be true or false (the body store, ADR-0051 D4)."
+            )
+
     from ract.review.stage import ReviewConfigError, mode
 
     try:

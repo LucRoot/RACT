@@ -368,6 +368,18 @@ def _configured_minutes(config_path: Path) -> object:
     return limits.get("wall_clock_minutes") if isinstance(limits, dict) else None
 
 
+def _configured_keep_prompts(config_path: Path) -> bool:
+    """``trace.keep_prompts`` from the config (ADR-0051 D4); anything but true is off."""
+    import yaml  # noqa: PLC0415 -- read once per run, before the cycle starts
+
+    try:
+        data = yaml.safe_load(Path(config_path).read_text(encoding="utf-8")) or {}
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+        return False
+    trace = data.get("trace") if isinstance(data, dict) else None
+    return isinstance(trace, dict) and trace.get("keep_prompts") is True
+
+
 def run_ract(
     config_path: Path, intent: str, **kwargs: Any
 ) -> Rooted[ExecutionReport | Plan]:
@@ -385,6 +397,9 @@ def run_ract(
 
     override = kwargs.pop("token_budget", None)
     max_minutes = kwargs.pop("max_minutes", None)
+    keep_prompts = bool(kwargs.pop("keep_prompts", False)) or _configured_keep_prompts(
+        config_path
+    )
     try:
         limit = (
             token_budget.parse(override)
@@ -408,7 +423,11 @@ def run_ract(
         with (
             token_budget.run_budget(limit),
             wall_clock.run_limit(seconds),
-            run_trace.run_trace(Path(config_path).resolve().parent, _trace_run_id()),
+            run_trace.run_trace(
+                Path(config_path).resolve().parent,
+                _trace_run_id(),
+                keep_prompts=keep_prompts,
+            ),
         ):
             return _trusted_run(config_path, intent, **kwargs)
     except run_trace.TraceUnavailable as exc:
