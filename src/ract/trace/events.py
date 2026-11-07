@@ -404,6 +404,15 @@ EventKind = Literal[
     "compensator.discarded",
     "compensator.applied",
     "compensator.refused",
+    # v0.7 (ADR-0051 D3, V7-11): the record of what the model saw; digests and
+    # counts, never prompt or response text. docs/EVENTS.md schema_version 12.
+    # ``context.assembled`` -- the manifest of what went into one request.
+    # ``model.request`` -- one request as sent (digest of the body bytes).
+    # ``model.response`` -- its reply as received (digest of the body bytes).
+    # Producer: :mod:`ract.trace.model_record`.
+    "context.assembled",
+    "model.request",
+    "model.response",
 ]
 
 

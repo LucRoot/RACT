@@ -1,0 +1,119 @@
+"""V7-11 slice: the record of what the model saw (ADR-0051 D3, D5, D6).
+
+Every model request of a real run leaves ``context.assembled`` and
+``model.request`` before it and ``model.response`` after it; the request
+digest covers the body exactly as sent; no key appears in any event; a run
+whose trace has failed sends no further request.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+
+import pytest
+
+from ract import redaction
+from ract.trace import run_trace, sink
+from ract.trace.writer import EventReader
+
+
+@pytest.fixture(autouse=True)
+def _state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for key in ("LOCALAPPDATA", "XDG_STATE_HOME"):
+        monkeypatch.setenv(key, str(tmp_path / "state"))
+    sink.clear_writer()
+    yield
+    sink.clear_writer()
+    redaction.clear_known()
+
+
+def _run(tmp_path: Path, fake_model_server):  # noqa: ANN001, ANN202
+    from ract.ract_runner import run_ract
+    from tests.test_session_turn import _repo
+
+    server = fake_model_server("baseline_j4_today")
+    ws = _repo(tmp_path, server.base_url)
+    run_ract(ws / "ract.yaml", "fix add", dry_run=True)
+    [trace] = list(run_trace.repository_folder(ws).glob("*/events.jsonl"))
+    return server, ws, EventReader.read_all_events(trace), trace
+
+
+def test_every_model_request_is_recorded_around_the_call(
+    tmp_path: Path, fake_model_server
+) -> None:  # noqa: ANN001
+    server, _ws, events, trace = _run(tmp_path, fake_model_server)
+    kinds = [
+        e.kind
+        for e in events
+        if e.kind in ("context.assembled", "model.request", "model.response")
+    ]
+    sent = [r for r in server.chat_requests]
+    assert sent, "the run made no model request"
+    assert kinds == ["context.assembled", "model.request", "model.response"] * len(sent)
+    assert EventReader.verify(trace)[0]
+
+
+def test_the_request_digest_covers_the_body_as_sent(
+    tmp_path: Path, fake_model_server
+) -> None:  # noqa: ANN001
+    server, _ws, events, _trace = _run(tmp_path, fake_model_server)
+    digests = [e.payload["request_digest"] for e in events if e.kind == "model.request"]
+    sent = [
+        hashlib.sha256(json.dumps(r.body).encode("utf-8")).hexdigest()
+        for r in server.chat_requests
+    ]
+    assert digests == sent
+
+
+def test_the_record_holds_digests_and_counts_never_the_text(
+    tmp_path: Path, fake_model_server
+) -> None:  # noqa: ANN001
+    server, _ws, events, trace = _run(tmp_path, fake_model_server)
+    text = trace.read_text(encoding="utf-8")
+    for request in server.chat_requests:
+        for message in request.body.get("messages", []):
+            content = message.get("content")
+            if isinstance(content, str) and len(content) > 40:
+                assert content not in text, "message text was written to the trace"
+    [assembled, *_] = [e for e in events if e.kind == "context.assembled"]
+    item = assembled.payload["items"][0]
+    assert set(item) == {"source", "pointer", "sha256", "bytes", "trust", "attestation"}
+    assert not Path(item["pointer"]).is_absolute()
+    [response, *_] = [e for e in events if e.kind == "model.response"]
+    assert response.payload["finish_reason"] in (
+        "stop",
+        "length",
+        "tool_calls",
+        "content_filter",
+        "error",
+        "unknown",
+    )
+    assert set(response.payload["usage"]) == {
+        "input_tokens",
+        "output_tokens",
+        "reported",
+    }
+
+
+def test_no_provider_key_reaches_the_trace(tmp_path: Path, fake_model_server) -> None:  # noqa: ANN001
+    key = "throwaway-key-" + "z" * 28
+    redaction.register_known(key)
+    _server, _ws, events, trace = _run(tmp_path, fake_model_server)
+    assert key not in trace.read_text(encoding="utf-8")
+    assert all(key not in json.dumps(e.payload) for e in events)
+
+
+def test_a_failed_trace_sends_no_further_request(
+    tmp_path: Path, fake_model_server, monkeypatch: pytest.MonkeyPatch
+) -> None:  # noqa: ANN001
+    from ract.providers.local_http_provider import LocalHttpProvider
+
+    server = fake_model_server("baseline_j4_today")
+    provider = LocalHttpProvider({"url": server.base_url, "model": "fake-coder"})
+    with run_trace.run_trace(tmp_path, "a" * 32) as writer:
+        writer.failure = "trace size cap reached (64 MiB): somewhere"
+        result = provider.complete([{"role": "user", "content": "hi"}])
+    assert not result.is_ok()
+    assert server.chat_requests == []

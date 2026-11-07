@@ -60,13 +60,7 @@ class LocalHttpProvider(OpenAICompatibleProvider):
         proxy) often reject an Authorization header even when the key is empty.
         We omit it entirely.
         """
-        response = self.client.post(
-            f"{self.url}/chat/completions",
-            headers={"Content-Type": "application/json"},
-            json=payload,
-        )
-        response.raise_for_status()
-        return response.json()
+        return self._send_recorded(payload, {"Content-Type": "application/json"})
 
     def _stream_headers(self) -> dict[str, str]:
         """Omit the Authorization header for local, unauthenticated servers."""

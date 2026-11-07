@@ -1,5 +1,5 @@
 ---
-schema_version: "11"
+schema_version: "12"
 ---
 
 # RACT event schema
@@ -1071,6 +1071,71 @@ non-T1 exit: `applied` when the reset ran, `refused` otherwise. Fields:
 ```
 
 <!-- schema_version: 10, v0.5.2 CI-fix closure (added 10 kinds already emitted in src/) -->
+
+## v0.7 -- the record of what the model saw (schema_version 12)
+
+ADR-0051 D3 and D5 (V7-11). Every real run keeps one trace (D1), and these
+three kinds say what each model request carried and what came back, as
+digests and counts; no prompt or response text is written. The writer
+redacts every string before the event is hashed (D2). This is the one bump
+of v0.7; the event envelope is unchanged, so every hash in an older log is
+unchanged, and a log written before 12 shows `MODEL_VIEW_UNAVAILABLE` for
+its requests. Producer: `src/ract/trace/model_record.py`.
+
+### `context.assembled`
+
+One per model request, before it. Fields: `step_id` (string or null),
+`items` (list; each item has `source` (one of `file`, `retrieval`, `plan`,
+`history`, `system`, `tool_result`, `role`), `pointer` (a workspace-relative
+path or an artifact pointer, never an absolute path), `sha256` (hex),
+`bytes` (int), `trust` (`owned`, `external` or `model`) and `attestation`
+(`ok` or `unattested`)), `template_digest` (hex), `total_bytes` (int).
+
+```json
+{
+  "step_id": null,
+  "items": [{"source": "system", "pointer": "prompts/manager.txt", "sha256": "3f4c...", "bytes": 2048, "trust": "owned", "attestation": "unattested"}],
+  "template_digest": "9a1e...",
+  "total_bytes": 2048
+}
+```
+
+### `model.request`
+
+One per request, as sent. Fields: `provider` (string), `model` (string),
+`adapter` (object: `name`, `version`), `request_digest` (hex; SHA-256 of
+the request body bytes exactly as sent, after the outbound secret scan),
+`context_digest` (hex; of the `context.assembled` manifest),
+`tool_schema_digest` (hex or null), `purpose` (string), `attempt` (int,
+from 1), `body_kept` (bool), `body_ref` (string or null; the kept body's
+name in the body store, D4).
+
+```json
+{
+  "provider": "local", "model": "fake-coder",
+  "adapter": {"name": "openai_compatible", "version": "1"},
+  "request_digest": "c0ffee...", "context_digest": "beef...",
+  "tool_schema_digest": null, "purpose": "plan", "attempt": 1,
+  "body_kept": false, "body_ref": null
+}
+```
+
+### `model.response`
+
+One per reply, as received. Fields: `finish_reason` (one of `stop`,
+`length`, `tool_calls`, `content_filter`, `error`, `unknown`), `usage`
+(object: `input_tokens` (int or null), `output_tokens` (int or null),
+`reported` (bool; false when the provider sent no usage, and then both
+counts are null, never zero)), `response_digest` (hex; SHA-256 of the
+response body bytes exactly as received).
+
+```json
+{
+  "finish_reason": "stop",
+  "usage": {"input_tokens": 812, "output_tokens": 64, "reported": true},
+  "response_digest": "a11ce..."
+}
+```
 
 ## Audit round 2 documentation closure (schema_version 11, no new kind)
 

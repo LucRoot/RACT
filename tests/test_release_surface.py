@@ -1150,8 +1150,10 @@ def test_events_doc_schema_version_matches_event_kind_count() -> None:
     doc_version = match.group(1)
     # v0.6 S-002 registered seven more already-emitted kinds
     # (tool.invocation.*, compensator.*): schema 11.
-    assert doc_version == "11", (
-        f"docs/EVENTS.md schema_version {doc_version!r} != expected '11'. "
+    # v0.7 (ADR-0051 D5, V7-11): context.assembled, model.request,
+    # model.response: schema 12, the one bump of v0.7.
+    assert doc_version == "12", (
+        f"docs/EVENTS.md schema_version {doc_version!r} != expected '12'. "
         "v0.5.2 CI-fix closure added ten already-emitted kinds to "
         "``EventKind`` (see docstring above); bump the frontmatter + "
         "document the payloads per docs/EVENTS.md's own rule."

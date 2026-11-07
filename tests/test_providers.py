@@ -142,9 +142,12 @@ def test_local_http_provider_omits_auth_header():
     fake = _FakeResponse(200, {"choices": [{"message": {"content": "hi"}}]})
     captured: dict[str, Any] = {}
 
-    def capture_post(url, *, headers=None, json=None, **_kwargs):
+    def capture_post(url, *, headers=None, json=None, content=None, **_kwargs):
         captured["headers"] = dict(headers or {})
-        captured["json"] = json
+        # V7-11: the body is sent as the bytes the trace digests (content=).
+        captured["json"] = (
+            json if content is None else __import__("json").loads(content)
+        )
         return fake
 
     with patch.object(provider.client, "post", side_effect=capture_post):
@@ -267,9 +270,14 @@ def test_local_http_provider_streams_without_auth():
     )
     captured: dict[str, Any] = {}
 
-    def capture_stream(method, url, *, headers=None, json=None, **_kwargs):
+    def capture_stream(
+        method, url, *, headers=None, json=None, content=None, **_kwargs
+    ):
         captured["headers"] = dict(headers or {})
-        captured["json"] = json
+        # V7-11: the body is sent as the bytes the trace digests (content=).
+        captured["json"] = (
+            json if content is None else __import__("json").loads(content)
+        )
         return _FakeStream([_stream_line("hi"), "data: [DONE]"])
 
     with patch.object(provider.client, "stream", side_effect=capture_stream):

@@ -559,14 +559,47 @@ class OpenAICompatibleProvider(ProviderAdapter):
         self._notify_withheld_key()
         if self._rate_bucket is not None:
             self._rate_bucket.acquire(1, timeout=self._rate_acquire_timeout)
-        response = self.client.post(
-            f"{self.url}/chat/completions",
-            headers={
+        return self._send_recorded(
+            payload,
+            {
                 "Authorization": f"Bearer {self.api_key}",
                 "Content-Type": "application/json",
             },
-            json=payload,
         )
+
+    def _send_recorded(
+        self, payload: dict[str, Any], headers: dict[str, str]
+    ) -> dict[str, Any]:
+        """POST *payload* and return the parsed reply, recording both in the run's trace.
+
+        V7-11 (ADR-0051 D3): the body is serialized once and those bytes are
+        both digested into ``model.request`` and sent; the reply's bytes are
+        digested into ``model.response``. The trace is checked first (D6).
+        """
+        from ract.trace import model_record  # noqa: PLC0415
+
+        self._attempt = getattr(self, "_attempt", 0) + 1
+        body = json.dumps(payload).encode("utf-8")
+        model_record.record_request(
+            provider=self.name,
+            model=str(payload.get("model", "")),
+            adapter=type(self).__name__,
+            body=body,
+            messages=list(payload.get("messages") or []),
+            tools=payload.get("tools"),
+            attempt=self._attempt,
+        )
+        response = self.client.post(
+            f"{self.url}/chat/completions", headers=headers, content=body
+        )
+        try:
+            parsed: Any = response.json()
+        except ValueError:
+            parsed = None
+        raw = getattr(response, "content", None)
+        if not isinstance(raw, (bytes, bytearray)):
+            raw = str(getattr(response, "text", "")).encode("utf-8")
+        model_record.record_response(bytes(raw), parsed)
         response.raise_for_status()
         return response.json()
 
@@ -606,6 +639,7 @@ class OpenAICompatibleProvider(ProviderAdapter):
                 error=wall_stop,
             )
         start = time.perf_counter()
+        self._attempt = 0
         with turn_context.on_abort(_aborter(self.client)):
             data, last_error = self._retry_policy.execute(
                 lambda: self._post_completion(payload),

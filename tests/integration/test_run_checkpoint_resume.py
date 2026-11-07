@@ -220,9 +220,11 @@ def test_no_half_written_file_remains_after_resume(
     assert len(worktrees) == 1
     branches = _git(ws, "branch", "--list", "rootact/step/*").split()
     assert len(branches) == 2
-    # The finished run leaves no checkpoint and no temporary file.
+    # The finished run leaves no checkpoint and no temporary file. Run traces
+    # share the folder (ADR-0051 D1: <state>/runs/<repository key>/<run id>/),
+    # one folder per run, and are kept.
     folder = rc.runs_dir(ws)
-    assert not folder.exists() or list(folder.iterdir()) == []
+    assert not folder.exists() or [p for p in folder.iterdir() if p.is_file()] == []
     assert not (ws / ".ract" / "pending").exists()
 
 
