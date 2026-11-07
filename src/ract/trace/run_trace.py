@@ -97,7 +97,7 @@ def _folder_summary(root: Path, depth: int) -> tuple[int, int]:
             child
             for folder in level
             for child in _entries(folder)
-            if child.is_dir() and not _is_link(child)
+            if _kind(child) == "dir"
         ]
     runs = 0
     size = 0
@@ -107,16 +107,29 @@ def _folder_summary(root: Path, depth: int) -> tuple[int, int]:
         stack = [run]
         while stack:
             for path in _entries(stack.pop()):
-                if _is_link(path):
-                    continue
-                if path.is_dir():
+                kind = _kind(path)
+                if kind == "dir":
                     stack.append(path)
-                elif path.is_file():
+                elif kind == "file":
                     try:
                         size += path.stat().st_size
                     except OSError as exc:
                         print(f"[trace] could not read {path}: {exc}", flush=True)
     return runs, size
+
+
+def _kind(path: Path) -> str | None:
+    """``dir`` or ``file`` for a plain entry; None for a link, a junction, or one that cannot be read."""
+    try:
+        if _is_link(path):
+            return None
+        if path.is_dir():
+            return "dir"
+        if path.is_file():
+            return "file"
+    except OSError as exc:
+        print(f"[trace] could not read {path}: {exc}", flush=True)
+    return None
 
 
 def _entries(folder: Path) -> list[Path]:

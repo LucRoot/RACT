@@ -533,7 +533,12 @@ def cmd_verify(args: argparse.Namespace) -> int:
     # else the run folder's own name (a path argument never names a file).
     from ract.trace.run_trace import _plain_name  # noqa: PLC0415
 
-    sidecar_id = args.run_id if _plain_name(args.run_id) else log_path.parent.name
+    given_as_path = Path(args.run_id).exists()
+    sidecar_id = (
+        args.run_id
+        if _plain_name(args.run_id) and not given_as_path
+        else log_path.resolve().parent.name
+    )
     try:
         result = _verify_trace(
             log_path,

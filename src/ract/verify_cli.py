@@ -558,7 +558,7 @@ def verify_run(repo: Path, run_id: str, runs_root: Path, report: VerifyReport) -
         report.trace_line = (
             f"valid ({result.events_verified} events; status {result.status})"
         )
-        # V7-11 (ADR-0051 D4): each kept body against its request digest in the trace.
+        # V7-11 (ADR-0051 D4): each kept body against the body digest in the trace.
         from ract.trace.model_record import verify_kept_bodies  # noqa: PLC0415
 
         try:

@@ -789,3 +789,61 @@ def test_ract_trace_verify_given_a_path_writes_its_sidecar_in_the_run_folder(
     assert cli_trace.cmd_verify(args) == 0
     written = {p for p in tmp_path.rglob("*") if p.is_file()} - before
     assert written and all(p.parent == run_folder for p in written), written
+
+
+def test_the_storage_summary_survives_an_entry_it_cannot_stat(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Reader (round 6) P2: is_dir() on an entry of a folder listed but not entered raised."""
+    for key in ("a" * 16, "b" * 16):
+        run = run_trace.runs_root() / key / RUN
+        run.mkdir(parents=True)
+        (run / "events.jsonl").write_bytes(b"x" * 10)
+    hidden = run_trace.runs_root() / ("b" * 16) / RUN / "events.jsonl"
+    real_is_dir, real_is_file = Path.is_dir, Path.is_file
+
+    def is_dir(self: Path) -> bool:
+        if self == hidden:
+            raise PermissionError(13, "Permission denied")
+        return real_is_dir(self)
+
+    def is_file(self: Path) -> bool:
+        if self == hidden:
+            raise PermissionError(13, "Permission denied")
+        return real_is_file(self)
+
+    monkeypatch.setattr(Path, "is_dir", is_dir)
+    monkeypatch.setattr(Path, "is_file", is_file)
+    assert run_trace.storage_summary()["runs"] == (2, 10)
+
+
+def test_a_bare_file_name_never_names_the_sidecar(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Reader (round 6) P3: `ract trace verify events.jsonl` wrote events.jsonl.verify.json."""
+    import argparse
+
+    from ract.trace import cli_trace
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    with run_trace.run_trace(repo, RUN) as writer:
+        sink.emit("prompt.sent", {"n": 1})
+    run_folder = tmp_path / "run7"
+    run_folder.mkdir()
+    (run_folder / "events.jsonl").write_bytes(writer.path.read_bytes())
+    monkeypatch.chdir(run_folder)
+    args = argparse.Namespace(
+        runs_root=tmp_path / "runs", run_id="events.jsonl", cold=False, json_output=True
+    )
+    assert cli_trace.cmd_verify(args) == 0
+    assert not (run_folder / "events.jsonl.verify.json").exists()
+    assert (run_folder / "run7.verify.json").exists()
+
+
+def test_a_dot_id_never_reads_the_runs_folder_itself(tmp_path: Path) -> None:
+    """Reader (round 6) P3: a decoy where an unguarded "." would point."""
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    (runs / "events.jsonl").write_bytes(b"{}\n")
+    assert run_trace.locate_trace(tmp_path, ".", runs) is None
