@@ -558,7 +558,12 @@ def verify_run(repo: Path, run_id: str, runs_root: Path, report: VerifyReport) -
     try:
         result = verify_trace(log_path, run_id_hex=run_id, force_cold=True)
     except (UnicodeDecodeError, RecursionError, ValueError, OSError) as exc:
-        report.trace_line = f"unreadable ({type(exc).__name__}: {str(exc)[:120]})"
+        from ract import redaction  # noqa: PLC0415
+
+        # Redacted whole, then cut (B-198): a key at the cut would pass half masked.
+        report.trace_line = (
+            f"unreadable ({type(exc).__name__}: {redaction.body(str(exc), 120)})"
+        )
         report.trace_failed = True
         return True
     if result.status in {"VALID", "TORN_TAIL"} and result.events_verified == 0:
