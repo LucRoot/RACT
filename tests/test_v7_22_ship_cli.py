@@ -150,29 +150,27 @@ def test_check_finds_the_manifest_from_a_subfolder(
 def test_the_gates_that_run_are_the_bytes_that_were_trusted(
     tmp_path: Path, gates: dict, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """a manifest swapped between the read and the trust check."""
-    from ract import trust
+    """Trust is decided on the bytes the gates come from: file A trusted, bytes B parsed, A again."""
+    from ract import ship_cli, ship_manifest, trust
 
     root = _project(tmp_path, beta_blocking=False)
-    trust.trust(root)
+    trust.trust(root)  # A is trusted, and A is on disk for every trust read
     ran: list[str] = []
     gates["alpha"] = lambda r: ran.append("alpha") or GateOutcome("pass")
-    real_items = trust.trust_items
+    b_bytes = (
+        (root / "ract.ship.yaml")
+        .read_bytes()
+        .replace(b"blocking: true", b"blocking: false")
+    )
+    real = ship_manifest.parse_manifest
 
-    def swapped(where):  # noqa: ANN001, ANN202
-        items = real_items(where)
-        return [
-            trust.TrustItem(i.kind, i.name, "sha256 " + "0" * 64)
-            if i.kind == "ship"
-            else i
-            for i in items
-        ]
+    def load_b(where, known):  # noqa: ANN001, ANN202
+        return real(b_bytes, where / "ract.ship.yaml", known)
 
-    monkeypatch.setattr(trust, "allowed_now", lambda where: True)
-    monkeypatch.setattr(trust, "trust_items", swapped)
+    monkeypatch.setattr(ship_cli, "load_manifest", load_b)
     code, text = _check(root, trust_project=False)
     assert code == 2 and ran == []
-    assert "changed" in text
+    assert "not trusted" in text
 
 
 def test_a_hostile_manifest_through_the_command_is_exit_2(
@@ -183,3 +181,38 @@ def test_a_hostile_manifest_through_the_command_is_exit_2(
     )
     code, text = _check(tmp_path)
     assert code == 2 and text.rstrip().endswith("manifest: invalid (exit 2)")
+
+
+def test_a_hostile_ract_yaml_is_refused_with_exit_2(
+    tmp_path: Path, gates: dict
+) -> None:
+    root = _project(tmp_path, beta_blocking=False)
+    (root / "ract.yaml").write_text("mcp_servers: 5\n", encoding="utf-8")
+    code, text = _check(root)
+    assert code == 2 and "cannot be read" in text
+
+
+def test_hostile_text_from_the_manifest_is_cleaned_before_it_is_shown(
+    tmp_path: Path, gates: dict
+) -> None:
+    (tmp_path / "ract.ship.yaml").write_text(
+        "gates: []\n\x1b[2Jevil‮: 1\n", encoding="utf-8"
+    )
+    code, text = _check(tmp_path)
+    assert code == 2
+    assert "\x1b" not in text and "‮" not in text
+
+
+@pytest.mark.parametrize("width", [80, 60, 40])
+def test_the_screen_fits_the_terminal(tmp_path: Path, gates: dict, width: int) -> None:
+    import io
+
+    from ract.ship_cli import check_project
+
+    root = _project(tmp_path, beta_blocking=True)
+    gates["beta"] = lambda r: GateOutcome(
+        "not_run", note="a/very/long/path/" * 6 + "file.py could not be read here"
+    )
+    out = io.StringIO()
+    check_project(root, trust_project=True, out=out, width=width)
+    assert all(len(line) <= width for line in out.getvalue().splitlines())

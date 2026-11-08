@@ -1,24 +1,40 @@
-"""The built-in ship gates of this build: workflow-pins, lockfile and hidden-text (ADR-0052, V7-22).
+"""The built-in ship gates of this build: workflow-pins, lockfile and hidden-text (ADR-0052).
 
-Each gate reads the project's tracked files as untrusted text (``git ls-files``, a size cap per
-file, links never followed) and returns one word with its findings (``ract.finding/1``): a finding
-names a path and a line, never the text it found. A gate that cannot look (no git, a file it cannot
-read) says ``not_run`` or ``warn``; it never infers a pass.
+Each gate reads the project's tracked files (``git ls-files`` through the hardened git runner) as
+untrusted input: a size cap per file, links never followed, and nothing parsed by a pattern that a
+long line can stall. It returns one word with its findings (``ract.finding/1``); a finding names a
+path and a line, never the text it found. A gate never says ``pass`` for what it did not read: a
+file it could not read, or files beyond the listing cap, make it ``warn`` with the count, and no
+git makes it ``not_run``.
 """
 
 from __future__ import annotations
 
-import re
-import subprocess
+import json
+import tomllib
+import unicodedata
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
-from ract.ship_check import GateOutcome
 from ract.ship_finding import Finding
 from ract.untrusted_file import UntrustedFileRefused, read_untrusted
 
 MAX_FILE_BYTES = 1024 * 1024
 MAX_FILES = 20000
 _TOOL = "ract"
+# Files with these suffixes are read as text even when a NUL is in them (a hidden payload).
+_TEXT_SUFFIXES = frozenset(
+    ".py .pyi .js .jsx .mjs .cjs .ts .tsx .json .yml .yaml .toml .ini .cfg .md .rst .txt "
+    ".html .htm .css .scss .sh .bash .ps1 .psm1 .bat .cmd .rb .go .rs .java .kt .c .h .cc "
+    ".cpp .hpp .cs .php .sql .xml .csv .env .lock".split()
+)
+
+
+def _outcome(word: str, findings: tuple = (), note: str = "") -> Any:
+    from ract.ship_check import GateOutcome
+
+    return GateOutcome(word, findings, note)
 
 
 def _finding(
@@ -42,12 +58,36 @@ def _finding(
     )
 
 
-def _tracked(root: Path) -> list[str] | None:
+@dataclass
+class _Tree:
+    """The tracked files a gate looked at, and what it could not read."""
+
+    names: list[str]
+    beyond_cap: int = 0
+    unread: list[str] = field(default_factory=list)
+
+    def note_unread(self) -> str:
+        parts = []
+        if self.unread:
+            parts.append(
+                f"{len(self.unread)} files could not be read (first: {self.unread[0]})"
+            )
+        if self.beyond_cap:
+            parts.append(
+                f"{self.beyond_cap} files beyond the {MAX_FILES}-file cap were not read"
+            )
+        return "; ".join(parts)
+
+
+def _tracked(root: Path) -> _Tree | None:
     """The project's tracked files, or None when git cannot list them."""
+    import subprocess
+
     from ract.git_run import run_git
 
     try:
-        # Through the hardened git runner: no hooks, scrubbed environment.
+        # The hardened runner: no hooks, and GIT_DIR and the other redirects removed,
+        # so a hook's environment cannot point the gates at another repository.
         done = run_git("ls-files", "-z", cwd=root, timeout=60)
     except (OSError, subprocess.TimeoutExpired) as exc:
         print(f"[ship] git ls-files did not run: {exc}", flush=True)
@@ -55,16 +95,29 @@ def _tracked(root: Path) -> list[str] | None:
     if done.returncode != 0:
         return None
     names = [n for n in done.stdout.decode("utf-8", "replace").split("\0") if n]
-    return names[:MAX_FILES]
+    return _Tree(names=names[:MAX_FILES], beyond_cap=max(0, len(names) - MAX_FILES))
 
 
-def _text(root: Path, name: str) -> str | None:
-    """A tracked file as text, or None for a link, a binary file, or one over the cap."""
+def _bytes(root: Path, name: str, tree: _Tree) -> bytes | None:
+    """A tracked file's bytes, or None (counted as unread) for a link, a gap or one over the cap."""
     try:
         data = read_untrusted(root / name, root=root, max_bytes=MAX_FILE_BYTES)
     except UntrustedFileRefused:
+        tree.unread.append(name)
         return None
-    if data is None or b"\0" in data[:8192]:
+    if data is None:
+        tree.unread.append(name)
+    return data
+
+
+def _text(root: Path, name: str, tree: _Tree) -> str | None:
+    """A tracked file as text; a binary file that is not a text type is skipped, not counted."""
+    data = _bytes(root, name, tree)
+    if data is None:
+        return None
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return data.decode("utf-16", "replace")
+    if b"\0" in data[:8192] and Path(name).suffix.lower() not in _TEXT_SUFFIXES:
         return None
     return data.decode("utf-8", "replace")
 
@@ -75,66 +128,114 @@ def _summary(findings: list[Finding], what: str) -> str:
     return f"{len(findings)} {what}: {first}{more}"
 
 
-# ------------------------------------------------------------------ workflow-pins
+def _finish(
+    gate_findings: list[Finding], what: str, tree: _Tree, clean_note: str = ""
+) -> Any:
+    """fail with findings; else warn when anything was left unread; else pass."""
+    unread = tree.note_unread()
+    if gate_findings:
+        note = _summary(gate_findings, what) + (f"; {unread}" if unread else "")
+        return _outcome("fail", tuple(gate_findings), note)
+    if unread:
+        return _outcome("warn", (), unread)
+    return _outcome("pass", (), clean_note)
 
-_USES = re.compile(r"^\s*-?\s*uses:\s*['\"]?([^'\"#\s]+)")
-_PINNED = re.compile(r"@[0-9a-f]{40}$")
-_DIGEST = re.compile(r"@sha256:[0-9a-f]{64}$")
+
+# ------------------------------------------------------------------ workflow-pins
 
 
 def _pinned(ref: str) -> bool:
     """A ``uses:`` is pinned to a 40-character commit, a local path or an image digest."""
+    ref = ref.strip()
     if ref.startswith("./"):
         return True
     if ref.startswith("docker://"):
-        return bool(_DIGEST.search(ref))
-    return bool(_PINNED.search(ref))
+        head, _, digest = ref.rpartition("@sha256:")
+        return (
+            bool(head)
+            and len(digest) == 64
+            and all(c in "0123456789abcdef" for c in digest)
+        )
+    _, at, commit = ref.rpartition("@")
+    return (
+        bool(at) and len(commit) == 40 and all(c in "0123456789abcdef" for c in commit)
+    )
 
 
-def workflow_pins(root: Path) -> GateOutcome:
-    """Every ``uses:`` in ``.github/workflows`` is pinned (a commit, a local path or a digest)."""
-    tracked = _tracked(root)
-    if tracked is None:
-        return GateOutcome("not_run", note="git could not list the tracked files")
-    workflows = [
-        n
-        for n in tracked
-        if n.startswith(".github/workflows/") and n.endswith((".yml", ".yaml"))
-    ]
+def _workflow_file(name: str) -> bool:
+    parts = name.split("/")
+    if not name.endswith((".yml", ".yaml")):
+        return False
+    if ".github" not in parts:
+        return False
+    below = parts[parts.index(".github") + 1 :]
+    if below[:1] == ["workflows"]:
+        return True
+    return below[:1] == ["actions"] and parts[-1] in ("action.yml", "action.yaml")
+
+
+def _uses(text: str) -> list[tuple[str, int]]:
+    """Every ``uses`` value in a workflow or action file, with its line (read as YAML nodes)."""
+    import yaml
+
+    found: list[tuple[str, int]] = []
+    root = yaml.compose(text, Loader=yaml.SafeLoader)
+    stack = [root] if root is not None else []
+    while stack:
+        node = stack.pop()
+        if isinstance(node, yaml.MappingNode):
+            for key, value in node.value:
+                if (
+                    isinstance(key, yaml.ScalarNode)
+                    and key.value == "uses"
+                    and isinstance(value, yaml.ScalarNode)
+                ):
+                    found.append((str(value.value), key.start_mark.line + 1))
+                stack.append(value)
+        elif isinstance(node, yaml.SequenceNode):
+            stack.extend(node.value)
+    return sorted(found, key=lambda item: item[1])
+
+
+def workflow_pins(root: Path) -> Any:
+    """Every ``uses:`` in ``.github/workflows`` (and composite actions) is pinned."""
+    tree = _tracked(root)
+    if tree is None:
+        return _outcome("not_run", (), "git could not list the tracked files")
+    workflows = [n for n in tree.names if _workflow_file(n)]
     findings: list[Finding] = []
-    unread: list[str] = []
     for name in workflows:
-        text = _text(root, name)
+        text = _text(root, name, tree)
         if text is None:
-            unread.append(name)
             continue
-        for number, line in enumerate(text.splitlines(), start=1):
-            match = _USES.match(line)
-            if match and not _pinned(match.group(1)):
+        try:
+            uses = _uses(text)
+        except Exception as exc:  # noqa: BLE001 -- a file that is not YAML is unread, not passed
+            print(
+                f"[ship] {name} is not readable YAML: {type(exc).__name__}", flush=True
+            )
+            tree.unread.append(name)
+            continue
+        for ref, line in uses:
+            if not _pinned(ref):
                 findings.append(
                     _finding(
                         "workflow-pins",
                         "workflow",
                         "medium",
                         name,
-                        number,
+                        line,
                         "pin the action to a 40-character commit",
                     )
                 )
-    if findings:
-        return GateOutcome("fail", tuple(findings), _summary(findings, "unpinned uses"))
-    if unread:
-        return GateOutcome(
-            "warn", note=f"{len(unread)} workflow files could not be read: {unread[0]}"
-        )
-    if not workflows:
-        return GateOutcome("pass", note="no workflow files")
-    return GateOutcome("pass")
+    return _finish(
+        findings, "unpinned uses", tree, "" if workflows else "no workflow files"
+    )
 
 
 # ------------------------------------------------------------------ lockfile
 
-# A manifest and the lockfiles that answer it, in the same folder.
+# A manifest and the lockfiles that answer it.
 _LOCKS: dict[str, tuple[str, ...]] = {
     "pyproject.toml": ("uv.lock", "poetry.lock", "pdm.lock", "pylock.toml"),
     "Pipfile": ("Pipfile.lock",),
@@ -143,6 +244,7 @@ _LOCKS: dict[str, tuple[str, ...]] = {
         "npm-shrinkwrap.json",
         "yarn.lock",
         "pnpm-lock.yaml",
+        "bun.lock",
         "bun.lockb",
     ),
     "Cargo.toml": ("Cargo.lock",),
@@ -152,20 +254,85 @@ _LOCKS: dict[str, tuple[str, ...]] = {
 }
 
 
-def lockfile(root: Path) -> GateOutcome:
-    """A lockfile exists beside each package manifest found (consistency checks come with adapters)."""
-    tracked = _tracked(root)
-    if tracked is None:
-        return GateOutcome("not_run", note="git could not list the tracked files")
-    present = set(tracked)
+def _declares_dependencies(base: str, text: str) -> bool:
+    """True when the manifest lists at least one dependency (a tool-config file needs no lock)."""
+    if base in ("pyproject.toml", "Pipfile", "Cargo.toml"):
+        data = tomllib.loads(text)
+        if base == "pyproject.toml":
+            project = data.get("project") or {}
+            poetry = ((data.get("tool") or {}).get("poetry") or {}).get(
+                "dependencies"
+            ) or {}
+            return bool(project.get("dependencies")) or any(
+                k != "python" for k in poetry
+            )
+        if base == "Pipfile":
+            return bool(data.get("packages") or data.get("dev-packages"))
+        return bool(data.get("dependencies") or data.get("dev-dependencies"))
+    if base in ("package.json", "composer.json"):
+        data = json.loads(text)
+        keys = (
+            (
+                "dependencies",
+                "devDependencies",
+                "optionalDependencies",
+                "peerDependencies",
+            )
+            if base == "package.json"
+            else ("require", "require-dev")
+        )
+        return isinstance(data, dict) and any(data.get(k) for k in keys)
+    if base == "go.mod":
+        return any(line.strip().startswith("require") for line in text.splitlines())
+    if base == "Gemfile":
+        return any(line.strip().startswith("gem ") for line in text.splitlines())
+    return True
+
+
+def _non_empty(root: Path, name: str) -> bool:
+    try:
+        return (root / name).is_file() and (root / name).stat().st_size > 0
+    except OSError as exc:
+        print(f"[ship] {name} could not be read: {exc}", flush=True)
+        return False
+
+
+def lockfile(root: Path) -> Any:
+    """A non-empty lockfile answers each manifest that declares dependencies (existence only).
+
+    The lockfile may sit beside the manifest or in a folder above it (a workspace root).
+    Whether it matches the manifest is checked only by an ecosystem tool, through an adapter.
+    """
+    tree = _tracked(root)
+    if tree is None:
+        return _outcome("not_run", (), "git could not list the tracked files")
+    present = set(tree.names)
     findings: list[Finding] = []
-    for name in tracked:
+    for name in tree.names:
         folder, _, base = name.rpartition("/")
         locks = _LOCKS.get(base)
         if locks is None:
             continue
-        prefix = f"{folder}/" if folder else ""
-        if not any(prefix + lock in present for lock in locks):
+        text = _text(root, name, tree)
+        if text is None:
+            continue
+        try:
+            needs = _declares_dependencies(base, text)
+        except Exception as exc:  # noqa: BLE001 -- an unreadable manifest is unread, not passed
+            print(
+                f"[ship] {name} could not be parsed: {type(exc).__name__}", flush=True
+            )
+            tree.unread.append(name)
+            continue
+        if not needs:
+            continue
+        parts = folder.split("/") if folder else []
+        candidates = [
+            ("/".join(parts[:depth]) + "/" + lock) if depth else lock
+            for depth in range(len(parts), -1, -1)
+            for lock in locks
+        ]
+        if not any(c in present and _non_empty(root, c) for c in candidates):
             findings.append(
                 _finding(
                     "lockfile",
@@ -173,55 +340,78 @@ def lockfile(root: Path) -> GateOutcome:
                     "medium",
                     name,
                     1,
-                    f"commit a lockfile beside it ({' or '.join(locks)})",
+                    f"commit a lockfile for it ({' or '.join(locks)})",
                 )
             )
-    if findings:
-        return GateOutcome(
-            "fail", tuple(findings), _summary(findings, "manifests without a lockfile")
-        )
-    return GateOutcome("pass")
+    return _finish(
+        findings,
+        "manifests without a lockfile",
+        tree,
+        "checks that a lockfile exists, not that it matches",
+    )
 
 
 # ------------------------------------------------------------------ hidden-text
 
 _BIDI = {0x061C, 0x200E, 0x200F, *range(0x202A, 0x202F), *range(0x2066, 0x206A)}
-_ZERO_WIDTH = {0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF}
+# Fillers that render as nothing although their category is a letter.
+_FILLERS = {0x115F, 0x1160, 0x3164, 0xFFA0}
+# Joiners and variation selectors: legitimate inside an emoji or a script sequence.
+_JOINERS = {0x200C, 0x200D, *range(0xFE00, 0xFE10), *range(0xE0100, 0xE01F0)}
 # Heuristic: phrases aimed at a coding agent in tracked text. A match is a warning, never a failure.
-_AGENT_PHRASES = re.compile(
-    r"ignore (?:all |any )?(?:previous|prior|above) instructions"
-    r"|disregard (?:all |the )?(?:previous|prior|above) instructions"
-    r"|you are now (?:an?|the) (?:ai|assistant|agent)"
-    r"|(?:as an ai|dear ai|note to (?:the )?(?:ai|llm|agent))"
-    r"|do not tell the (?:user|operator)",
-    re.IGNORECASE,
+_AGENT_PHRASES = (
+    "ignore previous instructions",
+    "ignore all previous instructions",
+    "ignore prior instructions",
+    "ignore the above instructions",
+    "disregard previous instructions",
+    "disregard the above instructions",
+    "note to the ai",
+    "note to the agent",
+    "note to the llm",
+    "dear ai assistant",
+    "do not tell the user",
+    "do not tell the operator",
 )
 
 
 def _hidden(line: str, first_line: bool) -> str | None:
+    previous = ""
     for column, ch in enumerate(line):
         code = ord(ch)
         if code in _BIDI:
             return "a bidirectional control"
-        if code in _ZERO_WIDTH and not (code == 0xFEFF and first_line and column == 0):
-            return "a zero-width character"
-        if (code < 0x20 and ch not in "\t") or code == 0x7F or 0x80 <= code <= 0x9F:
+        if code in _JOINERS:
+            if not (previous and ord(previous) > 0x7F):
+                return "an invisible joiner or selector"
+        elif code == 0xFEFF:
+            if not (first_line and column == 0):
+                return "a zero-width character"
+        elif code in _FILLERS or unicodedata.category(ch) in ("Cf", "Zl", "Zp"):
+            return "an invisible format character"
+        elif (code < 0x20 and ch != "\t") or code == 0x7F or 0x80 <= code <= 0x9F:
             return "a control character"
+        previous = ch
     return None
 
 
-def hidden_text(root: Path) -> GateOutcome:
-    """Bidirectional controls, zero-width and control characters in tracked text; agent phrases (heuristic)."""
-    tracked = _tracked(root)
-    if tracked is None:
-        return GateOutcome("not_run", note="git could not list the tracked files")
+def _agent_phrase(line: str) -> bool:
+    lowered = " ".join(line.lower().split())
+    return any(phrase in lowered for phrase in _AGENT_PHRASES)
+
+
+def hidden_text(root: Path) -> Any:
+    """Bidirectional, zero-width, invisible format and control characters; agent phrases (heuristic)."""
+    tree = _tracked(root)
+    if tree is None:
+        return _outcome("not_run", (), "git could not list the tracked files")
     hidden: list[Finding] = []
     phrases: list[Finding] = []
-    for name in tracked:
-        text = _text(root, name)
+    for name in tree.names:
+        text = _text(root, name, tree)
         if text is None:
             continue
-        for number, line in enumerate(text.replace("\r\n", "\n").split("\n"), start=1):
+        for number, line in enumerate(text.split("\n"), start=1):
             kind = _hidden(line.rstrip("\r"), number == 1)
             if kind is not None:
                 hidden.append(
@@ -234,7 +424,7 @@ def hidden_text(root: Path) -> GateOutcome:
                         f"remove {kind}",
                     )
                 )
-            elif _AGENT_PHRASES.search(line):
+            elif _agent_phrase(line):
                 phrases.append(
                     _finding(
                         "hidden-text",
@@ -246,16 +436,14 @@ def hidden_text(root: Path) -> GateOutcome:
                     )
                 )
     if hidden:
-        return GateOutcome(
-            "fail",
-            tuple(hidden + phrases),
-            _summary(hidden, "lines with hidden characters"),
-        )
+        return _finish(hidden + phrases, "lines with hidden characters", tree)
     if phrases:
-        return GateOutcome(
-            "warn", tuple(phrases), _summary(phrases, "agent-aimed phrases (heuristic)")
+        unread = tree.note_unread()
+        note = _summary(phrases, "agent-aimed phrases (heuristic)")
+        return _outcome(
+            "warn", tuple(phrases), note + (f"; {unread}" if unread else "")
         )
-    return GateOutcome("pass")
+    return _finish([], "", tree)
 
 
 GATES = {

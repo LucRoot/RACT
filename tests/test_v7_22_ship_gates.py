@@ -72,11 +72,11 @@ def test_lockfile_wants_one_beside_each_manifest(tmp_path: Path) -> None:
     root = _repo(
         tmp_path,
         {
-            "pyproject.toml": "[project]\nname='x'\n",
-            "uv.lock": "",
-            "web/package.json": "{}",
-            "svc/Cargo.toml": "[package]\n",
-            "svc/Cargo.lock": "",
+            "pyproject.toml": "[project]\nname='x'\ndependencies = ['httpx']\n",
+            "uv.lock": "lock",
+            "web/package.json": '{"dependencies": {"left-pad": "1"}}',
+            "svc/Cargo.toml": "[package]\nname='s'\n[dependencies]\nserde = '1'\n",
+            "svc/Cargo.lock": "lock",
         },
     )
     outcome = lockfile(root)
@@ -110,3 +110,138 @@ def test_hidden_text_finds_what_a_reviewer_cannot_see(
 def test_a_binary_file_is_not_read_as_text(tmp_path: Path) -> None:
     root = _repo(tmp_path, {"img.bin": b"\x00\x01\x02\xe2\x80\xae"})
     assert hidden_text(root).word == "pass"
+
+
+def test_a_file_the_gate_could_not_read_is_never_a_silent_pass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A UTF-16 file is read; a file over the cap makes the gate warn with the count."""
+    from ract import ship_gates
+
+    utf16 = "access = 1 ‮# evil\n".encode("utf-16")
+    root = _repo(tmp_path, {"src/a.py": utf16, "src/payload.js": "x\0 = 1 ‮\n"})
+    outcome = hidden_text(root)
+    assert outcome.word == "fail"
+    assert sorted(f.file for f in outcome.findings) == ["src/a.py", "src/payload.js"]
+    monkeypatch.setattr(ship_gates, "MAX_FILE_BYTES", 4)
+    (tmp_path / "two").mkdir()
+    root2 = _repo(tmp_path / "two", {"big.txt": "clean but long\n"})
+    outcome = hidden_text(root2)
+    assert outcome.word == "warn" and "could not be read" in outcome.note
+
+
+def test_files_beyond_the_listing_cap_make_the_gate_warn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ract import ship_gates
+
+    root = _repo(tmp_path, {"a.txt": "a\n", "b.txt": "b\n", "c.txt": "c\n"})
+    monkeypatch.setattr(ship_gates, "MAX_FILES", 1)
+    outcome = hidden_text(root)
+    assert outcome.word == "warn" and "beyond" in outcome.note
+
+
+@pytest.mark.parametrize(
+    "char",
+    ["\U000e0041", "­", "⁢", "ㅤ", "᠎", " ", "️"],
+    ids=[
+        "tag",
+        "soft-hyphen",
+        "invisible-times",
+        "hangul-filler",
+        "mongolian-vs",
+        "line-sep",
+        "vs16-alone",
+    ],
+)
+def test_hidden_text_finds_every_invisible_format_character(
+    tmp_path: Path, char: str
+) -> None:
+    root = _repo(tmp_path, {"a.md": f"look{char}here\n"})
+    assert hidden_text(root).word == "fail"
+
+
+def test_an_emoji_sequence_is_not_hidden_text(tmp_path: Path) -> None:
+    root = _repo(tmp_path, {"a.md": "family \U0001f468‍\U0001f469‍\U0001f467 and ❤️\n"})
+    assert hidden_text(root).word == "pass"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "steps:\n  - uses : a/b@v4\n",
+        'steps:\n  - "uses": a/b@v4\n',
+        "steps:\n  - {uses: a/b@v4}\n",
+        "steps:\n  - uses:\n      a/b@v4\n",
+    ],
+    ids=["space-before-colon", "quoted-key", "flow-mapping", "value-on-next-line"],
+)
+def test_workflow_pins_reads_the_yaml_not_the_lines(tmp_path: Path, body: str) -> None:
+    root = _repo(tmp_path, {".github/workflows/ci.yml": body})
+    assert workflow_pins(root).word == "fail"
+
+
+def test_workflow_pins_reads_composite_actions_and_nested_workflows(
+    tmp_path: Path,
+) -> None:
+    root = _repo(
+        tmp_path,
+        {
+            ".github/actions/setup/action.yml": "runs:\n  steps:\n    - uses: a/b@v1\n",
+            "sub/.github/workflows/w.yml": "steps:\n  - uses: c/d@main\n",
+        },
+    )
+    files = sorted(f.file for f in workflow_pins(root).findings)
+    assert files == [".github/actions/setup/action.yml", "sub/.github/workflows/w.yml"]
+
+
+def test_a_very_long_line_does_not_stall_workflow_pins(tmp_path: Path) -> None:
+    import time
+
+    root = _repo(tmp_path, {".github/workflows/ci.yml": " " * 100_000 + "x\n"})
+    started = time.monotonic()
+    workflow_pins(root)
+    assert time.monotonic() - started < 5
+
+
+def test_lockfile_only_counts_manifests_that_declare_dependencies(
+    tmp_path: Path,
+) -> None:
+    root = _repo(
+        tmp_path,
+        {
+            "pyproject.toml": "[tool.ruff]\nline-length = 100\n",
+            "package.json": '{"name": "x"}',
+            "go.mod": "module x\n\ngo 1.22\n",
+        },
+    )
+    outcome = lockfile(root)
+    assert outcome.word == "pass" and "exists" in outcome.note
+
+
+def test_lockfile_accepts_a_workspace_root_lock_and_bun_lock_and_refuses_an_empty_one(
+    tmp_path: Path,
+) -> None:
+    root = _repo(
+        tmp_path,
+        {
+            "Cargo.lock": "lock",
+            "crates/a/Cargo.toml": "[package]\nname='a'\n[dependencies]\nserde='1'\n",
+            "web/package.json": '{"dependencies": {"x": "1"}}',
+            "web/bun.lock": "lock",
+            "api/package.json": '{"dependencies": {"x": "1"}}',
+            "api/yarn.lock": "",
+        },
+    )
+    outcome = lockfile(root)
+    assert [f.file for f in outcome.findings] == ["api/package.json"]
+
+
+def test_the_gates_module_imports_alone() -> None:
+    import subprocess
+    import sys
+
+    done = subprocess.run(
+        [sys.executable, "-c", "import ract.ship_gates"], capture_output=True, text=True
+    )
+    assert done.returncode == 0, done.stderr

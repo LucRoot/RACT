@@ -3,7 +3,7 @@
 Each gate ends in one word: ``pass``, ``fail``, ``warn`` or ``not_run``. A pass is never inferred:
 a gate that could not run (it raised, a tool was missing, the network was refused) is ``not_run``.
 A blocking gate passes only with ``pass``: a blocking ``fail``, ``not_run`` or ``warn`` fails the
-check (the answer to the ADR's open question 2: ``warn`` is never counted as a pass of a blocking gate). Exit codes (D3): 0 when
+check (ADR-0052: ``warn`` is never counted as a pass of a blocking gate). Exit codes (D3): 0 when
 every blocking gate passed, 1 when a blocking gate failed or did not run, 2 when the manifest is
 invalid or untrusted or the usage is wrong.
 """
@@ -48,7 +48,7 @@ class CheckResult:
 
     @property
     def exit_code(self) -> int:
-        # A blocking gate passes only with pass; warn is never a pass of one (ADR-0052, question 2).
+        # A blocking gate passes only with pass; warn is never a pass of one (ADR-0052).
         blocked = any(r.gate.blocking and r.word != "pass" for r in self.results)
         return EXIT_FAILED if blocked else EXIT_PASSED
 

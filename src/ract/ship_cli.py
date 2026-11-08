@@ -10,8 +10,8 @@ command deploys, publishes, pushes, tags or merges (D6), and no model turn can s
 from __future__ import annotations
 
 import argparse
+import shutil
 import sys
-import textwrap
 from pathlib import Path
 from typing import TextIO
 
@@ -19,8 +19,49 @@ from ract.ship_check import EXIT_INVALID, CheckResult, builtin_ids, run_check
 from ract.ship_manifest import MANIFEST_NAME, Manifest, ManifestError, load_manifest
 
 WIDTH = 60
-# A gate's note, indented four spaces under it (SCREEN_SPEC_SHIP golden).
+# A gate's note is indented four spaces and wraps at 40 columns at most (SCREEN_SPEC_SHIP golden).
 NOTE_WIDTH = 40
+_MIN_WIDTH, _MAX_WIDTH = 40, 80
+_SHOWN_CAP = 400
+
+
+def _screen_width() -> int:
+    """The terminal's width, held between 40 and 80 columns like the other screens."""
+    columns = shutil.get_terminal_size((WIDTH, 24)).columns
+    return max(_MIN_WIDTH, min(_MAX_WIDTH, columns))
+
+
+def _shown(text: str) -> str:
+    """Text from the manifest or the tree as the screen shows it: cleaned, one line, capped."""
+    from ract.session_events import safe_text
+
+    clean = safe_text(str(text)).replace("\n", " ").replace("\t", " ")
+    return clean if len(clean) <= _SHOWN_CAP else clean[:_SHOWN_CAP] + "... (cut)"
+
+
+def _wrap(text: str, width: int) -> list[str]:
+    """Words to lines of at most *width*; a longer word (a path) breaks after a separator."""
+    lines: list[str] = []
+    line = ""
+    for word in text.split():
+        while len(word) > width:
+            cut = max(word.rfind("/", 0, width), word.rfind("\\", 0, width))
+            cut = cut + 1 if cut > 0 else width
+            if line:
+                lines.append(line)
+                line = ""
+            lines.append(word[:cut])
+            word = word[cut:]
+        if not line:
+            line = word
+        elif len(line) + 1 + len(word) <= width:
+            line += " " + word
+        else:
+            lines.append(line)
+            line = word
+    if line:
+        lines.append(line)
+    return lines
 
 
 def ship_command(argv: list[str], *, out: TextIO | None = None) -> int:
@@ -58,67 +99,72 @@ def _project_root(here: Path) -> Path:
     return next((p for p in (here, *here.parents) if (p / "ract.yaml").is_file()), here)
 
 
-def check_project(root: Path, *, trust_project: bool, out: TextIO) -> int:
+def check_project(
+    root: Path, *, trust_project: bool, out: TextIO, width: int | None = None
+) -> int:
     """``ract ship check`` for the project at *root*; the exit code (ADR-0052 D3)."""
     from ract import trust
 
+    width = width or _screen_width()
     try:
         manifest = load_manifest(root, builtin_ids())
     except ManifestError as exc:
-        return _manifest_refused(out, "invalid", str(exc))
+        return _manifest_refused(out, "invalid", str(exc), width)
     if manifest is None:
-        return _manifest_refused(out, "missing", f"no {MANIFEST_NAME} in {root}")
-    if trust_project:
-        trust.allow_for_this_process(root)
-    if not trust.allowed_now(root):
+        return _manifest_refused(out, "missing", f"no {MANIFEST_NAME} in {root}", width)
+    try:
+        if trust_project:
+            trust.allow_for_this_process(root)
+        # Trust is decided on the manifest bytes already read and parsed above, with
+        # the other items read once: a file swapped between reads cannot run.
+        items = [i for i in trust.trust_items(root) if i.kind != "ship"]
+        allowed = trust.allowed_with(root, [*items, trust.ship_item(manifest.digest)])
+    except Exception as exc:  # noqa: BLE001 -- a hostile ract.yaml or hook file: refused, exit 2
         return _manifest_refused(
             out,
             "untrusted",
-            f"{MANIFEST_NAME} is not trusted here; review it, then run `ract trust`, "
-            "or pass --trust-project for this run",
+            f"the project's trust items cannot be read ({type(exc).__name__}); "
+            "fix ract.yaml or the hook files",
+            width,
         )
-    if not _trusted_bytes(root, manifest):
+    if not allowed:
         return _manifest_refused(
             out,
             "untrusted",
-            f"{MANIFEST_NAME} changed while it was being read; run the check again",
+            f"{MANIFEST_NAME} is not trusted here (or changed since); review it, then run "
+            "`ract trust`, or pass --trust-project for this run",
+            width,
         )
     result = run_check(root, manifest)
-    _print_check(out, root, manifest, result)
+    _print_check(out, root, manifest, result, width)
     return result.exit_code
 
 
-def _trusted_bytes(root: Path, manifest: Manifest) -> bool:
-    """The gates that run come from the bytes the trust check saw (no swap between reads)."""
-    from ract import trust
-
-    return any(
-        item.kind == "ship" and f"sha256 {manifest.digest}" in item.detail
-        for item in trust.trust_items(root)
-    )
-
-
-def _manifest_refused(out: TextIO, state: str, reason: str) -> int:
-    for line in textwrap.wrap(reason, WIDTH):
+def _manifest_refused(out: TextIO, state: str, reason: str, width: int = WIDTH) -> int:
+    for line in _wrap(_shown(reason), width):
         print(line, file=out)
     print(f"manifest: {state} (exit {EXIT_INVALID})", file=out)
     return EXIT_INVALID
 
 
 def _print_check(
-    out: TextIO, root: Path, manifest: Manifest, result: CheckResult
+    out: TextIO, root: Path, manifest: Manifest, result: CheckResult, width: int = WIDTH
 ) -> None:
-    print(f"ship check: {root.name}, manifest {MANIFEST_NAME}", file=out)
+    for line in _wrap(
+        f"ship check: {_shown(root.name)}, manifest {MANIFEST_NAME}", width
+    ):
+        print(line, file=out)
     print("", file=out)
-    width = max(len(r.gate.id) for r in result.results) + 2
+    column = max(len(r.gate.id) for r in result.results) + 2
+    note_width = min(NOTE_WIDTH, width - 4)
     phase = None
     for r in result.results:
         if r.gate.phase != phase:
             phase = r.gate.phase
             print(f"phase {phase}", file=out)
-        print(f"  {r.gate.id.ljust(width)}{r.word}", file=out)
+        print(f"  {r.gate.id.ljust(column)}{r.word}", file=out)
         if r.note:
-            for line in textwrap.wrap(r.note, NOTE_WIDTH):
+            for line in _wrap(_shown(r.note), note_width):
                 print(f"    {line}", file=out)
     word = "pass" if result.passed else "fail"
     print("", file=out)

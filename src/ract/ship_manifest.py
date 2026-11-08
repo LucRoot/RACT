@@ -37,8 +37,8 @@ _GATE_ID = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 _GATE_KEYS = frozenset({"id", "phase", "kind", "blocking"})
 # Gate kinds whose card has not landed: named so the refusal says where they come from.
 _NOT_IN_THIS_BUILD = {
-    "command": "command gates come with V7-29 (behind --allow-commands)",
-    "adapter": "adapter gates come with V7-26",
+    "command": "command gates are not in this build",
+    "adapter": "adapter gates are not in this build",
 }
 
 
