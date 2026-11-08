@@ -291,7 +291,7 @@ def test_a_loop_whose_trace_cannot_be_made_does_not_run(
 
 
 def test_a_failed_write_does_not_break_best_effort_cleanup(tmp_path: Path) -> None:
-    """Reader P1 (second read): a failed write is an OSError, so cleanup code goes on."""
+    """a failed write is an OSError, so cleanup code goes on."""
     reaped: list[str] = []
     # The failed trace also ends the run when it closes (D6).
     with (
@@ -317,7 +317,7 @@ def test_a_failed_write_does_not_break_best_effort_cleanup(tmp_path: Path) -> No
 def test_a_nested_run_raises_its_trace_stop_to_the_outer_run(
     tmp_path: Path, fake_model_server
 ) -> None:  # noqa: ANN001
-    """Reader P1 (second read): a --loop iteration does not turn the stop into an error."""
+    """a --loop iteration does not turn the stop into an error."""
     from ract.ract_runner import run_ract
     from tests.test_session_turn import _repo
 
@@ -335,7 +335,7 @@ def test_a_nested_run_raises_its_trace_stop_to_the_outer_run(
 
 
 def test_a_run_that_closes_with_a_failed_trace_ends_as_an_error(tmp_path: Path) -> None:
-    """Reader P1 (third read): a write that fails after the last request still makes an error."""
+    """a write that fails after the last request still makes an error."""
     with pytest.raises(run_trace.TraceUnavailable, match="trace size cap reached"):
         with run_trace.run_trace(tmp_path, RUN) as writer:
             writer.failure = "trace size cap reached (64 MiB): somewhere"
@@ -347,7 +347,7 @@ def test_a_run_that_closes_with_a_failed_trace_ends_as_an_error(tmp_path: Path) 
 
 
 def test_a_named_run_files_its_trace_under_its_name(tmp_path: Path) -> None:
-    """Final-tip reader P2: `ract verify --run run-...` finds the run ract run named."""
+    """`ract verify --run run-...` finds the run ract run named."""
     from ract.ract_runner import _trace_run_id
     from ract.verify_cli import VerifyReport, verify_run
 
@@ -391,7 +391,7 @@ def _fail_on(kind: str, monkeypatch: pytest.MonkeyPatch) -> None:
 def test_a_tool_does_not_run_when_its_pre_event_cannot_be_written(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Reader P2 (G-340): the gate suppresses the sink error, but the tool never runs."""
+    """the gate suppresses the sink error, but the tool never runs."""
     from ract.executor.tool_gate import (
         ToolArgSchema,
         ToolBudget,
@@ -423,7 +423,7 @@ def test_a_tool_does_not_run_when_its_pre_event_cannot_be_written(
 def test_a_bypassing_mcp_call_does_not_run_when_its_event_cannot_be_written(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Reader P2 (G-340): the executor without a gate checks the trace before the MCP call."""
+    """the executor without a gate checks the trace before the MCP call."""
     from ract.executor import Executor
     from ract.manager import Step
     from ract.mcp_adapter import McpToolRegistry
@@ -468,7 +468,7 @@ def _junction(link: Path, target: Path) -> None:
 
 
 def test_a_junction_in_the_trace_path_is_refused(tmp_path: Path) -> None:
-    """Reader P2 (G-340): a junction is a link too; is_symlink does not see one."""
+    """a junction is a link too; is_symlink does not see one."""
     repo = tmp_path / "repo"
     repo.mkdir()
     folder = run_trace.trace_path(repo, RUN).parent
@@ -506,7 +506,7 @@ def test_the_storage_summary_does_not_walk_into_a_junction(tmp_path: Path) -> No
 def test_a_malformed_trace_is_refused_in_words(
     tmp_path: Path, label: str, data: bytes
 ) -> None:
-    """Reader P2 (G-340): no traceback, and nothing that is not a trace reads as valid."""
+    """no traceback, and nothing that is not a trace reads as valid."""
     from ract.verify_cli import VerifyReport, verify_run
 
     runs = tmp_path / "evals" / "runs"
@@ -614,7 +614,7 @@ def test_a_write_that_fails_mid_run_stops_the_run_before_the_model_is_called(
 def test_a_trace_that_cannot_be_opened_refuses_the_run_in_words(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Reader P3 (G-340): the writer is made inside the same refusal as its folder."""
+    """the writer is made inside the same refusal as its folder."""
 
     def unreadable(self: object, path: object, run_id: bytes) -> None:
         raise PermissionError(13, "Access is denied")
@@ -630,7 +630,7 @@ def test_a_trace_that_cannot_be_opened_refuses_the_run_in_words(
 def test_a_trace_copied_from_another_run_does_not_pass_as_this_one(
     tmp_path: Path,
 ) -> None:
-    """Fresh reader P2 (round 5): the cold check took the run id from the trace itself."""
+    """the cold check took the run id from the trace itself."""
     import shutil
 
     from ract.verify_cli import VerifyReport, verify_run
@@ -650,7 +650,7 @@ def test_a_trace_copied_from_another_run_does_not_pass_as_this_one(
 def test_a_loop_named_by_a_non_hex_id_is_found_by_that_id(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Fresh reader P2 (round 5): the loop used a random id for a non-hex name."""
+    """the loop used a random id for a non-hex name."""
 
     def body(intent: str, done_callback: object = None) -> str:
         sink.emit("prompt.sent", {"step": "planning"})
@@ -666,7 +666,7 @@ def test_a_loop_named_by_a_non_hex_id_is_found_by_that_id(
 def test_a_run_id_that_is_a_drive_or_dot_folder_finds_nothing(
     tmp_path: Path, name: str
 ) -> None:
-    """Fresh reader P3: on Windows "C:x" left runs_root; ".." read its parent."""
+    """on Windows "C:x" left runs_root; ".." read its parent."""
     runs = tmp_path / "runs"
     runs.mkdir()
     (tmp_path / "events.jsonl").write_bytes(b"{}\n")
@@ -676,7 +676,7 @@ def test_a_run_id_that_is_a_drive_or_dot_folder_finds_nothing(
 def test_the_storage_summary_counts_past_an_unreadable_folder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Fresh reader P3: one unreadable folder made ract doctor report zero."""
+    """one unreadable folder made ract doctor report zero."""
     for key in ("a" * 16, "b" * 16):
         run = run_trace.runs_root() / key / RUN
         run.mkdir(parents=True)
@@ -695,7 +695,7 @@ def test_the_storage_summary_counts_past_an_unreadable_folder(
 def test_a_tool_does_not_run_when_its_event_fails_before_the_write(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Fresh reader P3: a failure in the redactor set no failure, so the tool ran."""
+    """a failure in the redactor set no failure, so the tool ran."""
     from ract import redaction as redaction_module
     from ract.executor.tool_gate import (
         ToolArgSchema,
@@ -794,7 +794,7 @@ def test_ract_trace_verify_given_a_path_writes_its_sidecar_in_the_run_folder(
 def test_the_storage_summary_survives_an_entry_it_cannot_stat(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Reader (round 6) P2: is_dir() on an entry of a folder listed but not entered raised."""
+    """is_dir() on an entry of a folder listed but not entered raised."""
     for key in ("a" * 16, "b" * 16):
         run = run_trace.runs_root() / key / RUN
         run.mkdir(parents=True)
@@ -820,7 +820,7 @@ def test_the_storage_summary_survives_an_entry_it_cannot_stat(
 def test_a_bare_file_name_never_names_the_sidecar(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Reader (round 6) P3: `ract trace verify events.jsonl` wrote events.jsonl.verify.json."""
+    """`ract trace verify events.jsonl` wrote events.jsonl.verify.json."""
     import argparse
 
     from ract.trace import cli_trace
@@ -842,8 +842,117 @@ def test_a_bare_file_name_never_names_the_sidecar(
 
 
 def test_a_dot_id_never_reads_the_runs_folder_itself(tmp_path: Path) -> None:
-    """Reader (round 6) P3: a decoy where an unguarded "." would point."""
+    """a decoy where an unguarded "." would point."""
     runs = tmp_path / "runs"
     runs.mkdir()
     (runs / "events.jsonl").write_bytes(b"{}\n")
     assert run_trace.locate_trace(tmp_path, ".", runs) is None
+
+
+def _trace_with_line(tmp_path: Path, edit) -> Path:  # noqa: ANN001
+    """A real two-event trace whose first (middle, not tail) line is changed by *edit*."""
+    import json as _json
+
+    repo = tmp_path / "repo"
+    repo.mkdir(exist_ok=True)
+    with run_trace.run_trace(repo, RUN) as writer:
+        sink.emit("prompt.sent", {"n": 1})
+        sink.emit("prompt.sent", {"n": 2})
+    lines = writer.path.read_text(encoding="utf-8").splitlines()
+    first = _json.loads(lines[0])
+    lines[0] = edit(first)
+    writer.path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return writer.path
+
+
+@pytest.mark.parametrize(
+    "number", ["Infinity", "-Infinity", "1e999", "NaN", "1.0", '"12"']
+)
+def test_a_non_integer_timestamp_is_refused_in_words(
+    tmp_path: Path, number: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A non-finite or non-integer timestamp_ns: a plain refusal, never a traceback."""
+    import argparse
+    import json as _json
+
+    from ract.trace import cli_trace
+    from ract.verify_cli import VerifyReport, verify_run
+
+    def edit(event: dict) -> str:
+        text = _json.dumps(event)
+        return text.replace(
+            f'"timestamp_ns": {event["timestamp_ns"]}', f'"timestamp_ns": {number}'
+        )
+
+    path = _trace_with_line(tmp_path, edit)
+    assert number in path.read_text(encoding="utf-8")
+    report = VerifyReport()
+    assert verify_run(tmp_path / "repo", RUN, tmp_path / "runs", report) is True
+    assert report.trace_failed and not report.trace_line.startswith("valid")
+    args = argparse.Namespace(
+        runs_root=tmp_path / "runs", run_id=str(path), cold=True, json_output=False
+    )
+    assert cli_trace.cmd_verify(args) != 0
+    with pytest.raises(SystemExit):
+        cli_trace._load_events(path)
+    assert "Traceback" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("data", [b"", b"\n\n\n"], ids=["empty", "newlines"])
+def test_ract_trace_verify_never_passes_an_empty_trace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data: bytes
+) -> None:
+    """An empty or newline-only events.jsonl does not verify, by path or by run id."""
+    import argparse
+
+    from ract.trace import cli_trace
+
+    runs = tmp_path / "runs"
+    (runs / RUN).mkdir(parents=True)
+    log = runs / RUN / "events.jsonl"
+    log.write_bytes(data)
+    monkeypatch.chdir(tmp_path)
+    for run_id in (str(log), RUN):
+        args = argparse.Namespace(
+            runs_root=runs, run_id=run_id, cold=True, json_output=False
+        )
+        assert cli_trace.cmd_verify(args) == 1, run_id
+
+
+def test_trace_text_reaches_the_screen_cleaned_and_cut(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Escape bytes in a payload key and in body_ref never reach the terminal; lines are capped."""
+    from ract.verify_cli import VerifyReport, verify_run
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    evil = "\x1b[2J\x1b]0;pwned\x07" + "A" * 3000
+    with run_trace.run_trace(repo, RUN):
+        sink.emit(
+            "model.request",
+            {"body_kept": True, "body_ref": evil, "request_digest": "0" * 64, evil: 1},
+        )
+    report = VerifyReport()
+    verify_run(repo, RUN, tmp_path / "runs", report)
+    shown = report.render()
+    assert "\x1b" not in shown and "\x07" not in shown
+    assert max(len(line) for line in shown.splitlines()) <= 400
+
+
+def test_ract_trace_prints_no_control_characters(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from ract.trace import cli_trace
+
+    cli_trace.print("run \x1b[2J\x07 named")
+    out = capsys.readouterr().out
+    assert "\x1b" not in out and "\x07" not in out and "named" in out
+
+
+def test_the_readme_says_every_run_writes_a_trace() -> None:
+    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(
+        encoding="utf-8"
+    )
+    assert "the writer is not wired in this build" not in readme
+    assert "no shipped command writes one" not in readme.lower()

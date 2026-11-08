@@ -110,12 +110,9 @@ model. Substrate: every plan step runs in its own git worktree under an
 sandbox described by a `CapabilityManifest` (designed; in this build only
 tier-3 commands on Linux run inside bubblewrap, after a self-test, and
 `ract doctor --sandbox` shows what is enforced on your machine); every model
-action is a member of a closed Pydantic union; every run emits a
-hash-chained event log at `evals/runs/<run_id>/events.jsonl` (designed
-in v0.4.0; the writer is not wired in this build, so a run records its
-audit trail in the egress ledger, the signed sidecars, the rootknot
-store and, on request, the session events from `--output-format
-stream-json`) and optionally OpenTelemetry spans; termination T1 reads: every required
+action is a member of a closed Pydantic union; every run writes a
+hash-chained trace, `events.jsonl` under `runs/` in the user state folder,
+and optionally OpenTelemetry spans; termination T1 reads: every required
 predicate in the `AcceptanceSuite` evaluates true against the final
 snapshot (the model does not say "done"). Rootknot gained
 `environment_signature` (**Invariant RK-3**). ALM: eight pre-commit
@@ -333,7 +330,7 @@ Three reproducible tasks under `evals/tasks/` (reports in `evals/runs/`). See [`
 ract doctor                              # workspace health + dependencies
 ract provenance verify <file>             # check a file's Rootknot (RK-1 + RK-2 + RK-3 + AL-1)
 ract conformance run --provider fake     # run the per-provider conformance corpus
-ract trace replay <run_id>               # replays a saved event log; no shipped command writes one in this build
+ract trace replay <run_id>               # replays a run's trace (every run writes one)
 pytest -q                                # full suite (includes tests/test_release_surface.py)
 ```
 

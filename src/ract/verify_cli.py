@@ -83,6 +83,17 @@ class FileVerdict:
     kind: str = _FAIL  # one of _OK, _FAIL, _UNATTRIBUTED, _COULD_NOT_CHECK
 
 
+SHOWN_LIMIT = 300
+
+
+def _shown(text: str) -> str:
+    """Trace-derived text as the screen shows it: control characters cleaned, length capped."""
+    from ract.session_events import safe_text  # noqa: PLC0415
+
+    clean = safe_text(str(text)).replace("\n", " ")
+    return clean if len(clean) <= SHOWN_LIMIT else clean[:SHOWN_LIMIT] + "... (cut)"
+
+
 @dataclass
 class VerifyReport:
     range_expr: str | None = None
@@ -103,11 +114,11 @@ class VerifyReport:
             for fv in self.files:
                 lines.append(f"  {fv.status} {fv.path}: {fv.verdict}")
         if self.trace_line:
-            lines.append(f"trace: {self.trace_line}")
+            lines.append(f"trace: {_shown(self.trace_line)}")
         if self.could_not_check:
             lines.append("could not check:")
             for item in self.could_not_check:
-                lines.append(f"  {item}")
+                lines.append(f"  {_shown(item)}")
         lines.append(CLOSE_STATEMENT)
         return "\n".join(lines)
 

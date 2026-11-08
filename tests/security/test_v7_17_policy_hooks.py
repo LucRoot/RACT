@@ -77,7 +77,7 @@ def test_a_policy_hook_allow_lets_an_approved_step_run(tmp_path: Path) -> None:
 
 
 def test_a_policy_hook_ask_is_its_own_question(tmp_path: Path) -> None:
-    """The step's approval callback never answers an ask (reader P1: yolo, review, plan)."""
+    """The step's approval callback never answers an ask (yolo, review, plan)."""
     _policy(tmp_path / "hooks", "guard", _says("ask", "touches the schema"))
     always_yes = lambda step: True  # noqa: E731  (what --yolo and an approved plan do)
     no_one = _execute(HookManager(tmp_path / "hooks"), approval=always_yes)
@@ -145,7 +145,7 @@ def test_ask_operator_drops_typed_ahead_keys_before_it_reads(
 
 
 def test_deeply_nested_json_is_refused_not_a_crash(tmp_path: Path) -> None:
-    """Reader P1 (third read): json.loads raises RecursionError on deep nesting."""
+    """json.loads raises RecursionError on deep nesting."""
     hooks_dir = tmp_path / "hooks"
     hooks_dir.mkdir()
     (hooks_dir / "pre_deep.json").write_text("[" * 3000, encoding="utf-8")
@@ -296,7 +296,7 @@ def test_hook_output_is_redacted_in_the_report(tmp_path: Path) -> None:
 
 
 def test_a_refused_policy_file_still_guards(tmp_path: Path) -> None:
-    """Reader P2: a policy file that fails the schema denies, it does not fail open."""
+    """a policy file that fails the schema denies, it does not fail open."""
     hooks_dir = tmp_path / "hooks"
     hooks_dir.mkdir()
     (hooks_dir / "pre_guard.json").write_text(
@@ -338,7 +338,7 @@ def test_a_broken_observer_file_does_not_stop_the_step(tmp_path: Path) -> None:
 def test_a_refused_pre_file_denies_unless_surely_an_observer(
     tmp_path: Path, raw: bytes
 ) -> None:
-    """Reader P2 (re-read): a refused pre-phase file fails closed, whatever hides can_block."""
+    """a refused pre-phase file fails closed, whatever hides can_block."""
     hooks_dir = tmp_path / "hooks"
     hooks_dir.mkdir()
     (hooks_dir / "pre_guard.json").write_bytes(raw)
@@ -410,7 +410,7 @@ def test_the_file_name_and_the_hook_name_are_one_name(tmp_path: Path) -> None:
 
 
 def test_a_hook_gets_no_terminal_on_stdin(tmp_path: Path) -> None:
-    """Reader P1 (re-read): a hook cannot type into a later prompt of the operator's."""
+    """a hook cannot type into a later prompt of the operator's."""
     hooks = HookManager(tmp_path / "hooks")
     # On Windows the empty device reports isatty(); a console input has a console mode.
     code = (
@@ -459,7 +459,7 @@ def _alive(pid: int) -> bool:
 def test_a_child_the_hook_leaves_behind_is_stopped_and_the_output_kept(
     tmp_path: Path,
 ) -> None:
-    """Reader P2 (re-read): the output is kept and the tree is stopped, no reader waits on the child."""
+    """the output is kept and the tree is stopped, no reader waits on the child."""
     hooks = HookManager(tmp_path / "hooks")
     code = (
         "import subprocess, sys\n"

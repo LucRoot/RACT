@@ -32,7 +32,7 @@ import hashlib
 import time
 import uuid
 from dataclasses import dataclass, field
-from typing import Any, Literal, get_args
+from typing import Any, Literal, cast, get_args
 
 from ract.canonical import dumps_jcs
 
@@ -562,20 +562,38 @@ class Event:
 
     @classmethod
     def from_canonical_dict(cls, raw: dict[str, Any]) -> "Event":
-        """Rebuild an ``Event`` from the on-disk canonical form."""
-        return cls(
-            id=bytes.fromhex(raw["id"]),
-            run_id=bytes.fromhex(raw["run_id"]),
-            step_id=(bytes.fromhex(raw["step_id"]) if raw.get("step_id") else None),
-            parent_id=(
-                bytes.fromhex(raw["parent_id"]) if raw.get("parent_id") else None
-            ),
-            timestamp_ns=int(raw["timestamp_ns"]),
-            kind=raw["kind"],
-            payload=dict(raw["payload"]),
-            hash=bytes.fromhex(raw["hash"]),
-            prev_hash=bytes.fromhex(raw["prev_hash"]),
-        )
+        """Rebuild an ``Event`` from the on-disk canonical form.
+
+        The line is untrusted (a trace can come from a cloned repository): any
+        shape that is not the canonical one, a non-integer or non-finite
+        ``timestamp_ns`` included, raises ``ValueError`` and nothing else, so
+        every reader refuses it in words.
+        """
+        try:
+            stamp = raw["timestamp_ns"]
+            if isinstance(stamp, bool) or not isinstance(stamp, int):
+                raise ValueError("timestamp_ns is not an integer")
+            if not isinstance(raw["kind"], str):
+                raise ValueError("kind is not a string")
+            if not isinstance(raw["payload"], dict):
+                raise ValueError("payload is not an object")
+            return cls(
+                id=bytes.fromhex(raw["id"]),
+                run_id=bytes.fromhex(raw["run_id"]),
+                step_id=(bytes.fromhex(raw["step_id"]) if raw.get("step_id") else None),
+                parent_id=(
+                    bytes.fromhex(raw["parent_id"]) if raw.get("parent_id") else None
+                ),
+                timestamp_ns=stamp,
+                kind=cast(EventKind, raw["kind"]),
+                payload=dict(raw["payload"]),
+                hash=bytes.fromhex(raw["hash"]),
+                prev_hash=bytes.fromhex(raw["prev_hash"]),
+            )
+        except ValueError:
+            raise
+        except Exception as exc:  # noqa: BLE001 -- one refusal for every malformed line
+            raise ValueError(f"malformed event ({type(exc).__name__})") from exc
 
 
 # ---------------------------------------------------------------------------

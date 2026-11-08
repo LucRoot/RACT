@@ -378,7 +378,7 @@ def test_json_passes_keep_prompts_on(
 def test_a_trace_failure_stops_the_run_through_every_handler(
     tmp_path: Path, fake_model_server, monkeypatch: pytest.MonkeyPatch
 ) -> None:  # noqa: ANN001
-    """Reader P1: the stop passes the retry policy and the adapter fallback (D6)."""
+    """the stop passes the retry policy and the adapter fallback (D6)."""
     from ract.ract_runner import run_ract
     from tests.test_session_turn import _repo
 
@@ -544,7 +544,7 @@ def test_ract_verify_fails_on_a_tampered_kept_body(tmp_path: Path) -> None:
 
 
 def test_a_tampered_body_marked_redacted_is_still_caught(tmp_path: Path) -> None:
-    """Final-tip reader P1: the stored file's redacted flag decides nothing."""
+    """the stored file's redacted flag decides nothing."""
     from ract.trace import model_record
 
     writer, events = _record(tmp_path, b'{"messages": ["a"]}', keep=True)
@@ -580,7 +580,7 @@ def test_a_non_streamed_http_error_is_recorded_as_an_error(tmp_path: Path) -> No
 
 
 def test_a_junctioned_prompt_folder_keeps_no_body(tmp_path: Path) -> None:
-    """Reader P2 (G-340): the body store refuses a junction as it refuses a link."""
+    """the body store refuses a junction as it refuses a link."""
     from tests.test_v7_11_run_trace import _junction
 
     outside = tmp_path / "outside"
@@ -594,7 +594,7 @@ def test_a_junctioned_prompt_folder_keeps_no_body(tmp_path: Path) -> None:
 def test_a_full_size_body_that_json_escaping_grows_still_reads_back(
     tmp_path: Path,
 ) -> None:
-    """Reader P3 (G-340): a 1 MiB body of control bytes is about 6 MiB as JSON."""
+    """a 1 MiB body of control bytes is about 6 MiB as JSON."""
     from ract.trace import model_record
 
     body = b"\x01" * (model_record.MAX_KEPT_BODY_BYTES - 64)

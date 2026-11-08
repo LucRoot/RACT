@@ -25,12 +25,14 @@ All four verbs support ``--json`` for machine-readable output.
 from __future__ import annotations
 
 import argparse
+import builtins
 import json
 import sys
 from pathlib import Path
 from typing import Any
 
 from ract.git_run import run_git
+from ract.session_events import safe_text
 from ract.trace.events import ChainBrokenError, Event
 from ract.trace.repair import repair as repair_events
 from ract.trace.writer import EventReader, JsonlEventWriter
@@ -39,6 +41,11 @@ from ract.trace.writer import EventReader, JsonlEventWriter
 # ---------------------------------------------------------------------------
 # Small helpers
 # ---------------------------------------------------------------------------
+
+
+def print(*args: Any, **kwargs: Any) -> None:  # noqa: A001
+    """Every line ``ract trace`` shows: trace text is untrusted, so control characters are cleaned."""
+    builtins.print(*(safe_text(str(a)) for a in args), **kwargs)
 
 
 def _run_events_path(runs_root: Path, run_id: str) -> Path:
@@ -556,6 +563,10 @@ def cmd_verify(args: argparse.Namespace) -> int:
             f"[ract] trace unreadable: {log_path}: {type(exc).__name__}",
             file=sys.stderr,
         )
+        return 1
+    if result.status in {"VALID", "TORN_TAIL"} and result.events_verified == 0:
+        # An empty, newline-only or wholly torn file is not a verified trace.
+        print(f"[ract] trace empty: {log_path} holds no event", file=sys.stderr)
         return 1
     payload = {
         "run_id": args.run_id,
