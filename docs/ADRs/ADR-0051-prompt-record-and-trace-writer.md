@@ -2,9 +2,9 @@
 
 ## Status
 
-Accepted, 2026-11-06, as amended (the adjudication of that day, R15). Proposed 2026-11-04, card V7-10 (v0.7 WP1, ruling R5); built by V7-11. It reverses D-166 for 0.7, as R5 says: 0.6.0 real runs write no hash-chained trace, and the record of what the model saw cannot exist without one. The open questions below were answered with their defaults.
+Accepted, 2026-11-06, as amended (the operator's ruling of 2026-11-06). Proposed 2026-11-04, card V7-10 (v0.7 WP1); built by V7-11. It reverses the 0.6.0 decision for 0.7: 0.6.0 real runs write no hash-chained trace, and the record of what the model saw cannot exist without one. The open questions below were answered with their defaults.
 
-**Amendment (R15).** (a) Each run's `events.jsonl` has a size cap; the number is set by V7-11 with its reasoning, and reaching the cap is the same stop as a trace that cannot be written (D6), with a message that names the cap. (b) RACT never deletes a trace on its own, and `ract doctor` reports the size of the runs folder. D1 below already states both; the cap's number is the constant V7-11 adds.
+**Amendment (the operator's ruling of 2026-11-06).** (a) Each run's `events.jsonl` has a size cap; the number is set by V7-11 with its reasoning, and reaching the cap is the same stop as a trace that cannot be written (D6), with a message that names the cap. (b) RACT never deletes a trace on its own, and `ract doctor` reports the size of the runs folder. D1 below already states both; the cap's number is the constant V7-11 adds.
 
 ## Context
 

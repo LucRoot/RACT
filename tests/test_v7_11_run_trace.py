@@ -133,7 +133,7 @@ def test_the_cap_constant_is_64_mib() -> None:
 
 
 def test_nothing_deletes_a_trace(tmp_path: Path) -> None:
-    """R15: the one delete in the runs folder (a finished run's checkpoint) leaves the trace."""
+    """The one delete in the runs folder (a finished run's checkpoint) leaves the trace."""
     from ract import run_checkpoint as rc
     from ract import undo_backup
     from tests.security.test_run_checkpoint import PLAN

@@ -27,7 +27,7 @@ from ract.workspace_path import _is_link_or_junction as _is_link
 from ract.trace.events import Event, EventKind
 from ract.trace.writer import JsonlEventWriter
 
-# The per-run cap on events.jsonl (ADR-0051 D1 as amended, R15). A real run is
+# The per-run cap on events.jsonl (ADR-0051 D1 as amended). A real run is
 # expected to stay far below it; reaching it stops the run (D6).
 TRACE_MAX_BYTES = 64 * 1024 * 1024
 TRACE_FILE = "events.jsonl"
