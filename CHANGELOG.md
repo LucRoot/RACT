@@ -18,8 +18,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `not_run` or `warn` exits 1). An invalid, missing or untrusted manifest exits 2; a key given twice,
   a merge key or alias, and booleans other than `true` and `false` are refused. The manifest's digest
   is a new trust item: adding or changing `ract.ship.yaml` makes the whole repository untrusted again,
-  its hooks, MCP servers and provider commands included, until `ract trust`. No built-in gate ships in this build yet, so a manifest that names one is refused; command
-  and adapter gates come with later cards. Nothing in `ract ship` deploys, publishes, pushes, tags or
+  its hooks, MCP servers and provider commands included, until `ract trust`. Three built-in gates ship: `workflow-pins` (every `uses:` in
+  `.github/workflows` pinned to a commit, a local path or a digest), `lockfile` (a lockfile beside
+  each package manifest) and `hidden-text` (bidirectional controls, zero-width and control
+  characters in tracked text, and agent-aimed phrases as a heuristic warning); a finding names a
+  path and a line, never the text. Command and adapter gates come with later cards. Nothing in `ract ship` deploys, publishes, pushes, tags or
   merges.
 - The first Ctrl-C in a session turn, in `ract -p` or in a plain `ract run` stops the turn at its next checkpoint (v0.7,
   V7-X1c): the screen says `interrupted at the next checkpoint` at once, the model call or tool in hand

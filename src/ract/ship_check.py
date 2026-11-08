@@ -59,7 +59,8 @@ class CheckResult:
 
 BuiltinGate = Callable[[Path], GateOutcome]
 
-# The built-in gates this build has, by id (ADR-0052: three come with V7-22; their ids are open).
+# The built-in gates this build has, by id (ADR-0052, "Built-in gate ids"); filled at the end of
+# this module from ract.ship_gates, which needs GateOutcome from here.
 BUILTINS: dict[str, BuiltinGate] = {}
 
 
@@ -124,3 +125,8 @@ __all__ = [
     "builtin_ids",
     "run_check",
 ]
+
+
+from ract.ship_gates import GATES as _GATES  # noqa: E402 -- the gates need GateOutcome above
+
+BUILTINS.update(_GATES)
