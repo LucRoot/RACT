@@ -245,3 +245,125 @@ def test_the_gates_module_imports_alone() -> None:
         [sys.executable, "-c", "import ract.ship_gates"], capture_output=True, text=True
     )
     assert done.returncode == 0, done.stderr
+
+
+def _alias_bomb(levels: int = 30) -> str:
+    lines = ["a0: &a0 [x, x]"]
+    for n in range(1, levels):
+        lines.append(f"a{n}: &a{n} [*a{n - 1}, *a{n - 1}]")
+    lines.append(f"steps:\n  - uses: *a{levels - 1}")
+    return "\n".join(lines) + "\n"
+
+
+def test_an_alias_bomb_never_hangs_workflow_pins(tmp_path: Path) -> None:
+    """Nested aliases are not followed: the file is counted as unread and the gate warns, fast."""
+    import time
+
+    root = _repo(tmp_path, {".github/workflows/ci.yml": _alias_bomb()})
+    started = time.monotonic()
+    outcome = workflow_pins(root)
+    assert time.monotonic() - started < 5
+    assert outcome.word == "warn" and "could not be read" in outcome.note
+
+
+@pytest.mark.parametrize("gate", ["workflow-pins", "lockfile", "hidden-text"])
+def test_every_gate_stops_at_its_time_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, gate: str
+) -> None:
+    """A gate past its time budget is not_run, never pass."""
+    from ract import ship_check
+    from ract.ship_manifest import parse_manifest
+
+    root = _repo(
+        tmp_path,
+        {
+            "a.txt": "a\n",
+            ".github/workflows/w.yml": "steps: []\n",
+            "pyproject.toml": "x = 1\n",
+        },
+    )
+    monkeypatch.setattr(ship_check, "GATE_SECONDS", 0.0)
+    text = f"gates:\n  - id: {gate}\n    phase: static\n    kind: builtin\n    blocking: true\n"
+    manifest = parse_manifest(
+        text.encode("utf-8"), root / "ract.ship.yaml", frozenset({gate})
+    )
+    result = ship_check.run_check(root, manifest)
+    assert result.results[0].word == "not_run" and "time" in result.results[0].note
+
+
+@pytest.mark.parametrize(
+    ("body", "word"),
+    [
+        ("café" + "‍" * 40 + "\n", "fail"),
+        ("é‌‌\n", "fail"),
+        ("\U000e0041️\n", "fail"),
+        ("press 1️⃣ now\n", "pass"),
+    ],
+    ids=["joiner-run", "two-zwnj", "tag-and-selector", "keycap"],
+)
+def test_a_joiner_is_allowed_once_after_a_letter_or_in_a_keycap(
+    tmp_path: Path, body: str, word: str
+) -> None:
+    root = _repo(tmp_path, {"a.md": body})
+    assert hidden_text(root).word == word
+
+
+def test_a_nul_in_a_file_of_an_unknown_type_is_counted_not_skipped(
+    tmp_path: Path,
+) -> None:
+    root = _repo(
+        tmp_path, {"Dockerfile": "FROM x\0 ‮\n", "logo.png": b"\x89PNG\x00\x01"}
+    )
+    outcome = hidden_text(root)
+    assert outcome.word == "warn" and "could not be read" in outcome.note
+    assert "logo.png" not in outcome.note
+
+
+@pytest.mark.parametrize(
+    "manifest",
+    [
+        "[project]\nname='x'\n[project.optional-dependencies]\ndev = ['pytest']\n",
+        "[dependency-groups]\ndev = ['pytest']\n",
+        "[tool.uv]\ndev-dependencies = ['pytest']\n",
+        "[tool.poetry.group.dev.dependencies]\npytest = '*'\n",
+    ],
+    ids=["optional", "groups", "uv-dev", "poetry-group"],
+)
+def test_lockfile_counts_every_python_dependency_table(
+    tmp_path: Path, manifest: str
+) -> None:
+    root = _repo(tmp_path, {"pyproject.toml": manifest})
+    assert lockfile(root).word == "fail"
+
+
+@pytest.mark.parametrize(
+    "manifest",
+    [
+        "[package]\nname='c'\n[build-dependencies]\ncc = '1'\n",
+        "[package]\nname='c'\n[target.'cfg(unix)'.dependencies]\nlibc = '0.2'\n",
+        "[workspace]\nmembers = ['a']\n[workspace.dependencies]\nserde = '1'\n",
+    ],
+    ids=["build", "target", "workspace"],
+)
+def test_lockfile_counts_every_cargo_dependency_table(
+    tmp_path: Path, manifest: str
+) -> None:
+    root = _repo(tmp_path, {"Cargo.toml": manifest})
+    assert lockfile(root).word == "fail"
+
+
+def test_a_whitespace_lockfile_does_not_count(tmp_path: Path) -> None:
+    root = _repo(
+        tmp_path,
+        {"package.json": '{"dependencies": {"x": "1"}}', "yarn.lock": "  \n\n"},
+    )
+    assert lockfile(root).word == "fail"
+
+
+def test_a_tracked_name_is_cleaned_before_it_is_printed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _repo(tmp_path, {".github/workflows/e‮vil.yml": "steps: [unclosed\n"})
+    workflow_pins(root)
+    out = capsys.readouterr().out
+    assert "‮" not in out and "is not readable YAML" in out

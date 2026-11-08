@@ -24,6 +24,12 @@ MAX_FILE_BYTES = 1024 * 1024
 MAX_FILES = 20000
 _TOOL = "ract"
 # Files with these suffixes are read as text even when a NUL is in them (a hidden payload).
+# Known binary types: skipped by the text gates without counting them as unread.
+_BINARY_SUFFIXES = frozenset(
+    ".png .jpg .jpeg .gif .bmp .ico .webp .tif .tiff .pdf .zip .gz .tgz .bz2 .xz .7z .tar .jar "
+    ".whl .egg .class .pyc .pyo .so .dll .dylib .exe .bin .o .a .lib .woff .woff2 .ttf .otf .eot "
+    ".mp3 .mp4 .wav .ogg .flac .mov .avi .webm .npy .npz .gguf .onnx .pt .db .sqlite".split()
+)
 _TEXT_SUFFIXES = frozenset(
     ".py .pyi .js .jsx .mjs .cjs .ts .tsx .json .yml .yaml .toml .ini .cfg .md .rst .txt "
     ".html .htm .css .scss .sh .bash .ps1 .psm1 .bat .cmd .rb .go .rs .java .kt .c .h .cc "
@@ -110,15 +116,39 @@ def _bytes(root: Path, name: str, tree: _Tree) -> bytes | None:
     return data
 
 
+def _clean(name: str) -> str:
+    """A tracked name as a log line shows it: control and direction characters cleaned."""
+    from ract.session_events import safe_text
+
+    return safe_text(name.replace("\n", " "))[:300]
+
+
+def _check_time() -> None:
+    from ract.ship_check import check_deadline
+
+    check_deadline()
+
+
 def _text(root: Path, name: str, tree: _Tree) -> str | None:
-    """A tracked file as text; a binary file that is not a text type is skipped, not counted."""
+    """A tracked file as text, or None.
+
+    UTF-16 (with its byte-order mark) is read as text, and so is a known text type that holds
+    a NUL. A file of a known binary type (an image, an archive, a compiled object) is skipped.
+    Any other file holding a NUL is counted as unread, so the gate warns instead of passing.
+    """
+    _check_time()
     data = _bytes(root, name, tree)
     if data is None:
         return None
     if data.startswith((b"\xff\xfe", b"\xfe\xff")):
         return data.decode("utf-16", "replace")
-    if b"\0" in data[:8192] and Path(name).suffix.lower() not in _TEXT_SUFFIXES:
-        return None
+    if b"\0" in data[:8192]:
+        suffix = Path(name).suffix.lower()
+        if suffix in _BINARY_SUFFIXES:
+            return None
+        if suffix not in _TEXT_SUFFIXES:
+            tree.unread.append(name)
+            return None
     return data.decode("utf-8", "replace")
 
 
@@ -181,8 +211,21 @@ def _uses(text: str) -> list[tuple[str, int]]:
     found: list[tuple[str, int]] = []
     root = yaml.compose(text, Loader=yaml.SafeLoader)
     stack = [root] if root is not None else []
+    seen: set[int] = set()
+    budget = (
+        len(text) + 16
+    )  # a file holds no more nodes than characters, without aliases
     while stack:
         node = stack.pop()
+        if id(node) in seen:
+            # An alias reaches a node twice: aliases are not followed (a nested-alias file
+            # would otherwise take exponential time); the file counts as unread.
+            raise ValueError("aliases are not followed")
+        seen.add(id(node))
+        if len(seen) > budget:
+            raise ValueError("more nodes than the file can hold without aliases")
+        if len(seen) % 512 == 0:
+            _check_time()
         if isinstance(node, yaml.MappingNode):
             for key, value in node.value:
                 if (
@@ -212,7 +255,8 @@ def workflow_pins(root: Path) -> Any:
             uses = _uses(text)
         except Exception as exc:  # noqa: BLE001 -- a file that is not YAML is unread, not passed
             print(
-                f"[ship] {name} is not readable YAML: {type(exc).__name__}", flush=True
+                f"[ship] {_clean(name)} is not readable YAML: {type(exc).__name__}",
+                flush=True,
             )
             tree.unread.append(name)
             continue
@@ -254,21 +298,44 @@ _LOCKS: dict[str, tuple[str, ...]] = {
 }
 
 
+def _python_dependencies(data: dict[str, Any]) -> bool:
+    """Any dependency table of a pyproject.toml, the optional and grouped ones included."""
+    project = data.get("project") or {}
+    tool = data.get("tool") or {}
+    poetry = tool.get("poetry") or {}
+    groups = poetry.get("group") or {}
+    return (
+        bool(project.get("dependencies"))
+        or any(bool(v) for v in (project.get("optional-dependencies") or {}).values())
+        or any(bool(v) for v in (data.get("dependency-groups") or {}).values())
+        or bool((tool.get("uv") or {}).get("dev-dependencies"))
+        or any(k != "python" for k in (poetry.get("dependencies") or {}))
+        or bool(poetry.get("dev-dependencies"))
+        or any(bool((g or {}).get("dependencies")) for g in groups.values())
+    )
+
+
+def _cargo_dependencies(data: dict[str, Any]) -> bool:
+    """Any dependency table of a Cargo.toml: build, dev, target-specific and workspace ones too."""
+    keys = ("dependencies", "dev-dependencies", "build-dependencies")
+    if any(data.get(k) for k in keys):
+        return True
+    if any(
+        any((t or {}).get(k) for k in keys) for t in (data.get("target") or {}).values()
+    ):
+        return True
+    return bool((data.get("workspace") or {}).get("dependencies"))
+
+
 def _declares_dependencies(base: str, text: str) -> bool:
     """True when the manifest lists at least one dependency (a tool-config file needs no lock)."""
     if base in ("pyproject.toml", "Pipfile", "Cargo.toml"):
         data = tomllib.loads(text)
         if base == "pyproject.toml":
-            project = data.get("project") or {}
-            poetry = ((data.get("tool") or {}).get("poetry") or {}).get(
-                "dependencies"
-            ) or {}
-            return bool(project.get("dependencies")) or any(
-                k != "python" for k in poetry
-            )
+            return _python_dependencies(data)
         if base == "Pipfile":
             return bool(data.get("packages") or data.get("dev-packages"))
-        return bool(data.get("dependencies") or data.get("dev-dependencies"))
+        return _cargo_dependencies(data)
     if base in ("package.json", "composer.json"):
         data = json.loads(text)
         keys = (
@@ -290,11 +357,13 @@ def _declares_dependencies(base: str, text: str) -> bool:
 
 
 def _non_empty(root: Path, name: str) -> bool:
+    """A lockfile that holds more than whitespace (read as untrusted, a link refused)."""
     try:
-        return (root / name).is_file() and (root / name).stat().st_size > 0
-    except OSError as exc:
-        print(f"[ship] {name} could not be read: {exc}", flush=True)
+        data = read_untrusted(root / name, root=root, max_bytes=MAX_FILE_BYTES)
+    except UntrustedFileRefused as exc:
+        print(f"[ship] {_clean(name)} could not be read: {exc.reason}", flush=True)
         return False
+    return bool(data and data.strip())
 
 
 def lockfile(root: Path) -> Any:
@@ -320,7 +389,8 @@ def lockfile(root: Path) -> Any:
             needs = _declares_dependencies(base, text)
         except Exception as exc:  # noqa: BLE001 -- an unreadable manifest is unread, not passed
             print(
-                f"[ship] {name} could not be parsed: {type(exc).__name__}", flush=True
+                f"[ship] {_clean(name)} could not be parsed: {type(exc).__name__}",
+                flush=True,
             )
             tree.unread.append(name)
             continue
@@ -382,7 +452,15 @@ def _hidden(line: str, first_line: bool) -> str | None:
         if code in _BIDI:
             return "a bidirectional control"
         if code in _JOINERS:
-            if not (previous and ord(previous) > 0x7F):
+            # Once, right after a non-ASCII character that is not itself a joiner (an emoji or
+            # script sequence), or U+FE0F in a keycap (a digit, # or *, then U+FE0F U+20E3).
+            after_letter = (
+                bool(previous)
+                and ord(previous) > 0x7F
+                and ord(previous) not in _JOINERS
+            )
+            keycap = code == 0xFE0F and previous in "0123456789#*" and previous != ""
+            if not (after_letter or keycap):
                 return "an invisible joiner or selector"
         elif code == 0xFEFF:
             if not (first_line and column == 0):
@@ -412,6 +490,8 @@ def hidden_text(root: Path) -> Any:
         if text is None:
             continue
         for number, line in enumerate(text.split("\n"), start=1):
+            if number % 4096 == 0:
+                _check_time()
             kind = _hidden(line.rstrip("\r"), number == 1)
             if kind is not None:
                 hidden.append(

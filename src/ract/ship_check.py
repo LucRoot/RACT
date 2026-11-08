@@ -62,6 +62,19 @@ BuiltinGate = Callable[[Path], GateOutcome]
 # The built-in gates this build has, by id (ADR-0052, "Built-in gate ids"); filled at the end of
 # this module from ract.ship_gates, which needs GateOutcome from here.
 BUILTINS: dict[str, BuiltinGate] = {}
+# Each gate's wall-clock budget: a gate past it is not_run ("ran out of time"), never pass.
+GATE_SECONDS = 300.0
+_DEADLINE: list[float] = []
+
+
+class GateOutOfTime(Exception):
+    """A gate passed its time budget."""
+
+
+def check_deadline() -> None:
+    """Called in each gate's loops: raises GateOutOfTime once the running gate's budget is spent."""
+    if _DEADLINE and time.monotonic() >= _DEADLINE[-1]:
+        raise GateOutOfTime("the gate ran out of time")
 
 
 def builtin_ids() -> frozenset[str]:
@@ -99,14 +112,19 @@ def _run_gate(
         return GateOutcome(
             "not_run", note=f"no built-in gate {gate.id!r} in this build"
         )
+    _DEADLINE.append(time.monotonic() + GATE_SECONDS)
     try:
         outcome = run(root)
     except KeyboardInterrupt:
         raise
+    except GateOutOfTime:
+        return GateOutcome("not_run", note=f"ran out of time ({GATE_SECONDS:.0f} s)")
     except BaseException as exc:  # noqa: BLE001 -- a gate that could not run is not_run, never pass
         return GateOutcome(
             "not_run", note=f"the gate could not run: {type(exc).__name__}: {exc}"
         )
+    finally:
+        _DEADLINE.pop()
     if not isinstance(outcome, GateOutcome) or outcome.word not in WORDS:
         return GateOutcome("not_run", note="the gate gave no result word")
     return outcome
