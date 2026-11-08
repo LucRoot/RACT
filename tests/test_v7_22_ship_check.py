@@ -88,7 +88,7 @@ def test_an_advisory_warning_never_fails_the_check(tmp_path: Path) -> None:
 
 
 def test_a_blocking_warning_is_not_a_pass(tmp_path: Path) -> None:
-    """Fresh reader (V7-22) P1: D-205 Q2, warn is never counted as a pass of a blocking gate."""
+    """warn is never counted as a pass of a blocking gate."""
     blocking = _manifest(("a", "static", True))
     advisory = _manifest(("a", "static", False))
     warn = {"a": lambda r: GateOutcome("warn")}
@@ -97,7 +97,7 @@ def test_a_blocking_warning_is_not_a_pass(tmp_path: Path) -> None:
 
 
 def test_a_gate_that_exits_the_process_is_not_run(tmp_path: Path) -> None:
-    """Fresh reader (V7-22) P3: SystemExit from a gate is not_run, never an inferred pass."""
+    """SystemExit from a gate is not_run, never an inferred pass."""
     import sys
 
     manifest = _manifest(("a", "static", True))

@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted, 2026-11-06, option A of D5 (the operator's ruling, recorded as D-205). The built-in gate ids were added under D2 on 2026-11-08 as an editorial clarification from the v0.7 specification (WP6). Proposed 2026-11-04, card V7-20 (v0.7 WP6). The open questions below were answered with their defaults, and `--public-key <file>` (question 4) is an approved flag. It answers the v0.7 specification's question Q5 as amended by ruling R7 (signing exists in 0.6.0, so this ADR decides what is signed).
+Accepted, 2026-11-06, option A of D5 (the operator's ruling of 2026-11-06). The built-in gate ids were added under D2 on 2026-11-08 as an editorial clarification from the v0.7 specification (WP6). Proposed 2026-11-04, card V7-20 (v0.7 WP6). The open questions below were answered with their defaults, and `--public-key <file>` (question 4) is an approved flag. It answers the v0.7 specification's question Q5 as amended by the operator's ruling (signing exists in 0.6.0, so this ADR decides what is signed).
 
 ## Context
 

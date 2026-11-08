@@ -181,7 +181,7 @@ def test_an_oversized_manifest_is_shown_as_refused_in_the_trust_list(
 def test_a_hostile_manifest_is_refused_in_words(
     tmp_path: Path, text: str, named: str
 ) -> None:
-    """Fresh reader (V7-22) P1 and P2: no traceback, no silent last-value-wins."""
+    """no traceback, no silent last-value-wins."""
     _write(tmp_path, text)
     with pytest.raises(ManifestError, match=named):
         load_manifest(tmp_path, KNOWN)

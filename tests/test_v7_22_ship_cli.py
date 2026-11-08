@@ -89,7 +89,7 @@ def test_the_verb_is_wired(
 def test_the_screen_matches_the_golden_capture(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Fresh reader (V7-22) P3: compared line by line with docs/ux/v07/golden/ship_check_60.txt."""
+    """compared line by line with docs/ux/v07/golden/ship_check_60.txt."""
     golden = (
         Path(__file__).resolve().parents[1]
         / "docs"
@@ -137,7 +137,7 @@ def test_the_screen_matches_the_golden_capture(
 def test_check_finds_the_manifest_from_a_subfolder(
     tmp_path: Path, gates: dict, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Fresh reader (V7-22) P3: the manifest is at the project root, not the current folder."""
+    """the manifest is at the project root, not the current folder."""
     from ract.cli import main
 
     root = _project(tmp_path, beta_blocking=False)
@@ -150,7 +150,7 @@ def test_check_finds_the_manifest_from_a_subfolder(
 def test_the_gates_that_run_are_the_bytes_that_were_trusted(
     tmp_path: Path, gates: dict, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Fresh reader (V7-22) P2: a manifest swapped between the read and the trust check."""
+    """a manifest swapped between the read and the trust check."""
     from ract import trust
 
     root = _project(tmp_path, beta_blocking=False)
