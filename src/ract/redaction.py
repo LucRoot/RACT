@@ -33,8 +33,9 @@ REPLACEMENT = "[redacted]"
 # every single-line format below.
 HOLD_BACK_CHARS = 128
 
-_PEM_BEGIN = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")
-_PEM_END = re.compile(r"-----END [A-Z0-9 ]*PRIVATE KEY-----")
+# A PEM private key, or a PGP private key block ("PRIVATE KEY BLOCK").
+_PEM_BEGIN = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----")
+_PEM_END = re.compile(r"-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----")
 
 # A variable or field name that says it holds a credential: a separated
 # word (api_key, client-secret, DB_PASSWORD, auth.token) in any case, or a
@@ -76,7 +77,7 @@ NAMED_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
     for name, p in (
         (
             "private key block",
-            r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----(?:[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----|[\s\S]*\Z)",
+            r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----(?:[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|[\s\S]*\Z)",
         ),
         ("OpenAI-style key", r"\bsk-[A-Za-z0-9_-]{16,}"),
         ("Stripe-style key", r"\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{10,}"),

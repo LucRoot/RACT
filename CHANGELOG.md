@@ -22,7 +22,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   typed (redacted), the folder it ran in, the exit code (null when it could not start or was cut by
   Ctrl-C), when it started and how long it took. The output is never recorded. A run-command
   record has no `kind`. The printed output goes through the known-key redactor, and a line that
-  looks pasted (a bracketed paste, or more than one command) asks once before it runs.
+  looks pasted (more input already waiting at the console, a bracketed paste, or anything but a
+  plain command of words) asks once before it runs; Ctrl-C at that question runs nothing.
 - A run keeps a hash-chained trace of what the model saw (v0.7 WP1, ADR-0051, V7-11). `ract run`,
   `ract -p`, each session turn and a `--loop` run (one trace for the whole loop) write
   `<state>/runs/<repository key>/<run id>/events.jsonl` in the

@@ -234,6 +234,10 @@ class ReplSession:
         # S-027: a Ctrl-C just before the read starts is raised, not held until Enter.
         self._read_line = read_line or console_read_line
         self._console = console
+        # A paste hands its lines over together: a line read while more input was
+        # waiting marks the next line too (the tail of the paste), one line at a time.
+        self._burst_open = False
+        self._line_pasted = False
         self._verbs = tuple(verbs)
         self._history_path = history_path
         self._builtins: dict[str, Callable[[list[str]], bool]] = {
@@ -327,6 +331,14 @@ class ReplSession:
                         queued if queued is not None else self._read_line(self.prompt())
                     )
                     self._queue_held = False
+                    from ract import console_interrupt
+
+                    now_waiting = queued is None and console_interrupt.input_waiting()
+                    # A line typed ahead during a turn was not typed at a prompt either.
+                    self._line_pasted = (
+                        queued is not None or self._burst_open or now_waiting
+                    )
+                    self._burst_open = now_waiting
                 except EOFError:
                     self._console.print("")
                     reason = "eof"
@@ -410,6 +422,8 @@ class ReplSession:
         from ract import console_interrupt
 
         waiting = console_interrupt.input_waiting()
+        pasted = pasted or self._line_pasted
+        self._line_pasted = False
         if pasted or waiting or not _plain_command(command):
             if waiting:
                 # The rest of the paste would answer the question: drop it, so
@@ -417,19 +431,29 @@ class ReplSession:
                 from ract.hook_system import _drop_typed_ahead
 
                 _drop_typed_ahead()
+                self._burst_open = False
+                self._console.print(
+                    "the rest of the pasted lines was dropped; none of it ran",
+                    markup=False,
+                )
             try:
                 answer = self._read_line(
                     "This line looks pasted, or is more than a plain command. "
                     "Run it as you? [y/N]: "
                 )
-            except EOFError:
+            except (EOFError, KeyboardInterrupt):
+                # End of input or Ctrl-C at the question: nothing runs.
                 answer = ""
             if answer.strip().lower() not in {"y", "yes"}:
                 self._console.print("not run")
                 return True
         from ract.redaction import redact
 
-        self._console.print(f"running as you, in {project}: {redact(command)}")
+        # Markup off: the command is shown exactly as it runs ("[bold]" or "[/x]" in it
+        # must neither restyle it nor raise).
+        self._console.print(
+            f"running as you, in {project}: {redact(command)}", markup=False
+        )
         print("[ract] best effort here: this machine cannot confine the command")
         print(
             "[ract] known keys are masked in its output; other secrets it prints are not"
@@ -449,7 +473,7 @@ class ReplSession:
             )
             exit_code = proc.returncode
         except (OSError, ValueError) as exc:
-            self._console.print(f"not run: {exc}")
+            self._console.print(f"not run: {exc}", markup=False)
             return True
         except KeyboardInterrupt:
             # Ctrl-C ends the command (subprocess.run stopped it), never the session.
@@ -2271,4 +2295,4 @@ def _plain_command(command: str) -> bool:
     Anything else (``& | ; < > ^ % ` $( "`` quotes, backslashes, newlines or
     carriage returns, on either shell) asks first.
     """
-    return bool(_PLAIN_COMMAND.match(command))
+    return bool(_PLAIN_COMMAND.fullmatch(command))
