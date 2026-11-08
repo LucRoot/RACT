@@ -44,12 +44,11 @@ def _finding(
 
 def _tracked(root: Path) -> list[str] | None:
     """The project's tracked files, or None when git cannot list them."""
+    from ract.git_run import run_git
+
     try:
-        done = subprocess.run(
-            ["git", "-C", str(root), "ls-files", "-z"],
-            capture_output=True,
-            timeout=60,
-        )
+        # Through the hardened git runner: no hooks, scrubbed environment.
+        done = run_git("ls-files", "-z", cwd=root, timeout=60)
     except (OSError, subprocess.TimeoutExpired) as exc:
         print(f"[ship] git ls-files did not run: {exc}", flush=True)
         return None
