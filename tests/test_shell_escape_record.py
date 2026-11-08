@@ -134,3 +134,103 @@ def test_no_tier3_grant_is_asked(tmp_path: Path, capsys, monkeypatch) -> None:  
     session, _, _ = _ready(tmp_path)  # no answers: any question would end in EOF
     assert session.handle("!echo plain") is True
     assert len(_records(tmp_path)) == 1
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "!echo a & echo b",
+        "!echo a > out.txt",
+        "!sort < in.txt",
+        "!echo a^&b",
+        "!echo %PATH%",
+        "!echo `id`",
+        "!echo $(id)",
+        "!echo a\recho b",
+        '!echo "quoted"',
+    ],
+    ids=[
+        "amp",
+        "redirect-out",
+        "redirect-in",
+        "caret",
+        "percent",
+        "backtick",
+        "subshell",
+        "cr",
+        "quote",
+    ],
+)
+def test_a_line_that_is_not_a_plain_command_asks_first(
+    tmp_path: Path, capsys, line: str
+) -> None:  # noqa: ANN001
+    """Anything but a plain command of words asks once: the shell would read more into it."""
+    session, _, _ = _ready(tmp_path, answers=["n"])
+    assert session.handle(line) is True
+    assert _records(tmp_path) == []  # asked, answered no, nothing ran
+
+
+@pytest.mark.parametrize(
+    "line", ["!echo hello", "!git status -s", "!python -m pytest tests/a.py"]
+)
+def test_a_plain_command_runs_without_a_question(
+    tmp_path: Path, capsys, line: str
+) -> None:  # noqa: ANN001
+    session, _, _ = _ready(
+        tmp_path
+    )  # no answers: a question would end in EOF and run nothing
+    session.handle(line)
+    assert len(_records(tmp_path)) == 1
+
+
+def test_input_already_waiting_marks_a_paste(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:  # noqa: ANN001
+    """A paste hands its lines over together: more input already waiting asks first."""
+    from ract import console_interrupt
+
+    monkeypatch.setattr(console_interrupt, "input_waiting", lambda: True)
+    session, _, _ = _ready(tmp_path, answers=["n"])
+    session.handle("!echo first-line-of-a-paste")
+    assert _records(tmp_path) == []
+
+
+def test_a_real_two_line_paste_asks_before_the_first_line_runs(tmp_path: Path) -> None:
+    """Through the real console: two lines written at once, as a paste delivers them."""
+    from tests.fixtures.fake_model_server import FakeModelServer
+    from tests.ux import run_baseline as rb
+    from tests.ux.terminal_driver import spawn
+
+    with FakeModelServer("baseline_j6_today") as server:
+        ws = rb._workspace(tmp_path, "paste", git=True, files=rb.APP_FILES)
+        rb._configure(ws, server.base_url, "fake-slow")
+        session = spawn([str(rb.RACT)], cwd=str(ws), env=rb._env(), cols=100, rows=30)
+        try:
+            assert session.expect(r"(ract|plan)> ", timeout=60), "no prompt at startup"
+            session.send("!echo pasted-one\r!echo pasted-two\r")
+            assert session.expect("looks pasted", timeout=20), (
+                "the paste was not noticed"
+            )
+            session.send_line("n")
+            assert session.expect("not run", timeout=20)
+        finally:
+            recording = session.close()
+    assert "running as you" not in recording.plain  # neither pasted line ran
+    # The rest of the paste was dropped, so it could not answer the question.
+    assert "pasted-two" not in recording.plain.split("looks pasted", 1)[1]
+
+
+def test_a_private_key_in_the_output_is_masked_whole(tmp_path: Path, capsys) -> None:  # noqa: ANN001
+    """The whole output is redacted before it is split into lines, so a key body never shows."""
+    session, _, _ = _ready(tmp_path, answers=["y"])
+    body = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC"
+    script = tmp_path / "key.py"
+    script.write_text(
+        "print('-----BEGIN PRIVATE KEY-----')\n"
+        f"print('{body}')\n"
+        "print('-----END PRIVATE KEY-----')\n",
+        encoding="utf-8",
+    )
+    session.handle(f"!{sys.executable} key.py")
+    shown = capsys.readouterr()
+    assert body not in shown.out and body not in shown.err

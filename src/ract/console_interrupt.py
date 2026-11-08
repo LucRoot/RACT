@@ -103,6 +103,64 @@ def _close(handle: Any) -> None:
     kernel32.CloseHandle(ctypes.c_void_p(handle))
 
 
+def input_waiting() -> bool:
+    """True when more input is already waiting at the console.
+
+    A paste hands all its lines to the console at once, so after one line is
+    read the rest are still there; typed lines come one at a time.
+    """
+    import sys
+
+    try:
+        if not sys.stdin.isatty():
+            return False
+        if sys.platform == "win32":
+            import msvcrt
+
+            return bool(msvcrt.kbhit())
+        import select
+
+        return bool(select.select([sys.stdin], [], [], 0)[0])
+    except (OSError, ValueError, AttributeError) as exc:
+        print(f"[console] could not check for waiting input: {exc}", flush=True)
+        return False
+
+
+def read_answer(prompt: str, reader: Any = None) -> str:
+    """The operator's answer to a question; the first Ctrl-C never answers it.
+
+    A Ctrl-C ends the console read with EOF. When it was the first press of a
+    turn (a stop request, nothing aborted), the question is asked once more:
+    the answer stays the operator's, and the turn stops at its next checkpoint
+    after it. A second EOF (a closed console), a hard stop or no stop request
+    ends the read with EOF, so the caller treats it as no.
+    """
+    from ract import turn_context
+
+    asked_again = False
+    while True:
+        read = reader or read_line
+        try:
+            return read(prompt)
+        except EOFError:
+            deadline = time.monotonic() + 0.5
+            while time.monotonic() < deadline and not (
+                turn_context.cancelled() or turn_context.stop_requested()
+            ):
+                time.sleep(0.01)
+            if (
+                asked_again
+                or turn_context.cancelled()
+                or not turn_context.stop_requested()
+            ):
+                raise
+            asked_again = True
+            print(
+                "interrupted at the next checkpoint; this question still needs your "
+                "answer (Ctrl-C again stops at once)"
+            )
+
+
 def read_line(prompt: str = "") -> str:
     """``input(prompt)``, with a Ctrl-C just before the read raised, not held (S-027)."""
     if os.name != "nt":

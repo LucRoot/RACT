@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import _thread
 import os
+import re
 import shlex
 import sys
 import threading
@@ -406,10 +407,19 @@ class ReplSession:
         from ract.tools.command import record_shell_escape
 
         project = self.state.config.resolve().parent
-        if pasted or _several_commands(command):
+        from ract import console_interrupt
+
+        waiting = console_interrupt.input_waiting()
+        if pasted or waiting or not _plain_command(command):
+            if waiting:
+                # The rest of the paste would answer the question: drop it, so
+                # only an answer typed after the question counts.
+                from ract.hook_system import _drop_typed_ahead
+
+                _drop_typed_ahead()
             try:
                 answer = self._read_line(
-                    "This line looks pasted (or holds more than one command). "
+                    "This line looks pasted, or is more than a plain command. "
                     "Run it as you? [y/N]: "
                 )
             except EOFError:
@@ -417,7 +427,9 @@ class ReplSession:
             if answer.strip().lower() not in {"y", "yes"}:
                 self._console.print("not run")
                 return True
-        self._console.print(f"running as you, in {project}: {command}")
+        from ract.redaction import redact
+
+        self._console.print(f"running as you, in {project}: {redact(command)}")
         print("[ract] best effort here: this machine cannot confine the command")
         print(
             "[ract] known keys are masked in its output; other secrets it prints are not"
@@ -454,14 +466,14 @@ class ReplSession:
                 started=started,
                 duration_ms=int((time.monotonic() - clock) * 1000),
             )
-        from ract.redaction import redact
-
+        # The whole text is redacted before it is split, so a key that spans
+        # lines (a private key body) is masked in full.
         if proc.stdout:
-            for out_line in proc.stdout.splitlines()[:60]:
-                print(redact(out_line))
+            for out_line in redact(proc.stdout).splitlines()[:60]:
+                print(out_line)
         if proc.stderr:
-            for err_line in proc.stderr.splitlines()[:20]:
-                print(redact(err_line), file=sys.stderr)
+            for err_line in redact(proc.stderr).splitlines()[:20]:
+                print(err_line, file=sys.stderr)
         if proc.returncode:
             self._console.print(f"exit {proc.returncode}")
         else:
@@ -2249,6 +2261,14 @@ def run_repl(config: Path | None = None) -> int:
     return ReplSession(config, history_path=history).run()
 
 
-def _several_commands(command: str) -> bool:
-    """True when a shell line holds more than one command (a newline, ``;``, ``&&``, ``||``, ``|``)."""
-    return any(mark in command for mark in ("\n", ";", "&&", "||", "|"))
+_PLAIN_WORD = r"[A-Za-z0-9_./:=@+,-]+"
+_PLAIN_COMMAND = re.compile(rf"^{_PLAIN_WORD}(?: {_PLAIN_WORD})*$")
+
+
+def _plain_command(command: str) -> bool:
+    """True for a plain command of words: no character a shell would read as more.
+
+    Anything else (``& | ; < > ^ % ` $( "`` quotes, backslashes, newlines or
+    carriage returns, on either shell) asks first.
+    """
+    return bool(_PLAIN_COMMAND.match(command))

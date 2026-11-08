@@ -496,3 +496,59 @@ def test_plain_ract_run_second_press_stops_at_once(monkeypatch, tmp_path) -> Non
     while not seen and time.monotonic() < deadline:
         time.sleep(0.05)
     assert seen == ["cancelled"]  # the second press reached the run as the hard stop
+
+
+def test_a_closed_console_after_the_press_ends_the_question_as_no(monkeypatch) -> None:
+    """EOF every time (a closed console) after one press: asked again once, then no; never a loop."""
+    from ract import approval_callback
+    from ract.manager import Step
+
+    signal = turn_context.CancelSignal()
+    calls: list[str] = []
+
+    def read_line(prompt: str) -> str:
+        calls.append(prompt)
+        signal.request_stop()
+        raise EOFError
+
+    monkeypatch.setattr(approval_callback, "read_line", read_line)
+    step = Step(action="write it", provider_hint="mock", expected_artifact="a.py")
+    turn_context.bind(signal)
+    try:
+        assert approval_callback.console_approval_callback(step) is False
+    finally:
+        turn_context.bind(None)
+    assert 1 <= len(calls) <= 2
+
+
+@pytest.mark.parametrize("where", ["runner", "hook"])
+def test_the_resume_and_hook_questions_are_never_answered_by_the_first_press(
+    monkeypatch, where: str
+) -> None:
+    """The run's own yes/no question and a policy hook's ask use the same reader."""
+    import sys as _sys
+
+    from ract import console_interrupt, hook_system, ract_runner
+
+    signal = turn_context.CancelSignal()
+    answers = iter(["press", "y"])
+
+    def read_line(prompt: str = "") -> str:
+        answer = next(answers)
+        if answer == "press":
+            signal.request_stop()
+            raise EOFError
+        return answer
+
+    monkeypatch.setattr(console_interrupt, "read_line", read_line)
+    monkeypatch.setattr(_sys.stdin, "isatty", lambda: True, raising=False)
+    monkeypatch.setattr(_sys.stdout, "isatty", lambda: True, raising=False)
+    monkeypatch.setattr(hook_system, "_drop_typed_ahead", lambda: None)
+    turn_context.bind(signal)
+    try:
+        if where == "runner":
+            assert ract_runner._terminal_yes("Resume? [y/N]: ") is True
+        else:
+            assert hook_system.ask_operator("Allow? [y/N]: ") is True
+    finally:
+        turn_context.bind(None)

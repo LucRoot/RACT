@@ -2,7 +2,6 @@ from __future__ import annotations
 
 
 import shutil
-import time
 from collections.abc import Callable
 from typing import Any, cast
 
@@ -28,23 +27,9 @@ def _read(prompt: str) -> str:
     after it. A second press (the hard stop) or a closed input ends the read
     with EOF as before.
     """
-    from ract import turn_context
+    from ract.console_interrupt import read_answer
 
-    while True:
-        try:
-            return read_line(prompt)
-        except EOFError:
-            deadline = time.monotonic() + _CTRL_C_GRACE_SECONDS
-            while time.monotonic() < deadline and not (
-                turn_context.cancelled() or turn_context.stop_requested()
-            ):
-                time.sleep(0.01)
-            if turn_context.cancelled() or not turn_context.stop_requested():
-                raise
-            print(
-                "interrupted at the next checkpoint; this question still needs your "
-                "answer (Ctrl-C again stops at once)"
-            )
+    return read_answer(prompt, reader=read_line)
 
 
 def _terminal_width() -> int:
