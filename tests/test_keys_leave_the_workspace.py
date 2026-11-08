@@ -6,8 +6,8 @@ key here is a throwaway.
 
 from __future__ import annotations
 
-import os
 import secrets
+import shutil
 from pathlib import Path
 
 import pytest
@@ -46,7 +46,8 @@ def test_an_archived_key_in_the_old_place_is_read_with_a_warning(
     archived = key.archive()
     old = tmp_path / ".ract" / kind / "archive" / archived.name
     old.parent.mkdir(parents=True)
-    os.replace(archived, old)
+    # shutil.move copies across drives; os.replace refuses (WinError 17) when the state folder is on another drive.
+    shutil.move(str(archived), str(old))
     again = cls.load_archived(RUN, tmp_path)
     assert again is not None and again.public == key.public
     assert "inside the project" in capsys.readouterr().err
