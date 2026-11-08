@@ -1,4 +1,4 @@
-"""V7-X1c (D-206 (3), stage one): the first Ctrl-C stops the turn at its next checkpoint.
+"""V7-X1c (stage one): the first Ctrl-C stops the turn at its next checkpoint.
 
 The model call or tool in hand finishes and its result is kept; the turn stops
 before the next step, model request or tool call; a step cut there is
@@ -8,6 +8,8 @@ before the next step, model request or tool call; a step cut there is
 from __future__ import annotations
 
 import time
+
+import pytest
 
 from ract import turn_context
 from ract.executor.steps import unfinished_step_outcome
@@ -151,7 +153,7 @@ def test_ract_p_one_press_says_so_and_ends_on_its_own(
 
 
 def test_the_step_loop_stops_at_its_checkpoints_and_the_turn_exits_5(tmp_path) -> None:
-    """Reader P1: the step loop's stop said "Interrupted; ..." and the turn exited 1."""
+    """the step loop's stop said "Interrupted; ..." and the turn exited 1."""
     import json
 
     from ract.rooted import Rooted
@@ -187,7 +189,7 @@ def test_the_step_loop_stops_at_its_checkpoints_and_the_turn_exits_5(tmp_path) -
 
 
 def test_a_real_failure_after_the_press_stays_a_failure() -> None:
-    """Reader P3: a stop request no longer relabels an HTTP 500 as interrupted."""
+    """a stop request no longer relabels an HTTP 500 as interrupted."""
     assert (
         unfinished_step_outcome(
             "Provider call failed: HTTP 500", cancelled=False, stop_requested=True
@@ -207,7 +209,7 @@ def test_a_real_failure_after_the_press_stays_a_failure() -> None:
 def test_ract_p_one_press_before_a_step_exits_5_with_outcome_interrupted(
     tmp_path, fake_model_server, monkeypatch
 ) -> None:  # noqa: ANN001
-    """Reader P2: the turn finished "failed", and headless ignored the turn's own result."""
+    """the turn finished "failed", and headless ignored the turn's own result."""
     import _thread
     import io
     import json
@@ -292,7 +294,7 @@ def _pressing_adapter(
 
 
 def test_a_cut_off_reply_after_the_press_is_not_written(tmp_path) -> None:
-    """Reader (X1c round 2) P1: the B-095 retry was skipped and the cut reply was written."""
+    """the B-095 retry was skipped and the cut reply was written."""
     from tests.test_executor import FakeRouter, _make_plan
 
     from ract.executor import Executor
@@ -320,7 +322,7 @@ def test_a_cut_off_reply_after_the_press_is_not_written(tmp_path) -> None:
 def test_a_provider_failure_after_the_press_tries_no_other_and_is_interrupted(
     tmp_path,
 ) -> None:
-    """Reader (X1c round 2) P2: the provider loop's checkpoint said "All providers failed"."""
+    """the provider loop's checkpoint said "All providers failed"."""
     from tests.test_executor import FakeRouter, _make_plan
 
     from ract.executor import Executor
@@ -344,7 +346,7 @@ def test_a_provider_failure_after_the_press_tries_no_other_and_is_interrupted(
 
 
 def test_only_the_checkpoint_words_make_a_step_interrupted() -> None:
-    """Reader (X1c round 2) P3: "connection interrupted" is a failure, not the stop."""
+    """ "connection interrupted" is a failure, not the stop."""
     assert (
         unfinished_step_outcome(
             "Provider call failed: connection interrupted",
@@ -353,3 +355,144 @@ def test_only_the_checkpoint_words_make_a_step_interrupted() -> None:
         )
         != "interrupted"
     )
+
+
+@pytest.mark.parametrize("width", [80, 60, 40])
+def test_an_interrupted_step_renders_with_its_mark_and_word(width: int) -> None:
+    """The checklist shows an interrupted step with its own mark and word, at every width."""
+    from tests.test_session_render_checklist import _finished, _plan, _render, _started
+
+    text = _render(
+        _plan("edit a", "edit b"),
+        _started(1, "edit a", "a.py"),
+        _finished(1, "done", artifact="a.py"),
+        _started(2, "edit b", "b.py"),
+        _finished(2, "interrupted"),
+        width=width,
+    )
+    assert "[?]" not in text
+    assert "[~] 2." in text and "interrupted" in text
+
+
+def test_a_question_open_at_the_first_press_is_asked_again(monkeypatch) -> None:
+    """The first Ctrl-C never answers a question for the operator; the answer stays theirs."""
+    from ract import approval_callback
+    from ract.manager import Step
+
+    signal = turn_context.CancelSignal()
+    answers = iter(["press", "y"])
+    asked: list[str] = []
+
+    def read_line(prompt: str) -> str:
+        asked.append(prompt)
+        answer = next(answers)
+        if answer == "press":
+            signal.request_stop()  # the first Ctrl-C ends the console read with EOF
+            raise EOFError
+        return answer
+
+    monkeypatch.setattr(approval_callback, "read_line", read_line)
+    step = Step(action="write it", provider_hint="mock", expected_artifact="a.py")
+    turn_context.bind(signal)
+    try:
+        assert approval_callback.console_approval_callback(step) is True
+    finally:
+        turn_context.bind(None)
+    assert len(asked) >= 2
+
+
+def test_the_second_press_at_a_question_still_stops(monkeypatch) -> None:
+    from ract import approval_callback
+    from ract.manager import Step
+
+    signal = turn_context.CancelSignal()
+
+    def read_line(prompt: str) -> str:
+        signal.request_stop()
+        signal.set()  # the second press: the hard stop
+        raise EOFError
+
+    monkeypatch.setattr(approval_callback, "read_line", read_line)
+    step = Step(action="write it", provider_hint="mock", expected_artifact="a.py")
+    turn_context.bind(signal)
+    try:
+        assert approval_callback.console_approval_callback(step) is False
+    finally:
+        turn_context.bind(None)
+
+
+def test_plain_ract_run_stops_at_the_checkpoint_on_one_press(
+    monkeypatch, tmp_path
+) -> None:
+    """Plain `ract run` has the same two-stage Ctrl-C: one press, exit 5, no traceback."""
+    import _thread
+    import threading
+
+    from ract import cli
+    from ract.rooted import Rooted
+
+    started = threading.Event()
+    seen: list[str] = []
+
+    def fake_run(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+        started.set()
+        deadline = time.monotonic() + 20
+        while not turn_context.stop_requested() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        seen.append("stop request" if turn_context.stop_requested() else "none")
+        return Rooted(
+            value=None,
+            assumption="a",
+            confidence=0.0,
+            provenance=["t"],
+            error="Interrupted at the next checkpoint, before step 2.",
+            hint="interrupted",
+        )
+
+    monkeypatch.setattr(cli, "run_ract", fake_run)
+
+    def press() -> None:
+        started.wait(20)
+        _thread.interrupt_main()
+
+    (tmp_path / "ract.yaml").write_text("project:\n  name: t\n", encoding="utf-8")
+    threading.Thread(target=press, daemon=True).start()
+    code = cli.main(["--config", str(tmp_path / "ract.yaml"), "--yolo", "do it"])
+    assert code == 5
+    assert seen == ["stop request"]  # the run saw a stop request, not an exception
+
+
+def test_plain_ract_run_second_press_stops_at_once(monkeypatch, tmp_path) -> None:
+    import _thread
+    import threading
+
+    from ract import cli
+
+    started = threading.Event()
+    seen: list[str] = []
+
+    def stuck(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+        started.set()
+        deadline = time.monotonic() + 20
+        while not turn_context.cancelled() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        seen.append("cancelled" if turn_context.cancelled() else "none")
+        raise SystemExit("never reached by the caller")
+
+    monkeypatch.setattr(cli, "run_ract", stuck)
+
+    def press_twice() -> None:
+        started.wait(20)
+        _thread.interrupt_main()
+        time.sleep(0.5)
+        _thread.interrupt_main()
+
+    (tmp_path / "ract.yaml").write_text("project:\n  name: t\n", encoding="utf-8")
+    threading.Thread(target=press_twice, daemon=True).start()
+    t0 = time.monotonic()
+    code = cli.main(["--config", str(tmp_path / "ract.yaml"), "--yolo", "do it"])
+    assert code == 5 and time.monotonic() - t0 < 15
+    deadline = time.monotonic() + 5
+    while not seen and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert seen == ["cancelled"]  # the second press reached the run as the hard stop

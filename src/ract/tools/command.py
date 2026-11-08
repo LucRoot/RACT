@@ -638,7 +638,7 @@ def record_shell_escape(
     started: str,
     duration_ms: int,
 ) -> None:
-    """Append one ``shell_escape`` record for a ``!`` line (D-206 (1)).
+    """Append one ``shell_escape`` record for a ``!`` line.
 
     The line as typed, redacted (B-201); the folder it ran in, relative to the
     project ("." for the root); the exit code (null when it could not start);

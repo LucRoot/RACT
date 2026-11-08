@@ -108,8 +108,9 @@ context: README first, and any `.md` file at the top level (so a file named
 Fetching web pages is a tier-3 tool (see `docs/TIER3.md`): it asks before every fetch,
 only over https, and only to domains a grant names; with no grant it never runs.
 
-Known limits in this release: Ctrl-C at the prompt clears the line, but Ctrl-C during a
-running turn takes effect only when the turn ends. Line history and tab completion work on
+Known limits in this release: Ctrl-C at the prompt clears the line. Ctrl-C during a
+running turn stops it at the next checkpoint (the call in hand finishes and is kept); a
+second Ctrl-C stops it at once. Line history and tab completion work on
 Linux and macOS, where Python has `readline`; on Windows the session has neither yet.
 Ctrl-D or `/exit` leaves. Scripts and CI use `ract -p '<intent>' --accept-edits`, or `ract run '<intent>' --yolo`: with no terminal to ask, a run without one of those flags does not change files.
 

@@ -250,8 +250,7 @@ def test_exit_5_on_sigint(
         _thread.interrupt_main()
         deadline = time.monotonic() + 10
         while "interrupted at the next checkpoint" not in err.getvalue():
-            if time.monotonic() > deadline:
-                break
+            assert time.monotonic() < deadline, "the first press was not acknowledged"
             time.sleep(0.01)
         _thread.interrupt_main()
 

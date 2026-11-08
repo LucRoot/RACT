@@ -2,6 +2,7 @@ from __future__ import annotations
 
 
 import shutil
+import time
 from collections.abc import Callable
 from typing import Any, cast
 
@@ -16,6 +17,34 @@ ConsoleApprovalCallback = Callable[[Step], bool]
 # How long a prompt whose read ended with EOF waits for a Ctrl-C's cancel to
 # arrive before it reports its result (adjudication row 6).
 _CTRL_C_GRACE_SECONDS = 0.5
+
+
+def _read(prompt: str) -> str:
+    """The console answer to a question; the first Ctrl-C never answers it.
+
+    A Ctrl-C ends the console read with EOF. When it was the first press of a
+    turn (a stop request, nothing aborted), the question is asked again: the
+    answer stays the operator's, and the turn stops at its next checkpoint
+    after it. A second press (the hard stop) or a closed input ends the read
+    with EOF as before.
+    """
+    from ract import turn_context
+
+    while True:
+        try:
+            return read_line(prompt)
+        except EOFError:
+            deadline = time.monotonic() + _CTRL_C_GRACE_SECONDS
+            while time.monotonic() < deadline and not (
+                turn_context.cancelled() or turn_context.stop_requested()
+            ):
+                time.sleep(0.01)
+            if turn_context.cancelled() or not turn_context.stop_requested():
+                raise
+            print(
+                "interrupted at the next checkpoint; this question still needs your "
+                "answer (Ctrl-C again stops at once)"
+            )
 
 
 def _terminal_width() -> int:
@@ -48,7 +77,7 @@ def console_approval_callback(step: Step) -> bool:
         print(line)
     question_gate.open_question()
     try:
-        response = read_line(f"{lines[-1]} ").strip().lower()
+        response = _read(f"{lines[-1]} ").strip().lower()
     except EOFError:
         # A Ctrl-C ends this read with EOF just before the turn is cancelled;
         # let the cancel arrive, so the step ends skipped rather than failed.
@@ -159,7 +188,7 @@ def console_tier_2_choice(name: str, args: object, note: str = "") -> str:
             prompt = "Run it once? [y/N]: "
         question_gate.open_question()
         try:
-            response = read_line(prompt).strip().lower()
+            response = _read(prompt).strip().lower()
         except EOFError:
             return "deny"
         finally:
@@ -178,7 +207,7 @@ def console_tier_2_choice(name: str, args: object, note: str = "") -> str:
     )
     question_gate.open_question()
     try:
-        response = read_line("Allow this change? [y/s/N]: ").strip().lower()
+        response = _read("Allow this change? [y/s/N]: ").strip().lower()
     except EOFError:
         return "deny"
     except KeyboardInterrupt:
@@ -214,7 +243,7 @@ def console_proposed_reviewer(path: str, before: bytes | None, after: bytes | No
             print(line)
         question_gate.open_question()
         try:
-            return read_line(f"{lines[-1]} ")
+            return _read(f"{lines[-1]} ")
         except EOFError:
             return None
         finally:
@@ -281,9 +310,9 @@ def _tier_3_read_answer(session: bool) -> bool | str:
     try:
         response = (
             (
-                read_line("Run it? [y once, s session, N]: ")
+                _read("Run it? [y once, s session, N]: ")
                 if session
-                else read_line("Run it once? [y/N]: ")
+                else _read("Run it once? [y/N]: ")
             )
             .strip()
             .lower()
@@ -355,7 +384,7 @@ def console_git_init_offer(command: str, count: int, left_out: list[str]) -> boo
         print(line)
     question_gate.open_question()
     try:
-        response = read_line(lines[-1] + " ").strip().lower()
+        response = _read(lines[-1] + " ").strip().lower()
     except EOFError:
         return False
     except KeyboardInterrupt:
@@ -415,7 +444,7 @@ def _edit_step(steps: list, n: int, plan_gate):
     # The question gate silences the heartbeat while the operator answers (BUILDER's package 2 handoff).
     question_gate.open_question()
     try:
-        text = read_line(f"new text for step {n}: ")
+        text = _read(f"new text for step {n}: ")
     except EOFError:
         return steps, "no new text was given; the step is unchanged"
     finally:
@@ -471,7 +500,7 @@ def console_plan_approval(plan: Plan):
     while True:
         question_gate.open_question()
         try:
-            line = read_line(f"{lines[-1]} ")
+            line = _read(f"{lines[-1]} ")
         except EOFError:
             # Nobody can answer, or a Ctrl-C ended the read: nothing runs.
             turn_context.cancelled_within(_CTRL_C_GRACE_SECONDS)

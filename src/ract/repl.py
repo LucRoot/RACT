@@ -365,8 +365,12 @@ class ReplSession:
             return True
         if text.startswith("/"):
             return self._handle_command(text)
+        pasted = "\x1b[200~" in text or "\x1b[201~" in text
+        if pasted:
+            # A bracketed paste: the terminal marked the text as pasted, not typed.
+            text = text.replace("\x1b[200~", "").replace("\x1b[201~", "").strip()
         if text.startswith("!"):
-            return self._cmd_shell(text[1:].strip())
+            return self._cmd_shell(text[1:].strip(), pasted=pasted)
         if text in {"exit", "quit"}:
             return False
         if text.lower() in _STRAY_ANSWERS:
@@ -378,15 +382,19 @@ class ReplSession:
         self._run_intent(text)
         return True
 
-    def _cmd_shell(self, command: str) -> bool:
+    def _cmd_shell(self, command: str, *, pasted: bool = False) -> bool:
         """``!<command>``: run a command the operator typed, as the operator.
 
         CLI_EXPECTATIONS.md row 2 (operator ruling 2026-11-03): a daily CLI
         user expects a shell escape. Only a line typed at the prompt reaches
         this path — the model never does — so no plan, no approval question
         and no grant stand between the keystrokes and the run; the
-        keystrokes are the consent. Where this machine cannot confine
+        keystrokes are the consent. A line that looks pasted (a bracketed
+        paste, or more than one command) asks once before it runs, since
+        pasted text is not keystrokes. Where this machine cannot confine
         commands the line says so, as it does for every command RACT runs.
+        The printed output goes through the known-key redactor; it is shown,
+        recorded nowhere and never sent to the model.
         """
         if not command:
             self._console.print("usage: !<command>  (runs it in this project, as you)")
@@ -398,9 +406,22 @@ class ReplSession:
         from ract.tools.command import record_shell_escape
 
         project = self.state.config.resolve().parent
+        if pasted or _several_commands(command):
+            try:
+                answer = self._read_line(
+                    "This line looks pasted (or holds more than one command). "
+                    "Run it as you? [y/N]: "
+                )
+            except EOFError:
+                answer = ""
+            if answer.strip().lower() not in {"y", "yes"}:
+                self._console.print("not run")
+                return True
         self._console.print(f"running as you, in {project}: {command}")
         print("[ract] best effort here: this machine cannot confine the command")
-        print("[ract] its output is not redacted; do not print secrets with it")
+        print(
+            "[ract] known keys are masked in its output; other secrets it prints are not"
+        )
         started = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         clock = time.monotonic()
         exit_code: int | None = None
@@ -423,8 +444,8 @@ class ReplSession:
             self._console.print("interrupted")
             return True
         finally:
-            # D-206 (1): one record per escape, also one that could not start
-            # or was cut by Ctrl-C (exit code null).
+            # One record per escape, also one that could not start or was cut
+            # by Ctrl-C (exit code null).
             record_shell_escape(
                 project,
                 command,
@@ -433,12 +454,14 @@ class ReplSession:
                 started=started,
                 duration_ms=int((time.monotonic() - clock) * 1000),
             )
+        from ract.redaction import redact
+
         if proc.stdout:
             for out_line in proc.stdout.splitlines()[:60]:
-                print(out_line)
+                print(redact(out_line))
         if proc.stderr:
             for err_line in proc.stderr.splitlines()[:20]:
-                print(err_line, file=sys.stderr)
+                print(redact(err_line), file=sys.stderr)
         if proc.returncode:
             self._console.print(f"exit {proc.returncode}")
         else:
@@ -1898,7 +1921,7 @@ class ReplSession:
     ) -> int:
         """Ctrl-C during a turn.
 
-        V7-X1c (D-206 (3)): the first Ctrl-C asks the turn to stop at its next
+        V7-X1c: the first Ctrl-C asks the turn to stop at its next
         checkpoint; the model call or tool in hand finishes and its result is
         kept. A second Ctrl-C while it finishes is the hard stop below.
         """
@@ -2224,3 +2247,8 @@ def run_repl(config: Path | None = None) -> int:
     """Open the interactive session in the current directory."""
     history = Path(".ract") / "repl_history"
     return ReplSession(config, history_path=history).run()
+
+
+def _several_commands(command: str) -> bool:
+    """True when a shell line holds more than one command (a newline, ``;``, ``&&``, ``||``, ``|``)."""
+    return any(mark in command for mark in ("\n", ";", "&&", "||", "|"))

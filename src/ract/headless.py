@@ -783,7 +783,7 @@ def _run(
             if terminated.is_set():
                 break
     except KeyboardInterrupt:
-        # V7-X1c (D-206 (3)): the first Ctrl-C asks the run to stop at its next
+        # V7-X1c: the first Ctrl-C asks the run to stop at its next
         # checkpoint and the run ends with its own result; a second Ctrl-C is
         # the hard stop below.
         hard = not _stop_at_checkpoint(stream, cancel, done, terminated, err)

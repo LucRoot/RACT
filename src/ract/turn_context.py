@@ -85,7 +85,7 @@ class CancelSignal(threading.Event):
         super().__init__()
         self._aborts_lock = threading.Lock()
         self._aborts: list[Callable[[], object]] = []
-        # V7-X1c (D-206 (3)): the first Ctrl-C asks the turn to stop at its next
+        # V7-X1c: the first Ctrl-C asks the turn to stop at its next
         # checkpoint; nothing in flight is aborted. ``set()`` is the hard stop.
         self._stop = threading.Event()
 

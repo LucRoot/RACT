@@ -38,6 +38,7 @@ _MARKS = {
     "failed": "[!]",
     "refused": "[!]",
     "skipped": "[-]",
+    "interrupted": "[~]",
 }
 # The harness's word for each outcome. An outcome outside this map is shown as is.
 _VERDICTS = {
@@ -45,6 +46,7 @@ _VERDICTS = {
     "failed": "failed",
     "refused": "refused",
     "skipped": "skipped",
+    "interrupted": "interrupted",
 }
 _MAX_FILE_CHARS = 40
 
