@@ -24,7 +24,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   dependencies; existence only) and `hidden-text` (bidirectional controls, invisible format and
   control characters in tracked text, UTF-16 included, and agent-aimed phrases as a heuristic
   warning). A finding names a path and a line, never the text, and a gate that could not read a
-  file says `warn` with the count, never `pass`. Command and adapter gates are not in this build. Nothing in `ract ship` deploys, publishes, pushes, tags or
+  file says `warn` with the count, never `pass`. Each parse of a tracked file runs in a separate
+  process that is stopped after 5 seconds (the file then counts as unread), and each gate has a
+  five-minute budget after which it says `not_run`. Command and adapter gates are not in this build. Nothing in `ract ship` deploys, publishes, pushes, tags or
   merges.
 - The first Ctrl-C in a session turn, in `ract -p` or in a plain `ract run` stops the turn at its next checkpoint (v0.7,
   V7-X1c): the screen says `interrupted at the next checkpoint` at once, the model call or tool in hand

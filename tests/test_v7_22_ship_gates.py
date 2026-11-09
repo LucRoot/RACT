@@ -367,3 +367,144 @@ def test_a_tracked_name_is_cleaned_before_it_is_printed(
     workflow_pins(root)
     out = capsys.readouterr().out
     assert "‮" not in out and "is not readable YAML" in out
+
+
+# ---- round 4: parse time inside the limit, the deadline through a try, large lockfiles, emoji
+
+
+_DOTTED_KEY = "a" + ".b" * 60000 + " = 1\n"
+_DOTTED_HEADER = "[" + "a." * 30000 + "b]\nx = 1\n"
+
+
+@pytest.mark.parametrize("base", ["pyproject.toml", "Cargo.toml", "Pipfile"])
+@pytest.mark.parametrize(
+    "body", [_DOTTED_KEY, _DOTTED_HEADER], ids=["dotted-key", "dotted-header"]
+)
+def test_a_hostile_manifest_cannot_outlast_the_parse_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, base: str, body: str
+) -> None:
+    """The parse runs in a child that is stopped at the limit; the file is unread, the gate warns."""
+    import time
+
+    from ract import bounded_parse
+
+    monkeypatch.setattr(bounded_parse, "PARSE_SECONDS", 2.0)
+    root = _repo(tmp_path, {base: body})
+    started = time.monotonic()
+    outcome = lockfile(root)
+    assert time.monotonic() - started < 20
+    assert outcome.word == "warn" and "could not be read" in outcome.note
+
+
+def test_the_bounded_parser_answers_and_refuses() -> None:
+    from ract.bounded_parse import Unparsed, parse
+
+    assert parse("toml", "[project]\ndependencies = ['a']\n") == {
+        "project": {"dependencies": ["a"]}
+    }
+    assert parse("json", '{"a": [1]}') == {"a": [1]}
+    assert parse("workflow-uses", "steps:\n  - uses: a/b@v1\n") == [["a/b@v1", 2]]
+    for kind, text, reason in [
+        ("workflow-uses", "a: &x [1]\nb: *x\n", "aliases are not followed"),
+        ("json", "[1,", "not readable"),
+        ("toml", "a = ", "not readable"),
+    ]:
+        with pytest.raises(Unparsed, match=reason):
+            parse(kind, text)
+    with pytest.raises(Unparsed, match="stopped"):
+        parse("toml", _DOTTED_KEY, seconds=1.0)
+
+
+@pytest.mark.parametrize("gate", ["workflow-pins", "lockfile"])
+def test_a_deadline_that_passes_inside_the_last_parse_is_not_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, gate: str
+) -> None:
+    """GateOutOfTime raised inside a gate's try reaches the phase runner: not_run, never pass."""
+    from ract import bounded_parse, ship_check
+    from ract.ship_manifest import parse_manifest
+
+    root = _repo(
+        tmp_path,
+        {
+            ".github/workflows/a.yml": "steps: []\n",
+            ".github/workflows/b.yml": "steps: []\n",
+            "pyproject.toml": "[project]\nname = 'x'\n",
+            "sub/pyproject.toml": "[project]\nname = 'y'\n",
+        },
+    )
+    calls: list[str] = []
+    real = bounded_parse.parse
+
+    def parse(kind: str, text: str, *, seconds: float = 5.0) -> object:
+        calls.append(kind)
+        if len(calls) == 2:
+            raise ship_check.GateOutOfTime("the gate ran out of time")
+        return real(kind, text, seconds=seconds)
+
+    monkeypatch.setattr(bounded_parse, "parse", parse)
+    text = f"gates:\n  - id: {gate}\n    phase: static\n    kind: builtin\n    blocking: true\n"
+    manifest = parse_manifest(
+        text.encode("utf-8"), root / "ract.ship.yaml", frozenset({gate})
+    )
+    result = ship_check.run_check(root, manifest)
+    assert len(calls) == 2
+    assert result.results[0].word == "not_run" and "time" in result.results[0].note
+
+
+@pytest.mark.parametrize(
+    ("manifest", "lock", "size"),
+    [
+        ('{"dependencies": {"x": "1"}}', "package-lock.json", 1536 * 1024),
+        (
+            "[package]\nname = 'c'\n[dependencies]\nserde = '1'\n",
+            "Cargo.lock",
+            2048 * 1024,
+        ),
+    ],
+    ids=["package-lock-1.5MiB", "cargo-lock-2MiB"],
+)
+def test_a_lockfile_over_the_read_cap_still_counts(
+    tmp_path: Path, manifest: str, lock: str, size: int
+) -> None:
+    base = "package.json" if lock == "package-lock.json" else "Cargo.toml"
+    body = ("# lock entry\n" * (size // 13 + 1)).encode("utf-8")
+    root = _repo(tmp_path, {base: manifest, lock: body})
+    assert lockfile(root).word == "pass"
+
+
+def test_a_lockfile_blank_through_the_first_chunk_is_unread(tmp_path: Path) -> None:
+    body = b" " * (128 * 1024) + b"entry\n"
+    root = _repo(
+        tmp_path, {"package.json": '{"dependencies": {"x": "1"}}', "yarn.lock": body}
+    )
+    outcome = lockfile(root)
+    assert outcome.word == "warn" and "could not be read" in outcome.note
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "\U0001f3f3️‍\U0001f308",
+        "❤️‍\U0001f525",
+        "\U0001f469‍❤️‍\U0001f468",
+        "\U0001f3f3️‍⚧️",
+    ],
+    ids=["rainbow-flag", "heart-on-fire", "couple-with-heart", "trans-flag"],
+)
+def test_an_emoji_sequence_with_a_selector_before_a_joiner_passes(
+    tmp_path: Path, body: str
+) -> None:
+    root = _repo(tmp_path, {"a.md": f"we ship {body} today\n"})
+    assert hidden_text(root).word == "pass"
+
+
+@pytest.mark.parametrize(
+    "body",
+    ["press 1️ now", "x️‍‍", "é️️‍"],
+    ids=["keycap-without-u20e3", "selector-then-two-joiners", "two-selectors"],
+)
+def test_a_selector_or_joiner_outside_a_sequence_fails(
+    tmp_path: Path, body: str
+) -> None:
+    root = _repo(tmp_path, {"a.md": body + "\n"})
+    assert hidden_text(root).word == "fail"

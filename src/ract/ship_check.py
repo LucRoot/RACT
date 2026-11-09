@@ -67,14 +67,26 @@ GATE_SECONDS = 300.0
 _DEADLINE: list[float] = []
 
 
-class GateOutOfTime(Exception):
-    """A gate passed its time budget."""
+class GateOutOfTime(BaseException):
+    """A gate passed its time budget.
+
+    A BaseException, like KeyboardInterrupt: a gate's own ``except Exception`` (an unreadable
+    file counted as unread) must never catch it, so a budget that passes inside a try still
+    ends the gate as ``not_run``.
+    """
 
 
 def check_deadline() -> None:
     """Called in each gate's loops: raises GateOutOfTime once the running gate's budget is spent."""
     if _DEADLINE and time.monotonic() >= _DEADLINE[-1]:
         raise GateOutOfTime("the gate ran out of time")
+
+
+def seconds_left(cap: float) -> float:
+    """The running gate's remaining budget, no more than ``cap`` (``cap`` when no gate runs)."""
+    if not _DEADLINE:
+        return cap
+    return min(cap, _DEADLINE[-1] - time.monotonic())
 
 
 def builtin_ids() -> frozenset[str]:

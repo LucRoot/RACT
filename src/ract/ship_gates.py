@@ -10,8 +10,6 @@ git makes it ``not_run``.
 
 from __future__ import annotations
 
-import json
-import tomllib
 import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -123,6 +121,13 @@ def _clean(name: str) -> str:
     return safe_text(name.replace("\n", " "))[:300]
 
 
+def _reason(exc: Exception) -> str:
+    """A printable reason: the bounded parser's own words, otherwise the error's name."""
+    from ract.bounded_parse import Unparsed
+
+    return _clean(exc.reason) if isinstance(exc, Unparsed) else type(exc).__name__
+
+
 def _check_time() -> None:
     from ract.ship_check import check_deadline
 
@@ -204,40 +209,19 @@ def _workflow_file(name: str) -> bool:
     return below[:1] == ["actions"] and parts[-1] in ("action.yml", "action.yaml")
 
 
-def _uses(text: str) -> list[tuple[str, int]]:
-    """Every ``uses`` value in a workflow or action file, with its line (read as YAML nodes)."""
-    import yaml
+def _parse(kind: str, text: str) -> Any:
+    """Parse a tracked file in a child process, bounded by the parse limit and the gate's budget."""
+    from ract import bounded_parse, ship_check
 
-    found: list[tuple[str, int]] = []
-    root = yaml.compose(text, Loader=yaml.SafeLoader)
-    stack = [root] if root is not None else []
-    seen: set[int] = set()
-    budget = (
-        len(text) + 16
-    )  # a file holds no more nodes than characters, without aliases
-    while stack:
-        node = stack.pop()
-        if id(node) in seen:
-            # An alias reaches a node twice: aliases are not followed (a nested-alias file
-            # would otherwise take exponential time); the file counts as unread.
-            raise ValueError("aliases are not followed")
-        seen.add(id(node))
-        if len(seen) > budget:
-            raise ValueError("more nodes than the file can hold without aliases")
-        if len(seen) % 512 == 0:
-            _check_time()
-        if isinstance(node, yaml.MappingNode):
-            for key, value in node.value:
-                if (
-                    isinstance(key, yaml.ScalarNode)
-                    and key.value == "uses"
-                    and isinstance(value, yaml.ScalarNode)
-                ):
-                    found.append((str(value.value), key.start_mark.line + 1))
-                stack.append(value)
-        elif isinstance(node, yaml.SequenceNode):
-            stack.extend(node.value)
-    return sorted(found, key=lambda item: item[1])
+    _check_time()
+    return bounded_parse.parse(
+        kind, text, seconds=ship_check.seconds_left(bounded_parse.PARSE_SECONDS)
+    )
+
+
+def _uses(text: str) -> list[tuple[str, int]]:
+    """Every ``uses`` value in a workflow or action file, with its line (aliases are refused)."""
+    return [(str(value), int(line)) for value, line in _parse("workflow-uses", text)]
 
 
 def workflow_pins(root: Path) -> Any:
@@ -254,8 +238,9 @@ def workflow_pins(root: Path) -> Any:
         try:
             uses = _uses(text)
         except Exception as exc:  # noqa: BLE001 -- a file that is not YAML is unread, not passed
+            # GateOutOfTime is a BaseException and passes through to the phase runner.
             print(
-                f"[ship] {_clean(name)} is not readable YAML: {type(exc).__name__}",
+                f"[ship] {_clean(name)} is not readable YAML: {_reason(exc)}",
                 flush=True,
             )
             tree.unread.append(name)
@@ -330,14 +315,14 @@ def _cargo_dependencies(data: dict[str, Any]) -> bool:
 def _declares_dependencies(base: str, text: str) -> bool:
     """True when the manifest lists at least one dependency (a tool-config file needs no lock)."""
     if base in ("pyproject.toml", "Pipfile", "Cargo.toml"):
-        data = tomllib.loads(text)
+        data = _parse("toml", text)
         if base == "pyproject.toml":
             return _python_dependencies(data)
         if base == "Pipfile":
             return bool(data.get("packages") or data.get("dev-packages"))
         return _cargo_dependencies(data)
     if base in ("package.json", "composer.json"):
-        data = json.loads(text)
+        data = _parse("json", text)
         keys = (
             (
                 "dependencies",
@@ -356,14 +341,33 @@ def _declares_dependencies(base: str, text: str) -> bool:
     return True
 
 
-def _non_empty(root: Path, name: str) -> bool:
-    """A lockfile that holds more than whitespace (read as untrusted, a link refused)."""
+LOCK_CHUNK_BYTES = 64 * 1024
+
+
+def _non_empty(root: Path, name: str) -> bool | None:
+    """Whether a lockfile holds more than whitespace; None when that cannot be told (unread).
+
+    Only the first chunk is read (as untrusted, a link refused), so a lockfile of any size is
+    judged: anything but whitespace, NUL or a byte-order mark in the chunk is content. A file
+    that is blank through the whole chunk and longer than it, or that could not be read, is
+    unread: the gate warns, it neither passes nor fails on it.
+    """
     try:
-        data = read_untrusted(root / name, root=root, max_bytes=MAX_FILE_BYTES)
+        data = read_untrusted(
+            root / name, root=root, max_bytes=LOCK_CHUNK_BYTES, prefix=True
+        )
     except UntrustedFileRefused as exc:
         print(f"[ship] {_clean(name)} could not be read: {exc.reason}", flush=True)
+        return None
+    if not data:
         return False
-    return bool(data and data.strip())
+    if data.replace(b"\xef\xbb\xbf", b"").strip(b" \t\r\n\x00\x0b\x0c"):
+        return True
+    try:
+        longer = (root / name).stat().st_size > len(data)
+    except OSError:
+        return None
+    return None if longer else False
 
 
 def lockfile(root: Path) -> Any:
@@ -389,7 +393,7 @@ def lockfile(root: Path) -> Any:
             needs = _declares_dependencies(base, text)
         except Exception as exc:  # noqa: BLE001 -- an unreadable manifest is unread, not passed
             print(
-                f"[ship] {_clean(name)} could not be parsed: {type(exc).__name__}",
+                f"[ship] {_clean(name)} could not be parsed: {_reason(exc)}",
                 flush=True,
             )
             tree.unread.append(name)
@@ -402,17 +406,22 @@ def lockfile(root: Path) -> Any:
             for depth in range(len(parts), -1, -1)
             for lock in locks
         ]
-        if not any(c in present and _non_empty(root, c) for c in candidates):
-            findings.append(
-                _finding(
-                    "lockfile",
-                    "dependency",
-                    "medium",
-                    name,
-                    1,
-                    f"commit a lockfile for it ({' or '.join(locks)})",
-                )
+        states = [_non_empty(root, c) for c in candidates if c in present]
+        if True in states:
+            continue
+        if None in states:
+            tree.unread.append(name)
+            continue
+        findings.append(
+            _finding(
+                "lockfile",
+                "dependency",
+                "medium",
+                name,
+                1,
+                f"commit a lockfile for it ({' or '.join(locks)})",
             )
+        )
     return _finish(
         findings,
         "manifests without a lockfile",
@@ -427,7 +436,8 @@ _BIDI = {0x061C, 0x200E, 0x200F, *range(0x202A, 0x202F), *range(0x2066, 0x206A)}
 # Fillers that render as nothing although their category is a letter.
 _FILLERS = {0x115F, 0x1160, 0x3164, 0xFFA0}
 # Joiners and variation selectors: legitimate inside an emoji or a script sequence.
-_JOINERS = {0x200C, 0x200D, *range(0xFE00, 0xFE10), *range(0xE0100, 0xE01F0)}
+_SELECTORS = {*range(0xFE00, 0xFE10), *range(0xE0100, 0xE01F0)}
+_JOINERS = {0x200C, 0x200D, *_SELECTORS}
 # Heuristic: phrases aimed at a coding agent in tracked text. A match is a warning, never a failure.
 _AGENT_PHRASES = (
     "ignore previous instructions",
@@ -445,22 +455,35 @@ _AGENT_PHRASES = (
 )
 
 
+def _base(ch: str) -> bool:
+    """A character an emoji or script sequence can be built on: non-ASCII, not a joiner."""
+    return bool(ch) and ord(ch) > 0x7F and ord(ch) not in _JOINERS
+
+
 def _hidden(line: str, first_line: bool) -> str | None:
     previous = ""
+    before = ""
     for column, ch in enumerate(line):
         code = ord(ch)
         if code in _BIDI:
             return "a bidirectional control"
-        if code in _JOINERS:
-            # Once, right after a non-ASCII character that is not itself a joiner (an emoji or
-            # script sequence), or U+FE0F in a keycap (a digit, # or *, then U+FE0F U+20E3).
-            after_letter = (
-                bool(previous)
-                and ord(previous) > 0x7F
-                and ord(previous) not in _JOINERS
+        if code in _SELECTORS:
+            # Once, right after a base (an emoji or script sequence), or U+FE0F in a keycap:
+            # a digit, # or *, then U+FE0F, then U+20E3.
+            keycap = (
+                code == 0xFE0F
+                and previous != ""
+                and previous in "0123456789#*"
+                and line[column + 1 : column + 2] == "\u20e3"
             )
-            keycap = code == 0xFE0F and previous in "0123456789#*" and previous != ""
-            if not (after_letter or keycap):
+            if not (_base(previous) or keycap):
+                return "an invisible joiner or selector"
+        elif code in _JOINERS:
+            # A zero-width joiner or non-joiner: right after a base, or after a selector that
+            # itself follows a base (the selector-then-joiner step of an emoji sequence such as
+            # a rainbow flag or a heart on fire). Never two in a row.
+            after_selector = ord(previous) in _SELECTORS if previous else False
+            if not (_base(previous) or (after_selector and _base(before))):
                 return "an invisible joiner or selector"
         elif code == 0xFEFF:
             if not (first_line and column == 0):
@@ -469,7 +492,7 @@ def _hidden(line: str, first_line: bool) -> str | None:
             return "an invisible format character"
         elif (code < 0x20 and ch != "\t") or code == 0x7F or 0x80 <= code <= 0x9F:
             return "a control character"
-        previous = ch
+        before, previous = previous, ch
     return None
 
 
