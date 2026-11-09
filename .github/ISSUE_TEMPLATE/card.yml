@@ -1,0 +1,55 @@
+name: Card
+description: A unit of work for one branch and one pull request
+title: "V7-nn: "
+labels: ["state:proposed"]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: What the change is for, in plain words.
+    validations:
+      required: true
+  - type: input
+    id: spec
+    attributes:
+      label: Spec
+      description: A path inside the tree that states the design exactly.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance tests
+      description: Exact test ids, one per line. They are written failing first.
+    validations:
+      required: true
+  - type: input
+    id: command
+    attributes:
+      label: Command and expected count
+      description: The command to run and the count it must report.
+    validations:
+      required: true
+  - type: textarea
+    id: does-not
+    attributes:
+      label: Does not
+      description: What this change must not do.
+  - type: textarea
+    id: off-limits
+    attributes:
+      label: Off limits
+      description: Files, areas or actions that are not to be touched.
+  - type: input
+    id: blocked-by
+    attributes:
+      label: Blocked by
+      description: Issue numbers that must be done first, or "Nothing".
+  - type: input
+    id: integration
+    attributes:
+      label: Integration branch
+      description: The branch the pull request goes into. Never `next` unless this says so.
+    validations:
+      required: true
