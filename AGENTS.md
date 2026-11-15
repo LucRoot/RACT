@@ -4,14 +4,15 @@ This file is for any automated contributor working on this repository from an is
 
 ## How work is organised
 - One issue is one branch and one pull request. The branch is `agent/<issue-number>-<slug>`.
-- The pull request goes into the integration branch the issue names (the "Integration branch" field). Never open one into `next` unless the issue says so.
+- The pull request goes into the integration branch the issue names (the "Integration branch" field; at present that is `main`, the default branch). Never open one into `next` unless the issue says so.
 - Do not push to `next`, to `v7/*` or to any branch you did not create. Do not force push. Do not delete branches.
 - The issue is the specification. If it is unclear or cannot be done as written, stop and comment on the issue. Do not guess.
 
 ## Tests come first
 - Write the acceptance tests the issue names first, and see them fail for the right reason before you change any code.
 - The acceptance tests in the issue are the definition of done. Do not rename them; if you must, say why in a comment.
-- Run only the narrow tests the issue names, plus `python scripts/ci_parity.py`. Do not run the whole suite unless the issue says so.
+- Set up the environment once per workspace before any test: `python -m pip install -e ".[dev]"` (Python 3.11 or later). `pytest` is not on the path by default, so always run `python -m pytest ...`, never a bare `pytest`. If the installation or a test cannot run in your workspace, say exactly what failed in your final comment; do not report tests as run when they were not.
+- Run only the narrow tests the issue names (its "Command and expected count"), plus `python scripts/ci_parity.py`. Do not run the whole suite or the continuous-integration command with coverage (`pytest -q -o addopts="" --cov=src/ract/core ...`) unless the issue says so.
 - Report the exact commands and the counts (passed, skipped, expected failures) in your final comment.
 
 ## Claims of absence need a test
