@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 
+import functools
 import sys
 from collections.abc import Callable
 from dataclasses import asdict
@@ -27,6 +28,7 @@ from ract.approval_callback import (
 )
 from ract.plan_validator import PlanValidator
 from ract.preflight_validator import PreflightValidator
+from ract.profiles import STANDARD, is_standard
 from ract.project_document import ProjectDocument
 from ract.rooted import Rooted
 from ract.session_rollback import SessionRollback, SnapshotNotFoundError
@@ -191,14 +193,16 @@ def _resume_checkpoint(
     *,
     origin: dict[str, str] | None = None,
     accept_version_change: bool = False,
+    profile: str | None = None,
 ) -> tuple[dict[str, Any], Plan] | Rooted[ExecutionReport | Plan] | None:
     """Read run *run_id*'s checkpoint and reset its interrupted step (D13).
 
     Returns the checkpoint (with nothing in progress) and its plan, None
     when the run has no checkpoint, or a Rooted error when the checkpoint
     or its plan is not trusted, or when the run started on a version, a
-    provider or a model it may not resume on (V7-16); then nothing was run
-    or changed.
+    provider or a model it may not resume on (V7-16), or when the checkpoint
+    belongs to another profile than the one this run uses (V7-40b); then
+    nothing was run or changed.
     """
     from ract.session_events import visible_text
 
@@ -215,6 +219,27 @@ def _resume_checkpoint(
         )
     if state is None:
         return None
+    # V7-40b: a checkpoint is of the plan under the profile its run chose; the
+    # resumed run must choose the same one, or it resumes an approval and a
+    # plan hash that belong to a harness it is not using.
+    started_profile = run_checkpoint.profile_of(state)
+    if started_profile != (profile or STANDARD):
+        wanted = (
+            f"--profile {started_profile}"
+            if started_profile != STANDARD
+            else "no --profile"
+        )
+        return Rooted(
+            value=None,
+            assumption=f"Run '{run_id}' resumes under the profile it started on.",
+            confidence=0.0,
+            provenance=["ract_runner.run_ract", "run_checkpoint.load"],
+            error=(
+                f"The checkpoint of run '{run_id}' belongs to the {started_profile} "
+                f"profile and this run is under {profile or STANDARD}; resume with "
+                f"{wanted}. Nothing was run."
+            ),
+        )
     plan = run_checkpoint.stored_plan(state)
     validation = PlanValidator.validate(plan)
     if not validation.is_valid:
@@ -267,9 +292,17 @@ def _resume_checkpoint(
 
 
 def _approvals_for_resume(
-    config_path: Path, session_id: str | None, resume: bool, plan: Plan | None
+    config_path: Path,
+    session_id: str | None,
+    resume: bool,
+    plan: Plan | None,
+    profile: str | None = None,
 ) -> frozenset[int]:
-    """The steps the operator skipped in the plan being resumed (D12); none for a fresh run."""
+    """The steps the operator skipped in the plan being resumed (D12); none for a fresh run.
+
+    The remembered hashes are of the plan under the run's profile (V7-40b), so
+    an approval remembered for one profile never answers for another.
+    """
     from ract import plan_approval_store
     from ract.approval_callback import _plan_steps
     from ract.ui.plan_approval_view import plan_hash
@@ -277,14 +310,17 @@ def _approvals_for_resume(
     if plan is None or not resume or not session_id:
         return frozenset()
     known = plan_approval_store.load(config_path.parent, session_id)
-    return frozenset(known.get(plan_hash(_plan_steps(plan)), []))
+    return frozenset(known.get(plan_hash(_plan_steps(plan), profile=profile), []))
 
 
-def _remembering_approval(ask, config_path: Path, session_id: str | None):
+def _remembering_approval(
+    ask, config_path: Path, session_id: str | None, profile: str | None = None
+):
     """Wrap the console plan question: an approval is remembered for the session (D12).
 
     The entry is keyed by the hash of the plan as it will run (edits included) and holds the
-    skipped step numbers, so a resumed run takes the same skips without asking.
+    skipped step numbers, so a resumed run takes the same skips without asking. The hash is
+    of the plan under the run's profile (V7-40b), the one the operator approved.
     """
     from ract import plan_approval_store
     from ract.approval_callback import _plan_steps
@@ -296,7 +332,10 @@ def _remembering_approval(ask, config_path: Path, session_id: str | None):
             shown = outcome.shown or _plan_steps(plan)
             skipped = [step.n for step in outcome.skipped]
             plan_approval_store.remember(
-                config_path.parent, session_id, plan_hash(shown), skipped
+                config_path.parent,
+                session_id,
+                plan_hash(shown, profile=profile),
+                skipped,
             )
         return outcome
 
@@ -695,7 +734,7 @@ def _run_ract(
         config_path,
         allow_load_bearing_override=allow_load_bearing_override,
         allow_novelty_overrun=allow_novelty_overrun,
-        profile=profile or "standard",
+        profile=profile or STANDARD,
     )
     if not harness_rooted.is_ok():
         return cast(
@@ -726,6 +765,7 @@ def _run_ract(
                 run_id,
                 origin=origin,
                 accept_version_change=accept_version_change,
+                profile=profile,
             )
             if resume
             else None
@@ -737,7 +777,12 @@ def _run_ract(
             state, resumed_plan = resumed
             intent = state["intent"]
         checkpoint = run_checkpoint.RunCheckpoint(
-            config_path.parent, run_id, intent, state=state, origin=origin
+            config_path.parent,
+            run_id,
+            intent,
+            state=state,
+            origin=origin,
+            profile=profile,
         )
 
     if resume and resumed_plan is None:
@@ -872,7 +917,20 @@ def _run_ract(
                 or uuid.uuid4().hex,
             )
     if plan_approval is console_plan_approval:
-        plan_approval = _remembering_approval(plan_approval, config_path, session_id)
+        # V7-40b: the console question keeps its one-argument signature; a run
+        # under a non-standard profile binds the profile to it here, so the
+        # hash the operator approves -- and every approval event -- is of the
+        # plan under this run's profile. The standard profile binds nothing,
+        # so the bytes are the old formula's and the callback stays exactly as
+        # callable as before.
+        asking = (
+            functools.partial(console_plan_approval, profile=profile)
+            if not is_standard(profile)
+            else console_plan_approval
+        )
+        plan_approval = _remembering_approval(
+            asking, config_path, session_id, profile=profile
+        )
 
     def _capture_snapshot(plan: Plan) -> None:
         if session_id is None:
@@ -900,7 +958,7 @@ def _run_ract(
                 plan_override=plan,
                 plan_approval=plan_approval,
                 skipped_steps=_approvals_for_resume(
-                    config_path, session_id, resume, plan
+                    config_path, session_id, resume, plan, profile
                 ),
                 tier3_facts=tier3_facts,
             ),

@@ -49,6 +49,8 @@ from ract.retrieval_adapter import (
     WebSearchAdapter,
 )
 from ract.plan_validator import PlanValidator
+from ract.profiles import MINIMAL, STANDARD
+from ract.profiles import PROFILES as _PROFILES
 from ract.skills_registry import project_registry
 from ract.temperature_router import TemperatureRouter
 from ract.planner import Planner
@@ -295,7 +297,7 @@ class Harness:
         allow_load_bearing_override: bool = False,
         allow_novelty_overrun: bool = False,
         legacy_whisperer: LegacyWhisperer | None = None,
-        profile: str = "standard",
+        profile: str = STANDARD,
     ) -> None:
         if profile not in self.PROFILES:
             raise ValueError(
@@ -315,7 +317,7 @@ class Harness:
         untrusted = turn_context.extensions_off()
         # V7-40: the minimal profile builds no hook, no MCP server and no retrieval index, so
         # nothing the repository names is started before the first step.
-        minimal = profile == "minimal"
+        minimal = profile == MINIMAL
         self.hook_manager: HookManager | None = (
             None if untrusted or minimal else HookManager(hooks_dir)
         )
@@ -632,8 +634,10 @@ class Harness:
         return report_rooted
 
     # V7-40 (WP4): the run's profile. ``minimal`` is set by the operator's flag, never by the model.
-    profile: str = "standard"
-    PROFILES = ("standard", "minimal")
+    profile: str = STANDARD
+    # V7-40b: the names are ract.profiles' one copy, shared with the flag's
+    # parsers and the plan hash.
+    PROFILES = _PROFILES
 
     def apply_profile(self, profile: str) -> None:
         """Set the run's profile. ``minimal`` loads no hook, no MCP server and no retrieval index.
@@ -647,7 +651,7 @@ class Harness:
             )
         self.profile = profile
         self.executor.profile = profile
-        if profile == "minimal":
+        if profile == MINIMAL:
             self.hook_manager = None
             self.mcp_registry = McpToolRegistry.from_config({})
             self.retrieval_adapter = None
@@ -664,7 +668,7 @@ class Harness:
         *,
         allow_load_bearing_override: bool = False,
         allow_novelty_overrun: bool = False,
-        profile: str = "standard",
+        profile: str = STANDARD,
     ) -> Rooted["Harness"]:
         """Build a Harness from a YAML config path.
 
@@ -722,7 +726,7 @@ class Harness:
         # V7-40: a minimal run builds no MCP registry, so no server is started and the
         # manager is offered no MCP tool.
         mcp_registry = McpToolRegistry.from_config(
-            {} if turn_context.extensions_off() or profile == "minimal" else config
+            {} if turn_context.extensions_off() or profile == MINIMAL else config
         )
         tools_desc = ""
         tools_rooted = mcp_registry.list_all_tools()

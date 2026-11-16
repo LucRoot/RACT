@@ -14,11 +14,10 @@ Shape assumed beside this module (see the note in docs/ux/plan_approval_shape.md
 
 from __future__ import annotations
 
-import hashlib
 from dataclasses import dataclass, replace
 
-from ract.canonical import dumps_jcs
 from ract.cell_wrap import wrap_cells
+from ract.profiles import plan_digest
 
 QUESTION = "Run it? [a]pprove  [s]kip <n> (also drops dependents)  [e]dit <n>  [c]ancel"
 CHOICES = "type a, s <n>, e <n> or c"
@@ -114,14 +113,16 @@ def edit(steps: list[Step], n: int, new_action: str) -> list[Step]:
     return [replace(step, action=text) if step.n == n else step for step in steps]
 
 
-def plan_hash(steps: list[Step]) -> str:
+def plan_hash(steps: list[Step], *, profile: str | None = None) -> str:
     """sha256 of the canonical JSON of each step's ``n``, ``action`` and ``target`` (D12).
 
     Confidence and the assumption are not in the hash, so a re-planned identical plan
-    does not ask twice.
+    does not ask twice. *profile* is the run's profile (V7-40b): under the standard
+    one (or a run with no ``--profile``) the hashed bytes are exactly the old
+    formula's, so a plan approved before profiles still verifies; under another
+    profile the name is in the hash (``ract.profiles.plan_digest``, the one recipe
+    the checkpoints share), so the operator approves the plan under that profile.
     """
-    # The project's canonical encoding (RFC 8785, ract.canonical.dumps_jcs) sorts keys too.
-    canonical = dumps_jcs(
-        [{"action": s.action, "n": s.n, "target": s.target} for s in steps]
+    return plan_digest(
+        [{"action": s.action, "n": s.n, "target": s.target} for s in steps], profile
     )
-    return hashlib.sha256(canonical).hexdigest()

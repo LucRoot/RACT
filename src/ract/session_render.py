@@ -20,6 +20,7 @@ from rich.cells import cell_len
 from ract import question_gate
 from ract.cell_wrap import wrap_cells
 from ract.diff_render import draw_turn_diff
+from ract.profiles import is_standard
 from ract.session_events import SessionEvent, safe_text
 from ract.turn_summary import describe_change
 from ract.undo_backup import previous_version, require_name, turns_dir
@@ -183,6 +184,11 @@ class PlainRenderer:
             items.append(f"context {d['context_limit']:,} tokens")
         if d.get("session_id"):
             items.append(f"session {safe_text(str(d['session_id']))}")
+        # V7-40b: the run's profile, shown only when it is not the standard
+        # one; the standard profile is what a run with no flag already is.
+        profile = d.get("profile")
+        if not is_standard(profile if isinstance(profile, str) else None):
+            items.append(f"(profile: {safe_text(str(profile))})")
         self._line_items(items)
 
     def _on_session_resumed(self, d: dict[str, Any]) -> None:

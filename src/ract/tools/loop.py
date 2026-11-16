@@ -49,6 +49,7 @@ from ract.executor.tool_gate import (
     ToolInvocationRefused,
     ToolRegistry,
 )
+from ract.profiles import MINIMAL, STANDARD
 from ract.rooted import Rooted
 from ract.tool_calls import (
     REFORMAT_REQUEST,
@@ -144,13 +145,13 @@ MINIMAL_WORK_TOOLS: frozenset[str] = frozenset(
 )
 
 
-def work_tools(profile: str = "standard") -> dict[str, Any]:
+def work_tools(profile: str = STANDARD) -> dict[str, Any]:
     """The tools the step agent loop offers (D5): every registered tool, or the minimal set (V7-41)."""
     from ract.tools import REGISTRY
 
-    if profile == "standard":
+    if profile == STANDARD:
         return dict(REGISTRY)
-    if profile == "minimal":
+    if profile == MINIMAL:
         return {
             name: spec for name, spec in REGISTRY.items() if name in MINIMAL_WORK_TOOLS
         }
@@ -503,7 +504,7 @@ def work_with_tools(
     max_tokens: int | None = None,
     approve_tier_2: Callable[[str, Any], bool] | None = None,
     work: StepWork | None = None,
-    profile: str = "standard",
+    profile: str = STANDARD,
 ) -> Rooted[StepWork]:
     """Carry out *instruction* in *root* (the step's worktree) with every tool (D5).
 

@@ -34,8 +34,11 @@ def _harness(ws: Path) -> Harness:
 
 
 def _child_env(state: Path) -> dict[str, str]:
+    # XDG_STATE_HOME leads the child to its own state folder on Linux, as HOME
+    # does elsewhere; without it the child would inherit the whole pytest
+    # run's shared one, and its trace would land outside this test's state.
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith("RACT_")}
-    for key in ("LOCALAPPDATA", "APPDATA", "HOME", "USERPROFILE"):
+    for key in ("LOCALAPPDATA", "APPDATA", "HOME", "USERPROFILE", "XDG_STATE_HOME"):
         env[key] = str(state)
     env["PYTHONPATH"] = str(SRC_ROOT)
     return env

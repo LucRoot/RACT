@@ -433,7 +433,7 @@ def _edit_step(steps: list, n: int, plan_gate):
     return edited, None
 
 
-def console_plan_approval(plan: Plan):
+def console_plan_approval(plan: Plan, *, profile: str | None = None):
     """Show the plan once and read the operator's answer before any step runs (D12).
 
     Returns None when the plan needs no question (fewer than two steps, or no
@@ -441,6 +441,12 @@ def console_plan_approval(plan: Plan):
     approved (with the steps kept and skipped) or refused (cancel). An answer
     that is not understood asks again. The text typed is never run; the
     plan's own text is shown through ``safe_text``.
+
+    *profile* is the run's profile (V7-40b), bound by the caller when the
+    callback is made: a run binds ``--profile`` to it, so the callback's
+    signature stays one argument. The announced hash is of the plan under
+    that profile; a caller that passes none hashes the standard way, so every
+    existing call works as before.
     """
     from dataclasses import replace
 
@@ -452,7 +458,8 @@ def console_plan_approval(plan: Plan):
     if not plan_gate.approval_needed(steps, mode="default"):
         return None
     turn_context.report(
-        "plan.approval_requested", plan_gate.approval_requested_payload(steps)
+        "plan.approval_requested",
+        plan_gate.approval_requested_payload(steps, profile=profile),
     )
 
     def screen(current: list) -> list[str]:
@@ -493,12 +500,14 @@ def console_plan_approval(plan: Plan):
                     "plan.proposed",
                     {
                         **plan_event_data(plan),
-                        "steps": plan_gate.approval_requested_payload(steps)["steps"],
+                        "steps": plan_gate.approval_requested_payload(
+                            steps, profile=profile
+                        )["steps"],
                     },
                 )
                 turn_context.report(
                     "plan.approval_requested",
-                    plan_gate.approval_requested_payload(steps),
+                    plan_gate.approval_requested_payload(steps, profile=profile),
                 )
                 lines = screen(steps)
                 for shown_line in lines[:-1]:
@@ -517,7 +526,9 @@ def console_plan_approval(plan: Plan):
         answer = "skip" if outcome.skipped else "approve"
     turn_context.report(
         "plan.approval_answered",
-        plan_gate.answered_payload(steps, answer, outcome, edited=edited_n),
+        plan_gate.answered_payload(
+            steps, answer, outcome, edited=edited_n, profile=profile
+        ),
     )
     return outcome
 

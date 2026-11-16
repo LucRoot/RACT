@@ -107,7 +107,7 @@ Each flag is listed once, with the first command that accepts it and the first l
 | `--prerelease` | `ract release create` | Mark as prerelease |
 | `--print` | `ract` | Run one turn without a terminal and print the result (ract -p --help). |
 | `--print-defaults` | `ract setup` | print an answers template |
-| `--profile` | `ract run` | the run's profile: minimal starts no hooks, MCP servers or retrieval adapter; every safety check stays on (a flag only; the model cannot choose it; not with --loop). |
+| `--profile` | `ract run` | the profile: minimal starts no hooks, MCP servers or retrieval adapter; every safety check stays on (a flag only; not the model; not with --loop). It is in the plan hash. |
 | `--project` | `ract ai-sbom` | Project name. |
 | `--project-dir` | `ract consolidate` | - |
 | `--project-doc` | `ract run` | Path to a project document JSON file whose goal/notes prepend the intent. |

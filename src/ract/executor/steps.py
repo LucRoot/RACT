@@ -54,6 +54,7 @@ from ract.providers.base import ProviderAdapter
 from ract.providers.router import ProviderRouter
 from ract.rooted import Rooted
 from ract.core.threat_model import Refusal, authorize_action
+from ract.profiles import STANDARD
 from ract.safety_guardrails import SafetyGuardrail
 from ract.temperature_router import TemperatureRouter
 
@@ -167,8 +168,8 @@ class Executor:
     # Added to the step numbers this executor reports, so a one-step plan run
     # by the substrate adapter carries the whole plan's numbering.
     step_number_offset: int = 0
-    # V7-41: the run's profile ("standard" or "minimal"), set by the harness; the step agent loop reads it.
-    profile: str = "standard"
+    # V7-41: the run's profile (names in ract.profiles), set by the harness; the step agent loop reads it.
+    profile: str = STANDARD
     # V7-17: who answers a policy hook's ask. None means the operator at a real
     # terminal (hook_system.ask_operator); a mode, a plan approval or the step's
     # approval callback never answers it.
