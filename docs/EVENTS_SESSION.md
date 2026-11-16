@@ -103,8 +103,8 @@ Every event is one JSON object:
 
 | Kind | `data` fields |
 |---|---|
-| `session.started` | `workspace` (string, display name only), `model` (string, or null when no config names one), `provider` (string or null, the same), `branch` (string or null), `mode` (`default`, `plan`, `auto-accept`, `unrestricted`), `tier3` (`off`, `ask`, `allowlist`, `unrestricted`, `suspended`), `tier3_status` (string, the status line's words for it from the project's grant: `T3 off (no grant)`, `T3 off (grant expired <date>)`, `T3 ask`, `T3 allowlist`, `UNRESTRICTED (signed grant)`, `T3 suspended: policy changed`), `context_limit` (integer or null: the probe's measured usable window when `.ract/probes/capability.json` exists, else the provider's `context_window` in `ract.yaml`, else null), `session_id` (string or null: the id `--resume` takes; null when the session is not saved), `provider_reachable` (boolean or null when not checked), `tool_calling` (`native`, `fallback`, `none`, `unknown`), `extensions` (object: `loaded`, a list of `{kind, name}`, and `skipped`, a list of `{kind, name, reason}`; `kind` is `hook`, `mcp`, `skill`, `policy`, `guidance`, `command` (a provider the repository runs as a program) or `network` (a model host only the repository names)) |
-| `session.resumed` | the same fields as `session.started`, plus `resumed_from` (session id) and `turns` (integer, turns already in the session) |
+| `session.started` | `workspace` (string, display name only), `model` (string, or null when no config names one), `provider` (string or null, the same), `branch` (string or null), `mode` (`default`, `plan`, `auto-accept`, `unrestricted`), `tier3` (`off`, `ask`, `allowlist`, `unrestricted`, `suspended`), `tier3_status` (string, the status line's words for it from the project's grant: `T3 off (no grant)`, `T3 off (grant expired <date>)`, `T3 ask`, `T3 allowlist`, `UNRESTRICTED (signed grant)`, `T3 suspended: policy changed`), `context_limit` (integer or null: the probe's measured usable window when `.ract/probes/capability.json` exists, else the provider's `context_window` in `ract.yaml`, else null), `session_id` (string or null: the id `--resume` takes; null when the session is not saved), `profile` (string or null: the run's profile as `--profile` names it; null is the standard profile, the one no flag names), `provider_reachable` (boolean or null when not checked), `tool_calling` (`native`, `fallback`, `none`, `unknown`), `extensions` (object: `loaded`, a list of `{kind, name}`, and `skipped`, a list of `{kind, name, reason}`; `kind` is `hook`, `mcp`, `skill`, `policy`, `guidance`, `command` (a provider the repository runs as a program) or `network` (a model host only the repository names)) |
+| `session.resumed` | the same fields as `session.started` except `profile` (only the interactive session resumes, and it has no profile), plus `resumed_from` (session id) and `turns` (integer, turns already in the session) |
 | `session.ended` | `reason` (`exit`, `eof`, `interrupted`, `terminated`, `error`), `turns` (integer), `duration_ms` (integer), `cleanup` (object, present only when an interrupted turn was still cleaning up at exit: `waited_ms` (integer), `finished` (boolean)) |
 | `session.rewound` | `to_turn` (integer), `scope` (`conversation`, `code`, `both`, `summary`), `restored` (integer), `skipped` (list of `{path, reason}`) |
 | `mode.changed` | `mode`, `tier3`, `by` (`operator`, or `policy` when tier 3 is suspended because `.ract/policy.yaml` or its signature changed during the session) |
@@ -114,6 +114,11 @@ In a headless run the first event is how a script learns whether the
 provider answered, how tool calls will be read, the context limit, and
 which repository-supplied extensions loaded or were skipped (for example
 `{"kind": "hook", "name": "pre-step", "reason": "untrusted project"}`).
+
+The `profile` field is a headless-run fact: `ract -p` and `ract run --json`
+name the run's profile (`null` for the standard one, the profile no flag
+names). The interactive session has no profile flag and does not emit the
+field; a plan it approves hashes the standard way.
 
 ### Input
 
@@ -209,7 +214,7 @@ local model has not produced a token yet.
 | `approval.resolved` | `id`, `choice` (one of `choices`, or `denied` when nobody could answer), `by` (`operator-tty`, `signed-record`, `unattended`) |
 | `review.started` | `n` (number, the step), `reviewer` (string: "reviewed by the same model" or a provider name), `path` (string) |
 | `review.finished` | `n`, `reviewer`, `path`, `status` (`done`, `skipped`, `stopped` or `failed`), `note` (string, when not `done`: why, such as "review stopped: token budget"), `shown`, `downgraded` (numbers), `dropped` (object: reason to count), `claims_cut` (number), `findings` (list of `{path, line, severity, claim}`, each checked against the repository; advice only, never a verdict) |
-| `plan.approval_requested` | `plan_hash` (string, sha256 of the canonical JSON of each step's `n`, `action` and `target`, computed over the plan's own text before control characters are replaced), `steps` (as in `plan.proposed`) |
+| `plan.approval_requested` | `plan_hash` (string, sha256 of the canonical JSON of each step's `n`, `action` and `target`, computed over the plan's own text before control characters are replaced; under a run with a profile that is not the standard one the hash is over `{"profile": ..., "steps": [...]}` with the same step entries, so the operator approves the plan under that profile, and the standard profile's bytes are unchanged), `steps` (as in `plan.proposed`) |
 | `plan.approval_answered` | `plan_hash`, `answer` (`approve`, `skip`, `edit` or `cancel`), `kept` (step numbers), `skipped` (list of `{n, reason}`; reason is `user` or `depends on step <k>`), `edited` (step number or null) |
 
 No model output can produce `approval.resolved` (ADR-0048 Invariant A-1).

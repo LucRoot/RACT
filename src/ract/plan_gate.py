@@ -194,36 +194,16 @@ def resolve_answer(steps: list[Step], line: str) -> Resolution:
     return Resolution("edit", n=answer.n)
 
 
-class ApprovalMemory:
-    """The plans approved in this session, by plan hash, so a resumed session does not ask twice.
-
-    A changed plan has a new hash and asks again (ADR-0049 D12). ``hashes()`` is saved with the
-    session and passed back as ``saved`` on resume.
-    """
-
-    def __init__(self, saved: list[str] | None = None) -> None:
-        self._approved: set[str] = set(saved or [])
-
-    def needs_approval(self, steps: list[Step], *, mode: str) -> bool:
-        if not approval_needed(steps, mode=mode):
-            return False
-        return plan_hash(steps) not in self._approved
-
-    def record(self, steps: list[Step]) -> None:
-        self._approved.add(plan_hash(steps))
-
-    def hashes(self) -> list[str]:
-        return sorted(self._approved)
-
-
-def approval_requested_payload(steps: list[Step]) -> dict:
+def approval_requested_payload(
+    steps: list[Step], *, profile: str | None = None
+) -> dict:
     """The data of ``plan.approval_requested`` (ADR-0049 D12): the hash and the steps as in plan.proposed."""
     # The hash is over the plan's own text (approvals and checkpoints compare
     # it); the shown text is made printable, as every event's text is.
     from ract.session_events import safe_text
 
     return {
-        "plan_hash": plan_hash(steps),
+        "plan_hash": plan_hash(steps, profile=profile),
         "steps": [
             {
                 "n": s.n,
@@ -236,7 +216,12 @@ def approval_requested_payload(steps: list[Step]) -> dict:
 
 
 def answered_payload(
-    steps: list[Step], answer: str, outcome: Resolution, *, edited: int | None = None
+    steps: list[Step],
+    answer: str,
+    outcome: Resolution,
+    *,
+    edited: int | None = None,
+    profile: str | None = None,
 ) -> dict:
     """The data of ``plan.approval_answered`` (ADR-0049 D12). Reasons are ``user`` for the step the
     operator skipped, and ``depends on step <k>`` for the steps that depend on it (k is that step).
@@ -259,7 +244,7 @@ def answered_payload(
         else:
             skipped.append({"n": n, "reason": f"depends on step {typed}"})
     return {
-        "plan_hash": plan_hash(steps),
+        "plan_hash": plan_hash(steps, profile=profile),
         "answer": answer,
         "kept": kept,
         "skipped": skipped,

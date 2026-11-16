@@ -40,11 +40,12 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, cast
+from typing import AbstractSet, Any, cast
 
 from ract import undo_backup
 from ract.canonical import dumps_jcs
 from ract.manager import Plan, Step
+from ract.profiles import PROFILES, STANDARD, is_standard, plan_digest
 from ract.workspace_state import check_state_path
 
 SCHEMA = "ract.checkpoint/2"
@@ -101,6 +102,11 @@ _CREDENTIAL_SEGMENTS = frozenset(
     }
 )
 _HEX = set("0123456789abcdef")
+# V7-40b: a checkpoint names its run's profile, and only when it is not the
+# standard one, so a checkpoint written for the standard profile keeps the
+# shape older code reads (an unknown top-level key would be refused after a
+# downgrade). A checkpoint with no ``profile`` is one written as standard.
+_OPTIONAL_TOP_KEYS = {"profile"}
 
 
 class CheckpointRefused(ValueError):
@@ -128,13 +134,22 @@ def new_run_id() -> str:
     return f"run-{stamp}-{uuid.uuid4().hex[:6]}"
 
 
-def plan_hash(plan: Plan) -> str:
-    """D12: sha256 of the canonical JSON of the steps' n, action and target."""
+def plan_hash(plan: Plan, *, profile: str | None = None) -> str:
+    """D12: sha256 of the canonical JSON of the steps' n, action and target.
+
+    V7-40b: *profile* is the run's profile. Under the standard one (or a run
+    with no ``--profile``) the hashed bytes are the old formula's, so a
+    checkpoint written before profiles still verifies and an approval
+    remembered then still answers. Under another profile the name is in the
+    hash (``ract.profiles.plan_digest``, the one recipe the approval view
+    shares), so a checkpoint belongs to the plan under the profile its run
+    chose.
+    """
     steps = [
-        {"n": n, "action": step.action, "target": step.expected_artifact or None}
+        {"action": step.action, "n": n, "target": step.expected_artifact or None}
         for n, step in enumerate(plan.steps, start=1)
     ]
-    return hashlib.sha256(dumps_jcs(steps)).hexdigest()
+    return plan_digest(steps, profile)
 
 
 def _plan_data(plan: Plan) -> dict[str, Any]:
@@ -172,6 +187,15 @@ def stored_plan(state: dict[str, Any]) -> Plan:
     )
 
 
+def profile_of(state: dict[str, Any]) -> str:
+    """The profile a loaded checkpoint's run used (V7-40b).
+
+    A checkpoint that names no profile is one written for the standard
+    profile, so old checkpoints read as standard.
+    """
+    return str(state.get("profile") or STANDARD)
+
+
 def _sha256(path: Path) -> str | None:
     try:
         return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -190,14 +214,21 @@ def _is_hash(value: object) -> bool:
     return isinstance(value, str) and len(value) == 64 and set(value) <= _HEX
 
 
-def _check_keys(value: object, keys: set[str], what: str) -> dict[str, Any]:
+def _check_keys(
+    value: object,
+    keys: set[str],
+    what: str,
+    *,
+    optional: AbstractSet[str] = frozenset(),
+) -> dict[str, Any]:
+    """*value* must be an object with exactly *keys*, and no others beyond *optional*."""
     if not isinstance(value, dict):
         raise CheckpointRefused(f"{what} is not an object")
-    if set(value) != keys:
-        extra = sorted(set(value) - keys)
+    unknown = sorted(set(value) - keys - optional)
+    if unknown or not keys <= set(value):
         missing = sorted(keys - set(value))
         raise CheckpointRefused(
-            f"{what} has unknown keys {extra} or lacks keys {missing}"
+            f"{what} has unknown keys {unknown} or lacks keys {missing}"
         )
     return value
 
@@ -212,16 +243,24 @@ def _check_origin(value: object) -> dict[str, Any]:
 
 
 def _check_schema(data: object, root: Path, run_id: str) -> dict[str, Any]:
+    # V7-40b: ``profile`` is optional at the top level, and only names what the
+    # run that wrote the checkpoint chose with --profile.
+    optional = _OPTIONAL_TOP_KEYS & set(data) if isinstance(data, dict) else set()
     schema = data.get("schema") if isinstance(data, dict) else None
     if schema == SCHEMA_V1:
-        top = _check_keys(data, _TOP_KEYS, "the checkpoint")
+        top = _check_keys(data, _TOP_KEYS, "the checkpoint", optional=optional)
     else:
-        top = _check_keys(data, _TOP_KEYS | {"origin"}, "the checkpoint")
+        top = _check_keys(
+            data, _TOP_KEYS | {"origin"}, "the checkpoint", optional=optional
+        )
         if top["schema"] != SCHEMA:
             raise CheckpointRefused(
                 f"schema {top['schema']!r} is not {SCHEMA} or {SCHEMA_V1}"
             )
         _check_origin(top["origin"])
+    for name in optional:
+        if top[name] not in PROFILES:
+            raise CheckpointRefused(f"the checkpoint's {name} is not a known profile")
     if top["root"] != undo_backup.repository_key(root):
         raise CheckpointRefused("it was written for another repository")
     if top["run"] != run_id:
@@ -340,7 +379,12 @@ def load(root: Path | str, run_id: object) -> dict[str, Any] | None:
             "the checkpoint is not complete JSON (truncated or damaged)"
         ) from None
     state = _check_schema(data, base, run_id)
-    if plan_hash(stored_plan(state)) != state["plan_hash"]:
+    # V7-40b: the stored plan is verified under the profile the checkpoint
+    # names; a checkpoint with no name is one written for the standard profile.
+    if (
+        plan_hash(stored_plan(state), profile=state.get("profile"))
+        != state["plan_hash"]
+    ):
         raise CheckpointRefused("the stored plan does not match its plan_hash")
     return state
 
@@ -359,6 +403,7 @@ class RunCheckpoint:
         *,
         state: dict[str, Any] | None = None,
         origin: dict[str, str] | None = None,
+        profile: str | None = None,
     ) -> None:
         self.root = Path(os.path.realpath(root))
         self.run_id = undo_backup.require_name(run_id, "run id")
@@ -366,13 +411,33 @@ class RunCheckpoint:
         self.intent = intent
         self.state = state
         self.origin = origin
+        # V7-40b: the profile the run's hash and this file are keyed by. A
+        # resumed checkpoint keeps the profile it names; a new one takes the
+        # caller's (a run passes --profile on), and no profile means standard.
+        stored = state.get("profile") if state is not None else None
+        self.profile = stored if stored is not None else (profile or STANDARD)
         self.broken = False
 
     # -- the run's plan and steps
 
+    def _set_profile_key(self) -> None:
+        """Keep the state's ``profile`` key true to the profile this run uses.
+
+        The key is written only for a profile that is not the standard one,
+        so a checkpoint for the standard profile keeps the shape an older
+        RACT reads (it refuses keys it does not know). No state means the
+        caller asked before the plan was recorded; there is nothing to key.
+        """
+        if self.state is None:
+            return
+        if not is_standard(self.profile):
+            self.state["profile"] = self.profile
+        else:
+            self.state.pop("profile", None)
+
     def plan_ready(self, plan: Plan) -> None:
         """Record the plan about to run (a resumed run keeps its record)."""
-        digest = plan_hash(plan)
+        digest = plan_hash(plan, profile=self.profile)
         if self.state is not None:
             if self.state["plan_hash"] != digest:
                 # The gates ran again on resume and changed a step (an
@@ -380,6 +445,7 @@ class RunCheckpoint:
                 # plan that runs.
                 self.state["plan"] = _plan_data(plan)
                 self.state["plan_hash"] = digest
+                self._set_profile_key()
                 self._write()
             return
         self.state = {
@@ -395,6 +461,7 @@ class RunCheckpoint:
             if self.origin is not None
             else unknown_origin(),
         }
+        self._set_profile_key()
         self._write()
 
     def is_finished(self, n: int) -> bool:
@@ -879,6 +946,7 @@ __all__ = [
     "origin_for",
     "plan_hash",
     "plan_ready",
+    "profile_of",
     "recording",
     "reset_in_progress",
     "resume_check",

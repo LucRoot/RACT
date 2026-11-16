@@ -40,6 +40,7 @@ from ract.doctor import RactDoctor, sandbox_status
 from ract.openapi_server_generator import OpenApiServerGenerator
 from ract.plan_replay import PlanReplay
 from ract.plan_serializers import load_plan, save_plan
+from ract.profiles import FLAG_CHOICES, RUN_FLAG_HELP
 from ract.project_initializer import ProjectInitializer, list_templates
 from ract.provider_presets import get_preset, list_presets
 from ract.manager import Plan
@@ -5165,10 +5166,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--profile",
         dest="profile",
-        choices=("minimal",),
+        choices=FLAG_CHOICES,
         default=None,
-        help="the run's profile: minimal starts no hooks, MCP servers or retrieval adapter; "
-        "every safety check stays on (a flag only; the model cannot choose it; not with --loop).",
+        # V7-40b: the text is ract.profiles' one copy, the same core the
+        # headless parser shows plus this parser's --loop sentence, closed with
+        # the hash sentence; docs/FLAGS.md is generated from these parsers.
+        help=RUN_FLAG_HELP,
     )
     parser.add_argument(
         "--keep-prompts",
@@ -5530,6 +5533,14 @@ def main(argv: list[str] | None = None) -> int:
             f"outcome {word}, exit {code}"
         )
         return code
+
+    if getattr(args, "profile", None):
+        # V7-40b: a run under --profile is under it everywhere (the plan hash
+        # the operator approves carries the name), so the terminal says which
+        # one is in force, next to the mode lines. The standard profile has no
+        # flag naming it, so a run without --profile stays silent. It is said
+        # after the refusals above, so a refused run says nothing first.
+        console.direct(f"profile: {args.profile}")
 
     # B-201: streamed text goes through the session's redactor, as in a
     # session and in headless runs; the held-back tail is printed at the end.

@@ -36,6 +36,7 @@ from typing import Any, TextIO
 from ract import config_errors
 from ract import egress_ledger
 from ract.plan_state import plan_items
+from ract.profiles import FLAG_CHOICES, FLAG_HELP
 from ract.session_events import EventStream, JsonlSink, SessionEvent, safe_text
 from ract.session_render import PlainRenderer
 
@@ -224,10 +225,12 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--profile",
         dest="profile",
-        choices=("minimal",),
+        choices=FLAG_CHOICES,
         default=None,
-        help="the run's profile: minimal starts no hooks, MCP servers or retrieval adapter; "
-        "every safety check stays on (a flag only; the model cannot choose it).",
+        # V7-40b: the text is ract.profiles' one copy, the same core the run
+        # parser shows with the hash sentence; docs/FLAGS.md is generated
+        # from these parsers.
+        help=FLAG_HELP,
     )
     parser.add_argument(
         "--keep-prompts",
@@ -730,6 +733,10 @@ def _run(
             # B-084: measured by the probe or declared in ract.yaml, else null.
             "context_limit": _headless_context_limit(args.config, provider),
             "session_id": getattr(args, "session_id", None),
+            # V7-40b: the run's profile, what the status line shows; null is the
+            # standard profile, the one no flag names. The interactive session
+            # has no profile flag and does not emit the field (EVENTS_SESSION).
+            "profile": getattr(args, "profile", None),
             "provider_reachable": None,
             "tool_calling": "unknown",
             # B-196: a trusted run loads what the repository supplies, and says so.
