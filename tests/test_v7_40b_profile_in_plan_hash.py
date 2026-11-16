@@ -666,3 +666,34 @@ def test_an_environment_variable_cannot_set_the_profile(
     result = ract_runner.run_ract(ws / "ract.yaml", "fix add", dry_run=True)
     assert result.is_ok(), result.error
     assert marker.exists()
+
+
+# ------------------------------------------------------------------ documentation
+
+
+def test_events_session_doc_states_plan_hash_includes_profile_for_non_standard_profiles():
+    """AC: docs/EVENTS_SESSION.md states that plan_hash is over {"profile": ..., "steps": ...}
+    under non-standard profiles and unchanged for the standard profile."""
+    doc = (ROOT / "docs" / "EVENTS_SESSION.md").read_text(encoding="utf-8")
+    # The plan.approval_requested row should state that under non-standard profiles
+    # the hash includes the profile.
+    assert (
+        "under a run with a profile that is not the standard one the hash is over"
+        in doc
+    )
+    assert '{"profile": ..., "steps": [...]}' in doc
+    assert "the standard profile\'s bytes are unchanged" in doc
+
+
+def test_flags_table_has_the_correct_profile_help_text():
+    """AC: docs/FLAGS.md has the --profile flag with the updated help text.
+
+    The help text should mention that the profile is in the plan hash.
+    """
+    doc = (ROOT / "docs" / "FLAGS.md").read_text(encoding="utf-8")
+    # Find the --profile row
+    profile_row = next(
+        line for line in doc.splitlines() if "`--profile`" in line
+    )
+    # The row should contain the updated help text
+    assert "It is in the plan hash." in profile_row
