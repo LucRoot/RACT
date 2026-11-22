@@ -126,6 +126,25 @@ def input_waiting() -> bool:
         return False
 
 
+# Set when something flushed the console's waiting input away (a hook's ask
+# drops the type-ahead). A session reads and clears it before its next line,
+# because whatever a burst's tail was is gone.
+_input_flushed = False
+
+
+def note_input_flushed() -> None:
+    """The console's waiting input was flushed away; say so once."""
+    global _input_flushed
+    _input_flushed = True
+
+
+def take_input_flushed() -> bool:
+    """True once since the last call: waiting console input was flushed away."""
+    global _input_flushed
+    was, _input_flushed = _input_flushed, False
+    return was
+
+
 def read_answer(prompt: str, reader: Any = None) -> str:
     """The operator's answer to a question; the first Ctrl-C never answers it.
 

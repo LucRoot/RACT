@@ -518,7 +518,9 @@ def test_a_closed_console_after_the_press_ends_the_question_as_no(monkeypatch) -
         assert approval_callback.console_approval_callback(step) is False
     finally:
         turn_context.bind(None)
-    assert 1 <= len(calls) <= 2
+    # Exactly two reads: the closed console, then the ask-again that the first
+    # press earns; the second closed read ends the question as no.
+    assert len(calls) == 2
 
 
 @pytest.mark.parametrize("where", ["runner", "hook"])

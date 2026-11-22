@@ -61,6 +61,32 @@ def forget(session_id: str) -> None:
     _LIVE.pop(session_id, None)
 
 
+def live(session_id: str | None) -> list[str]:
+    """The paths this session allowed so far, in this process (memory only).
+
+    Facts for the screen: what ``s`` covers until the session ends. A session
+    with no id (a one-shot run) keeps none.
+    """
+    if session_id is None:
+        return []
+    return sorted(_LIVE.get(session_id, ()))
+
+
+def drop(session_id: str | None, path: str) -> bool:
+    """Remove one path from this session's live allowances (memory only).
+
+    True when it was there. The path asks again; the drop is memory only, so
+    the once-allowed fact in the user state folder is left as it is.
+    """
+    if session_id is None:
+        return False
+    paths = _LIVE.get(session_id)
+    if paths is None or path not in paths:
+        return False
+    paths.discard(path)
+    return True
+
+
 class SessionApprovals:
     """The tier-2 question for one session, with "allow for this session" in memory."""
 
@@ -95,4 +121,4 @@ class SessionApprovals:
         return answer in {"once", "session"}
 
 
-__all__ = ["SessionApprovals", "forget", "recorded"]
+__all__ = ["SessionApprovals", "drop", "forget", "live", "recorded"]

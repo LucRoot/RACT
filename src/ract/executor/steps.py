@@ -132,13 +132,18 @@ def unfinished_step_outcome(
     A step cut by the hard stop (a second Ctrl-C) is skipped, the same outcome
     the checklist gives a stopped step; a step cut at a checkpoint after the
     first Ctrl-C is ``interrupted`` (V7-X1c), never done; a refusal stays
-    refused; anything else is failed.
+    refused; anything else is failed. The hard stop's own reply cut is the
+    exception: a step whose model reply was discarded mid-flight (V7-X1d) is
+    ``interrupted`` too, never done.
 
     B-196: "refused" is what the turn's exit table calls exit 3. The word
     alone was the test, so "connection refused" from a provider that was down
     made the step refused while the turn said failed, exit 6.
     """
     if cancelled:
+        if "discarded" in error or "was not written" in error:
+            # V7-X1d: the reply in flight was discarded by the hard stop.
+            return "interrupted"
         return "skipped"
     if stop_requested and "Interrupted at the next checkpoint" in error:
         # Cut at a checkpoint; a real failure after the press stays a failure.
@@ -167,6 +172,13 @@ def _safe_label(text: str) -> str:
 
 # A novelty handshake was queued; the step writes nothing and the run goes on.
 _QUEUED = object()
+
+# V7-X1d: the words a step carries when the hard stop (a second Ctrl-C, or the
+# cancel set while a request was in flight mid-step) cut its model reply. The
+# step's outcome reads ``interrupted`` from these words, never done.
+_REPLY_DISCARDED = (
+    "Interrupted mid-reply; the reply in flight was discarded and nothing was written."
+)
 
 
 class Executor:
@@ -949,6 +961,10 @@ class Executor:
             messages, max_tokens=1024, temperature=temperature
         ):
             if not chunk_rooted.is_ok():
+                if turn_context.cancelled():
+                    # V7-X1d: the hard stop closed this stream; what arrived is
+                    # discarded, whatever the provider named the failure.
+                    return self._reply_discarded()
                 return chunk_rooted
             chunk = chunk_rooted.unwrap()
             choice = (chunk.get("choices") or [{}])[0]
@@ -967,6 +983,10 @@ class Executor:
                 if stream_callback is not None:
                     stream_callback(delta)
 
+        if turn_context.cancelled():
+            # V7-X1d: the hard stop cut the reply in flight; what arrived is
+            # discarded here, so it is never handed to the write gate as content.
+            return self._reply_discarded()
         latency_ms = int((time.perf_counter() - start) * 1000)
         content = "".join(collected)
         return Rooted(
@@ -986,6 +1006,17 @@ class Executor:
             assumption="Streaming completion produced aggregated content.",
             confidence=1.0,
             provenance=["executor._stream_completion"],
+        )
+
+    def _reply_discarded(self) -> Rooted[dict[str, Any]]:
+        """The step's reply while the hard stop fired: discarded, nothing written (V7-X1d)."""
+        return Rooted(
+            value=None,
+            assumption="The step's reply arrives whole and is written once.",
+            confidence=0.0,
+            provenance=["executor._stream_completion"],
+            error=_REPLY_DISCARDED,
+            hint="interrupted",
         )
 
     def _extract_step_metrics(
@@ -1367,6 +1398,17 @@ class Executor:
         if hints and all(h == hints[0] for h in hints):
             final_hint = hints[0]
 
+        if turn_context.cancelled():
+            # V7-X1d: the hard stop cut the request in flight; the reply it was
+            # bringing is discarded and the step reads interrupted, never done.
+            return Rooted(
+                value=None,
+                assumption=f"At least one provider executes step {index} successfully.",
+                confidence=0.0,
+                provenance=[f"executor.step:{index}"],
+                error=_REPLY_DISCARDED,
+                hint="interrupted",
+            )
         if turn_context.stop_requested() and not turn_context.cancelled():
             # V7-X1c: the checkpoint before another provider, after the first Ctrl-C.
             tried = f" (after: {'; '.join(errors)})" if errors else ""
