@@ -87,6 +87,12 @@ def ship_command(argv: list[str], *, out: TextIO | None = None) -> int:
         action="store_true",
         help="one JSON document with the per-gate results",
     )
+    check.add_argument(
+        "--allow-commands",
+        dest="allow_commands",
+        action="store_true",
+        help="run the manifest's command gates (they run the project's own program)",
+    )
     report_verb = verbs.add_parser(
         "report", help="Run the declared gates and write the evidence report."
     )
@@ -107,6 +113,12 @@ def ship_command(argv: list[str], *, out: TextIO | None = None) -> int:
         dest="json_output",
         action="store_true",
         help="print the report's JSON document instead of the screen summary",
+    )
+    report_verb.add_argument(
+        "--allow-commands",
+        dest="allow_commands",
+        action="store_true",
+        help="run the manifest's command gates (they run the project's own program)",
     )
     approve_verb = verbs.add_parser(
         "approve", help="Record a person's approval of a report (terminal only)."
