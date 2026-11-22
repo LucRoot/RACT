@@ -60,7 +60,16 @@ def test_gates_run_in_phase_order_then_manifest_order(tmp_path: Path) -> None:
         ),
         ("gates:\n" + _gate("alpha", "nowhere"), "phase must be one of"),
         ("gates:\n" + _gate("alpha", "static", kind="shell"), "kind must be one of"),
-        ("gates:\n" + _gate("alpha", "static", kind="command"), "not in this build"),
+        (
+            "gates:\n" + _gate("alpha", "static", kind="command"),
+            "command must be a non-empty list of words",
+        ),
+        (
+            "gates:\n"
+            "  - id: alpha\n    phase: static\n    kind: command\n    blocking: true\n"
+            '    command: "echo hi"\n',
+            "command must be an argv list of words, never a shell string",
+        ),
         ("gates:\n" + _gate("alpha", "static", kind="adapter"), "not in this build"),
         ("gates:\n" + _gate("delta", "static"), "no built-in gate is named 'delta'"),
         ("gates:\n" + _gate("alpha", "static", blocking='"yes"'), "true or false"),

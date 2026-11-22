@@ -19,7 +19,7 @@ import pytest
 
 from ract.ship_check import builtin_ids, run_check
 from ract.ship_gates import GATES, provenance, secrets, trust_inventory, unverified
-from ract.ship_manifest import Gate, Manifest
+from ract.ship_manifest import MANIFEST_NAME, Gate, Manifest, load_manifest
 
 
 def _repo(tmp_path: Path, files: dict[str, str | bytes]) -> Path:
@@ -258,3 +258,94 @@ def test_the_six_new_gates_are_builtin_ids() -> None:
         "coverage",
         "mutation",
     } <= set(builtin_ids())
+
+
+# ------------------------------------------------------- the command gate
+
+
+def _manifest_text(gate_id: str, command: object, phase: str = "build") -> str:
+    import json as json_module
+
+    return (
+        "gates:\n"
+        f"  - id: {gate_id}\n"
+        f"    phase: {phase}\n"
+        "    kind: command\n"
+        "    blocking: true\n"
+        f"    command: {json_module.dumps(command)}\n"
+    )
+
+
+def test_command_gate_rejects_a_shell_string(tmp_path: Path) -> None:
+    root = _repo(tmp_path, {"ract.yaml": "project:\n  name: t\n"})
+    (root / MANIFEST_NAME).write_text(
+        _manifest_text("greet", "echo hello"), encoding="utf-8"
+    )
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+    with pytest.raises(Exception) as excinfo:
+        load_manifest(root, builtin_ids())
+    assert "argv" in str(excinfo.value)
+
+
+def test_a_command_gate_runs_argv_and_passes(tmp_path: Path) -> None:
+    root = _repo(tmp_path, {"ract.yaml": "project:\n  name: t\n"})
+    (root / MANIFEST_NAME).write_text(
+        _manifest_text("greet", [sys.executable, "-c", "print('ok')"]),
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+    manifest = load_manifest(root, builtin_ids())
+    assert manifest is not None
+    result = run_check(root, manifest)
+    assert result.exit_code == 0
+    assert result.results[0].word == "pass"
+
+
+def test_a_failing_command_gate_fails_the_check(tmp_path: Path) -> None:
+    root = _repo(tmp_path, {"ract.yaml": "project:\n  name: t\n"})
+    (root / MANIFEST_NAME).write_text(
+        _manifest_text("greet", [sys.executable, "-c", "raise SystemExit(2)"]),
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+    manifest = load_manifest(root, builtin_ids())
+    assert manifest is not None
+    result = run_check(root, manifest)
+    assert result.exit_code == 1
+
+
+def test_the_command_gate_environment_is_scrubbed(tmp_path: Path) -> None:
+    root = _repo(tmp_path, {"ract.yaml": "project:\n  name: t\n"})
+    (root / MANIFEST_NAME).write_text(
+        _manifest_text(
+            "probe",
+            [
+                sys.executable,
+                "-c",
+                "import os; print(os.environ.get('RACT_TEST_SECRET_OTHER', 'absent'))",
+            ],
+        ),
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+    manifest = load_manifest(root, builtin_ids())
+    assert manifest is not None
+    result = run_check(root, manifest)
+    gate = result.results[0]
+    assert gate.word == "pass"
+    assert "absent" in gate.note
+
+
+def test_a_command_gate_without_allow_commands_is_not_run(tmp_path: Path) -> None:
+    root = _repo(tmp_path, {"ract.yaml": "project:\n  name: t\n"})
+    (root / MANIFEST_NAME).write_text(
+        _manifest_text("greet", [sys.executable, "-c", "print('ok')"]),
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+    manifest = load_manifest(root, builtin_ids())
+    assert manifest is not None
+    result = run_check(root, manifest, allow_commands=False)
+    assert result.results[0].word == "not_run"
+    assert "allow-commands" in result.results[0].note
+    assert result.exit_code == 1

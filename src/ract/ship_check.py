@@ -97,13 +97,29 @@ def run_check(
     root: Path | str,
     manifest: Manifest,
     gates: Mapping[str, BuiltinGate] | None = None,
+    *,
+    allow_commands: bool = True,
 ) -> CheckResult:
-    """Run every gate of *manifest* in run order and record each one's word."""
+    """Run every gate of *manifest* in run order and record each one's word.
+
+    A command gate runs only when *allow_commands* is true: the operator typed
+    the ship command, and a command gate runs the project's own program, so it
+    needs that second, explicit yes (ADR-0052 D6).
+    """
     registry = BUILTINS if gates is None else gates
     result = CheckResult()
     for gate in manifest.ordered():
         started = time.monotonic()
-        outcome = _run_gate(Path(root), gate, registry)
+        if gate.kind == "command" and not allow_commands:
+            outcome = GateOutcome(
+                "not_run",
+                note=(
+                    f"the gate {gate.id!r} runs the project's own command; pass "
+                    "--allow-commands to run it"
+                ),
+            )
+        else:
+            outcome = _run_gate(Path(root), gate, registry)
         result.results.append(
             GateResult(
                 gate=gate,
@@ -119,6 +135,8 @@ def run_check(
 def _run_gate(
     root: Path, gate: Gate, registry: Mapping[str, BuiltinGate]
 ) -> GateOutcome:
+    if gate.kind == "command":
+        return _run_command_gate(root, gate)
     run = registry.get(gate.id)
     if run is None:
         return GateOutcome(
@@ -140,6 +158,45 @@ def _run_gate(
     if not isinstance(outcome, GateOutcome) or outcome.word not in WORDS:
         return GateOutcome("not_run", note="the gate gave no result word")
     return outcome
+
+
+def _run_command_gate(root: Path, gate: Gate) -> GateOutcome:
+    """Run a command gate's argv inside the project, bounded and scrubbed.
+
+    The command is the argv the manifest declared (a shell string is refused
+    at load time). The environment is the scrubbed sandbox environment, the
+    working directory is the project, the run has a five-minute limit and a
+    1 MiB output cap, and a non-zero exit fails the gate with the exit code
+    in the note. Nothing from the output is trusted or shown raw.
+    """
+    from ract.ship_gates_more import _run_bounded_command
+    from ract.ship_finding import Finding
+
+    code, out, err = _run_bounded_command(root, list(gate.command))
+    if code == 0:
+        from ract.session_events import safe_text
+
+        excerpt = safe_text((out or err).strip().replace("\n", " "))[:160]
+        note = "the command exited 0" + (f": {excerpt}" if excerpt else "")
+        return GateOutcome("pass", (), note)
+    note = f"the command exited {code}: {(err or out).strip()[:160]}"
+    finding = Finding(
+        id=f"{gate.id}:command:{code}",
+        source=f"command:{gate.id}",
+        severity="high",
+        category="command gate failed",
+        file="(command output)",
+        line=0,
+        evidence_ref="path:(command output):1",
+        remediation="run the command yourself to see why it failed",
+        confidence="high",
+        tool="command",
+        tool_version="argv",
+        config_hash="",
+        offline=True,
+        network_used=False,
+    )
+    return GateOutcome("fail", (finding,), note)
 
 
 __all__ = [

@@ -34,10 +34,11 @@ PHASES: tuple[str, ...] = (
 KINDS: tuple[str, ...] = ("builtin", "adapter", "command")
 _TOP_KEYS = frozenset({"gates"})
 _GATE_ID = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
-_GATE_KEYS = frozenset({"id", "phase", "kind", "blocking"})
+_GATE_KEYS = frozenset({"id", "phase", "kind", "blocking", "command"})
+# The keys every gate entry needs; only a command gate carries command.
+_GATE_REQUIRED = frozenset({"id", "phase", "kind", "blocking"})
 # Gate kinds whose card has not landed: named so the refusal says where they come from.
 _NOT_IN_THIS_BUILD = {
-    "command": "command gates are not in this build",
     "adapter": "adapter gates are not in this build",
 }
 
@@ -52,6 +53,7 @@ class Gate:
     phase: str
     kind: str
     blocking: bool
+    command: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -129,7 +131,7 @@ def parse_manifest(data: bytes, path: Path, known_builtins: frozenset[str]) -> M
         where = f"gate {n}"
         if not isinstance(raw, dict):
             raise ManifestError(f"{where} must be a mapping")
-        _closed(raw, _GATE_KEYS, where)
+        _closed(raw, _GATE_KEYS, where, required=_GATE_REQUIRED)
         gate_id, phase, kind, blocking = (
             raw["id"],
             raw["phase"],
@@ -162,7 +164,28 @@ def parse_manifest(data: bytes, path: Path, known_builtins: frozenset[str]) -> M
             )
         if not isinstance(blocking, bool):
             raise ManifestError(f"{where} ({gate_id}): blocking must be true or false")
-        gates.append(Gate(gate_id, phase, kind, blocking))
+        command: tuple[str, ...] = ()
+        if kind == "command":
+            raw_command = raw.get("command")
+            if isinstance(raw_command, str):
+                raise ManifestError(
+                    f"{where} ({gate_id}): command must be an argv list of words, "
+                    "never a shell string"
+                )
+            if (
+                not isinstance(raw_command, list)
+                or not raw_command
+                or not all(isinstance(part, str) and part for part in raw_command)
+            ):
+                raise ManifestError(
+                    f"{where} ({gate_id}): command must be a non-empty list of words"
+                )
+            command = tuple(raw_command)
+        elif "command" in raw:
+            raise ManifestError(
+                f"{where} ({gate_id}): only a command gate carries command"
+            )
+        gates.append(Gate(gate_id, phase, kind, blocking, command))
     return Manifest(path=path, digest=manifest_digest(data), gates=tuple(gates))
 
 
@@ -208,11 +231,19 @@ def _strict_loader() -> Any:
     return Strict
 
 
-def _closed(mapping: dict[Any, Any], keys: frozenset[str], where: str) -> None:
+def _closed(
+    mapping: dict[Any, Any],
+    keys: frozenset[str],
+    where: str,
+    *,
+    required: frozenset[str] | None = None,
+) -> None:
     unknown = sorted(str(k) for k in mapping if k not in keys)
     if unknown:
         raise ManifestError(f"{where}: unknown key {', '.join(unknown)}")
-    missing = sorted(k for k in keys if k not in mapping)
+    missing = sorted(
+        k for k in (required if required is not None else keys) if k not in mapping
+    )
     if missing:
         raise ManifestError(f"{where}: missing key {', '.join(missing)}")
 

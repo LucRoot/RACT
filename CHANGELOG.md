@@ -55,6 +55,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   approval is missing or does not verify. Every `ract ship` subcommand takes `--json` and prints
   exactly one JSON document. The report screen follows the golden captures, and every report ends
   with one fixed sentence: these checks are a record of what ran, not a security audit.
+
+- The `command` gate kind (v0.7 WP6, V7-29): a manifest gate with `kind: command` carries an argv
+  list (a shell string is refused at load time, and only a command gate carries the key). The
+  command runs inside the project with the scrubbed sandbox environment, a five-minute limit and a
+  1 MiB output cap; a non-zero exit fails the gate with the exit code in the note, and the output is
+  cleaned and capped before anything is shown. Because a command gate runs the project's own
+  program, `ract ship check` and `ract ship report` need `--allow-commands` to run one; without it
+  the gate says `not_run` with that reason, and a blocking `not_run` fails the check.
 - The first Ctrl-C in a session turn, in `ract -p` or in a plain `ract run` stops the turn at its next checkpoint (v0.7,
   V7-X1c): the screen says `interrupted at the next checkpoint` at once, the model call or tool in hand
   finishes and its result is kept, and the turn stops before the next step, model request or tool
