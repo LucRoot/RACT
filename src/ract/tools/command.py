@@ -45,6 +45,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from ract import redaction
+from ract import turn_context
 from ract.rooted import Rooted
 from ract.session_events import safe_text
 
@@ -216,6 +217,11 @@ class ProcessRunner:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 killed = "timeout"
+                break
+            if turn_context.cancelled():
+                # V7-X1d: the hard stop caught the run mid-step: the tool's
+                # whole tree stops now, and the run says the stop did it.
+                killed = "interrupted"
                 break
             try:
                 popen.wait(timeout=min(0.1, remaining))
