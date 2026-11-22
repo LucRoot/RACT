@@ -41,12 +41,9 @@ def test_the_http_providers_record_their_requests() -> None:
 
 
 def test_the_probe_is_routed_through_the_encoder() -> None:
-    text = (
-        (REPO / "src/ract/providers/capability_probe.py")
-        .read_text(encoding="utf-8")
-    )
+    text = (REPO / "src/ract/providers/capability_probe.py").read_text(encoding="utf-8")
     assert "record_request(" in text
-    assert "purpose=\"probe\"" in text.replace("'", '"')
+    assert 'purpose="probe"' in text.replace("'", '"')
 
 
 def test_no_document_claims_the_trace_writer_is_unwired() -> None:

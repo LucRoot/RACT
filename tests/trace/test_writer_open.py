@@ -157,7 +157,9 @@ def test_repair_apply_trims_a_torn_tail_and_closes_the_opens(
     assert kinds == ["run.started", "run.aborted"]
 
 
-def test_repair_apply_says_it_trims_a_torn_tail(capsys: pytest.CaptureFixture[str]) -> None:
+def test_repair_apply_says_it_trims_a_torn_tail(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     """The documents say repair trims a torn tail only when one is
     there; the verb's own help carries the words."""
     from ract.trace.cli_trace import _trace_command

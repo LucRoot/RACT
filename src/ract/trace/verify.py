@@ -624,9 +624,9 @@ def _walk_verify(
             # tolerable at the file's end whether or not it kept its
             # newline (locked v0.5.1 semantics); a bad-UTF-8 line only
             # when it lost its newline.
-            tail_tolerable = (
-                parsed.kind in ("json", "not-json") and at_file_end
-            ) or (parsed.kind == "utf8" and at_file_end and not terminated)
+            tail_tolerable = (parsed.kind in ("json", "not-json") and at_file_end) or (
+                parsed.kind == "utf8" and at_file_end and not terminated
+            )
             if tail_tolerable:
                 try:
                     fresh_size = events_path.stat().st_size
@@ -650,13 +650,10 @@ def _walk_verify(
                     "event_index": events_verified,
                     "kind": _TAMPER_KIND.get(parsed.kind, "malformed_line"),
                     "reason": parsed.reason,
-                    "line_snippet": raw_line.decode(
-                        "utf-8", errors="replace"
-                    )[:200],
+                    "line_snippet": raw_line.decode("utf-8", errors="replace")[:200],
                 },
                 reason=(
-                    f"malformed event line at offset {current_offset}: "
-                    f"{parsed.reason}"
+                    f"malformed event line at offset {current_offset}: {parsed.reason}"
                 ),
             )
         event = parsed.event

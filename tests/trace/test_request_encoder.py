@@ -174,7 +174,9 @@ def test_probe_requests_go_through_the_encoder(tmp_path: Path) -> None:
             return httpx.Response(200, json={"data": [{"id": MODEL}]}, request=request)
         body = json.loads(request.content)
         if body.get("stream"):
-            sse = b'data: {"choices": [{"delta": {"content": "ok"}}]}\n\ndata: [DONE]\n\n'
+            sse = (
+                b'data: {"choices": [{"delta": {"content": "ok"}}]}\n\ndata: [DONE]\n\n'
+            )
             return httpx.Response(200, content=sse, request=request)
         if "tools" in body:
             reply = {

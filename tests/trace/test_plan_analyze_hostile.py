@@ -43,7 +43,9 @@ def _write_plan_run(runs_dir: Path, session: str, payload: dict) -> Path:
     return path
 
 
-def _analyze(runs_dir: Path, session: str, *, json_output: bool = False) -> tuple[int, str, str]:
+def _analyze(
+    runs_dir: Path, session: str, *, json_output: bool = False
+) -> tuple[int, str, str]:
     from ract.cli import _plan_analyze
 
     args = argparse.Namespace(
@@ -87,9 +89,7 @@ def test_a_plan_id_that_is_not_hex_is_refused_in_words(tmp_path: Path) -> None:
 def test_an_integer_too_large_for_a_float_is_refused_in_words(
     tmp_path: Path,
 ) -> None:
-    _write_plan_run(
-        tmp_path, "s1", {**GOOD_PAYLOAD, "risk_score": 10**400}
-    )
+    _write_plan_run(tmp_path, "s1", {**GOOD_PAYLOAD, "risk_score": 10**400})
     code, _out, err = _analyze(tmp_path, "s1")
     assert code == 1
     assert "float" in err or "large" in err
@@ -114,9 +114,7 @@ def test_a_missing_step_id_is_refused_in_words(tmp_path: Path) -> None:
 def test_high_risk_steps_that_is_not_a_list_is_refused_in_words(
     tmp_path: Path,
 ) -> None:
-    _write_plan_run(
-        tmp_path, "s1", {**GOOD_PAYLOAD, "high_risk_steps": "all of them"}
-    )
+    _write_plan_run(tmp_path, "s1", {**GOOD_PAYLOAD, "high_risk_steps": "all of them"})
     code, _out, err = _analyze(tmp_path, "s1")
     assert code == 1
     assert "high_risk_steps" in err

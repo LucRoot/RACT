@@ -597,8 +597,7 @@ def verify_run(repo: Path, run_id: str, runs_root: Path, report: VerifyReport) -
         doc = read_trace_document(log_path)
     except TraceDocumentRefused as exc:
         report.could_not_check.append(
-            f"the trace's command records could not be read for output "
-            f"digests ({exc})"
+            f"the trace's command records could not be read for output digests ({exc})"
         )
         return True
     if doc.refusal_count:

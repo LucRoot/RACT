@@ -65,8 +65,17 @@ def test_replay_json_parses(runs_root: Path) -> None:
 
 def test_fork_json_parses(runs_root: Path) -> None:
     code, text = _run_verb(
-        ["--runs-root", str(runs_root), "fork", RUN_ID, "--at", "step:" + "73" * 16,
-         "--with", "other", "--json"],
+        [
+            "--runs-root",
+            str(runs_root),
+            "fork",
+            RUN_ID,
+            "--at",
+            "step:" + "73" * 16,
+            "--with",
+            "other",
+            "--json",
+        ],
     )
     assert code == 0
     assert json.loads(text)["kind"] == "fork"
@@ -84,8 +93,15 @@ def test_diff_json_parses(runs_root: Path) -> None:
 def test_to_test_json_parses(runs_root: Path, tmp_path: Path) -> None:
     out_path = tmp_path / "test_regression.py"
     code, text = _run_verb(
-        ["--runs-root", str(runs_root), "to-test", RUN_ID, "--out",
-         str(out_path), "--json"],
+        [
+            "--runs-root",
+            str(runs_root),
+            "to-test",
+            RUN_ID,
+            "--out",
+            str(out_path),
+            "--json",
+        ],
     )
     assert code == 0
     assert json.loads(text)["response_count"] == 1
@@ -114,8 +130,15 @@ def test_verify_run_json_parses(
     out = io.StringIO()
     with redirect_stdout(out):
         code = verify_command(
-            ["--run", RUN_ID, "--runs-root", str(runs_root), "--repo", str(repo),
-             "--json"],
+            [
+                "--run",
+                RUN_ID,
+                "--runs-root",
+                str(runs_root),
+                "--repo",
+                str(repo),
+                "--json",
+            ],
         )
     assert code == 0
     document = json.loads(out.getvalue())

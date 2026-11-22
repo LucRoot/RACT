@@ -18,7 +18,6 @@ import shutil
 from contextlib import redirect_stdout
 from pathlib import Path
 
-import pytest
 
 from ract.trace.cli_trace import _trace_command
 from ract.trace.events import ChainBrokenError
@@ -78,9 +77,7 @@ HOSTILE_LINES = [
 ]
 HOSTILE_FRAGMENTS = [b"\x00", b"\xc3", b"\xff\xfe", b'"', b"{"]
 
-OVER_CAP_LINE = (
-    '{"id": "11" * 16, "payload": {"pad": "' + "x" * 1_100_000 + '"}}'
-)
+OVER_CAP_LINE = '{"id": "11" * 16, "payload": {"pad": "' + "x" * 1_100_000 + '"}}'
 
 
 def _base_trace(tmp_path: Path) -> bytes:

@@ -336,7 +336,12 @@ def run_trace(
         raise TraceUnavailable(
             f"the trace folder {path.parent} cannot be created: {exc}. Nothing was run."
         ) from exc
-    except (TraceOpenRefused, TraceDocumentRefused, ChainBrokenError, ValueError) as exc:
+    except (
+        TraceOpenRefused,
+        TraceDocumentRefused,
+        ChainBrokenError,
+        ValueError,
+    ) as exc:
         # V7-11: a trace a writer cannot reopen (a torn tail, a refused
         # line, a file over the cap) is the same plain failure as any
         # other trace failure (D6): the run stops before anything runs,

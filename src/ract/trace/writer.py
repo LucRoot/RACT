@@ -723,8 +723,7 @@ def parse_trace_line(raw: bytes) -> ParsedLine:
             )
         return ParsedLine(
             None,
-            f"the line is not valid JSON ({type(exc).__name__}: {exc}); "
-            "it is refused",
+            f"the line is not valid JSON ({type(exc).__name__}: {exc}); it is refused",
             True,
             "json",
         )
@@ -738,15 +737,13 @@ def parse_trace_line(raw: bytes) -> ParsedLine:
         if isinstance(exc, RecursionError):
             return ParsedLine(
                 None,
-                f"the line nests too deep to read as an event ({exc}); "
-                "it is refused",
+                f"the line nests too deep to read as an event ({exc}); it is refused",
                 True,
                 "shape",
             )
         return ParsedLine(
             None,
-            f"the line is not a valid event (shape invalid: {exc}); "
-            "it is refused",
+            f"the line is not a valid event (shape invalid: {exc}); it is refused",
             True,
             "shape",
         )
@@ -815,8 +812,7 @@ def read_trace_document(
         raise TraceDocumentRefused(f"the trace {p} could not be read: {exc}") from exc
     if len(raw) > cap:
         raise TraceDocumentRefused(
-            f"the trace {p} grew past the read cap of {cap} bytes; "
-            "nothing was read"
+            f"the trace {p} grew past the read cap of {cap} bytes; nothing was read"
         )
     if not raw:
         return doc
@@ -856,13 +852,9 @@ def read_trace_document(
         # (or, at the tail, torn) without a decode or a parse, so a file
         # of millions of one-byte lines costs no parse per line.
         first = chunk[0]
-        if (
-            first not in _JSON_STARTS_BYTES
-            and first not in _LINE_WHITESPACE_BYTES
-        ):
+        if first not in _JSON_STARTS_BYTES and first not in _LINE_WHITESPACE_BYTES:
             reason = (
-                "the line is not JSON (it starts with "
-                f"{chr(first)!r}); it is refused"
+                f"the line is not JSON (it starts with {chr(first)!r}); it is refused"
             )
             if is_last:
                 doc.torn_tail = True
@@ -963,14 +955,10 @@ class EventReader:
                 doc.torn_reason,
             )
         if doc.refusal_count:
-            first = (
-                doc.refusals[0].reason if doc.refusals else "a line was refused"
-            )
+            first = doc.refusals[0].reason if doc.refusals else "a line was refused"
             extra = doc.refusal_count - len(doc.refusals)
             more = f" (+{extra} more refused line(s))" if extra > 0 else ""
-            raise ChainBrokenError(
-                f"malformed middle event line in {p}: {first}{more}"
-            )
+            raise ChainBrokenError(f"malformed middle event line in {p}: {first}{more}")
         yield from doc.events
 
     @staticmethod

@@ -11,7 +11,6 @@ frame outside the json module is not the loader.
 from __future__ import annotations
 
 import argparse
-import inspect
 import io
 import json
 import sys
@@ -85,7 +84,6 @@ def _loader_spy(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 def test_plan_analyze_parses_through_the_loader(
     tmp_path: Path, _loader_spy: list[str], capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from ract.cli import main
 
     runs_root = tmp_path / "runs"
     _fixture_trace(runs_root, "session1")
