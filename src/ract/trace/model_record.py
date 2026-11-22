@@ -149,6 +149,13 @@ def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def redact_short(text: str, limit: int = 120) -> str:
+    """An exception's text for a refusal line: redacted whole, then cut."""
+    from ract import redaction  # noqa: PLC0415
+
+    return redaction.body(" ".join(str(text).split()), limit)
+
+
 def context_items(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The manifest of one request's messages: a digest and a size each, never the text.
 
@@ -255,7 +262,13 @@ def load_body(run_id_hex: str, name: str) -> dict[str, Any]:
         raise ValueError(f"no kept body {name}")
     if path.stat().st_size > MAX_BODY_FILE_BYTES:
         raise ValueError(f"the kept body {name} is over the size cap")
-    record = json.loads(path.read_text(encoding="utf-8"))
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:  # noqa: BLE001 -- an unread body is a refusal in words
+        raise ValueError(
+            f"the kept body {name} could not be read "
+            f"({type(exc).__name__}: {redact_short(str(exc))}); it is refused"
+        ) from exc
     if (
         not isinstance(record, dict)
         or set(record) != _BODY_KEYS
@@ -319,12 +332,17 @@ def verify_kept_bodies(trace: Any) -> list[str]:
         expected = str(
             event.payload.get("body_digest") or event.payload.get("request_digest")
         )
+        # V7-11: every exception from a kept body is a refusal for that
+        # body, in words -- the body file is untrusted (a file of 5000
+        # "[" must not surface as a RecursionError traceback), and the
+        # other findings survive.
         try:
             record = load_body(event.run_id.hex(), ref)
-        except (ValueError, OSError) as exc:
-            problems.append(f"{ref}: {exc}")
+            matched = _sha256(str(record["body"]).encode("utf-8")) == expected
+        except Exception as exc:  # noqa: BLE001 -- one refusal per kept body
+            problems.append(f"{ref}: refused ({redact_short(f'{type(exc).__name__}: {exc}')})")
             continue
-        if _sha256(str(record["body"]).encode("utf-8")) != expected:
+        if not matched:
             problems.append(f"{ref}: does not match the body digest in the trace")
     return problems
 
