@@ -186,11 +186,18 @@ def _decision_from(stdout: str, returncode: int) -> tuple[str, str]:
 
 
 def _drop_typed_ahead() -> None:
-    """Drop keys typed before the question, so only an answer typed after it counts."""
+    """Drop keys typed before the question, so only an answer typed after it counts.
+
+    A console that is not a terminal (a pipe, a redirected run) has no
+    type-ahead to drop, and the attempt only prints noise there, so it does
+    not run.
+    """
     import sys  # noqa: PLC0415
 
     from ract import console_interrupt  # noqa: PLC0415
 
+    if not sys.stdin.isatty():
+        return
     try:
         if sys.platform == "win32":
             import ctypes  # noqa: PLC0415

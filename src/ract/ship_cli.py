@@ -210,9 +210,9 @@ def ship_command(argv: list[str], *, out: TextIO | None = None) -> int:
             trust_project=args.trust_project,
             out=stream,
             allow_commands=args.allow_commands,
+            json_output=args.json_output,
         )
-        if args.json_output and outcome.report_path is not None:
-            print(outcome.report_path.read_text(encoding="utf-8"), end="", file=stream)
+        if args.json_output:
             return outcome.returncode
         if args.out is not None and outcome.report_path is not None:
             import shutil

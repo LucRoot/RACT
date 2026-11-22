@@ -236,17 +236,34 @@ def test_a_blocking_not_run_gate_fails_the_check(tmp_path: Path) -> None:
 
 
 def test_ship_never_runs_git_push_or_a_network_call_by_default(tmp_path: Path) -> None:
-    """Construction-site test: the ship modules open no network client and push nothing."""
+    """Construction-site test: the ship modules open no network client and push nothing.
+
+    The scan covers every module the ship verbs run through (ship_*, and the
+    trust and bounded-parse helpers they lean on), matches an import of a
+    network client anywhere in the file, and matches a git push through any
+    wrapper shape ("push" as a git argument).
+    """
     import re
 
-    banned_push = re.compile(r"run_git\(\s*[\"']push")
-    network_imports = re.compile(r"^\s*(import httpx|import urllib|import requests)")
-    for path in Path("src/ract").glob("ship*.py"):
+    banned_push = re.compile(r"[\"']push[\"']")
+    network_imports = re.compile(
+        r"^\s*(import httpx|import urllib(\.\w+)?|import requests|from (httpx|urllib(\.\w+)?|requests) import)",
+        re.MULTILINE,
+    )
+    paths = list(Path("src/ract").glob("ship*.py")) + [
+        Path("src/ract/trust.py"),
+        Path("src/ract/bounded_parse.py"),
+    ]
+    for path in paths:
+        if not path.exists():
+            continue
         text = path.read_text(encoding="utf-8")
-        assert not banned_push.search(text), path
-        assert not network_imports.search(
-            text,
-        ), path
+        assert not network_imports.search(text), f"{path} imports a network client"
+        for n, line in enumerate(text.splitlines(), start=1):
+            if banned_push.search(line) and "git" in line.lower():
+                raise AssertionError(
+                    f"{path}:{n} looks like a git push in the ship path: {line.strip()}"
+                )
 
 
 def test_the_six_new_gates_are_builtin_ids() -> None:

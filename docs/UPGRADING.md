@@ -139,6 +139,15 @@ in `pyproject.toml`, and the CLI banner all now equal `0.5.2`.
 
 ### Payload / sidecar / trace compatibility
 
+- v0.7 narrows what a trace's LAST line may be treated as: a torn tail is a
+  failing line that carries no newline (a cut write). A complete last line
+  that fails is a refusal in the loader, in a writer reopen, and in the
+  verifier, all three saying the same thing. A log that verified before this
+  change with a complete-but-bad final line now refuses; that line was a
+  real defect in the log, not a cut write. The committed fixture
+  `tests/trace/fixtures/old_log_events.jsonl` pins the wire format this
+  build reads.
+
 - **Rootknot sidecars**: v1, v2, v3, and v4 payloads continue to
   load unchanged. The `min_acceptable_schema_version` policy
   defaults to `3` (module_01), matching v0.5.1 behavior.

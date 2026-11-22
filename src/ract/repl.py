@@ -485,16 +485,26 @@ class ReplSession:
             # The escape runs in its own process group (a Job Object on
             # Windows), so Ctrl-C stops the whole tree: a shell's grandchildren
             # do not outlive the command (the tool path uses the same
-            # primitive). The output is capped like a tool's is.
+            # primitive). The display caps the lines; the capture keeps what
+            # the command printed up to the redaction.
             from ract.executor import process_group
 
-            # The `!` line is a shell line by design; the shell runs as the
-            # process-group leader's argv, so the tree primitive applies.
+            # The `!` line is a shell line by design, and it must run with the
+            # exact semantics of a shell started by this interpreter:
+            # subprocess's own shell=True line on Windows, /bin/sh -c
+            # elsewhere. On Windows the shell is started through a tiny
+            # isolated wrapper so the tree primitive applies WITHOUT argv
+            # quoting changing what the operator typed: argv quoting escapes
+            # inner quotes in a way cmd.exe does not read back.
             if sys.platform == "win32":
-                shell_argv = ["cmd.exe", "/d", "/s", "/c", command]
+                wrapper = (
+                    "import subprocess, sys; "
+                    "sys.exit(subprocess.run(sys.argv[1], shell=True).returncode)"
+                )
+                shell_argv = [sys.executable, "-I", "-c", wrapper, command]
             else:
                 shell_argv = ["/bin/sh", "-c", command]
-            handle = process_group.spawn(shell_argv, cwd=str(project))
+            handle = process_group.spawn(shell_argv, cwd=str(project), stdin=None)
             proc = handle.popen
             raw_out, raw_err = proc.communicate()
             out_text = (

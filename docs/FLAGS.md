@@ -16,6 +16,7 @@ Each flag is listed once, with the first command that accepts it and the first l
 | `--allow-novelty-overrun` | `ract run` | Allow writes that exceed the configured novelty budget. |
 | `--answers` | `ract setup` | answer the questions from a YAML file |
 | `--apply` | `ract trace repair` | Extend the on-disk log with synthesized close events and trim a torn tail when one is there (default is dry-run; repair is idempotent). |
+| `--approval` | `ract ship verify` | the approval record to check (default: the one in the state folder) |
 | `--ask` | `ract run` | Answer the intent as a question: no plan, and no file is written. |
 | `--asset` | `ract release create` | Path to asset file (repeatable) |
 | `--at` | `ract trace fork` | - |

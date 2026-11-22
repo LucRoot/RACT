@@ -385,14 +385,22 @@ def _read_verify_sidecar(
         read_sidecar_header,
     )
 
+    # The sidecar is untrusted input: the size cap is checked before ANY
+    # read (the header reader reads the whole file, so the cap must come
+    # first).
+    sidecar_cap = 8 * 1024 * 1024
     try:
+        if sidecar_path.stat().st_size > sidecar_cap:
+            raise SidecarHeaderError(
+                f"the sidecar is over {sidecar_cap} bytes; it is not read"
+            )
         header = read_sidecar_header(
             sidecar_path,
             sidecar_type=TRACE_VERIFY_SIDECAR_TYPE,
             expected_run_id=expected_run_id_hex,
             strict=True,
         )
-    except SidecarHeaderError as exc:
+    except (SidecarHeaderError, OSError, ValueError, RecursionError) as exc:
         _LOG.warning(
             "trace verify sidecar %s refused (%s); falling back to cold verify",
             sidecar_path,
@@ -408,7 +416,9 @@ def _read_verify_sidecar(
             raise OSError(f"the sidecar is over {sidecar_cap} bytes; it is not read")
         raw = sidecar_path.read_text(encoding="utf-8")
         payload = json.loads(raw)
-    except (OSError, json.JSONDecodeError) as exc:
+    except Exception as exc:  # noqa: BLE001 -- any unreadable sidecar (a hostile
+        # number, a deep nest, an over-cap size) is a cold-verify fallback,
+        # never a crash of verify.
         _LOG.warning(
             "trace verify sidecar %s body unreadable (%s); cold-verify fallback",
             sidecar_path,
@@ -625,13 +635,12 @@ def _walk_verify(
                 continue
             # Restat before tolerating a tail failure, so a concurrent
             # writer growing the file cannot silence a real middle-line
-            # refusal (locked SP amendment). A bad-JSON line is
-            # tolerable at the file's end whether or not it kept its
-            # newline (locked v0.5.1 semantics); a bad-UTF-8 line only
-            # when it lost its newline.
-            tail_tolerable = (parsed.kind in ("json", "not-json") and at_file_end) or (
-                parsed.kind == "utf8" and at_file_end and not terminated
-            )
+            # refusal (locked SP amendment). The tolerance matches the
+            # loader's, class for class: a failing LAST line is tolerable
+            # only when it carries no newline (a cut write); a complete
+            # last line that fails is a refusal, the same thing the
+            # loader now calls it, whatever its class.
+            tail_tolerable = at_file_end and not terminated
             if tail_tolerable:
                 try:
                     fresh_size = events_path.stat().st_size

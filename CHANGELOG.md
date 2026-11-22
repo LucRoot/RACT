@@ -26,7 +26,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   warning). A finding names a path and a line, never the text, and a gate that could not read a
   file says `warn` with the count, never `pass`. Each parse of a tracked file runs in a separate
   process that is stopped after 5 seconds (the file then counts as unread), and each gate has a
-  five-minute budget after which it says `not_run`. Command and adapter gates are not in this build. Nothing in `ract ship` deploys, publishes, pushes, tags or
+  five-minute budget after which it says `not_run`. Command gates landed later in this section; adapter gates are not in this build. Nothing in `ract ship` deploys, publishes, pushes, tags or
   merges.
 
 - The remaining six built-in ship gates (v0.7 WP6, V7-23): `secrets` (the secret-shaped patterns over

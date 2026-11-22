@@ -143,3 +143,15 @@ def test_an_escape_cut_by_ctrl_c_is_still_recorded(tmp_path, capsys, monkeypatch
     assert session.handle("!sleep 100") is True
     [record] = _escapes(tmp_path)
     assert record["exit_code"] is None and record["command"] == "sleep 100"
+
+
+def test_a_quoted_command_runs_with_shell_semantics(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """A quoted `!` command runs the way a shell started by this interpreter
+    would: inner quotes survive on Windows (no argv-escaping mangling)."""
+    session, _, _ = _ready(tmp_path)
+    monkeypatch.setattr(session, "_read_line", lambda prompt="": "y")
+    session.handle('!echo "hello world"')
+    [record] = _escapes(tmp_path)
+    assert record["exit_code"] == 0

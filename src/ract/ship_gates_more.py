@@ -236,10 +236,20 @@ def _configured_command(root: Path, key: str) -> list[str] | None:
     A shell string is refused (it never runs); so is anything that is not a
     list of words.
     """
+    # The config is read the way trust reads it: size-capped, parsed in the
+    # bounded child. A config that cannot be read or parsed runs nothing: the
+    # gate is not_run, never a run past the operator's trust decision.
     try:
-        import yaml
+        from ract.bounded_parse import Unparsed, parse
 
-        data = yaml.safe_load((root / "ract.yaml").read_text(encoding="utf-8")) or {}
+        path = root / "ract.yaml"
+        if path.is_symlink() or not path.is_file():
+            return None
+        if path.stat().st_size > 64 * 1024:
+            return None
+        data = parse("yaml", path.read_bytes().decode("utf-8", "replace")) or {}
+    except Unparsed:
+        return None
     except Exception:  # noqa: BLE001 -- an unreadable config is handled by the caller
         return None
     cfg = (data.get(key) or {}) if isinstance(data, dict) else {}

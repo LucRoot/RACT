@@ -172,3 +172,28 @@ def test_repair_apply_says_it_trims_a_torn_tail(
     with pytest.raises(SystemExit):
         _trace_command(["repair", "--help"])
     assert "torn tail" in capsys.readouterr().out
+
+
+def test_a_terminated_bad_last_line_refuses_open(tmp_path: Path) -> None:
+    """A complete last line that fails is a refusal, not a torn tail: the
+    verifier calls the same bytes tampered, so the writer must not offer a
+    resumable path that does not exist."""
+    path = tmp_path / "events.jsonl"
+    _write_three(path)
+    raw = path.read_bytes()
+    path.write_bytes(raw + b'{"kind": "run.st"\n')
+    with pytest.raises(TraceOpenRefused):
+        JsonlEventWriter(path, run_id=bytes.fromhex(RUN))
+
+
+def test_a_non_hexadecimal_step_id_is_refused_in_words(tmp_path: Path) -> None:
+    """The trace CLI's step-id argument is refused in words, never a traceback."""
+    import pytest as _pytest
+
+    from ract.trace.cli_trace import _trace_command
+
+    path = tmp_path / "events.jsonl"
+    _write_three(path)
+    with _pytest.raises(SystemExit) as excinfo:
+        _trace_command(["replay", str(path), "--until", "step:zzz"])
+    assert excinfo.value.code == 2

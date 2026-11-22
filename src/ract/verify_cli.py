@@ -102,7 +102,7 @@ class VerifyReport:
         if self.files:
             lines.append("files:")
             for fv in self.files:
-                lines.append(f"  {fv.status} {fv.path}: {fv.verdict}")
+                lines.append(f"  {fv.status} {_shown(fv.path)}: {_shown(fv.verdict)}")
         if self.trace_line:
             lines.append(f"trace: {_shown(self.trace_line)}")
         if self.could_not_check:

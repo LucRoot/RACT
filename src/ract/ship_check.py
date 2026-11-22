@@ -136,7 +136,26 @@ def _run_gate(
     root: Path, gate: Gate, registry: Mapping[str, BuiltinGate]
 ) -> GateOutcome:
     if gate.kind == "command":
-        return _run_command_gate(root, gate)
+        # A command gate is not_run when the process is offline by policy: a
+        # program the project ships may not reach the network when the
+        # operator switched the network off.
+        from ract.egress_ledger import network_off
+
+        if network_off():
+            return GateOutcome(
+                "not_run",
+                note="the network is off (--no-network), so the command gate does not run",
+            )
+        try:
+            return _run_command_gate(root, gate)
+        except KeyboardInterrupt:
+            raise
+        except GateOutOfTime:
+            raise
+        except BaseException as exc:  # noqa: BLE001 -- a gate that could not run is not_run, never pass
+            return GateOutcome(
+                "not_run", note=f"the gate could not run: {type(exc).__name__}"
+            )
     run = registry.get(gate.id)
     if run is None:
         return GateOutcome(
@@ -179,7 +198,9 @@ def _run_command_gate(root: Path, gate: Gate) -> GateOutcome:
         excerpt = safe_text((out or err).strip().replace("\n", " "))[:160]
         note = "the command exited 0" + (f": {excerpt}" if excerpt else "")
         return GateOutcome("pass", (), note)
-    note = f"the command exited {code}: {(err or out).strip()[:160]}"
+    from ract.session_events import safe_text
+
+    note = f"the command exited {code}: {safe_text((err or out).strip().replace(chr(10), ' '))[:160]}"
     finding = Finding(
         id=f"{gate.id}:command:{code}",
         source=f"command:{gate.id}",

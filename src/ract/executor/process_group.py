@@ -339,6 +339,7 @@ def _try_create_job_object(pid: int) -> Any | None:
         ]
         proc = open_process(PROCESS_ALL_ACCESS, False, pid)
         if not proc:
+            kernel32.CloseHandle(job)
             return None
 
         assign = kernel32.AssignProcessToJobObject

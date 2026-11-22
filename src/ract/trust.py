@@ -63,6 +63,7 @@ visible = visible_text
 # runs in a bounded child process, so a hostile file can neither be read whole
 # into memory nor stall the run past the cap.
 MAX_CONFIG_BYTES = 64 * 1024
+MAX_HOOK_BYTES = 16 * 1024
 
 
 def _load_config(root: Path) -> dict[str, Any]:
@@ -143,6 +144,8 @@ def trust_items(root: Path | str) -> list[TrustItem]:
     if hooks.is_dir():
         for path in sorted(hooks.glob("*.json")):
             try:
+                if path.is_symlink() or path.stat().st_size > MAX_HOOK_BYTES:
+                    raise OSError("a link or a file over the size cap is not read")
                 hook = json.loads(path.read_text(encoding="utf-8"))
                 detail = _command_text(hook.get("command", ""))
                 if isinstance(hook, dict) and "permissions" in hook:

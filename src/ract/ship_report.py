@@ -124,14 +124,23 @@ def report(
     out: TextIO | None = None,
     width: int = 60,
     allow_commands: bool = True,
+    json_output: bool = False,
 ) -> ReportOutcome:
-    """Run the gates and write the report. The exit code is the check's."""
+    """Run the gates and write the report. The exit code is the check's.
+
+    With ``json_output`` the screen is not printed at all: the output is
+    exactly one JSON document (the report file's own), and anything a gate
+    prints on its own behalf goes to the error stream.
+    """
+    import contextlib
     import io
 
     import ract as ract_package
     from ract import trust
     from ract.source_digest import GOLDEN_HASH_CONSTANT
     from ract.ship_check import EXIT_INVALID
+
+    import sys
 
     stream = out if out is not None else io.StringIO()
     root = Path(root)
@@ -158,7 +167,9 @@ def report(
                 "run `ract trust`, or pass --trust-project for this run"
             ),
         )
-    result = run_check(root, manifest, allow_commands=allow_commands)
+    captured = io.StringIO()
+    with contextlib.redirect_stdout(captured):
+        result = run_check(root, manifest, allow_commands=allow_commands)
     commit = _head_commit(root)
     body: dict[str, Any] = {
         "schema": REPORT_SCHEMA,
@@ -177,8 +188,8 @@ def report(
                 "duration_ms": r.duration_ms,
                 "note": r.note,
                 "network": (
-                    "not confined: a command gate runs the project's own program"
-                    if r.gate.kind == "command"
+                    "not confined: this gate runs the project's own program"
+                    if r.gate.kind == "command" or r.gate.id in ("coverage", "mutation")
                     else "none: the gate reads local files only"
                 ),
                 "findings": [_finding_json(f) for f in r.findings],
@@ -198,9 +209,18 @@ def report(
     stamp = body["time"].replace(":", "").replace("-", "")
     path = folder / f"report-{stamp}-{body['report_digest'][:8]}.json"
     path.write_text(json.dumps(body, indent=2) + "\n", encoding="utf-8")
-    _print_report_screen(stream, root, body, result, width)
-    if out is None:
-        _echo(stream)
+    if json_output:
+        import sys
+
+        if captured.getvalue().strip():
+            sys.stderr.write(captured.getvalue())
+        print(json.dumps(body, indent=2), file=stream)
+    else:
+        _print_report_screen(stream, root, body, result, width)
+        if captured.getvalue().strip():
+            sys.stderr.write(captured.getvalue())
+        if out is None:
+            _echo(stream)
     return ReportOutcome(result.exit_code, report_path=path)
 
 
@@ -282,10 +302,18 @@ def _finding_json(f: Any) -> dict[str, Any]:
     }
 
 
+_REPORT_MAX_BYTES = 8 * 1024 * 1024
+
+
 def _load_report(path: Path) -> dict[str, Any] | None:
+    """A report file is untrusted input: a size cap checked before the read,
+    and anything unreadable or not a report is None (a refusal, not a crash)."""
+    path = Path(path)
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError, RecursionError):
+        if path.stat().st_size > _REPORT_MAX_BYTES:
+            return None
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError, MemoryError):
         return None
     if not isinstance(data, dict) or data.get("schema") != REPORT_SCHEMA:
         return None
@@ -293,11 +321,12 @@ def _load_report(path: Path) -> dict[str, Any] | None:
 
 
 def _blocking_failure(report_body: dict[str, Any]) -> bool:
-    gates = report_body.get("gates") or []
+    gates = report_body.get("gates")
+    if not isinstance(gates, list):
+        return False
     return any(
         isinstance(g, dict) and g.get("blocking") and g.get("word") != "pass"
         for g in gates
-        if isinstance(gates, list)
     )
 
 
@@ -495,7 +524,9 @@ def _approval_holds(
     """(holds, why not): the approval exists, names this digest and verifies.
 
     Looked for at the named path, then the state folder's approvals folder
-    (ADR-0052 D4), then beside the report.
+    (ADR-0052 D4). The copy beside the report is a convenience and is never
+    consulted: deleting the state-folder record revokes the approval even
+    though the copy exists.
     """
     candidates = []
     if approval_path_arg is not None:
@@ -507,10 +538,9 @@ def _approval_holds(
     candidates.append(
         approvals_folder(Path(state_dir), Path(root)) / f"{digest_prefix}.approval.json"
     )
-    candidates.append(approval_path(report_path))
     path = next((c for c in candidates if c.is_file()), candidates[0])
     if not path.is_file():
-        return False, "no approval record beside the report"
+        return False, "no approval record in the state folder's approvals folder"
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError, RecursionError):
@@ -601,7 +631,9 @@ def verify(
         result_line: str,
         tail: str,
     ) -> None:
-        say(f"ship verify: report {str(body.get('report_digest', ''))[:12]}")
+        from ract.ship_cli import _shown
+
+        say(f"ship verify: report {_shown(str(body.get('report_digest', ''))[:12])}")
         say("")
         say(digest_line)
         say(commit_line)
@@ -655,7 +687,9 @@ def verify(
             )
         return finish(EXIT_FAILED)
     note("clean tree", True)
-    gates = body.get("gates") or []
+    gates = body.get("gates")
+    if not isinstance(gates, list):
+        gates = []
     blocking_bad = [
         g
         for g in gates
