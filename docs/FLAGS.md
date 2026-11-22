@@ -10,11 +10,12 @@ Each flag is listed once, with the first command that accepts it and the first l
 | `--accept-version-change` | `ract run` | With --resume: allow a version, provider or model change. A run that started on another minor or major version of RACT, or with another provider or model, is otherwise |
 | `--add-provider` | `ract setup` | add one more provider to ract.yaml (the same questions; a diff first) |
 | `--after` | `ract coverage` | Path to a pytest-cov coverage.json (after). |
+| `--allow-commands` | `ract ship check` | run the manifest's command gates (they run the project's own program) |
 | `--allow-debt` | `ract run` | Allow the loop to complete even if the refactor-tax ratio is breached. |
 | `--allow-load-bearing` | `ract run` | Allow writes that modify code marked with a # load-bearing: annotation. |
 | `--allow-novelty-overrun` | `ract run` | Allow writes that exceed the configured novelty budget. |
 | `--answers` | `ract setup` | answer the questions from a YAML file |
-| `--apply` | `ract trace repair` | Extend the on-disk log with synthesized close events (default is dry-run; repair is idempotent). |
+| `--apply` | `ract trace repair` | Extend the on-disk log with synthesized close events and trim a torn tail when one is there (default is dry-run; repair is idempotent). |
 | `--ask` | `ract run` | Answer the intent as a question: no plan, and no file is written. |
 | `--asset` | `ract release create` | Path to asset file (repeatable) |
 | `--at` | `ract trace fork` | - |
@@ -30,6 +31,7 @@ Each flag is listed once, with the first command that accepts it and the first l
 | `--category` | `ract conformance run` | Restrict the run to one category. |
 | `--check-providers` | `ract doctor` | Ping each configured provider endpoint (slower, requires network). |
 | `--cold` | `ract trace verify` | Ignore any warm-verify sidecar and re-verify from GENESIS. Use when tamper is suspected. |
+| `--commit` | `ract ship verify` | check against this commit instead of HEAD |
 | `--config` | `ract auction` | - |
 | `--corpus-root` | `ract conformance run` | Root of the conformance corpus (default: evals/conformance). |
 | `--coverage-current` | `ract merge-gate` | - |
@@ -42,6 +44,7 @@ Each flag is listed once, with the first command that accepts it and the first l
 | `--egress` | `ract doctor` | Show what left this machine in the last 7 days (the egress ledger) and the sites exempt from the secret scan. |
 | `--env` | `ract doctor` | List the RACT_* environment variables: names, classes and whether each is set. Values are never shown. |
 | `--evidence` | `ract policy-gate` | Evidence JSON file. |
+| `--extensions` | `ract doctor` | Each repository extension (hooks, MCP servers) with what it declares and what this machine can enforce. |
 | `--fail-on-denial` | `ract -p` | exit 3 at the first action nobody could approve (tier 2 or tier 3) |
 | `--fast` | `ract novelty` | Run a faster dictionary-only novelty scan. |
 | `--file` | `ract fence` | File to inspect. |
@@ -93,7 +96,7 @@ Each flag is listed once, with the first command that accepts it and the first l
 | `--no-network` | `ract` | Send nothing over the network; a step that would is refused. |
 | `--no-stdin` | `ract -p` | Do not read stdin (for a parent that leaves it open). |
 | `--old` | `ract refactor` | Current symbol name. |
-| `--out` | `ract trace to-test` | - |
+| `--out` | `ract ship report` | also write the report to this path (the state folder copy is always written) |
 | `--output` | `ract auction` | Output path (html-report action only). |
 | `--output-dir` | `ract docs` | Directory to write generated Markdown docs (default: docs/api). |
 | `--output-format` | `ract -p` | text: the answer; json: one ract.result/1 object; stream-json: every session event as a JSON line |
@@ -116,6 +119,7 @@ Each flag is listed once, with the first command that accepts it and the first l
 | `--pubkey` | `ract receipt verify` | Public key PEM path |
 | `--question` | `ract operator-queue` | Question to raise to the operator. |
 | `--ract-dir` | `ract intent recompile` | Explicit path to the .ract directory holding operator.key. Default: walk up from the run directory. |
+| `--reason` | `ract ship approve` | why this is approved |
 | `--receipts` | `ract cost summary` | - |
 | `--receipts-dir` | `ract calibrate` | Directory containing receipt JSON files. |
 | `--reconfigure` | `ract setup` | write ract.yaml.draft and show how it differs from ract.yaml |
@@ -124,6 +128,7 @@ Each flag is listed once, with the first command that accepts it and the first l
 | `--remove` | `ract trust` | remove trust for this one |
 | `--repo` | `ract session ls` | Repository root (default: current directory). |
 | `--repo-path` | `ract memory apply-narrowings` | Path to the repository whose narrowings are inspected. |
+| `--require-approval` | `ract ship verify` | exit 3 unless an approval of this report exists and verifies |
 | `--response` | `ract operator-queue` | Operator response text. |
 | `--resume` | `ract run` | Resume a previously saved session or an interrupted run (requires --session); finished steps are not run again. |
 | `--review-diff` | `ract run` | Path to a unified-diff file to review (instead of running a plan). |

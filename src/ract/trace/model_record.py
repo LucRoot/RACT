@@ -169,10 +169,7 @@ def context_items(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if isinstance(content, str):
             data = _text_bytes(content, f"message {index}'s content")
         else:
-            data = _encode_or_refuse(
-                content, f"message {index}'s content"
-            ).decode()
-            data = data.encode("utf-8")
+            data = _encode_or_refuse(content, f"message {index}'s content")
         items.append(
             {
                 "source": _ROLE_SOURCE.get(role, "history"),
