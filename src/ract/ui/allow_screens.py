@@ -78,10 +78,15 @@ def allowed_by_rule_lines(
 
 @dataclass(frozen=True)
 class SessionApproval:
-    """An approval made this session: the argv prefix the operator picked, and its scope."""
+    """An approval made this session: the argv prefix the operator picked, and its scope.
+
+    ``kind`` says what the prefix names: ``command`` (a tier-3 argv) or ``path``
+    (a tier-2 write). It decides where a ``/permissions drop`` removes it.
+    """
 
     prefix: tuple[str, ...]
     scope: str = "this session"
+    kind: str = "command"
 
 
 def session_approvals_lines(approvals: list[SessionApproval], width: int) -> list[str]:
@@ -95,6 +100,46 @@ def session_approvals_lines(approvals: list[SessionApproval], width: int) -> lis
         )
     out += _fold(CARRY_STATEMENT, width, indent="  ")
     return out
+
+
+def session_choices_lines(choices: list[SessionApproval], width: int) -> list[str]:
+    """``/permissions``' session block: the choices, numbered, then the drop hint.
+
+    Tier 2 and tier 3 choices sit in one list, numbered the way
+    ``/permissions drop <n>`` takes them. Every line folds to the width, so
+    80, 60 and 40 columns are one code path, and the text is plain under
+    ``NO_COLOR``.
+    """
+    if not choices:
+        return _fold("no choices for this session yet", width, indent="  ")
+    out: list[str] = []
+    for n, choice in enumerate(choices, start=1):
+        out += _fold(
+            f"{n}. {_argv_text(choice.prefix)}: {escape_controls(choice.scope)}", width
+        )
+    out += _fold("drop one: /permissions drop <n>", width, indent="  ")
+    out += _fold(CARRY_STATEMENT, width, indent="  ")
+    return out
+
+
+def drop_message(argument: str, count: int, width: int) -> tuple[int | None, list[str]]:
+    """``/permissions drop <n>``: the number to drop, or None with the words to show.
+
+    A bad request changes nothing and says so: what was wrong and what to type.
+    """
+    text = argument.strip()
+    if not text:
+        return None, _fold(
+            "usage: /permissions drop <n>; /permissions lists the numbers", width
+        )
+    if not text.isdigit():
+        return None, _fold(
+            f"'{text}' is not a number; usage: /permissions drop <n>", width
+        )
+    position = int(text)
+    if not 1 <= position <= count:
+        return None, _fold(f"no choice {position}; the list has {count}", width)
+    return position, []
 
 
 @dataclass(frozen=True)

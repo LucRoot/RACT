@@ -1006,6 +1006,8 @@ class ReplSession:
         """What RACT may change or send, in one screen (standard 13).
 
         ``/permissions lock`` closes the unlock window (ADR-0048 D2).
+        ``/permissions drop <n>`` removes one of this session's numbered
+        choices from memory only; the dropped choice asks again.
         """
         from ract.policy.cli import permission_lines
         from ract.policy.unlock import SESSION_WINDOW
@@ -1057,6 +1059,8 @@ class ReplSession:
                 "Signing key locked: the next signature asks for the passphrase."
             )
             return True
+        if args[:1] == ["drop"]:
+            return self._drop_session_choice(" ".join(args[1:]))
         self._print_wrapped(self._MODE_TEXT[self.permission_mode()])
         self._print_wrapped(
             "Network: requests go only to the providers named in ract.yaml; "
@@ -1064,18 +1068,59 @@ class ReplSession:
         )
         for line in permission_lines(self.state.config.resolve().parent):
             self._print_wrapped(line)
-        from ract.ui.allow_screens import SessionApproval, session_approvals_lines
+        from ract.ui.allow_screens import session_choices_lines
 
         self._print_wrapped(f"Tier-3 mode this session: {self._tier3_mode}")
-        for line in session_approvals_lines(
-            [SessionApproval(prefix) for prefix in self._tier3_session.listed()],
-            self._render_width(),
-        ):
+        for line in session_choices_lines(self._session_choices(), self._render_width()):
             self._print_wrapped(line)
         self._print_wrapped(
             "Repository commands (hooks, test gates) run only after you trust this "
             "repository: ract trust."
         )
+        return True
+
+    def _session_choices(self) -> list:
+        """This session's allowance choices: tier-2 paths first, then tier-3 commands.
+
+        Memory only; the order is the order ``/permissions drop <n>`` takes.
+        """
+        from ract import tier2_approvals
+        from ract.ui.allow_screens import SessionApproval
+
+        choices = [
+            SessionApproval(
+                (path,), "this session, this exact path", kind="path"
+            )
+            for path in tier2_approvals.live(self.state.session_id)
+        ]
+        choices += [
+            SessionApproval(prefix, "this session, this exact command")
+            for prefix in self._tier3_session.listed()
+        ]
+        return choices
+
+    def _drop_session_choice(self, argument: str) -> bool:
+        """``/permissions drop <n>``: one choice out of session memory (V7-X1e).
+
+        Nothing is written to the signed grant and no configuration key is
+        touched; the dropped choice asks again. A bad number changes nothing
+        and says so.
+        """
+        from ract import tier2_approvals
+        from ract.ui.allow_screens import drop_message
+
+        choices = self._session_choices()
+        n, lines = drop_message(argument, len(choices), self._render_width())
+        for line in lines:
+            self._print_wrapped(line)
+        if n is None:
+            return True
+        removed = choices[n - 1]
+        if removed.kind == "path":
+            tier2_approvals.drop(self.state.session_id, removed.prefix[0])
+        else:
+            self._tier3_session.drop(removed.prefix)
+        self._print_wrapped(f"dropped {n}: {' '.join(removed.prefix)}")
         return True
 
     def _tier3_now(self) -> str:

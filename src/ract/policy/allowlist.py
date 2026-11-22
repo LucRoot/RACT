@@ -330,6 +330,18 @@ class SessionApprovals:
     def add(self, argv: list[str] | tuple[str, ...]) -> None:
         self.approved.add(tuple(argv))
 
+    def drop(self, argv: list[str] | tuple[str, ...]) -> bool:
+        """Remove one exact argv from this session's approvals (memory only).
+
+        True when it was there. A dropped command asks again; the choice is
+        memory only, so the drop is too.
+        """
+        try:
+            self.approved.remove(tuple(argv))
+        except KeyError:
+            return False
+        return True
+
     def listed(self) -> list[tuple[str, ...]]:
         return sorted(self.approved)
 
