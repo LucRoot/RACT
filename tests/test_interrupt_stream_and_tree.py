@@ -77,9 +77,7 @@ def test_the_open_model_stream_is_closed_at_once() -> None:
     worker = threading.Thread(target=read, name="ract-stream", daemon=True)
     worker.start()
     deadline = time.monotonic() + _TIMEOUT
-    while time.monotonic() < deadline and not any(
-        chunk.is_ok() for chunk in chunks
-    ):
+    while time.monotonic() < deadline and not any(chunk.is_ok() for chunk in chunks):
         time.sleep(0.01)
     assert any(chunk.is_ok() for chunk in chunks), "the stream never opened"
     assert not provider._client.is_closed, "the stream was closed before any press"
@@ -160,9 +158,7 @@ def test_the_reply_is_discarded_and_the_step_marked_interrupted(tmp_path: Path) 
     assert "discarded" in (result.error or ""), result.error
     # The step's outcome, reduced the way the session reduces it: interrupted.
     assert (
-        unfinished_step_outcome(
-            result.error or "", cancelled=True, stop_requested=True
-        )
+        unfinished_step_outcome(result.error or "", cancelled=True, stop_requested=True)
         == "interrupted"
     )
     assert not (tmp_path / "out.txt").exists(), "the partial reply was written"

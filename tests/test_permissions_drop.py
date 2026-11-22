@@ -36,9 +36,10 @@ def _seed(session, tmp_path: Path) -> None:
     approve = SessionApprovals(
         tmp_path, session.state.session_id, lambda name, args, note: "session"
     )
-    assert approve(
-        "write_file", WriteFileArgs(path=PATH, content="one\n", create=True)
-    ) is True
+    assert (
+        approve("write_file", WriteFileArgs(path=PATH, content="one\n", create=True))
+        is True
+    )
 
 
 def _permissions(session, console) -> str:
@@ -90,9 +91,10 @@ def test_a_dropped_choice_asks_again(tmp_path: Path) -> None:
         return "session"
 
     approve = SessionApprovals(project, session.state.session_id, ask)
-    assert approve(
-        "write_file", WriteFileArgs(path=PATH, content="one\n", create=True)
-    ) is True
+    assert (
+        approve("write_file", WriteFileArgs(path=PATH, content="one\n", create=True))
+        is True
+    )
     assert asked == ["write_file"], "the dropped path did not ask again"
 
 
@@ -126,10 +128,10 @@ def test_the_session_block_fits_narrow_screens_and_stays_plain() -> None:
     from ract.ui.allow_screens import SessionApproval, session_choices_lines
 
     choices = [
-        SessionApproval(("notes/todo.md",), "this session, this exact path", kind="path"),
         SessionApproval(
-            ("python", "-m", "pytest"), "this session, this exact command"
+            ("notes/todo.md",), "this session, this exact path", kind="path"
         ),
+        SessionApproval(("python", "-m", "pytest"), "this session, this exact command"),
     ]
     for width in (80, 60, 40):
         lines = session_choices_lines(choices, width)
