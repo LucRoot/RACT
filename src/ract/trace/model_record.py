@@ -98,10 +98,7 @@ def hostile_value_reason(value: Any) -> str | None:
                         "canonically encoded"
                     )
                 if _LONE_SURROGATE.search(key):
-                    return (
-                        "a dict key holds a lone surrogate, so it cannot "
-                        "be encoded"
-                    )
+                    return "a dict key holds a lone surrogate, so it cannot be encoded"
                 stack.append((item, depth + 1))
             continue
         if isinstance(current, (list, tuple)):
@@ -140,8 +137,7 @@ def _text_bytes(text: str, what: str) -> bytes:
         return text.encode("utf-8")
     except UnicodeEncodeError as exc:  # pragma: no cover - regex catches it first
         raise RequestRefused(
-            f"{what} cannot be recorded: the text is not encodable as UTF-8 "
-            f"({exc})"
+            f"{what} cannot be recorded: the text is not encodable as UTF-8 ({exc})"
         ) from exc
 
 
@@ -337,7 +333,9 @@ def verify_kept_bodies(trace: Any) -> list[str]:
             record = load_body(event.run_id.hex(), ref)
             matched = _sha256(str(record["body"]).encode("utf-8")) == expected
         except Exception as exc:  # noqa: BLE001 -- one refusal per kept body
-            problems.append(f"{ref}: refused ({redact_short(f'{type(exc).__name__}: {exc}')})")
+            problems.append(
+                f"{ref}: refused ({redact_short(f'{type(exc).__name__}: {exc}')})"
+            )
             continue
         if not matched:
             problems.append(f"{ref}: does not match the body digest in the trace")
@@ -395,9 +393,7 @@ def record_request(
         context_digest = _sha256(_encode_or_refuse(items, "the request manifest"))
         tool_schema_digest: str | None = None
         if tools:
-            tool_schema_digest = _sha256(
-                _encode_or_refuse(tools, "the tool schemas")
-            )
+            tool_schema_digest = _sha256(_encode_or_refuse(tools, "the tool schemas"))
         system_parts: list[bytes] = []
         for m in messages:
             if m.get("role") == "system":

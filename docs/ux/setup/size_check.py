@@ -29,9 +29,16 @@ with tempfile.TemporaryDirectory() as tmp, FakeModelServer("j1_no_tools") as ser
     home.mkdir()
     ws = Path(tmp) / "proj"
     ws.mkdir()
-    env = {**_env(), "HOME": str(home), "USERPROFILE": str(home), "PYTHONPATH": str(REPO / "src")}
+    env = {
+        **_env(),
+        "HOME": str(home),
+        "USERPROFILE": str(home),
+        "PYTHONPATH": str(REPO / "src"),
+    }
     env_probe = {**env, "COLUMNS": "60"}
-    with spawn([sys.executable, "-c", PROBE], cwd=str(ws), env=env_probe, cols=60, rows=40) as s:
+    with spawn(
+        [sys.executable, "-c", PROBE], cwd=str(ws), env=env_probe, cols=60, rows=40
+    ) as s:
         s.wait_quiet(2.0, timeout=60.0)
         probe = s.close().plain
     env_setup = {**env, "RACT_BASE_URL": server.base_url, "COLUMNS": "60"}
@@ -42,7 +49,15 @@ with tempfile.TemporaryDirectory() as tmp, FakeModelServer("j1_no_tools") as ser
         s.send_line("n")
         s.wait_quiet(4.0, timeout=60.0)
         setup = s.close().plain
-    long_lines = [(i + 1, len(line)) for i, line in enumerate(setup.splitlines()) if len(line) > 60]
-    report = [probe.strip(), "setup record, lines longer than 60:"] + [f"  line {n}: {k} characters" for n, k in long_lines]
-    (OUT / "size_check_60.txt").write_text("\n".join(report) + "\n\n" + setup, encoding="utf-8")
+    long_lines = [
+        (i + 1, len(line))
+        for i, line in enumerate(setup.splitlines())
+        if len(line) > 60
+    ]
+    report = [probe.strip(), "setup record, lines longer than 60:"] + [
+        f"  line {n}: {k} characters" for n, k in long_lines
+    ]
+    (OUT / "size_check_60.txt").write_text(
+        "\n".join(report) + "\n\n" + setup, encoding="utf-8"
+    )
     print("\n".join(report))

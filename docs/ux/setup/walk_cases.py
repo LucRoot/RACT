@@ -57,7 +57,9 @@ with tempfile.TemporaryDirectory() as tmp, FakeModelServer(scenario) as server:
             env["RACT_KEY_HOSTS"] = f"OPENAI_API_KEY={hostport}"
     else:
         env["RACT_BASE_URL"] = server.base_url
-    with spawn([str(RACT), "setup"], cwd=str(ws), env=env, cols=COLS, rows=40) as session:
+    with spawn(
+        [str(RACT), "setup"], cwd=str(ws), env=env, cols=COLS, rows=40
+    ) as session:
         session.wait_quiet(4.0, timeout=60.0)
         for answer in ANSWERS[CASE]:
             session.wait_quiet(2.0, timeout=60.0)
@@ -66,6 +68,17 @@ with tempfile.TemporaryDirectory() as tmp, FakeModelServer(scenario) as server:
         rec = session.close()
     text = rec.plain
     (OUT / f"{CASE}_{COLS}.txt").write_text(text, encoding="utf-8")
-    written = {p.name: p.read_text(encoding="utf-8") for p in ws.iterdir() if p.is_file()}
+    written = {
+        p.name: p.read_text(encoding="utf-8") for p in ws.iterdir() if p.is_file()
+    }
     leaked = KEY in text or any(KEY in body for body in written.values())
-    print(CASE, COLS, "requests", len(server.chat_requests), "files", sorted(written), "key leaked:", leaked)
+    print(
+        CASE,
+        COLS,
+        "requests",
+        len(server.chat_requests),
+        "files",
+        sorted(written),
+        "key leaked:",
+        leaked,
+    )

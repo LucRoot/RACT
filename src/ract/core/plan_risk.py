@@ -112,8 +112,7 @@ class PlanRiskReport:
         raw_steps = payload.get("high_risk_steps", [])
         if not isinstance(raw_steps, (list, tuple)):
             raise PlanPayloadRefused(
-                f"high_risk_steps is not a list (it is "
-                f"{type(raw_steps).__name__})"
+                f"high_risk_steps is not a list (it is {type(raw_steps).__name__})"
             )
         steps: list[HighRiskStep] = []
         for position, step in enumerate(raw_steps):
@@ -122,9 +121,7 @@ class PlanRiskReport:
                     f"high_risk_steps[{position}] is not an object"
                 )
             if "step_id" not in step:
-                raise PlanPayloadRefused(
-                    f"high_risk_steps[{position}] has no step_id"
-                )
+                raise PlanPayloadRefused(f"high_risk_steps[{position}] has no step_id")
             step_id = step["step_id"]
             if not isinstance(step_id, str):
                 raise PlanPayloadRefused(
@@ -153,14 +150,11 @@ class PlanRiskReport:
         raw_suggestions = payload.get("suggestions", [])
         if not isinstance(raw_suggestions, (list, tuple)):
             raise PlanPayloadRefused(
-                f"suggestions is not a list (it is "
-                f"{type(raw_suggestions).__name__})"
+                f"suggestions is not a list (it is {type(raw_suggestions).__name__})"
             )
         for position, suggestion in enumerate(raw_suggestions):
             if not isinstance(suggestion, str):
-                raise PlanPayloadRefused(
-                    f"suggestions[{position}] is not a string"
-                )
+                raise PlanPayloadRefused(f"suggestions[{position}] is not a string")
         return cls(
             plan_id=plan_id,
             risk_score=risk_score,

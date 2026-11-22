@@ -1454,7 +1454,9 @@ def _plan_analyze(parsed: argparse.Namespace) -> int:
     try:
         report = PlanRiskReport.from_payload(latest_payload)
     except PlanPayloadRefused as exc:
-        print(f"[ract] failed: the plan risk payload is refused: {exc}", file=sys.stderr)
+        print(
+            f"[ract] failed: the plan risk payload is refused: {exc}", file=sys.stderr
+        )
         return 1
     if parsed.json_output:
         try:
