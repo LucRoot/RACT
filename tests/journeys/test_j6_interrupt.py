@@ -1,7 +1,8 @@
 """J6 (UX_BAR): interrupt and carry on.
 
-Ctrl-C during a slow model reply returns to the prompt within two seconds,
-the question stays in the transcript, and the next turn works. The run is a
+The first Ctrl-C during a slow model reply says at once that the turn stops at
+its next checkpoint (V7-X1c); a second Ctrl-C returns to the prompt within two
+seconds, the question stays in the transcript, and the next turn works. The run is a
 real `ract` in a pseudo-terminal (tests/ux/terminal_driver.py) against the
 fake model server. Waits are on observable events (the server has received
 the request; the prompt is back), never on a fixed sleep.
@@ -42,6 +43,11 @@ def test_ctrl_c_during_a_slow_reply_returns_to_the_prompt_in_two_seconds(
             assert _wait_for_request(server, 1, timeout=60), (
                 "the model never got the question"
             )
+            first = session.ctrl_c()
+            assert session.expect(
+                "interrupted at the next checkpoint", timeout=INTERRUPT_BUDGET_S + 5
+            ), "no acknowledgement of the first Ctrl-C"
+            assert session.now() - first <= INTERRUPT_BUDGET_S
             t0 = session.ctrl_c()
             back = session.expect(PROMPT, timeout=INTERRUPT_BUDGET_S + 5)
             back_in = session.now() - t0

@@ -4803,6 +4803,61 @@ def _verb_help_with_example(verb: str) -> int:
     return int(code or 0)
 
 
+def _interruptible(call: Any, *args: Any, **kwargs: Any) -> Any:
+    """Run a one-shot ``ract run`` with the two-stage Ctrl-C of a session turn.
+
+    The run works in a thread with its own cancel signal. The first Ctrl-C asks
+    it to stop at its next checkpoint (the call or tool in hand finishes and is
+    kept); its result comes back as usual. A second Ctrl-C is the hard stop:
+    the work in flight is aborted and None comes back (exit 5).
+    """
+    import contextvars
+    import threading
+
+    from ract import turn_context
+
+    cancel = turn_context.CancelSignal()
+    done = threading.Event()
+    box: dict[str, Any] = {}
+
+    def work() -> None:
+        turn_context.bind(cancel)
+        try:
+            box["result"] = call(*args, **kwargs)
+        except BaseException as exc:  # noqa: BLE001 -- raised again in the main thread
+            box["error"] = exc
+        finally:
+            turn_context.bind(None)
+            done.set()
+
+    context = contextvars.copy_context()
+    worker = threading.Thread(
+        target=context.run, args=(work,), name="ract-run", daemon=True
+    )
+    worker.start()
+    try:
+        while not done.wait(0.05):
+            pass
+    except KeyboardInterrupt:
+        try:
+            cancel.request_stop()
+            print(
+                "interrupted at the next checkpoint (Ctrl-C again stops at once)",
+                file=sys.stderr,
+                flush=True,
+            )
+            while not done.wait(0.05):
+                pass
+        except KeyboardInterrupt:
+            cancel.set()
+            done.wait(0.3)
+            print("stopped; nothing more is written", file=sys.stderr, flush=True)
+            return None
+    if "error" in box:
+        raise box["error"]
+    return box.get("result")
+
+
 def main(argv: list[str] | None = None) -> int:
     """RACT CLI entry point."""
     # B-214: no program RACT starts is taken from the current folder.
@@ -5075,6 +5130,10 @@ def main(argv: list[str] | None = None) -> int:
         description=(
             "RACT - an Agentic Coding Tool by Dr. Lucas Root, Ph.D. "
             "Forged on Windows, loved everywhere."
+        ),
+        epilog=(
+            "Ctrl-C during a run stops it at the next checkpoint; "
+            "a second Ctrl-C stops it at once (exit 5)."
         ),
     )
     parser.add_argument(
@@ -5561,7 +5620,8 @@ def main(argv: list[str] | None = None) -> int:
             "[ract] --accept-version-change has an effect only with --resume; ignored.",
             file=sys.stderr,
         )
-    result = run_ract(
+    result = _interruptible(
+        run_ract,
         args.config,
         args.intent,
         refuse_changes=refuse_changes,
@@ -5589,6 +5649,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     from ract import plan_gate
 
+    if result is None:
+        return 5  # the hard stop (a second Ctrl-C); the line was printed
+    if not result.is_ok() and "Interrupted at the next checkpoint" in (
+        result.error or ""
+    ):
+        console.error(result.error or "interrupted")
+        return 5
     if not result.is_ok() and (result.error or "").startswith(plan_gate.CANCELLED):
         # B-103 (S2 D11): the operator cancelled the plan; nothing ran, which is
         # what they chose. Exit 0, as a session turn does (ADR-0049 D12).

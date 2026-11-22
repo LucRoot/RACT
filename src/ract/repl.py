@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import _thread
 import os
+import re
 import shlex
 import sys
 import threading
@@ -233,6 +234,10 @@ class ReplSession:
         # S-027: a Ctrl-C just before the read starts is raised, not held until Enter.
         self._read_line = read_line or console_read_line
         self._console = console
+        # A paste hands its lines over together: a line read while more input was
+        # waiting marks the next line too (the tail of the paste), one line at a time.
+        self._burst_open = False
+        self._line_pasted = False
         self._verbs = tuple(verbs)
         self._history_path = history_path
         self._builtins: dict[str, Callable[[list[str]], bool]] = {
@@ -326,6 +331,14 @@ class ReplSession:
                         queued if queued is not None else self._read_line(self.prompt())
                     )
                     self._queue_held = False
+                    from ract import console_interrupt
+
+                    now_waiting = queued is None and console_interrupt.input_waiting()
+                    # A line typed ahead during a turn was not typed at a prompt either.
+                    self._line_pasted = (
+                        queued is not None or self._burst_open or now_waiting
+                    )
+                    self._burst_open = now_waiting
                 except EOFError:
                     self._console.print("")
                     reason = "eof"
@@ -365,8 +378,12 @@ class ReplSession:
             return True
         if text.startswith("/"):
             return self._handle_command(text)
+        pasted = "\x1b[200~" in text or "\x1b[201~" in text
+        if pasted:
+            # A bracketed paste: the terminal marked the text as pasted, not typed.
+            text = text.replace("\x1b[200~", "").replace("\x1b[201~", "").strip()
         if text.startswith("!"):
-            return self._cmd_shell(text[1:].strip())
+            return self._cmd_shell(text[1:].strip(), pasted=pasted)
         if text in {"exit", "quit"}:
             return False
         if text.lower() in _STRAY_ANSWERS:
@@ -378,25 +395,72 @@ class ReplSession:
         self._run_intent(text)
         return True
 
-    def _cmd_shell(self, command: str) -> bool:
+    def _cmd_shell(self, command: str, *, pasted: bool = False) -> bool:
         """``!<command>``: run a command the operator typed, as the operator.
 
         CLI_EXPECTATIONS.md row 2 (operator ruling 2026-11-03): a daily CLI
         user expects a shell escape. Only a line typed at the prompt reaches
         this path — the model never does — so no plan, no approval question
         and no grant stand between the keystrokes and the run; the
-        keystrokes are the consent. Where this machine cannot confine
+        keystrokes are the consent. A line that looks pasted (a bracketed
+        paste, or more than one command) asks once before it runs, since
+        pasted text is not keystrokes. Where this machine cannot confine
         commands the line says so, as it does for every command RACT runs.
+        The printed output goes through the known-key redactor; it is shown,
+        recorded nowhere and never sent to the model.
         """
         if not command:
             self._console.print("usage: !<command>  (runs it in this project, as you)")
             return True
         import subprocess
+        import time
+        from datetime import datetime, timezone
+
+        from ract.tools.command import record_shell_escape
 
         project = self.state.config.resolve().parent
-        self._console.print(f"running as you, in {project}: {command}")
+        from ract import console_interrupt
+
+        waiting = console_interrupt.input_waiting()
+        pasted = pasted or self._line_pasted
+        self._line_pasted = False
+        if pasted or waiting or not _plain_command(command):
+            if waiting:
+                # The rest of the paste would answer the question: drop it, so
+                # only an answer typed after the question counts.
+                from ract.hook_system import _drop_typed_ahead
+
+                _drop_typed_ahead()
+                self._burst_open = False
+                self._console.print(
+                    "the rest of the pasted lines was dropped; none of it ran",
+                    markup=False,
+                )
+            try:
+                answer = self._read_line(
+                    "This line looks pasted, or is more than a plain command. "
+                    "Run it as you? [y/N]: "
+                )
+            except (EOFError, KeyboardInterrupt):
+                # End of input or Ctrl-C at the question: nothing runs.
+                answer = ""
+            if answer.strip().lower() not in {"y", "yes"}:
+                self._console.print("not run")
+                return True
+        from ract.redaction import redact
+
+        # Markup off: the command is shown exactly as it runs ("[bold]" or "[/x]" in it
+        # must neither restyle it nor raise).
+        self._console.print(
+            f"running as you, in {project}: {redact(command)}", markup=False
+        )
         print("[ract] best effort here: this machine cannot confine the command")
-        print("[ract] its output is not redacted; do not print secrets with it")
+        print(
+            "[ract] known keys are masked in its output; other secrets it prints are not"
+        )
+        started = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        clock = time.monotonic()
+        exit_code: int | None = None
         try:
             proc = subprocess.run(
                 command,
@@ -407,14 +471,32 @@ class ReplSession:
                 encoding="utf-8",
                 errors="replace",
             )
-        except OSError as exc:
-            self._console.print(f"not run: {exc}")
+            exit_code = proc.returncode
+        except (OSError, ValueError) as exc:
+            self._console.print(f"not run: {exc}", markup=False)
             return True
+        except KeyboardInterrupt:
+            # Ctrl-C ends the command (subprocess.run stopped it), never the session.
+            self._console.print("interrupted")
+            return True
+        finally:
+            # One record per escape, also one that could not start or was cut
+            # by Ctrl-C (exit code null).
+            record_shell_escape(
+                project,
+                command,
+                folder=".",
+                exit_code=exit_code,
+                started=started,
+                duration_ms=int((time.monotonic() - clock) * 1000),
+            )
+        # The whole text is redacted before it is split, so a key that spans
+        # lines (a private key body) is masked in full.
         if proc.stdout:
-            for out_line in proc.stdout.splitlines()[:60]:
+            for out_line in redact(proc.stdout).splitlines()[:60]:
                 print(out_line)
         if proc.stderr:
-            for err_line in proc.stderr.splitlines()[:20]:
+            for err_line in redact(proc.stderr).splitlines()[:20]:
                 print(err_line, file=sys.stderr)
         if proc.returncode:
             self._console.print(f"exit {proc.returncode}")
@@ -1720,7 +1802,7 @@ class ReplSession:
         except KeyboardInterrupt:
             self._interrupted.append(done)
             self._queue_held = True
-            return self._interrupt(done, cancel, turn_no, started)
+            return self._interrupt(done, cancel, turn_no, started, box=box)
         finally:
             if ahead is not None:
                 ahead.stop()
@@ -1870,8 +1952,47 @@ class ReplSession:
         cancel: threading.Event,
         turn_no: int,
         started: float,
+        *,
+        box: dict[str, int] | None = None,
     ) -> int:
-        """Ctrl-C during a turn: acknowledge now, stop writes, prompt within 2 s."""
+        """Ctrl-C during a turn.
+
+        V7-X1c: the first Ctrl-C asks the turn to stop at its next
+        checkpoint; the model call or tool in hand finishes and its result is
+        kept. A second Ctrl-C while it finishes is the hard stop below.
+        """
+        if box is not None and hasattr(cancel, "request_stop"):
+            try:
+                self._events.emit(
+                    "turn.interrupting",
+                    {
+                        "elapsed_ms": 0,
+                        "cancellable": True,
+                        "stage": "checkpoint",
+                        "detail": "interrupted at the next checkpoint",
+                    },
+                    turn=turn_no,
+                )
+                cancel.request_stop()
+                # A timed wait, so a second Ctrl-C is delivered (B-033 item 1).
+                while not done.wait(0.05):
+                    pass
+            except KeyboardInterrupt:
+                if done.is_set():
+                    # The turn finished (and reported) as the second key arrived.
+                    return box.get("code", 5)
+                return self._hard_stop(done, cancel, turn_no, started)
+            return box.get("code", 5)
+        return self._hard_stop(done, cancel, turn_no, started)
+
+    def _hard_stop(
+        self,
+        done: threading.Event,
+        cancel: threading.Event,
+        turn_no: int,
+        started: float,
+    ) -> int:
+        """The hard stop: acknowledge now, stop writes, prompt within 2 s."""
         received = time.monotonic()
         self._events.emit(
             "turn.interrupting",
@@ -2162,3 +2283,16 @@ def run_repl(config: Path | None = None) -> int:
     """Open the interactive session in the current directory."""
     history = Path(".ract") / "repl_history"
     return ReplSession(config, history_path=history).run()
+
+
+_PLAIN_WORD = r"[A-Za-z0-9_./:=@+,-]+"
+_PLAIN_COMMAND = re.compile(rf"^{_PLAIN_WORD}(?: {_PLAIN_WORD})*$")
+
+
+def _plain_command(command: str) -> bool:
+    """True for a plain command of words: no character a shell would read as more.
+
+    Anything else (``& | ; < > ^ % ` $( "`` quotes, backslashes, newlines or
+    carriage returns, on either shell) asks first.
+    """
+    return bool(_PLAIN_COMMAND.fullmatch(command))

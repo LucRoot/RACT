@@ -124,11 +124,15 @@ def _advice(hint: str | None) -> str | None:
     return text if " " in text else None
 
 
-def unfinished_step_outcome(error: str, *, cancelled: bool) -> str:
+def unfinished_step_outcome(
+    error: str, *, cancelled: bool, stop_requested: bool = False
+) -> str:
     """The outcome of a step that did not finish (package 5, handoff 1).
 
-    An interrupted step is skipped, the same outcome the checklist gives a stopped
-    step; a refusal stays refused; anything else is failed.
+    A step cut by the hard stop (a second Ctrl-C) is skipped, the same outcome
+    the checklist gives a stopped step; a step cut at a checkpoint after the
+    first Ctrl-C is ``interrupted`` (V7-X1c), never done; a refusal stays
+    refused; anything else is failed.
 
     B-196: "refused" is what the turn's exit table calls exit 3. The word
     alone was the test, so "connection refused" from a provider that was down
@@ -136,6 +140,9 @@ def unfinished_step_outcome(error: str, *, cancelled: bool) -> str:
     """
     if cancelled:
         return "skipped"
+    if stop_requested and "Interrupted at the next checkpoint" in error:
+        # Cut at a checkpoint; a real failure after the press stays a failure.
+        return "interrupted"
     return step_outcome(error)
 
 
@@ -1256,7 +1263,7 @@ class Executor:
                 candidates, step, user_content, index, temperature
             )
         for adapter in candidates:
-            if turn_context.cancelled():
+            if turn_context.at_checkpoint():
                 break  # an interrupted turn tries no further provider
 
             def request(msgs: list[dict[str, str]], _adapter=adapter) -> Rooted:
@@ -1269,7 +1276,21 @@ class Executor:
             try:
                 response_rooted = request(messages)
                 cut = self._cut_off(response_rooted, step)
-                if cut and not turn_context.cancelled():
+                if cut and turn_context.at_checkpoint():
+                    # V7-X1c: no retry after the press, and a cut reply is never
+                    # written as a file (B-095): the step stops here, interrupted.
+                    return Rooted(
+                        value=None,
+                        assumption=f"Step {self._shown(index)} returns a complete file.",
+                        confidence=0.0,
+                        provenance=[f"executor.step:{index}"],
+                        error=(
+                            "Interrupted at the next checkpoint: the reply for "
+                            f"{step.expected_artifact} was cut off ({cut}); nothing was written."
+                        ),
+                        hint="interrupted",
+                    )
+                if cut:
                     # B-095: one more request, inside the D5 bound of two.
                     self._step_retries += 1
                     if turn_context.has_reporter():
@@ -1346,6 +1367,17 @@ class Executor:
         if hints and all(h == hints[0] for h in hints):
             final_hint = hints[0]
 
+        if turn_context.stop_requested() and not turn_context.cancelled():
+            # V7-X1c: the checkpoint before another provider, after the first Ctrl-C.
+            tried = f" (after: {'; '.join(errors)})" if errors else ""
+            return Rooted(
+                value=None,
+                assumption=f"At least one provider executes step {index} successfully.",
+                confidence=0.0,
+                provenance=[f"executor.step:{index}"],
+                error=f"Interrupted at the next checkpoint; no other provider was tried{tried}.",
+                hint="interrupted",
+            )
         return Rooted(
             value=None,
             assumption=f"At least one provider executes step {index} successfully.",
@@ -2198,7 +2230,11 @@ class Executor:
         if self._open_step is not None:
             n, step, started = self._open_step
             error = result.error or "the step did not finish"
-            outcome = unfinished_step_outcome(error, cancelled=turn_context.cancelled())
+            outcome = unfinished_step_outcome(
+                error,
+                cancelled=turn_context.cancelled(),
+                stop_requested=turn_context.stop_requested(),
+            )
             if outcome != "skipped":
                 # B-097 (S2 D7): a resumed run says how this step ended.
                 run_checkpoint.step_ended(n, outcome)
@@ -2359,6 +2395,16 @@ class Executor:
                 self.report_skipped(self._shown(index), step)
                 continue
             self._step_started(index, step)
+            if turn_context.stop_requested() and not turn_context.cancelled():
+                # V7-X1c: the first Ctrl-C stops the turn here, at a checkpoint.
+                return Rooted(
+                    value=None,
+                    assumption=f"Step {self._shown(index)} runs in a turn that was not interrupted.",
+                    confidence=0.0,
+                    provenance=[f"executor.step:{index}"],
+                    error=f"Interrupted at the next checkpoint, before step {self._shown(index)}.",
+                    hint="interrupted",
+                )
             if turn_context.cancelled():
                 return Rooted(
                     value=None,

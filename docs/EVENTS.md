@@ -1354,7 +1354,7 @@ A turn ends with one outcome word on `turn.finished` and one process exit code. 
 | `ract run` with no terminal and no `--yolo` (B-104, D-104) | none (no turn started) | 3 | names `--yolo` |
 | Token budget used up (B-065) | `budget` | 4 | `Stopped: the run used its token budget.` |
 | Provider unavailable: connection refused, timeout, HTTP 5xx or 429 | `failed` | 6 | start the model server, or fix the provider url |
-| Interrupted by the operator (Ctrl-C during a turn) | `interrupted` | 5 | none |
+| Interrupted by the operator (Ctrl-C during a turn: the first stops at the next checkpoint, a second at once) | `interrupted` | 5 | none |
 | Loop termination T1 (complete) | `done` | 0 | `halt: T1 COMPLETE` |
 | Loop termination T2 (regressed twice) | `failed` | 1 | `halt: T2 REGRESSED` |
 | Loop termination T3 (provenance failure) | `refused` | 3 | `halt: T3 PROVENANCE_FAILURE` |

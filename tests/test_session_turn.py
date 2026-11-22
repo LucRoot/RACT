@@ -236,6 +236,10 @@ def test_ctrl_c_returns_to_the_prompt_within_two_seconds(
         assert session.expect(r"ract> ", 30)
         session.send_line("explain this project")
         assert session.expect(r"waiting on model", 15)
+        # V7-X1c: the first Ctrl-C stops at the next checkpoint; the second is
+        # the hard stop this test measures.
+        session.ctrl_c()
+        assert session.expect(r"interrupted at the next checkpoint", 5)
         pressed = session.ctrl_c()
         assert session.expect(r"stopping", 5)
         ack = session.now() - pressed
@@ -295,6 +299,9 @@ def test_after_ctrl_c_the_next_request_starts_at_once(
         assert session.expect(r"auto-accept: changes are applied", 15)
         session.send_line("fix add")
         assert session.expect(r"waiting on model", 15)
+        # V7-X1c: two presses for the hard stop (the first stops at a checkpoint).
+        session.ctrl_c()
+        assert session.expect(r"interrupted at the next checkpoint", 5)
         session.ctrl_c()
         assert session.expect(r"ract> ", 5)
         sent = time.perf_counter()
@@ -359,6 +366,9 @@ def test_quitting_right_after_a_mid_stream_interrupt_leaves_no_step_state(
         assert session.expect(r"auto-accept: changes are applied", 15)
         session.send_line("fix add")
         assert session.expect(r"--- src/calc.py ---", 30)  # mid-stream
+        # V7-X1c: two presses for the hard stop (the first stops at a checkpoint).
+        session.ctrl_c()
+        assert session.expect(r"interrupted at the next checkpoint", 5)
         session.ctrl_c()
         assert session.expect(r"ract> ", 5)
         session.send_line("/exit")

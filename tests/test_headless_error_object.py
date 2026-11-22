@@ -194,7 +194,18 @@ def test_kind_cancelled(
 
     ws, server = _held_run(tmp_path, fake_model_server, monkeypatch)
     out, err = io.StringIO(), io.StringIO()
-    _when_requested(server, _thread.interrupt_main)
+
+    def two_presses() -> None:
+        # The reply is held for good, so the first Ctrl-C (stop at the next
+        # checkpoint) would wait forever; the second is the hard stop checked here.
+        _thread.interrupt_main()
+        deadline = time.monotonic() + 10
+        while "interrupted at the next checkpoint" not in err.getvalue():
+            assert time.monotonic() < deadline, "the first press was not acknowledged"
+            time.sleep(0.01)
+        _thread.interrupt_main()
+
+    _when_requested(server, two_presses)
     code = run_headless(
         ["-p", "--accept-edits", "fix add", "--output-format", "json"],
         stdin=io.StringIO(""),

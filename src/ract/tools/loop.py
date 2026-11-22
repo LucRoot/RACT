@@ -609,6 +609,12 @@ def _drive(
     for _turn in range(budgets.max_turns):
         if turn_context.cancelled():
             return _stopped("Interrupted; no further request was made.", "interrupted")
+        if turn_context.stop_requested():
+            # V7-X1c: the first Ctrl-C stops the loop here, before its next request.
+            return _stopped(
+                "Interrupted at the next checkpoint; no further request was made.",
+                "interrupted",
+            )
         if time.monotonic() > deadline:
             return _stopped(
                 f"The answer took longer than {budgets.max_wall_seconds:.0f} s.",
@@ -672,7 +678,7 @@ def _drive(
                         )
                     )
                     continue
-                if turn_context.cancelled():
+                if turn_context.at_checkpoint():
                     break
                 wall_stop = wall_clock.stop_if_exhausted()
                 if wall_stop:

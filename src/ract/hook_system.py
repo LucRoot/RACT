@@ -210,11 +210,12 @@ def ask_operator(question: str) -> bool | None:
 
     if turn_context.has_reporter() or not (sys.stdin.isatty() and sys.stdout.isatty()):
         return None
-    from ract.console_interrupt import read_line  # noqa: PLC0415
+    from ract.console_interrupt import read_answer  # noqa: PLC0415
 
     _drop_typed_ahead()
     try:
-        return read_line(question).strip().lower() in ("y", "yes")
+        # The one question reader: a first Ctrl-C never answers for the operator.
+        return read_answer(question).strip().lower() in ("y", "yes")
     except EOFError:
         return False
 

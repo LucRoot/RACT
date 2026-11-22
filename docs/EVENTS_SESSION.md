@@ -137,7 +137,7 @@ next turn (`turn.started` with `queued: true`).
 | Kind | `data` fields |
 |---|---|
 | `turn.started` | `input` (string, what the operator typed, redacted), `queued` (boolean, true when it was typed during the previous turn) |
-| `turn.interrupting` | `elapsed_ms` (integer, since the interrupt was received), `cancellable` (boolean, false when a model call cannot be stopped and will finish without writing), `detail` (string, one line) |
+| `turn.interrupting` | `elapsed_ms` (integer, since the interrupt was received), `cancellable` (boolean, false when a model call cannot be stopped and will finish without writing), `detail` (string, one line), `stage` (optional; `checkpoint` on the first Ctrl-C, which stops the turn at its next checkpoint; absent on the hard stop) |
 | `turn.finished` | `outcome` (`done`, `failed`, `interrupted`, `budget`, `refused`), `duration_ms` (integer), `verdict` (string, one sentence), `workspace` (string, one line, for example `"2 files changed; nothing else touched"`), `changed` (list of paths), `diffstat` (object: per changed path `{added, removed}`, `{new: lines}`, `{deleted: true}` or `{binary: true}`, counting only this turn's change: the turn's backup holds each replaced file's previous bytes), `undo` (string or null: the folder holding the previous versions of the files this turn replaced), `backup_id` (string or null: that folder's name, for `undo_backup.previous_version`; a name, never a path, so a renderer does not take a path apart; absent from an interrupted turn's event), `checkpoint` (string or null), `verification` (object, below), `provenance` (object, below), `review` (list or null: null when no step was reviewed; otherwise each step's `review.finished` data), `citations` (object or null: null when the turn had no answer; otherwise `verified`, `unverified` and `not_checked` counts of the file and line citations in the answer, checked against the repository, and `items`, at most 60, each `{path, lines, status, reason}`) |
 
 `verification`:
@@ -162,13 +162,25 @@ next turn (`turn.started` with `queued: true`).
 the acknowledgement from it; the time until `turn.finished` with outcome
 `interrupted` is the time to return to the prompt.
 
+The first Ctrl-C in a turn (and in `ract -p`) emits it with `stage: checkpoint`:
+nothing in flight is aborted, the model call or tool in hand finishes and its
+result is kept, and the turn stops at its next checkpoint (before a step
+starts, before a model request in the step loop, before a tool call). The
+step cut there finishes with outcome `interrupted`, the turn finishes with
+outcome `interrupted` and exits 5. A step cut inside its tool loop applies
+nothing of its own (as for any unfinished step); the steps that finished
+before the press keep their changes. A turn whose last model call was in hand
+when the key was pressed, with no checkpoint after it, finishes with its own
+outcome. A second Ctrl-C is the hard stop: `turn.interrupting` again without
+`stage`, the work in flight is aborted, and an unfinished step is `skipped`.
+
 ### Plan and steps
 
 | Kind | `data` fields |
 |---|---|
 | `plan.proposed` | `assumption` (string), `confidence` (number from 0 to 1), `planned` (boolean: false when the model went straight to tools or answered in prose twice, and the request runs as the one step through the step agent loop, B-137), `steps` (list of `{n, action, target}`; `target` is a path or null) |
 | `step.started` | `n` (integer), `action` (string), `target` (string or null) |
-| `step.finished` | `n`, `outcome` (`done`, `failed`, `skipped`, `refused`), `artifact` (path or null), `confidence` (number or null), `duration_ms` (integer), `hint` (string or null: the next step in words, when `outcome` is not `done` and the step knows one; the turn's `error.surfaced` always has one) |
+| `step.finished` | `n`, `outcome` (`done`, `failed`, `skipped`, `refused`, `interrupted`), `artifact` (path or null), `confidence` (number or null), `duration_ms` (integer), `hint` (string or null: the next step in words, when `outcome` is not `done` and the step knows one; the turn's `error.surfaced` always has one) |
 
 The plan's assumption and confidence come from the planner's Rooted plan
 and are shown with the step list. A step's `confidence` is the executor's
@@ -293,7 +305,7 @@ sequences, so `ract -p "..." > out.txt` gives a clean file.
 | `cost` | object | From the egress ledger (docs/EGRESS.md) for this turn: `tokens_in`, `tokens_out` (integers, or null when the provider reported no token counts), `by_purpose` (tokens per purpose, for example `{"plan": 900, "step 1": 1036}`), `total_usd` (number or null; prices are not configured in this release), `requests`, `unreported` (model requests that reported no tokens), `bytes_out`, `bytes_in`. |
 | `denials` | list of `{rule, action, tier}` | Every action that would have asked for approval and was denied. |
 | `notices` | list of strings | The text of every `notice` event, so a log of stdout alone shows them (for example a question answered instead of written). |
-| `plan` | list of objects | The steps of the run, in order. Each object has `step` (integer, one-based), `title` (text), `state` (pending, running, done, failed, refused or skipped), `file` (text or null) and `verdict` (passed, failed, refused or skipped; null before the harness has spoken). An ask-mode run has an empty list. |
+| `plan` | list of objects | The steps of the run, in order. Each object has `step` (integer, one-based), `title` (text), `state` (pending, running, done, failed, refused, skipped or interrupted), `file` (text or null) and `verdict` (passed, failed, refused, skipped or interrupted; null before the harness has spoken). An ask-mode run has an empty list. |
 | `events_path` | string or null | Path of the full event stream, when it was written to a file. |
 | `structured_output` | any | Not emitted in this release. `--json-schema` is not supported: giving it ends the run before any turn with exit code 2 (a usage error), so the key never appears. |
 

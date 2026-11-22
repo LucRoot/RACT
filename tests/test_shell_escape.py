@@ -57,3 +57,87 @@ def test_the_command_runs_in_the_project_folder(tmp_path, capsys):
 
     shown = capsys.readouterr().out.lower().replace("/", "\\")
     assert str(tmp_path).lower().replace("/", "\\") in shown
+
+
+def _escapes(project: Path) -> list[dict]:
+    import json
+
+    from ract.tools.command import commands_file
+
+    path = commands_file(project)
+    if not path.is_file():
+        return []
+    return [
+        json.loads(line)
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if line.strip() and json.loads(line).get("kind") == "shell_escape"
+    ]
+
+
+def test_each_escape_leaves_one_record_without_output(tmp_path, capsys):
+    """command, folder, exit code and time; never the output."""
+    session, _, _ = _ready(tmp_path)
+
+    session.handle("!echo secret-output-text")
+    session.handle("!exit 3")
+
+    first, second = _escapes(tmp_path)
+    assert set(first) == {
+        "kind",
+        "schema",
+        "command",
+        "folder",
+        "exit_code",
+        "started",
+        "duration_ms",
+    }
+    assert first["schema"] == "ract.shell_escape/1"
+    assert first["command"] == "echo secret-output-text"
+    assert first["folder"] == "."
+    assert (first["exit_code"], second["exit_code"]) == (0, 3)
+    assert first["started"].endswith("Z") and isinstance(first["duration_ms"], int)
+
+
+def test_the_record_redacts_a_key_in_the_line(tmp_path, capsys):
+    from ract import redaction
+
+    session, _, _ = _ready(tmp_path)
+    redaction.register_known("sk-escape-test-0123456789abcdef")
+    try:
+        session.handle("!echo sk-escape-test-0123456789abcdef")
+    finally:
+        redaction.clear_known()
+    [record] = _escapes(tmp_path)
+    assert "sk-escape-test-0123456789abcdef" not in record["command"]
+
+
+def test_a_command_that_cannot_start_is_recorded_with_no_exit_code(
+    tmp_path, capsys, monkeypatch
+):
+    import subprocess
+
+    session, _, _ = _ready(tmp_path)
+
+    def refuse(*args, **kwargs):
+        raise OSError("cannot start")
+
+    monkeypatch.setattr(subprocess, "run", refuse)
+    session.handle("!anything")
+    [record] = _escapes(tmp_path)
+    assert record["exit_code"] is None
+
+
+def test_an_escape_cut_by_ctrl_c_is_still_recorded(tmp_path, capsys, monkeypatch):
+    """a KeyboardInterrupt during the command skipped the record."""
+    import subprocess
+
+    session, _, _ = _ready(tmp_path)
+
+    def interrupted(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(subprocess, "run", interrupted)
+    # Ctrl-C ends the command, never the session.
+    assert session.handle("!sleep 100") is True
+    [record] = _escapes(tmp_path)
+    assert record["exit_code"] is None and record["command"] == "sleep 100"
