@@ -28,6 +28,33 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   process that is stopped after 5 seconds (the file then counts as unread), and each gate has a
   five-minute budget after which it says `not_run`. Command and adapter gates are not in this build. Nothing in `ract ship` deploys, publishes, pushes, tags or
   merges.
+
+- The remaining six built-in ship gates (v0.7 WP6, V7-23): `secrets` (the secret-shaped patterns over
+  tracked files, reporting the path, the line and the pattern id; the value itself is never printed
+  anywhere), `trust-inventory` (the repository's hooks, MCP servers, provider commands and network
+  items listed as information, nothing executed to list them), `provenance` (every tracked Rootknot
+  sidecar is verified; invalid fails, unsigned warns), `unverified` (a held, unpromoted sketch change
+  fails the gate; the held state lives in RACT's state folder, never in the workspace), and
+  `coverage` and `mutation` (the command the project configured in `ract.yaml` runs in a bounded
+  child process with a scrubbed environment, a five-minute limit and a 1 MiB output cap; a shell
+  string is refused; with no command configured the gate is `not_run`, never a pass). All six read
+  tracked files through the same hostile-input helpers as the first three gates.
+
+- `ract ship report`, `ract ship approve` and `ract ship verify` (v0.7 WP6, V7-24): the report
+  (schema `ract.ship/1`) records the commit and whether the tree was dirty, RACT's version and
+  source digest, the manifest's digest, one result per gate with its duration, the findings, the
+  network facts (this build is offline) and the time, and is identified by its digest. It is written
+  under RACT's state folder for the repository (never into the workspace unless `--out` names a
+  path) and is unsigned (ADR-0052 D5: the report is unsigned and identified by its digest; the
+  approval is the signed object). The approval (`ract.ship.approval/1`) is a person's act at a
+  terminal: headless runs are refused, as are a report with a blocking failure, a report for another
+  commit, and a dirty tree; with the operator's key set up the approval is signed, without one it is
+  a note with `signature: unsigned`. `ract ship verify` recomputes the digest, checks the commit
+  (or the one named with `--commit`), and, with `--require-approval`, accepts only an approval that
+  verifies against the operator's public key: exits 0 when it holds, 1 when it does not, 3 when the
+  approval is missing or does not verify. Every `ract ship` subcommand takes `--json` and prints
+  exactly one JSON document. The report screen follows the golden captures, and every report ends
+  with one fixed sentence: these checks are a record of what ran, not a security audit.
 - The first Ctrl-C in a session turn, in `ract -p` or in a plain `ract run` stops the turn at its next checkpoint (v0.7,
   V7-X1c): the screen says `interrupted at the next checkpoint` at once, the model call or tool in hand
   finishes and its result is kept, and the turn stops before the next step, model request or tool

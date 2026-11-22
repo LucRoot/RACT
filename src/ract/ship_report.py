@@ -1,0 +1,635 @@
+"""``ract ship report``, ``approve`` and ``verify`` (v0.7 WP6, ADR-0052 D4, D5, V7-24).
+
+The report (``ract.ship/1``) is a record of the checks listed: the commit and
+whether the tree was dirty, RACT's version and source digest, the manifest's
+digest, one result per gate with its duration, findings, the network facts,
+the time and the digest of all of that. The report is unsigned and identified
+by its digest (ADR-0052 D5); the approval is the signed object.
+
+The approval (``ract.ship.approval/1``) is a human act at a terminal: it is
+refused headless, refused for a report with a blocking failure, a report for
+a commit that is not HEAD, or a dirty tree. With the operator's key set up it
+is signed; without one it is recorded with ``signature: unsigned``, and
+``ract ship verify --require-approval`` then reports exit 3, because an
+approval that does not verify is not an approval.
+
+``ract ship verify`` recomputes the report's digest, checks the signature
+when the report carries one, checks that the report's commit is HEAD (or the
+one named with ``--commit``), and, with ``--require-approval``, that an
+approval of that digest exists and verifies. Exit codes: 0 when it holds, 1
+when it does not, 3 when the approval is missing or does not verify.
+
+Nothing here deploys, publishes, pushes, tags or merges, and nothing here
+touches the network.
+"""
+
+from __future__ import annotations
+
+import datetime as _dt
+import hashlib
+import json
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, TextIO
+
+from ract.canonical import dumps_jcs
+from ract.ship_check import CheckResult, builtin_ids, run_check
+from ract.ship_manifest import MANIFEST_NAME, ManifestError, load_manifest
+
+REPORT_SCHEMA = "ract.ship/1"
+APPROVAL_SCHEMA = "ract.ship.approval/1"
+EXIT_PASSED = 0
+EXIT_FAILED = 1
+EXIT_REFUSED = 2
+EXIT_NO_APPROVAL = 3
+CLOSING_SENTENCE = (
+    "These checks passed. This is a record of the checks listed, not a security audit."
+)
+
+
+@dataclass
+class ReportOutcome:
+    returncode: int
+    report_path: Path | None = None
+    message: str = ""
+
+
+def _repo_key(root: Path) -> str:
+    from ract.trust import repository_key
+
+    return hashlib.sha256(repository_key(root).encode("utf-8")).hexdigest()[:16]
+
+
+def _state_folder(state_dir: Path, root: Path) -> Path:
+    return Path(state_dir) / "ship" / _repo_key(root)
+
+
+def _git(root: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
+    from ract.git_run import run_git
+
+    return run_git(*args, cwd=root, timeout=60)
+
+
+def _head_commit(root: Path) -> str | None:
+    try:
+        done = _git(root, "rev-parse", "HEAD")
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if done.returncode != 0:
+        return None
+    return done.stdout.decode("ascii", "replace").strip() or None
+
+
+def _tree_dirty(root: Path) -> bool:
+    try:
+        done = _git(root, "status", "--porcelain")
+    except (OSError, subprocess.TimeoutExpired):
+        return True  # an unreadable tree is treated as dirty, never as clean
+    return bool(done.stdout.decode("utf-8", "replace").strip())
+
+
+def _report_digest(body: dict[str, Any]) -> str:
+    """The digest over the canonical report without the digest and signature keys."""
+    digest_body = {
+        k: v for k, v in body.items() if k not in ("report_digest", "signature")
+    }
+    return hashlib.sha256(dumps_jcs(digest_body)).hexdigest()
+
+
+def _assumptions(root: Path) -> list[dict[str, Any]]:
+    """The assumptions registered during the checks: none, said honestly.
+
+    A ship check runs no model and no plan step, so it registers no
+    assumptions. The field stays in the schema so a report from a run that
+    did carry assumptions is shaped the same.
+    """
+    return []
+
+
+def report(
+    root: Path,
+    *,
+    state_dir: Path,
+    trust_project: bool = False,
+    out: TextIO | None = None,
+    width: int = 60,
+) -> ReportOutcome:
+    """Run the gates and write the report. The exit code is the check's."""
+    import io
+
+    import ract as ract_package
+    from ract import trust
+    from ract.source_digest import GOLDEN_HASH_CONSTANT
+    from ract.ship_check import EXIT_INVALID
+
+    stream = out if out is not None else io.StringIO()
+    root = Path(root)
+    try:
+        manifest = load_manifest(root, builtin_ids())
+    except ManifestError as exc:
+        return ReportOutcome(EXIT_INVALID, message=f"invalid manifest: {exc}")
+    if manifest is None:
+        return ReportOutcome(EXIT_INVALID, message=f"no {MANIFEST_NAME} in {root}")
+    try:
+        if trust_project:
+            trust.allow_for_this_process(root)
+        items = [i for i in trust.trust_items(root) if i.kind != "ship"]
+        allowed = trust.allowed_with(root, [*items, trust.ship_item(manifest.digest)])
+    except Exception as exc:  # noqa: BLE001 -- a hostile project file: refused, not a crash
+        return ReportOutcome(
+            EXIT_INVALID, message=f"the project's trust items cannot be read ({exc})"
+        )
+    if not allowed:
+        return ReportOutcome(
+            EXIT_INVALID,
+            message=(
+                f"{MANIFEST_NAME} is not trusted here (or changed since); review it, then "
+                "run `ract trust`, or pass --trust-project for this run"
+            ),
+        )
+    result = run_check(root, manifest)
+    commit = _head_commit(root)
+    body: dict[str, Any] = {
+        "schema": REPORT_SCHEMA,
+        "commit": commit or "",
+        "dirty": _tree_dirty(root),
+        "ract_version": ract_package.__version__,
+        "source_digest": GOLDEN_HASH_CONSTANT,
+        "manifest_digest": manifest.digest,
+        "gates": [
+            {
+                "id": r.gate.id,
+                "phase": r.gate.phase,
+                "kind": r.gate.kind,
+                "blocking": r.gate.blocking,
+                "word": r.word,
+                "duration_ms": r.duration_ms,
+                "note": r.note,
+                "findings": [_finding_json(f) for f in r.findings],
+            }
+            for r in result.results
+        ],
+        "offline": True,
+        "network_used": False,
+        "assumptions": _assumptions(root),
+        "time": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"),
+    }
+    body["report_digest"] = _report_digest(body)
+    body["signature"] = "unsigned"
+    folder = _state_folder(state_dir, root)
+    folder.mkdir(parents=True, exist_ok=True)
+    stamp = body["time"].replace(":", "").replace("-", "")
+    path = folder / f"report-{stamp}-{body['report_digest'][:8]}.json"
+    path.write_text(json.dumps(body, indent=2) + "\n", encoding="utf-8")
+    _print_report_screen(stream, root, body, result, width)
+    if out is None:
+        _echo(stream)
+    return ReportOutcome(result.exit_code, report_path=path)
+
+
+def _counts(words: list[str]) -> str:
+    order = ("pass", "fail", "warn", "not_run")
+    parts = [f"{words.count(word)} {word}" for word in order if words.count(word)]
+    return ", ".join(parts) or "no gates"
+
+
+def _severity_counts(findings: list[dict[str, Any]]) -> str:
+    order = ("critical", "high", "medium", "low", "info")
+    parts = []
+    for severity in order:
+        n = sum(1 for f in findings if f.get("severity") == severity)
+        if n:
+            parts.append(f"{n} {severity}")
+    return ", ".join(parts) or "none"
+
+
+def _print_report_screen(
+    stream: TextIO,
+    root: Path,
+    body: dict[str, Any],
+    result: CheckResult,
+    width: int,
+) -> None:
+    """The report screen: the summary shape of docs/ux/v07/golden/ship_report_60.txt."""
+    from ract.ship_cli import _shown
+
+    print(f"ship report: {_shown(root.name)}", file=stream)
+    print("", file=stream)
+    commit = str(body.get("commit", ""))
+    print(f"commit: {commit[:12] or '(none)'} (HEAD)", file=stream)
+    print(f"tree: {'dirty' if body.get('dirty') else 'clean'}", file=stream)
+    print(f"RACT version: {body.get('ract_version', '')}", file=stream)
+    print(f"manifest hash: {str(body.get('manifest_digest', ''))[:12]}", file=stream)
+    print(f"gates: {_counts([r.word for r in result.results])}", file=stream)
+    all_findings = [f for r in result.results for f in r.findings]
+    print(
+        f"findings: {_severity_counts([_finding_json(f) for f in all_findings])}",
+        file=stream,
+    )
+    print(f"signature: {body.get('signature', 'unsigned')}", file=stream)
+    digest = str(body.get("report_digest", ""))
+    print("report digest:", file=stream)
+    for n in range(0, len(digest), 32):
+        print(f"  {digest[n : n + 32]}", file=stream)
+    print("", file=stream)
+    if result.passed:
+        print(CLOSING_SENTENCE, file=stream)
+    else:
+        print(
+            "These checks did not all pass. This is a record of the checks "
+            "listed, not a security audit.",
+            file=stream,
+        )
+
+
+def _echo(stream: TextIO) -> None:
+    """The report's screen text when no stream was given: shown, not lost."""
+    import io
+    import sys
+
+    if isinstance(stream, io.StringIO):
+        sys.stdout.write(stream.getvalue())
+
+
+def _finding_json(f: Any) -> dict[str, Any]:
+    return {
+        "id": getattr(f, "id", ""),
+        "source": getattr(f, "source", ""),
+        "severity": getattr(f, "severity", ""),
+        "category": getattr(f, "category", ""),
+        "file": getattr(f, "file", ""),
+        "line": getattr(f, "line", 0),
+        "evidence_ref": getattr(f, "evidence_ref", ""),
+        "remediation": getattr(f, "remediation", ""),
+        "tool": getattr(f, "tool", ""),
+    }
+
+
+def _load_report(path: Path) -> dict[str, Any] | None:
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return None
+    if not isinstance(data, dict) or data.get("schema") != REPORT_SCHEMA:
+        return None
+    return data
+
+
+def _blocking_failure(report_body: dict[str, Any]) -> bool:
+    gates = report_body.get("gates") or []
+    return any(
+        isinstance(g, dict) and g.get("blocking") and g.get("word") != "pass"
+        for g in gates
+        if isinstance(gates, list)
+    )
+
+
+def approval_path(report_path: Path) -> Path:
+    """The approval record sits beside its report."""
+    return Path(report_path).with_name(Path(report_path).stem + ".approval.json")
+
+
+@dataclass
+class _OperatorSigner:
+    """The operator's public key with a way to sign (the unlocked private key)."""
+
+    key_id: str
+    _private: Any
+    _public: Any
+
+    def sign_message(self, message: bytes) -> bytes:
+        return self._private.sign(message)
+
+    def verify(self, signature: bytes, message: bytes) -> bool:
+        return self._public.verify(signature, message)
+
+
+def _operator_key() -> _OperatorSigner | None:
+    """The operator's key when one is set up here, else None (approve stays unsigned)."""
+    try:
+        from ract.policy import operator_key
+
+        key = operator_key.load_public()
+        passphrase = operator_key.read_passphrase()
+        private_key = operator_key.unlock(passphrase)
+    except Exception:  # noqa: BLE001 -- no key, a closed terminal or a wrong passphrase: unsigned
+        return None
+    return _OperatorSigner(key.key_id, private_key, key)
+
+
+def _b64(data: bytes) -> str:
+    import base64
+
+    return base64.b64encode(data).decode("ascii")
+
+
+def _unb64(text: Any) -> bytes | None:
+    import base64
+
+    if not isinstance(text, str):
+        return None
+    try:
+        return base64.b64decode(text, validate=True)
+    except Exception:  # noqa: BLE001 -- malformed base64 is "does not verify"
+        return None
+
+
+def approve(
+    root: Path,
+    report_path: Path,
+    *,
+    reason: str,
+    state_dir: Path,
+    interactive: bool | None = None,
+    out: TextIO | None = None,
+) -> ReportOutcome:
+    """Record a human approval of a report. Terminal-only; refused headless."""
+    import sys
+
+    from ract import turn_context
+
+    root = Path(root)
+    report_path = Path(report_path)
+    body = _load_report(report_path)
+    if body is None:
+        return ReportOutcome(
+            EXIT_REFUSED, message="the report is unread or not a report"
+        )
+    digest = str(body.get("report_digest", ""))
+
+    def _screen_header(stream: TextIO) -> None:
+        from ract.ship_cli import _shown
+
+        print(f"ship approve: report {digest[:12]}", file=stream)
+        gates = body.get("gates") or []
+        words = [str(g.get("word", "")) for g in gates if isinstance(g, dict)]
+        print(f"summary: {_counts(words)}", file=stream)
+        blocking = [
+            g
+            for g in gates
+            if isinstance(g, dict) and g.get("blocking") and g.get("word") != "pass"
+        ]
+        if blocking:
+            names = ", ".join(f"{g.get('id')} ({g.get('word')})" for g in blocking[:3])
+            print(f"blocking: {_shown(names)}", file=stream)
+        print("", file=stream)
+
+    if _blocking_failure(body):
+        if out is not None:
+            _screen_header(out)
+            print(
+                "the report has a blocking failure, so approval is refused.", file=out
+            )
+            print("nothing was recorded.", file=out)
+        return ReportOutcome(EXIT_REFUSED, message="the report has a blocking failure")
+    head = _head_commit(root)
+    if head is None or body.get("commit") != head:
+        return ReportOutcome(
+            EXIT_REFUSED,
+            message="the report is for another commit; run the checks again on this one",
+        )
+    if _tree_dirty(root):
+        return ReportOutcome(
+            EXIT_REFUSED, message="the working tree is dirty; commit or stash first"
+        )
+    if interactive is None:
+        interactive = (
+            sys.stdin.isatty()
+            and sys.stdout.isatty()
+            and not turn_context.has_reporter()
+        )
+    if not interactive:
+        return ReportOutcome(
+            EXIT_REFUSED,
+            message="approving needs a person at a terminal; it is never done headless",
+        )
+    if not reason or not reason.strip():
+        return ReportOutcome(EXIT_REFUSED, message="an approval needs a reason")
+    record: dict[str, Any] = {
+        "schema": APPROVAL_SCHEMA,
+        "report_digest": body.get("report_digest", ""),
+        "reason": reason.strip()[:500],
+        "time": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"),
+    }
+    key = _operator_key()
+    if key is not None:
+        record["key_id"] = key.key_id
+        raw = key.sign_message(dumps_jcs(record))
+        record["signature"] = {
+            "format": "ed25519",
+            "key_id": key.key_id,
+            "signature": _b64(raw),
+        }
+    else:
+        record["key_id"] = "unsigned"
+        record["signature"] = "unsigned"
+    path = approval_path(report_path)
+    path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    if out is not None:
+        from ract.ship_cli import _shown
+
+        print(f"ship approve: report {digest[:12]}", file=out)
+        print("", file=out)
+        print(f"approval: {_shown(str(path))}", file=out)
+        if record["signature"] == "unsigned":
+            print(
+                "the approval is a note (no operator key here); "
+                "--require-approval does not accept it",
+                file=out,
+            )
+    return ReportOutcome(EXIT_PASSED, report_path=path)
+
+
+def _approval_holds(root: Path, report_path: Path, state_dir: Path) -> tuple[bool, str]:
+    """(holds, why not): the approval exists, names this digest and verifies."""
+    path = approval_path(report_path)
+    if not path.is_file():
+        return False, "no approval record beside the report"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return False, "the approval record is unreadable"
+    if not isinstance(data, dict) or data.get("schema") != APPROVAL_SCHEMA:
+        return False, "the approval record is not an approval"
+    body = _load_report(report_path)
+    if body is None or data.get("report_digest") != body.get("report_digest"):
+        return False, "the approval names another report digest"
+    signature = data.get("signature")
+    if signature == "unsigned":
+        return (
+            False,
+            "the approval is unsigned, and --require-approval needs one that verifies",
+        )
+    if not isinstance(signature, dict):
+        return False, "the approval's signature is not readable"
+    try:
+        from ract.policy import operator_key
+
+        key = operator_key.pinned()
+        if key is None:
+            key = operator_key.load_public()
+    except Exception:  # noqa: BLE001 -- no key here: nothing can verify
+        return False, "no operator public key is set up on this machine"
+    if key is None:
+        return False, "no operator public key is set up on this machine"
+    raw = _unb64(signature.get("signature"))
+    if raw is None:
+        return False, "the approval's signature is not readable"
+    message = dumps_jcs({k: v for k, v in data.items() if k != "signature"})
+    if not key.verify(raw, message):
+        return False, "the approval's signature does not verify"
+    return True, ""
+
+
+def verify(
+    root: Path,
+    report_path: Path,
+    *,
+    require_approval: bool,
+    state_dir: Path,
+    commit: str | None = None,
+    out: TextIO | None = None,
+    json_output: bool = False,
+) -> ReportOutcome:
+    """Check the report's digest, its commit and (when asked) its approval."""
+    import json as _json
+    import sys
+
+    root = Path(root)
+    report_path = Path(report_path)
+    stream = out or sys.stdout
+    facts: dict[str, Any] = {
+        "schema": "ract.ship.verify/1",
+        "hold": False,
+        "checks": [],
+    }
+
+    def note(check: str, ok: bool, detail: str = "") -> None:
+        facts["checks"].append({"check": check, "ok": ok, "detail": detail})
+
+    def say(message: str) -> None:
+        if json_output:
+            return
+        print(message, file=stream)
+
+    def finish(code: int, hold: bool = False) -> ReportOutcome:
+        if json_output:
+            facts["hold"] = hold
+            print(_json.dumps(facts, indent=2), file=stream)
+        return ReportOutcome(code)
+
+    body = _load_report(report_path)
+    if body is None:
+        say("the report is unread or not a report")
+        note("readable", False, "not a report")
+        return finish(EXIT_FAILED)
+
+    # The screen shape is docs/ux/v07/golden/ship_verify_60.txt: the facts of
+    # each check, then one result line, then the note that goes with it.
+    def _screen(
+        hold: bool,
+        digest_line: str,
+        commit_line: str,
+        approval_line: str,
+        result_line: str,
+        tail: str,
+    ) -> None:
+        say(f"ship verify: report {str(body.get('report_digest', ''))[:12]}")
+        say("")
+        say(digest_line)
+        say(commit_line)
+        say(approval_line)
+        say("")
+        say(result_line)
+        if tail:
+            say(tail)
+
+    recorded = body.get("report_digest", "")
+    digest_ok = bool(recorded) and _report_digest(body) == recorded
+    if not digest_ok:
+        note("digest", False)
+        if not json_output:
+            _screen(
+                False,
+                "report digest: changed",
+                f"commit: {str(body.get('commit', ''))[:12]}",
+                "approval: not looked at",
+                f"result: the report does not hold (exit {EXIT_FAILED})",
+                "",
+            )
+        return finish(EXIT_FAILED)
+    note("digest", True)
+    expected = commit or _head_commit(root)
+    commit_ok = body.get("commit") == expected
+    if not commit_ok:
+        note("commit", False)
+        if not json_output:
+            _screen(
+                False,
+                "report digest: present",
+                f"commit: {str(body.get('commit', ''))[:12]}, not HEAD "
+                f"{str(expected)[:12]}",
+                "approval: not looked at",
+                f"result: the report is stale (exit {EXIT_FAILED})",
+                "",
+            )
+        return finish(EXIT_FAILED)
+    note("commit", True)
+    if body.get("dirty"):
+        note("clean tree", False)
+        if not json_output:
+            _screen(
+                False,
+                "report digest: present",
+                f"commit: HEAD ({str(expected)[:12]})",
+                "approval: not looked at",
+                f"result: the tree was dirty when the checks ran (exit {EXIT_FAILED})",
+                "",
+            )
+        return finish(EXIT_FAILED)
+    note("clean tree", True)
+    approval_line = "approval: not required"
+    tail = ""
+    if require_approval:
+        holds, why = _approval_holds(root, report_path, state_dir)
+        note("approval", holds, why)
+        if not holds:
+            if "unsigned" in why:
+                approval_line = "approval: unsigned (a note, no operator signature)"
+                result_line = f"result: approval unsigned (exit {EXIT_NO_APPROVAL})"
+                tail = "a note is not proof; --require-approval does not accept it"
+            else:
+                approval_line = "approval: missing"
+                result_line = f"result: approval is missing (exit {EXIT_NO_APPROVAL})"
+                tail = "CI cannot approve. A person runs ship approve."
+            if not json_output:
+                _screen(
+                    False,
+                    "report digest: present",
+                    f"commit: HEAD ({str(expected)[:12]})",
+                    approval_line,
+                    result_line,
+                    tail,
+                )
+            return finish(EXIT_NO_APPROVAL)
+        approval_line = "approval: it verifies"
+    if not json_output:
+        _screen(
+            True,
+            "report digest: present",
+            f"commit: HEAD ({str(expected)[:12]})",
+            approval_line,
+            f"result: the report holds (exit {EXIT_PASSED})",
+            "",
+        )
+    return finish(EXIT_PASSED, hold=True)
+
+
+def latest_report(root: Path, state_dir: Path) -> Path | None:
+    """The newest report for this repository, or None when there is none."""
+    folder = _state_folder(Path(state_dir), Path(root))
+    if not folder.is_dir():
+        return None
+    reports = sorted(folder.glob("report-*.json"))
+    return reports[-1] if reports else None

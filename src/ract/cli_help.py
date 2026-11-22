@@ -109,7 +109,7 @@ VERB_DESCRIPTIONS: dict[str, str] = {
     "undo": "Reverse the last RACT turn: restore the files it replaced, remove the files it created.",
     "redo": "Reverse the last undo.",
     "setup": "Check this machine, choose a local or cloud model, and write a working ract.yaml.",
-    "ship": "Run the gates in ract.ship.yaml; never deploys or pushes.",
+    "ship": "Run the gates in ract.ship.yaml (`check`), write the evidence `report`, record a person's `approve` at a terminal, and `verify` a report with or without its approval; never deploys, publishes or pushes.",
     "trust": "Trust this repository's own commands and endpoints (hooks, MCP servers, gates), or list and remove trust.",
     "policy": "The operator key and the signed tier-3 grant: keygen, init --guided, add-rule, sign, status, revoke.",
     # Skills / marketplace

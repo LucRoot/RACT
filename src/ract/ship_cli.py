@@ -81,16 +81,133 @@ def ship_command(argv: list[str], *, out: TextIO | None = None) -> int:
         help="run this repository's own commands (hooks, MCP servers, gates) "
         "for this run, as if trusted; a setting in the repository cannot do this",
     )
+    check.add_argument(
+        "--json",
+        dest="json_output",
+        action="store_true",
+        help="one JSON document with the per-gate results",
+    )
+    report_verb = verbs.add_parser(
+        "report", help="Run the declared gates and write the evidence report."
+    )
+    report_verb.add_argument(
+        "--trust-project",
+        action="store_true",
+        help="run this repository's own commands (hooks, MCP servers, gates) "
+        "for this run, as if trusted; a setting in the repository cannot do this",
+    )
+    report_verb.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        help="also write the report to this path (the state folder copy is always written)",
+    )
+    report_verb.add_argument(
+        "--json",
+        dest="json_output",
+        action="store_true",
+        help="print the report's JSON document instead of the screen summary",
+    )
+    approve_verb = verbs.add_parser(
+        "approve", help="Record a person's approval of a report (terminal only)."
+    )
+    approve_verb.add_argument(
+        "report",
+        type=Path,
+        nargs="?",
+        default=None,
+        help="the report file (default: the newest report for this repository)",
+    )
+    approve_verb.add_argument("--reason", default="", help="why this is approved")
+    verify_verb = verbs.add_parser(
+        "verify", help="Check that a report holds, optionally with an approval."
+    )
+    verify_verb.add_argument(
+        "report",
+        type=Path,
+        nargs="?",
+        default=None,
+        help="the report file (default: the newest report for this repository)",
+    )
+    verify_verb.add_argument(
+        "--require-approval",
+        action="store_true",
+        help="exit 3 unless an approval of this report exists and verifies",
+    )
+    verify_verb.add_argument(
+        "--commit", default=None, help="check against this commit instead of HEAD"
+    )
+    verify_verb.add_argument(
+        "--json",
+        dest="json_output",
+        action="store_true",
+        help="one JSON document with the facts",
+    )
     try:
         args = parser.parse_args(argv)
     except SystemExit as exc:
         return EXIT_INVALID if exc.code else 0
-    if args.verb != "check":
-        parser.print_help(stream)
-        return EXIT_INVALID
-    return check_project(
-        _project_root(Path.cwd()), trust_project=args.trust_project, out=stream
-    )
+    root = _project_root(Path.cwd())
+    if args.verb == "check":
+        if args.json_output:
+            from ract.ship_json import check_json
+
+            return check_json(root, trust_project=args.trust_project, out=stream)
+        return check_project(root, trust_project=args.trust_project, out=stream)
+    from ract.core.keys import _default_state_dir
+    from ract import ship_report as report_module
+
+    state_dir = _default_state_dir()
+    if args.verb in ("approve", "verify") and args.report is None:
+        from ract.ship_report import latest_report
+
+        args.report = latest_report(root, state_dir)
+        if args.report is None:
+            print(
+                "no report found: run `ract ship report` first (its screen ends with "
+                "the report digest)",
+                file=stream,
+            )
+            return EXIT_INVALID
+    if args.verb == "report":
+        outcome = report_module.report(
+            root,
+            state_dir=state_dir,
+            trust_project=args.trust_project,
+            out=stream,
+        )
+        if args.json_output and outcome.report_path is not None:
+            print(outcome.report_path.read_text(encoding="utf-8"), end="", file=stream)
+            return outcome.returncode
+        if args.out is not None and outcome.report_path is not None:
+            import shutil
+
+            args.out.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(outcome.report_path, args.out)
+            print(f"report copied to: {args.out}", file=stream)
+        return outcome.returncode
+    if args.verb == "approve":
+        outcome = report_module.approve(
+            root,
+            args.report,
+            reason=args.reason,
+            state_dir=state_dir,
+            out=stream,
+        )
+        return outcome.returncode
+    if args.verb == "verify":
+        outcome = report_module.verify(
+            root,
+            args.report,
+            require_approval=args.require_approval,
+            state_dir=state_dir,
+            commit=args.commit,
+            out=stream,
+            json_output=args.json_output,
+        )
+        return outcome.returncode
+    parser.print_help(stream)
+    return EXIT_INVALID
 
 
 def _project_root(here: Path) -> Path:
