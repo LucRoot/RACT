@@ -34,6 +34,7 @@ from ract.trace.events import (
     Event,
     EventChain,
     EventKind,
+    canonical_payload_bytes,
     hash_event,
 )
 
@@ -214,17 +215,13 @@ class JsonlEventWriter:
         # silently break the chain -- ``EventReader.load`` would then
         # raise ChainBrokenError on the NEXT read.
         #
-        # A tail-only replay is sufficient: reading the LAST line of
-        # the JSONL gives us the current ``hash`` value, which is what
-        # the next event's ``prev_hash`` must reference. Middle-line
-        # corruption is deferred to ``EventReader.load`` (which walks
-        # the full file and re-verifies every hash link).
-        #
-        # Tail-corruption (Lens F H2 closure): if the last line fails
-        # to parse we fall back to the second-to-last event's hash and
-        # WARN -- matching the manifest_ledger / WAL / workspace-chain
-        # tolerant idiom. Genesis (empty file) stays GENESIS.
-        self._reseed_tip_from_disk()
+        # V7-11: the file is read through the one loader, bounded by
+        # the 64 MiB read cap. A torn tail or a refused line makes a
+        # plain reopen refuse in words (:class:`TraceOpenRefused`); a
+        # resumed run converts that to the same plain message as any
+        # other trace failure, and repair (``repair_on_open=True``)
+        # trims the torn tail before anything is appended.
+        self._reseed_tip_from_disk(repair=repair_on_open)
         # v0.5.1 spec-completeness module_03: opt-in repair on open.
         # Default OFF -- automatic repair is aggressive because it
         # writes new events during __init__. Callers who want to
@@ -239,154 +236,70 @@ class JsonlEventWriter:
         """The run id this writer stamps into every event."""
         return self.chain.run_id
 
-    def _reseed_tip_from_disk(self) -> None:
+    def _reseed_tip_from_disk(self, *, repair: bool = False) -> None:
         """Replay the on-disk tail so ``self.chain.tip_hash`` matches disk.
 
-        v0.5.1 module_09 (Lens F H1 closure). Called from
-        ``__init__``; a fresh (missing or zero-byte) file leaves the
-        chain's default GENESIS tip in place. A well-formed tail line
-        seeds ``tip_hash`` from its ``hash`` field. A malformed tail
-        line falls back to the second-to-last well-formed line's hash
-        (Lens F H2 tail-tolerant alignment) and WARN-logs so the
-        operator sees the recovery.
-
-        The full-chain re-verification is intentionally deferred to
-        :meth:`EventReader.load` -- that path already re-hashes every
-        event to catch middle-line tamper. Re-running it in the
-        writer's hot construction path would add O(N) startup on
-        every reopen, which is a real cost for long-running loops.
+        V7-11: the file is read through the one loader
+        (:func:`read_trace_document`), bounded by the 64 MiB read cap.
+        A file that ends in a torn tail, or holds a refused line,
+        refuses a plain reopen in words (:class:`TraceOpenRefused`) --
+        the run's trace open converts it to the same plain message as
+        any other trace failure, and ``ract trace repair --apply``
+        (``repair_on_open=True``) trims the torn tail (only when one is
+        there) before anything is appended, so the next append lands on
+        the seeded chain tip and the log verifies whole. A missing or
+        zero-byte file leaves GENESIS in place.
         """
-        # SP Q6 [NIT] amendment: collapse the stat() + read_bytes()
-        # TOCTOU pair into a single read_bytes() call; a concurrent
-        # writer growing/shrinking the file between the two syscalls
-        # cannot then mislead the seed decision. A missing file
-        # (post-stat unlink) surfaces as FileNotFoundError; a permission
-        # flip surfaces as PermissionError. Both are handled below.
         if not self.path.is_file():
             return
-        try:
-            raw = self.path.read_bytes()
-        except OSError as exc:
-            _LOG.warning(
-                "JsonlEventWriter: could not read %s to reseed tip_hash "
-                "(errno=%r); starting from GENESIS. New appends will "
-                "break the chain if the file already carries events.",
-                self.path,
-                exc,
+        doc = read_trace_document(self.path)
+        if doc.refusal_count:
+            first = doc.refusals[0].reason if doc.refusals else "a line was refused"
+            raise TraceOpenRefused(
+                f"JsonlEventWriter: {self.path} holds a refused line, so it is "
+                f"not reopened: {first}. Inspect the trace and repair it (or "
+                "remove it and start the run again) before a writer opens it."
             )
-            return
-        if not raw:
-            return
-        # SP Q6 [DEFECT] amendment: a UTF-8 decode failure on the
-        # events.jsonl file means the on-disk state is unreadable by
-        # the writer. Falling through to GENESIS would silently break
-        # the chain (the new writer would append with prev_hash=0*32
-        # while the file already carries hex-encoded event lines whose
-        # tail hash disagrees). Refuse construction instead -- the
-        # operator inspects and repairs before the writer produces
-        # bytes.
-        try:
-            text = raw.decode("utf-8", errors="strict")
-        except UnicodeDecodeError as exc:
-            raise ChainBrokenError(
-                f"JsonlEventWriter: {self.path} is not valid UTF-8 "
-                f"({exc}); refusing to reseed to GENESIS because that "
-                "would silently break the chain. Inspect the file and "
-                "repair (or delete + restart the run) before reopening."
-            ) from exc
-        lines = [line for line in text.split("\n") if line.strip()]
-        if not lines:
-            return
-        # Walk from the tail forward: the FIRST parseable line from
-        # the end wins. Malformed tail lines are dropped with WARN
-        # (Lens F H2 alignment with the WAL/manifest-ledger tolerant
-        # pattern). Middle-line corruption is not detected here --
-        # ``EventReader.load`` is the full-verify surface.
-        dropped_tail = 0
-        seed_hash: bytes | None = None
-        for candidate in reversed(lines):
-            try:
-                data = json.loads(candidate)
-                event = Event.from_canonical_dict(data)
-                seed_hash = event.hash
-                break
-            except (json.JSONDecodeError, ValueError, KeyError, TypeError) as exc:
-                dropped_tail += 1
-                _LOG.warning(
-                    "JsonlEventWriter: %s tail line dropped (torn "
-                    "write?): %s. Falling back to prior line.",
-                    self.path,
-                    exc,
+        if doc.torn_tail:
+            if not repair:
+                raise TraceOpenRefused(
+                    f"JsonlEventWriter: {self.path} ends in a torn tail "
+                    f"({doc.torn_reason}). A plain reopen refuses it so the "
+                    "chain cannot fork mid-file: run `ract trace repair "
+                    "--apply` (repair trims a torn tail), or remove the file "
+                    "and start the run again."
                 )
-        if seed_hash is None:
-            _LOG.warning(
-                "JsonlEventWriter: %s has %d line(s) but none parse as "
-                "an Event; starting from GENESIS. New appends will "
-                "break the chain until the file is repaired.",
-                self.path,
-                len(lines),
-            )
-            return
-        self.chain.tip_hash = seed_hash
-        if dropped_tail:
-            _LOG.warning(
-                "JsonlEventWriter: %s reseeded tip_hash after "
-                "dropping %d torn tail line(s).",
-                self.path,
-                dropped_tail,
-            )
-            # SP amendment (Ox Alpha co-build Fork 2 companion
-            # rule): the writer MUST truncate the file to the
-            # end of the last good line before allowing new
-            # appends -- else the next emit() writes AFTER the
-            # torn bytes, sandwiching them mid-file. A subsequent
-            # EventReader.load walks the sandwich and raises
-            # ChainBrokenError on the (now middle) torn line.
-            # Rebuild the text with only the SEEDED prefix
-            # (through the seed_hash's own line) so the tail
-            # picks up cleanly.
-            #
-            # The seed line lives at some position in ``lines``;
-            # rebuild the file with the prefix ending just after
-            # that line. To locate it: scan from tail forward
-            # again, this time keeping the byte length of the
-            # kept prefix.
-            #
-            # We do this by re-parsing lines and stopping at the
-            # first line-from-end whose hash equals seed_hash.
-            kept_prefix_bytes = 0
-            for candidate in lines:
-                try:
-                    data = json.loads(candidate)
-                    ev = Event.from_canonical_dict(data)
-                except (json.JSONDecodeError, ValueError, KeyError, TypeError):
-                    # A malformed non-tail line here would mean
-                    # the file has been corrupted beyond the
-                    # tail-tolerant scope; keep whatever we have
-                    # so far and stop. EventReader.load will
-                    # raise on the next verify -- correct.
-                    break
-                kept_prefix_bytes += len(candidate.encode("utf-8")) + 1  # +1 for \n
-                if ev.hash == seed_hash:
-                    break
+            # Repair trims the torn tail (only when one is there): the
+            # file is rebuilt to the end of the last readable event so
+            # the next append lands on the seeded chain tip cleanly.
             try:
                 with self.path.open("r+b") as fh:
-                    fh.truncate(kept_prefix_bytes)
+                    fh.truncate(doc.good_bytes)
                 _LOG.warning(
                     "JsonlEventWriter: %s truncated to %d bytes "
                     "to reclaim torn tail; next append lands "
                     "on the seeded chain tip cleanly.",
                     self.path,
-                    kept_prefix_bytes,
+                    doc.good_bytes,
                 )
             except OSError as exc:
                 _LOG.warning(
                     "JsonlEventWriter: %s truncate failed (%s); "
-                    "next append will chain-fork mid-file. "
-                    "Operator repair required.",
+                    "the torn tail is still there and a later "
+                    "verify reports it. Operator repair required.",
                     self.path,
                     exc,
                 )
+        if doc.events:
+            self.chain.tip_hash = doc.events[-1].hash
+        elif doc.size:
+            _LOG.warning(
+                "JsonlEventWriter: %s has %d byte(s) but none parse as "
+                "an Event; starting from GENESIS. New appends will "
+                "break the chain until the file is repaired.",
+                self.path,
+                doc.size,
+            )
 
     def add_mirror(self, sink: Any) -> None:
         """Register an additional sink invoked with each appended event.
@@ -538,6 +451,16 @@ class JsonlEventWriter:
         # so a hash re-verification path can bytes-compare the on-disk
         # line to :func:`canonical_payload_bytes` output.
         line = dumps_jcs(event.to_canonical_dict()).decode("utf-8")
+        # V7-11: a line the run writes must be a line the loader reads.
+        # The loader refuses any line over TRACE_LINE_MAX_BYTES, so the
+        # event is refused HERE, in words naming the cap, before
+        # anything is written.
+        if len(line) + 1 > TRACE_LINE_MAX_BYTES:
+            raise TraceLineTooLong(
+                f"the {event.kind} event's line would be {len(line) + 1} "
+                f"bytes, over the 1 MiB line cap ({TRACE_LINE_MAX_BYTES} "
+                "bytes); nothing was written"
+            )
         # v0.5.1 spec-completeness module_03: fsync inside the lock
         # is the write-first invariant (04-RACT-DESIGN §5.1.2). The
         # context-manager close alone flushes the Python buffer to
@@ -636,6 +559,344 @@ class JsonlEventWriter:
 
 
 # ---------------------------------------------------------------------------
+# The one loader (V7-11): every reader of trace-event lines comes here.
+# ---------------------------------------------------------------------------
+
+
+# The read cap. A trace over this size is refused in words before any
+# byte is read (the size is checked with stat first), and no read takes
+# more than this cap plus one byte.
+TRACE_READ_CAP_BYTES: int = 64 * 1024 * 1024
+# The cap on one line. A line over this size is refused in words; the
+# run's writer refuses such an event before it is written (see
+# ``TraceLineTooLong``).
+TRACE_LINE_MAX_BYTES: int = 1024 * 1024
+# How many refused lines the loader keeps in words; the rest are counted.
+TRACE_REFUSALS_KEPT: int = 100
+
+
+class TraceDocumentRefused(ValueError):
+    """A trace file the loader refuses before reading it, in words.
+
+    Typed, so a caller can refuse a trace without catching a bare
+    ``ValueError``: the file is over the read cap, cannot be measured or
+    cannot be read. The message says which, and nothing was read past
+    the cap.
+    """
+
+
+class TraceOpenRefused(ChainBrokenError):
+    """A trace a writer refuses to reopen, in words.
+
+    The file ends in a torn tail, or holds a refused line, so appends
+    would chain-fork mid-file. A plain reopen refuses (this exception,
+    in words); a resumed run converts it to the same plain message as
+    any other trace failure; ``ract trace repair --apply``
+    (``repair_on_open=True``) trims the torn tail and reopens cleanly.
+    It subclasses :class:`ChainBrokenError` so existing callers that
+    treat an unchainable trace as broken keep working.
+    """
+
+
+class TraceLineTooLong(ValueError):
+    """An event whose line would exceed the 1 MiB line cap.
+
+    Raised by the writer before the event is written, in words naming
+    the cap: the loader refuses any line over
+    :data:`TRACE_LINE_MAX_BYTES`, so such an event would read as
+    damaged the moment it was written. The run's writer converts this
+    to the same trace failure the whole-file cap raises
+    (:class:`ract.trace.run_trace.TraceWriteError`, the failure
+    recorded on the writer).
+    """
+
+
+@dataclass(frozen=True)
+class TraceRefusal:
+    """One refused line: where it is and why, in words."""
+
+    line_number: int
+    offset: int
+    reason: str
+
+
+@dataclass(frozen=True)
+class ParsedLine:
+    """The loader's result for one line.
+
+    ``event`` is set when the line is a readable event. Otherwise
+    ``reason`` carries the refusal in words, ``kind`` names the failure
+    class (``utf8``, ``json``, ``not-json``, ``shape``, ``canonical``,
+    ``nul``, ``size``, or ``blank``), and ``tail_tolerant`` says whether
+    the class is a torn-tail shape (a cut write: bad UTF-8, bad JSON, a
+    bad shape or a bad canonical form) rather than a refused shape (a
+    NUL byte or a line over the cap) in any position.
+    """
+
+    event: Event | None
+    reason: str | None = None
+    tail_tolerant: bool = False
+    kind: str = "event"
+
+
+@dataclass
+class TraceDocument:
+    """What the loader read from one trace file: bytes in, typed result out.
+
+    ``events`` are the readable events in order. ``refusals`` holds the
+    first :data:`TRACE_REFUSALS_KEPT` refused lines; ``refusal_count``
+    counts every one of them. ``torn_tail`` says the last line was cut
+    mid-write (tolerated, never silent: ``torn_reason`` says what was
+    dropped). ``good_bytes`` is the offset just after the last readable
+    event line, where a repair trims a torn tail.
+    """
+
+    path: Path
+    size: int
+    events: list[Event]
+    refusals: list[TraceRefusal]
+    refusal_count: int
+    torn_tail: bool
+    torn_reason: str
+    good_bytes: int
+
+
+# A line that cannot start a JSON document is refused without a parse,
+# so a file of millions of one-byte lines costs no parse per line.
+_JSON_STARTS = frozenset('{["-+0123456789tfnNI')
+_JSON_STARTS_BYTES = frozenset(b'{["-+0123456789tfnNI')
+_LINE_WHITESPACE_BYTES = frozenset(b" \t\r\x0b\x0c")
+
+
+def parse_trace_line(raw: bytes) -> ParsedLine:
+    """Parse one trace-event line: bytes in, an event or a refusal out.
+
+    The one place a trace line is decoded and parsed. Never raises for
+    line content: a ``MemoryError``, a deep nest, a huge integer, a
+    non-finite number, a lone surrogate, a non-BMP key or two keys equal
+    after Unicode normalisation are all refusals in words.
+    """
+    if b"\x00" in raw:
+        return ParsedLine(
+            None,
+            "the line holds a NUL byte; it is refused",
+            tail_tolerant=False,
+            kind="nul",
+        )
+    if len(raw) > TRACE_LINE_MAX_BYTES:
+        return ParsedLine(
+            None,
+            f"the line is {len(raw)} bytes, over the 1 MiB line cap "
+            f"({TRACE_LINE_MAX_BYTES} bytes); it is refused",
+            tail_tolerant=False,
+            kind="size",
+        )
+    try:
+        text = raw.decode("utf-8", errors="strict")
+    except UnicodeDecodeError as exc:
+        return ParsedLine(
+            None,
+            f"the line is not valid UTF-8 ({exc}); it is refused",
+            True,
+            "utf8",
+        )
+    stripped = text.strip()
+    if not stripped:
+        return ParsedLine(None, None, True, "blank")
+    first = stripped[:1]
+    if first not in _JSON_STARTS:
+        return ParsedLine(
+            None,
+            f"the line is not JSON (it starts with {first!r}); it is refused",
+            True,
+            "not-json",
+        )
+    try:
+        data = json.loads(stripped)
+    except Exception as exc:  # noqa: BLE001 -- one refusal for every bad line
+        if isinstance(exc, RecursionError):
+            return ParsedLine(
+                None,
+                f"the line nests too deep to parse ({exc}); it is refused",
+                True,
+                "json",
+            )
+        return ParsedLine(
+            None,
+            f"the line is not valid JSON ({type(exc).__name__}: {exc}); "
+            "it is refused",
+            True,
+            "json",
+        )
+    if not isinstance(data, dict):
+        return ParsedLine(
+            None, "the line is not a JSON object; it is refused", True, "shape"
+        )
+    try:
+        event = Event.from_canonical_dict(data)
+    except Exception as exc:  # noqa: BLE001 -- one refusal for every bad line
+        if isinstance(exc, RecursionError):
+            return ParsedLine(
+                None,
+                f"the line nests too deep to read as an event ({exc}); "
+                "it is refused",
+                True,
+                "shape",
+            )
+        return ParsedLine(
+            None,
+            f"the line is not a valid event (shape invalid: {exc}); "
+            "it is refused",
+            True,
+            "shape",
+        )
+    # The hash step re-canonicalises the payload; a payload that cannot
+    # be canonicalised (a non-BMP key, two keys equal after Unicode
+    # normalisation, a non-finite number, a lone surrogate) is refused
+    # here, at the loader, not at hash time.
+    try:
+        canonical_payload_bytes(event.payload)
+    except Exception as exc:  # noqa: BLE001 -- one refusal for every bad line
+        if isinstance(exc, RecursionError):
+            return ParsedLine(
+                None,
+                f"the line nests too deep to encode ({exc}); it is refused",
+                True,
+                "canonical",
+            )
+        return ParsedLine(
+            None,
+            f"the line cannot be canonically encoded "
+            f"({type(exc).__name__}: {exc}); it is refused",
+            True,
+            "canonical",
+        )
+    return ParsedLine(event)
+
+
+def read_trace_document(
+    path: Path | str,
+    *,
+    cap: int = TRACE_READ_CAP_BYTES,
+    keep_refusals: int = TRACE_REFUSALS_KEPT,
+) -> TraceDocument:
+    """Read one trace file through the one loader, bounded.
+
+    The size is checked with ``stat`` before anything is read; a file
+    over ``cap`` is refused in words (:class:`TraceDocumentRefused`) and
+    no read takes more than ``cap`` plus one byte. A missing file is an
+    empty document. Every line goes through :func:`parse_trace_line`;
+    refused lines are kept in words (the first ``keep_refusals``) and
+    counted, and a torn last line is reported on the document, never
+    skipped silently.
+    """
+    p = Path(path)
+    doc = TraceDocument(p, 0, [], [], 0, False, "", 0)
+    if not p.is_file():
+        return doc
+    try:
+        size = p.stat().st_size
+    except OSError as exc:
+        raise TraceDocumentRefused(
+            f"the trace {p} could not be measured: {exc}"
+        ) from exc
+    doc.size = size
+    if size > cap:
+        raise TraceDocumentRefused(
+            f"the trace {p} is {size} bytes, over the read cap of {cap} bytes "
+            f"({cap // (1024 * 1024)} MiB); nothing was read"
+        )
+    # Bound the READ, not only the result: at most cap plus one byte is
+    # read, after the stat check above refused anything bigger.
+    try:
+        with open(p, "rb") as fh:
+            raw = fh.read(cap + 1)
+    except OSError as exc:
+        raise TraceDocumentRefused(f"the trace {p} could not be read: {exc}") from exc
+    if len(raw) > cap:
+        raise TraceDocumentRefused(
+            f"the trace {p} grew past the read cap of {cap} bytes; "
+            "nothing was read"
+        )
+    if not raw:
+        return doc
+    chunks = raw.split(b"\n")
+    ends_with_newline = raw.endswith(b"\n")
+    if ends_with_newline:
+        chunks.pop()
+    last = len(chunks) - 1
+    consumed = 0
+    refusals = doc.refusals
+    for index, chunk in enumerate(chunks):
+        is_last = index == last
+        start = consumed
+        if not is_last or ends_with_newline:
+            consumed = start + len(chunk) + 1
+        else:
+            consumed = start + len(chunk)
+        if not chunk:
+            continue
+        # A NUL byte or an over-cap line is refused in words in any
+        # position (never tail-tolerant), so it takes the slow path.
+        if b"\x00" in chunk or len(chunk) > TRACE_LINE_MAX_BYTES:
+            line = chunk[:-1] if chunk.endswith(b"\r") else chunk
+            if not line.strip():
+                continue
+            parsed = parse_trace_line(line)
+            if parsed.event is not None:
+                doc.events.append(parsed.event)
+                doc.good_bytes = consumed
+                continue
+            reason = parsed.reason or "the line is empty; it is refused"
+            doc.refusal_count += 1
+            if len(refusals) < keep_refusals:
+                refusals.append(TraceRefusal(index + 1, start, reason))
+            continue
+        # Fast path: a line that cannot start a JSON document is refused
+        # (or, at the tail, torn) without a decode or a parse, so a file
+        # of millions of one-byte lines costs no parse per line.
+        first = chunk[0]
+        if (
+            first not in _JSON_STARTS_BYTES
+            and first not in _LINE_WHITESPACE_BYTES
+        ):
+            reason = (
+                "the line is not JSON (it starts with "
+                f"{chr(first)!r}); it is refused"
+            )
+            if is_last:
+                doc.torn_tail = True
+                doc.torn_reason = f"{reason} (the last line ends mid-write)"
+            else:
+                doc.refusal_count += 1
+                if len(refusals) < keep_refusals:
+                    refusals.append(TraceRefusal(index + 1, start, reason))
+            continue
+        line = chunk[:-1] if chunk.endswith(b"\r") else chunk
+        if not line.strip():
+            continue
+        parsed = parse_trace_line(line)
+        if parsed.event is not None:
+            doc.events.append(parsed.event)
+            doc.good_bytes = consumed
+            continue
+        reason = parsed.reason or "the line is empty; it is refused"
+        # A torn tail: the file's last line failing to parse (a cut
+        # write, or an operator edit at the end). Locked v0.5.1
+        # semantics: the valid prefix survives, the tail is WARN-dropped
+        # and reported in words -- never silent, never a raise. A NUL
+        # byte or a line over the cap is refused in any position.
+        if parsed.tail_tolerant and is_last:
+            doc.torn_tail = True
+            doc.torn_reason = f"{reason} (the last line ends mid-write)"
+            continue
+        doc.refusal_count += 1
+        if len(refusals) < keep_refusals:
+            refusals.append(TraceRefusal(index + 1, start, reason))
+    return doc
+
+
+# ---------------------------------------------------------------------------
 # Reader
 # ---------------------------------------------------------------------------
 
@@ -680,169 +941,37 @@ class EventReader:
     def iter_events(path: Path | str) -> Iterable[Event]:
         """Iterate the log's events (middle-strict, tail-tolerant).
 
-        v0.5.2 hardening module_05 (DA-B F-4.2/F-4.4/F-4.5): true
-        streaming generator. Never materializes the whole file --
-        a 1 GB trace log peaks at line-buffer memory during
-        iteration. Universal-newlines mode collapses both ``\n``
-        and ``\r\n`` line endings so a Windows-authored log parses
-        cleanly on POSIX and vice versa.
+        V7-11: every line is parsed by the one loader
+        (:func:`read_trace_document`), which bounds the read with
+        ``stat`` before reading (a file over the 64 MiB read cap is
+        refused in words), refuses a line that is not readable in words
+        (:class:`ChainBrokenError` with the loader's refusal), tolerates
+        a torn last line (WARN + drop, never silent), and never lets a
+        deep nest, a huge integer, a non-finite number, a lone surrogate
+        or a NUL escape as an exception.
 
-        Torn-tail handling (DA-B F-4.4): the last line is
-        allowed to fail strict UTF-8 decode; that ONE line is
-        retried with ``errors="replace"``, and if it still fails
-        json.loads it is WARN-dropped and iteration ends. Middle
-        lines are always strict -- a middle-line UTF-8 or JSON
-        error raises :class:`ChainBrokenError`.
-
-        Middle-line JSON errors continue to raise
-        :class:`ChainBrokenError` unchanged from v0.5.1
-        semantics.
+        Middle-line refusals raise :class:`ChainBrokenError` unchanged
+        from v0.5.1 semantics.
         """
         p = Path(path)
-        if not p.is_file():
-            return
-        # Read the file's total size ONCE so we can detect the
-        # final line without materializing every line. We compare
-        # the current handle position after each readline() to
-        # decide whether the just-read line is the tail. A
-        # concurrent writer that appends between the stat() and
-        # our readline() would grow the file; the extra bytes
-        # would just be picked up by the next readline() (the OS
-        # position tracker moves forward with each read).
-        try:
-            file_size = p.stat().st_size
-        except OSError:
-            file_size = 0
-        # SP amendment: open BINARY so we can measure real byte
-        # offsets AND retry the tail with errors="replace" without
-        # re-opening. Text mode (newline=None) would silently
-        # rewrite \r\n -> \n and hide CRLF corruption diagnostics.
-        with open(p, "rb") as fp:
-            line_index = 0
-            while True:
-                current_offset = fp.tell()
-                raw_bytes = fp.readline()
-                if not raw_bytes:
-                    break
-                # A well-terminated line ends in \n or \r\n; the
-                # LAST line in a torn-write file may lack a
-                # trailing newline. We treat "last line in the
-                # file" as torn-tail-tolerable regardless of
-                # newline presence -- this matches the v0.5.1
-                # semantics locked by
-                # ``test_event_chain_tolerates_truncated_tail``:
-                # a truncated-but-newline-terminated last line
-                # (operator edit corruption) is still tolerable.
-                # Middle lines never take the torn path.
-                #
-                # SP amendment (Ox Alpha B Q3 DEFECT): the
-                # ``has_newline`` bool used to be an AND of the
-                # tail condition -- deliberately dropped because
-                # the has_newline-gate would reject the locked
-                # operator-edit-with-newline case. Do NOT
-                # reintroduce ``and not has_newline`` here.
-                end_offset = current_offset + len(raw_bytes)
-                is_tail = end_offset >= file_size
-                # Universal-newlines: strip \r\n or \n uniformly.
-                if raw_bytes.endswith(b"\r\n"):
-                    raw_bytes = raw_bytes[:-2]
-                elif raw_bytes.endswith(b"\n"):
-                    raw_bytes = raw_bytes[:-1]
-                # Also strip a stray trailing \r (very old Mac
-                # editors, or a torn \r\n that lost the \n).
-                if raw_bytes.endswith(b"\r"):
-                    raw_bytes = raw_bytes[:-1]
-                # Decode: strict for middle lines, replace-fallback
-                # for tail on strict failure only.
-                try:
-                    line_text = raw_bytes.decode("utf-8", errors="strict")
-                except UnicodeDecodeError as exc:
-                    # SP amendment (Ox Alpha B Q1 DEFECT): under
-                    # a concurrent writer that grew the file
-                    # between our stat() and this readline(),
-                    # ``is_tail`` computed from the stale
-                    # file_size could misclassify a real middle
-                    # line as tail -- silently dropping middle-
-                    # corruption evidence. Restat before the tail
-                    # tolerance path to confirm we really are at
-                    # EOF.
-                    if is_tail:
-                        try:
-                            fresh_size = p.stat().st_size
-                        except OSError:
-                            fresh_size = file_size
-                        if end_offset >= fresh_size:
-                            _LOG.warning(
-                                "EventReader: %s tail line %d torn "
-                                "UTF-8 (retrying with replace; %s).",
-                                p,
-                                line_index,
-                                exc,
-                            )
-                            line_text = raw_bytes.decode("utf-8", errors="replace")
-                        else:
-                            raise ChainBrokenError(
-                                f"malformed middle event line "
-                                f"{line_index} in {p} (UTF-8 decode "
-                                f"failed at offset {current_offset}; "
-                                f"concurrent write extended file): {exc}"
-                            ) from exc
-                    else:
-                        raise ChainBrokenError(
-                            f"malformed middle event line {line_index} "
-                            f"in {p} (UTF-8 decode failed at offset "
-                            f"{current_offset}): {exc}"
-                        ) from exc
-                line = line_text.strip()
-                if not line:
-                    line_index += 1
-                    continue
-                try:
-                    data = json.loads(line)
-                except json.JSONDecodeError as exc:
-                    # SP amendment (Ox Alpha B Q1 DEFECT): restat
-                    # before the tail-tolerant path so a concurrent
-                    # writer growing the file cannot silence a real
-                    # middle-line corruption.
-                    if is_tail:
-                        try:
-                            fresh_size = p.stat().st_size
-                        except OSError:
-                            fresh_size = file_size
-                        if end_offset >= fresh_size:
-                            _LOG.warning(
-                                "EventReader: %s tail line %d "
-                                "dropped (torn write? %s). Middle "
-                                "events remain verifiable.",
-                                p,
-                                line_index,
-                                exc,
-                            )
-                            return
-                    raise ChainBrokenError(
-                        f"malformed middle event line {line_index} in {p}: {exc}"
-                    ) from exc
-                try:
-                    yield Event.from_canonical_dict(data)
-                except (ValueError, KeyError, TypeError) as exc:
-                    if is_tail:
-                        try:
-                            fresh_size = p.stat().st_size
-                        except OSError:
-                            fresh_size = file_size
-                        if end_offset >= fresh_size:
-                            _LOG.warning(
-                                "EventReader: %s tail line %d "
-                                "dropped (shape invalid? %s).",
-                                p,
-                                line_index,
-                                exc,
-                            )
-                            return
-                    raise ChainBrokenError(
-                        f"malformed middle event at line {line_index} in {p}: {exc}"
-                    ) from exc
-                line_index += 1
+        doc = read_trace_document(p)
+        if doc.torn_tail:
+            _LOG.warning(
+                "EventReader: %s tail line dropped (torn write: %s). "
+                "Middle events remain verifiable.",
+                p,
+                doc.torn_reason,
+            )
+        if doc.refusal_count:
+            first = (
+                doc.refusals[0].reason if doc.refusals else "a line was refused"
+            )
+            extra = doc.refusal_count - len(doc.refusals)
+            more = f" (+{extra} more refused line(s))" if extra > 0 else ""
+            raise ChainBrokenError(
+                f"malformed middle event line in {p}: {first}{more}"
+            )
+        yield from doc.events
 
     @staticmethod
     def verify(path: Path | str) -> tuple[bool, str]:

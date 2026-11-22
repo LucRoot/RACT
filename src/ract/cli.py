@@ -1416,9 +1416,15 @@ def _plan_analyze(parsed: argparse.Namespace) -> int:
 
     Reads events from ``<runs-dir>/<session>/events.jsonl``, finds the
     most recent ``plan.risk_assessed`` event, and prints the report.
+    Every payload-derived field prints through the one printer, a bad
+    payload or an unreadable trace is refused in words (never a
+    traceback), and the ``--json`` output is one document written with
+    ``allow_nan=False`` (V7-11).
     """
-    from ract.core.plan_risk import PlanRiskReport
-    from ract.trace.writer import EventReader
+    from ract.core.plan_risk import PlanPayloadRefused, PlanRiskReport
+    from ract.trace.events import ChainBrokenError
+    from ract.trace.shown import MachineJSONRefused, machine_json, shown_line
+    from ract.trace.writer import EventReader, TraceDocumentRefused
 
     events_path = parsed.runs_dir / parsed.session / "events.jsonl"
     if not events_path.is_file():
@@ -1428,33 +1434,53 @@ def _plan_analyze(parsed: argparse.Namespace) -> int:
         )
         return 1
     latest_payload: dict | None = None
-    for event in EventReader.iter_events(events_path):
-        if event.kind == "plan.risk_assessed":
-            latest_payload = event.payload
+    try:
+        for event in EventReader.iter_events(events_path):
+            if event.kind == "plan.risk_assessed":
+                latest_payload = event.payload
+    except (TraceDocumentRefused, ChainBrokenError, OSError, ValueError) as exc:
+        print(
+            f"[ract] failed: the trace {events_path} could not be read: "
+            f"{shown_line(f'{type(exc).__name__}: {exc}')}",
+            file=sys.stderr,
+        )
+        return 1
     if latest_payload is None:
         print(
             f"[ract] failed: no plan.risk_assessed event in {events_path}",
             file=sys.stderr,
         )
         return 1
-    report = PlanRiskReport.from_payload(latest_payload)
+    try:
+        report = PlanRiskReport.from_payload(latest_payload)
+    except PlanPayloadRefused as exc:
+        print(f"[ract] failed: the plan risk payload is refused: {exc}", file=sys.stderr)
+        return 1
     if parsed.json_output:
-        print(json.dumps(report.to_payload(), indent=2))
+        try:
+            print(machine_json(report.to_payload()))
+        except MachineJSONRefused as exc:
+            print(f"[ract] failed: {exc}", file=sys.stderr)
+            return 1
         return 0
-    print(f"Plan risk report — session {parsed.session}")
-    print(f"  plan_id: {report.plan_id.hex() if report.plan_id else '(none)'}")
-    print(f"  risk_score: {report.risk_score:.3f}")
+    print(shown_line(f"Plan risk report — session {parsed.session}"))
+    print(
+        shown_line(f"  plan_id: {report.plan_id.hex() if report.plan_id else '(none)'}")
+    )
+    print(shown_line(f"  risk_score: {report.risk_score:.3f}"))
     if report.high_risk_steps:
-        print("  high-risk steps:")
+        print(shown_line("  high-risk steps:"))
         for step in report.high_risk_steps:
             print(
-                f"    - {step.step_id} [{step.risk_kind}] "
-                f"score={step.score:.2f} — {step.rationale}"
+                shown_line(
+                    f"    - {step.step_id} [{step.risk_kind}] "
+                    f"score={step.score:.2f} — {step.rationale}"
+                )
             )
     if report.suggestions:
-        print("  suggestions:")
+        print(shown_line("  suggestions:"))
         for suggestion in report.suggestions:
-            print(f"    - {suggestion}")
+            print(shown_line(f"    - {suggestion}"))
     return 0
 
 

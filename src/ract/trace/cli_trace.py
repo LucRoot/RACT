@@ -32,9 +32,9 @@ from pathlib import Path
 from typing import Any
 
 from ract.git_run import run_git
-from ract.session_events import safe_text
 from ract.trace.events import ChainBrokenError, Event
 from ract.trace.repair import repair as repair_events
+from ract.trace.shown import MachineJSONRefused, machine_json, shown_line
 from ract.trace.writer import EventReader, JsonlEventWriter
 
 
@@ -44,8 +44,24 @@ from ract.trace.writer import EventReader, JsonlEventWriter
 
 
 def print(*args: Any, **kwargs: Any) -> None:  # noqa: A001
-    """Every line ``ract trace`` shows: trace text is untrusted, so control characters are cleaned."""
-    builtins.print(*(safe_text(str(a)) for a in args), **kwargs)
+    """Every line ``ract trace`` shows: trace text is untrusted, so the one
+    printer cleans it (V7-11: control characters escaped, newlines folded,
+    length capped, the count shown)."""
+    builtins.print(*(shown_line(a) for a in args), **kwargs)
+
+
+def print_machine(data: Any) -> None:
+    """Print one ``--json`` document (V7-11).
+
+    Exactly one JSON document, parseable by ``json.loads``: the data's
+    string values are shortened inside the data, a number that is not
+    finite is refused in words, and nothing is appended to the output.
+    """
+    try:
+        builtins.print(machine_json(data))
+    except MachineJSONRefused as exc:
+        builtins.print(f"[ract] {exc}", file=sys.stderr)
+        raise SystemExit(2) from exc
 
 
 def _run_events_path(runs_root: Path, run_id: str) -> Path:
@@ -192,7 +208,7 @@ def cmd_replay(args: argparse.Namespace) -> int:
         "warnings": warnings,
     }
     if args.json_output:
-        print(json.dumps({"summary": summary, "reel": reel}, indent=2))
+        print_machine({"summary": summary, "reel": reel})
     else:
         print(f"[ract] replayed {len(events)} events for run {run_id}")
         if warnings:
@@ -250,7 +266,7 @@ def cmd_fork(args: argparse.Namespace) -> int:
         "alternative_intent": args.with_intent,
     }
     if args.json_output:
-        print(json.dumps(fork_header, indent=2))
+        print_machine(fork_header)
     else:
         print(f"[ract] fork of run {args.run_id} at step {step_hex}")
         print(f"  replayed prefix: {len(prefix)} events")
@@ -319,7 +335,7 @@ def cmd_diff(args: argparse.Namespace) -> int:
         "counts_by_kind": per_kind,
     }
     if args.json_output:
-        print(json.dumps(result, indent=2))
+        print_machine(result)
     else:
         print(f"[ract] diff {args.run_id_a} vs {args.run_id_b}")
         if divergence is None:
@@ -443,7 +459,7 @@ def cmd_to_test(args: argparse.Namespace) -> int:
         "final_snapshot": final_snapshot,
     }
     if args.json_output:
-        print(json.dumps(result, indent=2))
+        print_machine(result)
     else:
         print(f"[ract] emitted regression test: {out_path}")
         print(f"  fixtures dir: {fixtures_dir}")
@@ -496,7 +512,7 @@ def cmd_repair(args: argparse.Namespace) -> int:
             applied.synthesized_count if applied else 0
         )
     if args.json_output:
-        print(json.dumps(result, indent=2, sort_keys=True))
+        print_machine(result)
     else:
         print(f"[ract] repair inspect: {args.run_id}")
         print(f"  existing events: {len(existing)}")
@@ -552,13 +568,9 @@ def cmd_verify(args: argparse.Namespace) -> int:
             run_id_hex=sidecar_id,
             force_cold=args.cold,
         )
-    except (
-        UnicodeDecodeError,
-        RecursionError,
-        ValueError,
-        ChainBrokenError,
-        OSError,
-    ) as exc:
+    except Exception as exc:  # noqa: BLE001 -- any failure is a refusal in words
+        # A hash step, a decode or a read that raises is a refusal, never
+        # a traceback (V7-11).
         print(
             f"[ract] trace unreadable: {log_path}: {type(exc).__name__}",
             file=sys.stderr,
@@ -583,7 +595,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
         "tamper_details": result.tamper_details,
     }
     if args.json_output:
-        print(json.dumps(payload, indent=2, sort_keys=True))
+        print_machine(payload)
     else:
         print(f"[ract trace verify] {args.run_id}")
         print(f"  status: {result.status}")
@@ -673,8 +685,9 @@ def _trace_command(argv: list[str]) -> int:
         "--apply",
         action="store_true",
         help=(
-            "Extend the on-disk log with synthesized close events "
-            "(default is dry-run; repair is idempotent)."
+            "Extend the on-disk log with synthesized close events and "
+            "trim a torn tail when one is there (default is dry-run; "
+            "repair is idempotent)."
         ),
     )
     repair_parser.add_argument("--json", action="store_true", dest="json_output")

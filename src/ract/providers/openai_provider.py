@@ -847,15 +847,28 @@ class OpenAICompatibleProvider(ProviderAdapter):
             # A retry is only safe before the first chunk: after text has
             # reached the user, a second attempt would repeat it (B-055).
             streamed = False
-            model_record.record_request(
-                provider=self.name,
-                model=str(payload.get("model", "")),
-                adapter=type(self).__name__,
-                body=body,
-                messages=list(payload.get("messages") or []),
-                tools=payload.get("tools"),
-                attempt=attempt + 1,
-            )
+            try:
+                model_record.record_request(
+                    provider=self.name,
+                    model=str(payload.get("model", "")),
+                    adapter=type(self).__name__,
+                    body=body,
+                    messages=list(payload.get("messages") or []),
+                    tools=payload.get("tools"),
+                    attempt=attempt + 1,
+                )
+            except model_record.RequestRefused as exc:
+                # The request cannot be recorded (V7-11): refuse in
+                # words, never a traceback. The trace failure is
+                # already recorded on the writer.
+                yield Rooted(
+                    value=None,
+                    assumption="The request can be recorded in the run's trace.",
+                    confidence=0.0,
+                    provenance=["openai.complete_stream"],
+                    error=str(exc),
+                )
+                return
             received = bytearray()
             finish: object = None
             usage: object = None
@@ -887,7 +900,10 @@ class OpenAICompatibleProvider(ProviderAdapter):
                             data_str = line[len("data: ") :]
                             try:
                                 chunk = json.loads(data_str)
-                            except json.JSONDecodeError:
+                            except Exception:
+                                # A chunk the server sent that does not
+                                # parse (a bad shape, a deep nest) is
+                                # skipped, never a traceback (V7-11).
                                 continue
                             streamed = True
                             if chunk.get("usage"):

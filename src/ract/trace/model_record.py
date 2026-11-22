@@ -7,11 +7,20 @@ only: no prompt or response text is written. Every emit goes through the run's
 trace sink, which redacts and caps it (``ract.trace.run_trace``); without a run
 writer the events are dropped. :func:`ract.trace.run_trace.require_trace` is
 called before each request, so a run whose trace failed sends nothing more.
+
+The request encoder is total (V7-11): message content and tool schemas are
+encoded, or refused with :class:`RequestRefused` in words, and never raise
+anything else. A lone surrogate in message text, a NaN or Infinity anywhere
+in message content, a deep nest, a non-BMP key or two keys equal after
+Unicode normalisation are refused at the boundary, mark the trace failed,
+and never become a traceback.
 """
 
 from __future__ import annotations
 
 import hashlib
+import math as _math
+import re
 from typing import Any
 
 from ract.canonical import dumps_jcs
@@ -35,20 +44,135 @@ _ROLE_TRUST = {
     "tool": "external",
 }
 
+# The request walk refuses structures nested deeper than this, far below
+# the interpreter's recursion limit (V7-11).
+_REQUEST_WALK_LIMIT = 200
+_LONE_SURROGATE = re.compile("[\ud800-\udfff]")
+
+
+class RequestRefused(ValueError):
+    """A request (or a part of one) that cannot be recorded, in words.
+
+    Raised by the request encoder for message content or tool schemas
+    that have no canonical form: a lone surrogate, a non-finite number,
+    a deep nest, a non-BMP key, two keys equal after Unicode
+    normalisation. The provider paths turn it into a refusal in words
+    and the trace failure is recorded; it is never a traceback.
+    """
+
+
+def hostile_value_reason(value: Any) -> str | None:
+    """Why *value* cannot be canonically encoded, in words; None when it can.
+
+    The scan is cheap enough to run on every request: one compiled regex
+    per string (never a Python loop over characters), one ``isfinite``
+    per float, and an explicit stack instead of recursion.
+    """
+    stack: list[tuple[Any, int]] = [(value, 0)]
+    while stack:
+        current, depth = stack.pop()
+        if depth > _REQUEST_WALK_LIMIT:
+            return (
+                f"a value nests more than {_REQUEST_WALK_LIMIT} levels deep, "
+                "so it cannot be recorded"
+            )
+        if isinstance(current, str):
+            if _LONE_SURROGATE.search(current):
+                return (
+                    "the text holds a lone surrogate (an unpaired UTF-16 "
+                    "code unit), so it cannot be encoded"
+                )
+            continue
+        if isinstance(current, float):
+            if not _math.isfinite(current):
+                return (
+                    "a number is not finite (NaN or Infinity), so it cannot "
+                    "be canonically encoded"
+                )
+            continue
+        if isinstance(current, dict):
+            for key, item in current.items():
+                if not isinstance(key, str):
+                    return (
+                        "a dict key is not a string, so it cannot be "
+                        "canonically encoded"
+                    )
+                if _LONE_SURROGATE.search(key):
+                    return (
+                        "a dict key holds a lone surrogate, so it cannot "
+                        "be encoded"
+                    )
+                stack.append((item, depth + 1))
+            continue
+        if isinstance(current, (list, tuple)):
+            stack.extend((item, depth + 1) for item in current)
+            continue
+        if current is None or isinstance(current, (int, bool)):
+            continue
+        return (
+            f"a value of type {type(current).__name__} is not JSON-native, "
+            "so it cannot be canonically encoded"
+        )
+    return None
+
+
+def _encode_or_refuse(value: Any, what: str) -> bytes:
+    """Canonical bytes for *value*, or a typed refusal in words. Never raises."""
+    reason = hostile_value_reason(value)
+    if reason is not None:
+        raise RequestRefused(f"{what} cannot be recorded: {reason}")
+    try:
+        return dumps_jcs(value)
+    except Exception as exc:  # noqa: BLE001 -- one refusal for every bad value
+        raise RequestRefused(
+            f"{what} cannot be recorded ({type(exc).__name__}: {exc})"
+        ) from exc
+
+
+def _text_bytes(text: str, what: str) -> bytes:
+    """UTF-8 bytes for *text*, or a typed refusal in words."""
+    if _LONE_SURROGATE.search(text):
+        raise RequestRefused(
+            f"{what} cannot be recorded: the text holds a lone surrogate "
+            "(an unpaired UTF-16 code unit), so it cannot be encoded"
+        )
+    try:
+        return text.encode("utf-8")
+    except UnicodeEncodeError as exc:  # pragma: no cover - regex catches it first
+        raise RequestRefused(
+            f"{what} cannot be recorded: the text is not encodable as UTF-8 "
+            f"({exc})"
+        ) from exc
+
 
 def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def redact_short(text: str, limit: int = 120) -> str:
+    """An exception's text for a refusal line: redacted whole, then cut."""
+    from ract import redaction  # noqa: PLC0415
+
+    return redaction.body(" ".join(str(text).split()), limit)
+
+
 def context_items(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The manifest of one request's messages: a digest and a size each, never the text."""
+    """The manifest of one request's messages: a digest and a size each, never the text.
+
+    Hostile content (a lone surrogate, a NaN, a deep nest) is refused in
+    words (:class:`RequestRefused`), never a traceback (V7-11).
+    """
     items: list[dict[str, Any]] = []
     for index, message in enumerate(messages):
         role = str(message.get("role", ""))
         content = message.get("content", "")
-        data = (
-            content if isinstance(content, str) else dumps_jcs(content).decode()
-        ).encode("utf-8")
+        if isinstance(content, str):
+            data = _text_bytes(content, f"message {index}'s content")
+        else:
+            data = _encode_or_refuse(
+                content, f"message {index}'s content"
+            ).decode()
+            data = data.encode("utf-8")
         items.append(
             {
                 "source": _ROLE_SOURCE.get(role, "history"),
@@ -138,7 +262,13 @@ def load_body(run_id_hex: str, name: str) -> dict[str, Any]:
         raise ValueError(f"no kept body {name}")
     if path.stat().st_size > MAX_BODY_FILE_BYTES:
         raise ValueError(f"the kept body {name} is over the size cap")
-    record = json.loads(path.read_text(encoding="utf-8"))
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:  # noqa: BLE001 -- an unread body is a refusal in words
+        raise ValueError(
+            f"the kept body {name} could not be read "
+            f"({type(exc).__name__}: {redact_short(str(exc))}); it is refused"
+        ) from exc
     if (
         not isinstance(record, dict)
         or set(record) != _BODY_KEYS
@@ -202,12 +332,17 @@ def verify_kept_bodies(trace: Any) -> list[str]:
         expected = str(
             event.payload.get("body_digest") or event.payload.get("request_digest")
         )
+        # V7-11: every exception from a kept body is a refusal for that
+        # body, in words -- the body file is untrusted (a file of 5000
+        # "[" must not surface as a RecursionError traceback), and the
+        # other findings survive.
         try:
             record = load_body(event.run_id.hex(), ref)
-        except (ValueError, OSError) as exc:
-            problems.append(f"{ref}: {exc}")
+            matched = _sha256(str(record["body"]).encode("utf-8")) == expected
+        except Exception as exc:  # noqa: BLE001 -- one refusal per kept body
+            problems.append(f"{ref}: refused ({redact_short(f'{type(exc).__name__}: {exc}')})")
             continue
-        if _sha256(str(record["body"]).encode("utf-8")) != expected:
+        if not matched:
             problems.append(f"{ref}: does not match the body digest in the trace")
     return problems
 
@@ -247,42 +382,75 @@ def record_request(
     purpose: str = "completion",
     attempt: int = 1,
 ) -> None:
-    """Emit ``context.assembled`` and ``model.request`` for one request about to be sent."""
+    """Emit ``context.assembled`` and ``model.request`` for one request about to be sent.
+
+    Total over message content and tool schemas (V7-11): the request is
+    encoded first, and a hostile payload (a lone surrogate, a NaN, a
+    deep nest, a non-BMP key) is refused with :class:`RequestRefused`
+    in words BEFORE anything is kept or written, the trace failure is
+    recorded, and nothing else raises.
+    """
     require_trace()
+    # Encode (or refuse) first: a refused request keeps no body and
+    # writes no event.
+    try:
+        items = context_items(messages)
+        context_digest = _sha256(_encode_or_refuse(items, "the request manifest"))
+        tool_schema_digest: str | None = None
+        if tools:
+            tool_schema_digest = _sha256(
+                _encode_or_refuse(tools, "the tool schemas")
+            )
+        system_parts: list[bytes] = []
+        for m in messages:
+            if m.get("role") == "system":
+                content = m.get("content", "")
+                system_parts.append(
+                    _text_bytes(
+                        content if isinstance(content, str) else "",
+                        "a system message's content",
+                    )
+                )
+        system = b"".join(system_parts)
+    except RequestRefused as exc:
+        writer = sink.current_writer()
+        if writer is not None and hasattr(writer, "failure"):
+            writer.failure = f"the request could not be recorded: {exc}"
+        raise
     digest = _sha256(body)
     kept, ref, reason, body_digest = _keep_body(body, digest)
-    items = context_items(messages)
-    system = b"".join(
-        str(m.get("content", "")).encode("utf-8")
-        for m in messages
-        if m.get("role") == "system"
-    )
-    sink.emit(
-        "context.assembled",
-        {
-            "step_id": None,
-            "items": items,
-            "template_digest": _sha256(system),
-            "total_bytes": sum(item["bytes"] for item in items),
-        },
-    )
-    sink.emit(
-        "model.request",
-        {
-            "provider": provider,
-            "model": model,
-            "adapter": {"name": adapter, "version": ADAPTER_RECORD_VERSION},
-            "request_digest": digest,
-            "context_digest": _sha256(dumps_jcs(items)),
-            "tool_schema_digest": _sha256(dumps_jcs(tools)) if tools else None,
-            "purpose": purpose,
-            "attempt": attempt,
-            "body_kept": kept,
-            "body_ref": ref,
-            "body_reason": reason,
-            "body_digest": body_digest,
-        },
-    )
+    try:
+        sink.emit(
+            "context.assembled",
+            {
+                "step_id": None,
+                "items": items,
+                "template_digest": _sha256(system),
+                "total_bytes": sum(item["bytes"] for item in items),
+            },
+        )
+        sink.emit(
+            "model.request",
+            {
+                "provider": provider,
+                "model": model,
+                "adapter": {"name": adapter, "version": ADAPTER_RECORD_VERSION},
+                "request_digest": digest,
+                "context_digest": context_digest,
+                "tool_schema_digest": tool_schema_digest,
+                "purpose": purpose,
+                "attempt": attempt,
+                "body_kept": kept,
+                "body_ref": ref,
+                "body_reason": reason,
+                "body_digest": body_digest,
+            },
+        )
+    except Exception as exc:
+        writer = sink.current_writer()
+        if writer is not None and hasattr(writer, "failure"):
+            writer.failure = f"the request could not be recorded: {exc}"
+        raise
 
 
 def record_response(raw: bytes, parsed: Any) -> None:

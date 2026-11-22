@@ -60,7 +60,7 @@ import pytest
 
 from ract.runtime import bind_run_id
 from ract.trace.events import ChainBrokenError
-from ract.trace.writer import EventReader, JsonlEventWriter
+from ract.trace.writer import EventReader, JsonlEventWriter, TraceOpenRefused
 from ract.trace.verify import (
     TraceVerifyResult,
     _read_verify_sidecar,
@@ -302,13 +302,14 @@ def test_iter_events_reports_middle_json_error_after_restat(
 # ---- Ox Alpha co-build Fork 2 companion rule: torn tail truncated ------
 
 
-def test_writer_truncates_torn_tail_on_reseed(
+def test_writer_refuses_a_torn_tail_on_reopen_and_repair_trims_it(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """After reopen-with-torn-tail the writer must physically
-    remove the torn bytes so the next emit chains cleanly and
-    EventReader.load does not raise on the (now-middle) torn
-    line.
+    """A plain reopen with a torn tail refuses in words (V7-11: a typed
+    refusal, so the chain cannot fork mid-file). Repair
+    (``repair_on_open=True``) physically removes the torn bytes so the
+    next emit chains cleanly and EventReader.load does not raise on the
+    (now-middle) torn line.
     """
     events_path = tmp_path / "events.jsonl"
     # Write 5 events (fixed run_id so we can reopen deterministically).
@@ -319,16 +320,18 @@ def test_writer_truncates_torn_tail_on_reseed(
     # Truncate the last line to make it torn.
     raw = events_path.read_bytes()
     lines = raw.split(b"\n")
-    lines[-2] = lines[-2][:20]
+    fragment = lines[-2][:20]
+    lines[-2] = fragment
     events_path.write_bytes(b"\n".join(lines))
-    torn_size = events_path.stat().st_size
 
     caplog.set_level(logging.WARNING, logger="ract.trace.writer")
-    reopened = JsonlEventWriter(events_path, run_id=_RUN_ID)
-    truncated_size = events_path.stat().st_size
+    with pytest.raises(TraceOpenRefused, match="torn tail"):
+        JsonlEventWriter(events_path, run_id=_RUN_ID)
 
-    # File must have shrunk to remove the torn bytes.
-    assert truncated_size < torn_size
+    reopened = JsonlEventWriter(events_path, run_id=_RUN_ID, repair_on_open=True)
+
+    # Repair must have physically removed the torn bytes.
+    assert fragment not in events_path.read_bytes()
     # And the truncation WARN must have fired.
     assert any("truncated" in record.message.lower() for record in caplog.records), (
         "truncation WARN missing"
@@ -340,8 +343,9 @@ def test_writer_truncates_torn_tail_on_reseed(
     # sandwich).
     chain = EventReader.load(events_path)
     assert chain.events[-1].hash == fresh.hash
-    # The chain has 4 preserved events + 1 fresh = 5.
-    assert len(chain.events) == 5
+    # The chain has 4 preserved events + 4 synthesized closes (the four
+    # open runs left after the torn fifth was trimmed) + 1 fresh = 9.
+    assert len(chain.events) == 9
 
 
 # ---- Cross-family Q3 PASS regression: 2-verify staleness self-heals ------

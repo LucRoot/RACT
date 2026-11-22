@@ -15,9 +15,10 @@ supplied; the ``ract plan analyze`` CLI verb reads the event out of
 
 from __future__ import annotations
 
+import math as _math
 import re
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Literal, Optional
+from typing import TYPE_CHECKING, Any, Literal, Optional, cast
 
 from ract.core.module_identity import _module_knot, register_module_knot
 
@@ -32,6 +33,17 @@ RiskKind = Literal[
     "high_capability_tier",
     "external_state",
 ]
+
+
+class PlanPayloadRefused(ValueError):
+    """A ``plan.risk_assessed`` payload the report refuses, in words.
+
+    ``from_payload`` raises this for a plan id that is not hex, an
+    integer too large for a float, a score that is not a finite number,
+    a missing ``step_id``, a ``high_risk_steps`` that is not a list, or
+    a field of the wrong type. The CLI prints the message and exits
+    non-zero; it is never a traceback.
+    """
 
 
 @dataclass(frozen=True)
@@ -76,22 +88,104 @@ class PlanRiskReport:
 
     @classmethod
     def from_payload(cls, payload: dict[str, Any]) -> "PlanRiskReport":
-        raw_pid = str(payload.get("plan_id", ""))
-        plan_id = bytes.fromhex(raw_pid) if raw_pid else b""
+        """Build the report from a ``plan.risk_assessed`` payload.
+
+        The payload comes from a trace file, so it is untrusted: every
+        malformed shape is refused in words
+        (:class:`PlanPayloadRefused`) instead of raising a bare
+        ``ValueError``, ``KeyError`` or ``OverflowError`` (V7-11).
+        """
+        if not isinstance(payload, dict):
+            raise PlanPayloadRefused("the plan risk report is not an object")
+        raw_pid = payload.get("plan_id", "")
+        if not isinstance(raw_pid, str):
+            raise PlanPayloadRefused(
+                f"plan_id is not a string (it is {type(raw_pid).__name__})"
+            )
+        try:
+            plan_id = bytes.fromhex(raw_pid) if raw_pid else b""
+        except ValueError as exc:
+            raise PlanPayloadRefused(
+                f"the plan id is not hex ({exc}); it is refused"
+            ) from exc
+        risk_score = cls._number("risk_score", payload.get("risk_score", 0.0))
+        raw_steps = payload.get("high_risk_steps", [])
+        if not isinstance(raw_steps, (list, tuple)):
+            raise PlanPayloadRefused(
+                f"high_risk_steps is not a list (it is "
+                f"{type(raw_steps).__name__})"
+            )
+        steps: list[HighRiskStep] = []
+        for position, step in enumerate(raw_steps):
+            if not isinstance(step, dict):
+                raise PlanPayloadRefused(
+                    f"high_risk_steps[{position}] is not an object"
+                )
+            if "step_id" not in step:
+                raise PlanPayloadRefused(
+                    f"high_risk_steps[{position}] has no step_id"
+                )
+            step_id = step["step_id"]
+            if not isinstance(step_id, str):
+                raise PlanPayloadRefused(
+                    f"high_risk_steps[{position}]'s step_id is not a string"
+                )
+            risk_kind = step.get("risk_kind")
+            if not isinstance(risk_kind, str):
+                raise PlanPayloadRefused(
+                    f"high_risk_steps[{position}]'s risk_kind is not a string"
+                )
+            rationale = step.get("rationale", "")
+            if not isinstance(rationale, str):
+                raise PlanPayloadRefused(
+                    f"high_risk_steps[{position}]'s rationale is not a string"
+                )
+            steps.append(
+                HighRiskStep(
+                    step_id=step_id,
+                    risk_kind=cast(RiskKind, risk_kind),
+                    score=cls._number(
+                        f"high_risk_steps[{position}]'s score", step.get("score", 0.0)
+                    ),
+                    rationale=rationale,
+                )
+            )
+        raw_suggestions = payload.get("suggestions", [])
+        if not isinstance(raw_suggestions, (list, tuple)):
+            raise PlanPayloadRefused(
+                f"suggestions is not a list (it is "
+                f"{type(raw_suggestions).__name__})"
+            )
+        for position, suggestion in enumerate(raw_suggestions):
+            if not isinstance(suggestion, str):
+                raise PlanPayloadRefused(
+                    f"suggestions[{position}] is not a string"
+                )
         return cls(
             plan_id=plan_id,
-            risk_score=float(payload.get("risk_score", 0.0)),
-            high_risk_steps=tuple(
-                HighRiskStep(
-                    step_id=str(s["step_id"]),
-                    risk_kind=s["risk_kind"],
-                    score=float(s["score"]),
-                    rationale=str(s.get("rationale", "")),
-                )
-                for s in payload.get("high_risk_steps", [])
-            ),
-            suggestions=tuple(str(s) for s in payload.get("suggestions", [])),
+            risk_score=risk_score,
+            high_risk_steps=tuple(steps),
+            suggestions=tuple(raw_suggestions),
         )
+
+    @staticmethod
+    def _number(name: str, value: Any) -> float:
+        """A finite float from an untrusted payload value, or a refusal."""
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise PlanPayloadRefused(
+                f"{name} is not a number (it is {type(value).__name__})"
+            )
+        try:
+            score = float(value)
+        except OverflowError as exc:
+            raise PlanPayloadRefused(
+                f"{name} is an integer too large for a float; it is refused"
+            ) from exc
+        if not _math.isfinite(score):
+            raise PlanPayloadRefused(
+                f"{name} is not a finite number (NaN or Infinity); it is refused"
+            )
+        return score
 
 
 # ---------------------------------------------------------------------------
@@ -261,6 +355,7 @@ def analyze_plan(
 
 __all__ = [
     "HighRiskStep",
+    "PlanPayloadRefused",
     "PlanRiskReport",
     "RiskKind",
     "analyze_plan",

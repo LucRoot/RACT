@@ -24,8 +24,12 @@ from typing import Any
 from ract.canonical import dumps_jcs
 from ract.trace import sink
 from ract.workspace_path import _is_link_or_junction as _is_link
-from ract.trace.events import Event, EventKind
-from ract.trace.writer import JsonlEventWriter
+from ract.trace.events import ChainBrokenError, Event, EventKind
+from ract.trace.writer import (
+    JsonlEventWriter,
+    TraceDocumentRefused,
+    TraceOpenRefused,
+)
 
 # The per-run cap on events.jsonl (ADR-0051 D1 as amended). A real run is
 # expected to stay far below it; reaching it stops the run (D6).
@@ -331,6 +335,15 @@ def run_trace(
     except OSError as exc:
         raise TraceUnavailable(
             f"the trace folder {path.parent} cannot be created: {exc}. Nothing was run."
+        ) from exc
+    except (TraceOpenRefused, TraceDocumentRefused, ChainBrokenError, ValueError) as exc:
+        # V7-11: a trace a writer cannot reopen (a torn tail, a refused
+        # line, a file over the cap) is the same plain failure as any
+        # other trace failure (D6): the run stops before anything runs,
+        # with the refusal's own words. `ract trace repair --apply`
+        # trims a torn tail so the run can resume.
+        raise TraceUnavailable(
+            f"the trace at {path} cannot be reopened: {exc}. Nothing was run."
         ) from exc
     writer.keep_prompts = keep_prompts
     sink.set_writer(writer)

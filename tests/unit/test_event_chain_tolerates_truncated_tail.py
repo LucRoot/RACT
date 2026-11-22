@@ -26,7 +26,7 @@ from pathlib import Path
 import pytest
 
 from ract.trace.events import ChainBrokenError
-from ract.trace.writer import EventReader, JsonlEventWriter
+from ract.trace.writer import EventReader, JsonlEventWriter, TraceOpenRefused
 
 
 _RUN_ID = bytes.fromhex("22" * 16)
@@ -89,28 +89,40 @@ def test_middle_corruption_still_raises(tmp_path: Path) -> None:
         EventReader.load(events_path)
 
 
-def test_writer_reopens_after_torn_tail_and_appends_from_prior_hash(
+def test_writer_open_refuses_a_torn_tail_and_repair_trims_it(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """The full recovery loop: write 5, torn-write truncates the tail,
-    reopen the writer, verify the tip is seeded from event 4's hash,
-    then append -- the resulting log is a clean 4 + N chain that
-    ``EventReader.load`` accepts.
+    """The full recovery loop (V7-11): write 5, torn-write truncates the
+    tail. A plain reopen REFUSES in words (a typed refusal, so the chain
+    cannot fork mid-file); a resumed run converts the refusal to the
+    same plain message as any other trace failure; repair
+    (``repair_on_open=True``) trims the torn tail, seeds the tip from
+    event 4's hash, and appends -- the resulting log is a clean 4 + N
+    chain that ``EventReader.load`` accepts.
     """
     events_path = tmp_path / "events.jsonl"
     hashes = _write_five(events_path)
     raw = events_path.read_bytes()
     lines = raw.split(b"\n")
     # Truncate line 4 to make it unparseable.
-    lines[-2] = lines[-2][:20]
+    fragment = lines[-2][:20]
+    lines[-2] = fragment
     events_path.write_bytes(b"\n".join(lines))
 
     caplog.set_level(logging.WARNING, logger="ract.trace.writer")
-    reopened = JsonlEventWriter(events_path, run_id=_RUN_ID)
-    # Tip must be seeded from event-3's hash (fourth event) because
-    # event-4 (fifth) is now torn.
-    assert reopened.chain.tip_hash == hashes[3]
+    with pytest.raises(TraceOpenRefused, match="torn tail"):
+        JsonlEventWriter(events_path, run_id=_RUN_ID)
 
-    # Append a fresh event -- prev_hash must link cleanly to event-3.
+    # Repair trims the torn tail and seeds the tip from the disk chain
+    # (the fifth event is gone; repair closes the five open runs).
+    reopened = JsonlEventWriter(events_path, run_id=_RUN_ID, repair_on_open=True)
+    assert fragment not in events_path.read_bytes()
+    disk_tip = EventReader.load(events_path).tip_hash
+    assert reopened.chain.tip_hash == disk_tip
+
+    # Append a fresh event -- prev_hash must link cleanly to the tip.
     fresh = reopened.emit("step.started", {"note": "post-truncation"})
-    assert fresh.prev_hash == hashes[3]
+    assert fresh.prev_hash == disk_tip
+    chain = EventReader.load(events_path)
+    assert chain.events[-1].hash == fresh.hash
+    _ = hashes
