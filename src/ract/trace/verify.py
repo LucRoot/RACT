@@ -47,6 +47,10 @@ from ract.trace.events import (
     _GENESIS_HASH,
     hash_event,
 )
+from ract.trace.writer import (
+    TraceDocumentRefused,
+    parse_trace_line,
+)
 
 
 _LOG = logging.getLogger("ract.trace.verify")
@@ -509,77 +513,64 @@ def _iter_lines_with_offsets(
     events_path: Path,
     *,
     start_offset: int = 0,
-) -> Iterator[tuple[int, str, bool]]:
-    """Yield ``(end_offset, line_text, is_torn_tail)`` for each JSONL line.
+) -> Iterator[tuple[int, bytes, bool, bool]]:
+    """Yield ``(end_offset, raw_line, at_file_end, terminated)`` per JSONL line.
+
+    V7-11: the line content is handed to the caller as raw bytes; the
+    one loader (:func:`ract.trace.writer.parse_trace_line`) decodes and
+    parses it, so no JSON parsing happens here.
 
     - ``end_offset`` is the byte offset AFTER the trailing newline
       (or file end for the final line without newline). Used to
       advance the sidecar's ``last_verified_offset``.
-    - ``line_text`` is the decoded line content (no newline; no
-      leading/trailing whitespace stripped -- the caller decides).
-    - ``is_torn_tail`` is True only for the LAST line iff it (a)
-      lacks a trailing newline AND (b) failed strict UTF-8
-      decode; we retry the tail with ``errors="replace"`` so the
-      caller can inspect the partial bytes as a repr and decide.
+    - ``raw_line`` is the line without its trailing ``\n``.
+    - ``at_file_end`` is True when this line ends at (or past) the
+      file size as measured when the walk began; the caller restats
+      before tolerating a tail failure, so a concurrent append is
+      still surfaced.
+    - ``terminated`` is True when the line ended with a newline in
+      the file.
 
     Streaming: reads one line at a time via a raw file handle;
-    never materializes the whole file. Universal-newlines mode
-    (``newline=None``) collapses ``\r\n`` -> ``\n`` on both
-    Windows- and POSIX-authored logs.
-
-    Middle-line UTF-8 corruption is NOT retried with
-    ``errors="replace"`` -- corruption outside the tail is a real
-    :class:`ChainBrokenError` case and must surface loudly.
+    never materializes the whole file.
     """
+    from ract.trace.writer import TRACE_READ_CAP_BYTES  # noqa: PLC0415
+
     if not events_path.is_file():
         return
     file_size = events_path.stat().st_size
+    if file_size > TRACE_READ_CAP_BYTES:
+        raise TraceDocumentRefused(
+            f"the trace {events_path} is {file_size} bytes, over the read cap "
+            f"of {TRACE_READ_CAP_BYTES} bytes "
+            f"({TRACE_READ_CAP_BYTES // (1024 * 1024)} MiB)"
+        )
     if start_offset >= file_size:
         return
-    # Open raw binary so we can measure real byte offsets AND
-    # retry the tail line with errors="replace" without re-opening.
+    # Open raw binary so we can measure real byte offsets.
     with open(events_path, "rb") as fp:
         if start_offset > 0:
             fp.seek(start_offset)
         cur_offset = start_offset
-        buf: list[bytes] = []
         while True:
             chunk = fp.readline()
             if not chunk:
                 break
             end_offset = cur_offset + len(chunk)
-            # Detect whether this is the last line by peeking.
-            is_last = end_offset >= file_size
-            # A well-terminated line ends in \n or \r\n.
-            has_newline = chunk.endswith(b"\n")
-            raw_line = chunk
-            # Trim trailing newline(s) universally: strip \n then any \r.
-            if raw_line.endswith(b"\r\n"):
-                raw_line = raw_line[:-2]
-            elif raw_line.endswith(b"\n"):
-                raw_line = raw_line[:-1]
-            # Torn tail: last line AND no terminating newline.
-            torn_tail_flag = False
-            try:
-                text = raw_line.decode("utf-8", errors="strict")
-            except UnicodeDecodeError:
-                if is_last and not has_newline:
-                    # Retry the tail with errors="replace" so the
-                    # caller sees the partial bytes as a torn-tail
-                    # sentinel + we do not crash.
-                    text = raw_line.decode("utf-8", errors="replace")
-                    torn_tail_flag = True
-                else:
-                    # Middle-line UTF-8 corruption. Do NOT retry;
-                    # let the caller raise ChainBrokenError.
-                    raise
-            yield end_offset, text, torn_tail_flag
+            # Detect whether this is the last line by comparing to
+            # the size measured at walk start; callers restat before
+            # tolerating a tail failure (concurrent-append defense).
+            at_file_end = end_offset >= file_size
+            # Trim the trailing newline(s): \r\n or \n, so the raw
+            # line is what the loader parses. ``terminated`` says the
+            # line had its newline in the file.
+            terminated = chunk.endswith(b"\n")
+            if chunk.endswith(b"\r\n"):
+                chunk = chunk[:-2]
+            elif chunk.endswith(b"\n"):
+                chunk = chunk[:-1]
+            yield end_offset, chunk, at_file_end, terminated
             cur_offset = end_offset
-            # If we saw a torn tail we do not iterate further --
-            # the file's remaining bytes are the partial line.
-            if torn_tail_flag:
-                return
-        _ = buf  # unused; kept for future batched read
 
 
 def _walk_verify(
@@ -603,39 +594,53 @@ def _walk_verify(
         if events_verified_prior
         else (chain.tip_hash.hex() if chain.tip_hash != _GENESIS_HASH else None)
     )
-    for end_offset, line_text, torn_tail in _iter_lines_with_offsets(
+    # Locked tolerance policies per failure class (V7-11, unchanged):
+    # a bad-JSON or not-JSON line is torn-tail tolerable when it ends
+    # at the file's end (restat-checked); a bad-UTF-8 line only when it
+    # is the last line AND lacks its terminating newline; a bad event
+    # shape, a NUL byte, a line over the cap and a payload that cannot
+    # be canonicalised are TAMPERED in any position -- never a
+    # traceback.
+    _TAMPER_KIND = {
+        "utf8": "middle_utf8_corruption",
+        "json": "json_decode_error",
+        "not-json": "json_decode_error",
+        "shape": "event_shape_invalid",
+        "canonical": "canonicalisation_refused",
+        "nul": "nul_refused",
+        "size": "line_over_cap",
+    }
+    for end_offset, raw_line, at_file_end, terminated in _iter_lines_with_offsets(
         events_path, start_offset=start_offset
     ):
-        stripped = line_text.strip()
-        if torn_tail:
-            # Emit observability event + return TORN_TAIL. The
-            # verifier stops here; the chain terminates cleanly
-            # at ``current_offset`` (start of the torn line).
-            _emit_torn_tail_event(events_path, current_offset, stripped)
-            return TraceVerifyResult.torn_tail(
-                verified_head=tip_hex,
-                verified_offset=current_offset,
-                events_verified=events_verified,
-            )
-        if not stripped:
-            current_offset = end_offset
-            continue
-        try:
-            data = json.loads(stripped)
-        except json.JSONDecodeError as exc:
-            # Matches v0.5.1 semantics + writer.py: ANY parse
-            # failure on the LAST line in the file is torn-tail
-            # tolerable (crash mid-write OR operator edit
-            # corruption on tail). Middle-line json failures are
-            # always TAMPERED.
-            file_size = events_path.stat().st_size
-            if end_offset >= file_size:
-                _emit_torn_tail_event(events_path, current_offset, stripped[:120])
-                return TraceVerifyResult.torn_tail(
-                    verified_head=tip_hex,
-                    verified_offset=current_offset,
-                    events_verified=events_verified,
-                )
+        parsed = parse_trace_line(raw_line)
+        if parsed.event is None:
+            if parsed.kind == "blank":
+                current_offset = end_offset
+                continue
+            # Restat before tolerating a tail failure, so a concurrent
+            # writer growing the file cannot silence a real middle-line
+            # refusal (locked SP amendment). A bad-JSON line is
+            # tolerable at the file's end whether or not it kept its
+            # newline (locked v0.5.1 semantics); a bad-UTF-8 line only
+            # when it lost its newline.
+            tail_tolerable = (
+                parsed.kind in ("json", "not-json") and at_file_end
+            ) or (parsed.kind == "utf8" and at_file_end and not terminated)
+            if tail_tolerable:
+                try:
+                    fresh_size = events_path.stat().st_size
+                except OSError:
+                    fresh_size = end_offset
+                if end_offset >= fresh_size:
+                    _emit_torn_tail_event(
+                        events_path, current_offset, (parsed.reason or "")[:120]
+                    )
+                    return TraceVerifyResult.torn_tail(
+                        verified_head=tip_hex,
+                        verified_offset=current_offset,
+                        events_verified=events_verified,
+                    )
             return TraceVerifyResult.tampered(
                 verified_head=tip_hex,
                 verified_offset=current_offset,
@@ -643,30 +648,19 @@ def _walk_verify(
                 tamper_details={
                     "offset": current_offset,
                     "event_index": events_verified,
-                    "kind": "json_decode_error",
-                    "reason": str(exc),
-                    "line_snippet": stripped[:200],
+                    "kind": _TAMPER_KIND.get(parsed.kind, "malformed_line"),
+                    "reason": parsed.reason,
+                    "line_snippet": raw_line.decode(
+                        "utf-8", errors="replace"
+                    )[:200],
                 },
                 reason=(
-                    f"malformed middle event line at offset {current_offset}: {exc}"
+                    f"malformed event line at offset {current_offset}: "
+                    f"{parsed.reason}"
                 ),
             )
-        try:
-            event = Event.from_canonical_dict(data)
-        except (ValueError, KeyError, TypeError) as exc:
-            return TraceVerifyResult.tampered(
-                verified_head=tip_hex,
-                verified_offset=current_offset,
-                events_verified=events_verified,
-                tamper_details={
-                    "offset": current_offset,
-                    "event_index": events_verified,
-                    "kind": "event_shape_invalid",
-                    "reason": str(exc),
-                    "line_snippet": stripped[:200],
-                },
-                reason=(f"malformed event shape at offset {current_offset}: {exc}"),
-            )
+        event = parsed.event
+        event = parsed.event
         # Bind run_id lazily from the first event (cold start) so
         # we do not require the caller to know it up front.
         if not events_verified and chain.tip_hash == _GENESIS_HASH:
@@ -731,17 +725,39 @@ def _walk_verify(
                     f"got {event.prev_hash.hex()[:12]}..."
                 ),
             )
-        # Rehash payload and compare to claimed hash.
-        recomputed = hash_event(
-            kind=event.kind,
-            payload=event.payload,
-            prev_hash=event.prev_hash,
-            id_bytes=event.id,
-            run_id=event.run_id,
-            step_id=event.step_id,
-            parent_id=event.parent_id,
-            timestamp_ns=event.timestamp_ns,
-        )
+        # Rehash payload and compare to claimed hash. Any exception
+        # from hashing (a payload that cannot be canonicalised, a deep
+        # nest) is a refusal, never a traceback (V7-11): the loader
+        # refuses such lines already, so this guard is the belt to the
+        # loader's braces for a warm-path event that bypassed it.
+        try:
+            recomputed = hash_event(
+                kind=event.kind,
+                payload=event.payload,
+                prev_hash=event.prev_hash,
+                id_bytes=event.id,
+                run_id=event.run_id,
+                step_id=event.step_id,
+                parent_id=event.parent_id,
+                timestamp_ns=event.timestamp_ns,
+            )
+        except Exception as exc:  # noqa: BLE001 -- one refusal for every bad line
+            return TraceVerifyResult.tampered(
+                verified_head=tip_hex,
+                verified_offset=current_offset,
+                events_verified=events_verified,
+                tamper_details={
+                    "offset": current_offset,
+                    "event_index": events_verified,
+                    "kind": "hash_refused",
+                    "reason": f"{type(exc).__name__}: {exc}",
+                    "line_snippet": "",
+                },
+                reason=(
+                    f"the payload at offset {current_offset} cannot be "
+                    f"hashed ({type(exc).__name__}: {exc})"
+                ),
+            )
         if recomputed != event.hash:
             return TraceVerifyResult.tampered(
                 verified_head=tip_hex,
@@ -900,24 +916,26 @@ def _read_events_in_range(
     """
     out: list[tuple[int, Event]] = []
     try:
-        for end_off, line_text, torn in _iter_lines_with_offsets(
+        for end_off, raw_line, at_file_end, terminated in _iter_lines_with_offsets(
             events_path, start_offset=start_offset
         ):
-            if torn:
-                return out, True, True
             if end_off > end_offset:
                 return out, False, True
-            stripped = line_text.strip()
-            if not stripped:
-                continue
-            try:
-                data = json.loads(stripped)
-                event = Event.from_canonical_dict(data)
-            except (json.JSONDecodeError, ValueError, KeyError, TypeError):
-                # Middle-line parse failure inside the tail window
-                # -- inconclusive; caller falls back to cold verify.
+            parsed = parse_trace_line(raw_line)
+            if parsed.event is None:
+                if parsed.kind == "blank":
+                    continue
+                if (
+                    parsed.kind in ("json", "not-json", "utf8")
+                    and at_file_end
+                    and not terminated
+                ):
+                    # A cut last line inside the window: torn tail.
+                    return out, True, True
+                # A refused line inside the tail window -- inconclusive;
+                # caller falls back to cold verify.
                 return out, False, False
-            out.append((end_off, event))
+            out.append((end_off, parsed.event))
     except (ChainBrokenError, UnicodeDecodeError):
         # Middle-line corruption in the window -- inconclusive.
         return out, False, False
@@ -1035,18 +1053,27 @@ def _spot_check_tail(
     # Trim to last n.
     if len(events) > n:
         events = events[-n:]
-    # Check B: rehash + chain-link every event in the window.
+    # Check B: rehash + chain-link every event in the window. Any
+    # exception from hashing is a refusal for the spot-check (the warm
+    # path falls back to cold verify), never a traceback (V7-11).
     for i, (_end_off, ev) in enumerate(events):
-        recomputed = hash_event(
-            kind=ev.kind,
-            payload=ev.payload,
-            prev_hash=ev.prev_hash,
-            id_bytes=ev.id,
-            run_id=ev.run_id,
-            step_id=ev.step_id,
-            parent_id=ev.parent_id,
-            timestamp_ns=ev.timestamp_ns,
-        )
+        try:
+            recomputed = hash_event(
+                kind=ev.kind,
+                payload=ev.payload,
+                prev_hash=ev.prev_hash,
+                id_bytes=ev.id,
+                run_id=ev.run_id,
+                step_id=ev.step_id,
+                parent_id=ev.parent_id,
+                timestamp_ns=ev.timestamp_ns,
+            )
+        except Exception as exc:  # noqa: BLE001 -- refusal, not a traceback
+            return (
+                False,
+                f"the payload at spot-check index {i} cannot be hashed "
+                f"({type(exc).__name__}: {exc}); cold verify required",
+            )
         if recomputed != ev.hash:
             return (
                 False,

@@ -57,16 +57,6 @@ TRACE_NONE = "trace: none recorded for this run"
 NOT_WRITTEN = "not written by RACT"
 
 
-def _json_load(line: str) -> dict:
-    import json
-
-    try:
-        data = json.loads(line)
-    except ValueError:
-        return {}
-    return data if isinstance(data, dict) else {}
-
-
 # Statuses a changed file can get. ``fail`` entries decide the exit code
 # (with --strict, ``unattributed`` entries fail too).
 _OK = "ok"
@@ -87,11 +77,11 @@ SHOWN_LIMIT = 300
 
 
 def _shown(text: str) -> str:
-    """Trace-derived text as the screen shows it: control characters cleaned, length capped."""
-    from ract.session_events import safe_text  # noqa: PLC0415
+    """Trace-derived text as the screen shows it: the one printer cleans it
+    (control characters escaped, newlines folded, length capped)."""
+    from ract.trace.shown import shown_line  # noqa: PLC0415
 
-    clean = safe_text(str(text)).replace("\n", " ")
-    return clean if len(clean) <= SHOWN_LIMIT else clean[:SHOWN_LIMIT] + "... (cut)"
+    return shown_line(text, limit=SHOWN_LIMIT)
 
 
 @dataclass
@@ -557,7 +547,7 @@ def verify_run(repo: Path, run_id: str, runs_root: Path, report: VerifyReport) -
 
     try:
         result = verify_trace(log_path, run_id_hex=run_id, force_cold=True)
-    except (UnicodeDecodeError, RecursionError, ValueError, OSError) as exc:
+    except Exception as exc:  # noqa: BLE001 -- any failure is a refusal in words
         from ract import redaction  # noqa: PLC0415
 
         # Redacted whole, then cut (B-198): a key at the cut would pass half masked.
@@ -594,20 +584,29 @@ def verify_run(repo: Path, run_id: str, runs_root: Path, report: VerifyReport) -
     # ADR-0050 D4 step 4: verifier runs named in the trace against the
     # output digests in their command records. The trace stores digests,
     # not outputs, so the digests can only be counted, not recomputed;
-    # the report says so.
-    checked = 0
+    # the report says so. The count comes from the one loader (V7-11);
+    # a trace with refused lines cannot be counted.
+    from ract.trace.writer import TraceDocumentRefused, read_trace_document  # noqa: PLC0415
+
     try:
-        for line in log_path.read_text(encoding="utf-8").splitlines():
-            if not line.strip():
-                continue
-            payload = _json_load(line).get("payload") or {}
-            if isinstance(payload, dict) and payload.get("output_digest"):
-                checked += 1
-    except (OSError, UnicodeDecodeError, RecursionError, ValueError):
+        doc = read_trace_document(log_path)
+    except TraceDocumentRefused as exc:
         report.could_not_check.append(
-            "the trace's command records could not be read for output digests"
+            f"the trace's command records could not be read for output "
+            f"digests ({exc})"
         )
         return True
+    if doc.refusal_count:
+        report.could_not_check.append(
+            "the trace's command records could not be read for output digests "
+            f"({doc.refusal_count} refused line(s))"
+        )
+        return True
+    checked = sum(
+        1
+        for event in doc.events
+        if isinstance(event.payload, dict) and event.payload.get("output_digest")
+    )
     if checked:
         report.could_not_check.append(
             f"{checked} command records carry an output digest; the outputs "
@@ -675,29 +674,31 @@ def verify_command(argv: list[str]) -> int:
         )
 
     if args.json_output:
-        import json as _json
+        # V7-11: one JSON document, parseable by json.loads, written with
+        # allow_nan=False; hostile text is shortened inside the data.
+        from ract.trace.shown import MachineJSONRefused, machine_json  # noqa: PLC0415
 
-        print(
-            _json.dumps(
+        document = {
+            "range": report.range_expr,
+            "run": report.run_id,
+            "files": [
                 {
-                    "range": report.range_expr,
-                    "run": report.run_id,
-                    "files": [
-                        {
-                            "status": f.status,
-                            "path": f.path,
-                            "verdict": f.verdict,
-                            "kind": f.kind,
-                        }
-                        for f in report.files
-                    ],
-                    "trace": report.trace_line,
-                    "could_not_check": report.could_not_check,
-                    "closing": CLOSE_STATEMENT,
-                },
-                indent=2,
-            )
-        )
+                    "status": f.status,
+                    "path": f.path,
+                    "verdict": f.verdict,
+                    "kind": f.kind,
+                }
+                for f in report.files
+            ],
+            "trace": report.trace_line,
+            "could_not_check": report.could_not_check,
+            "closing": CLOSE_STATEMENT,
+        }
+        try:
+            print(machine_json(document))
+        except MachineJSONRefused as exc:
+            print(f"[ract] {exc}", file=sys.stderr)
+            return 2
     else:
         print(report.render())
     return report.exit_code(strict=args.strict, checked_anything=checked_anything)
