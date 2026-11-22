@@ -27,7 +27,19 @@ def _repo(tmp_path: Path, files: dict[str, str | bytes]) -> Path:
 
 
 def test_this_build_ships_exactly_the_three_gates() -> None:
-    assert builtin_ids() == frozenset({"workflow-pins", "lockfile", "hidden-text"})
+    assert builtin_ids() == frozenset(
+        {
+            "workflow-pins",
+            "lockfile",
+            "hidden-text",
+            "secrets",
+            "trust-inventory",
+            "provenance",
+            "unverified",
+            "coverage",
+            "mutation",
+        }
+    )
 
 
 def test_workflow_pins_flags_a_floating_tag_with_file_and_line(tmp_path: Path) -> None:

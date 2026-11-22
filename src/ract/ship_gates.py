@@ -549,10 +549,43 @@ def hidden_text(root: Path) -> Any:
     return _finish([], "", tree)
 
 
-GATES = {
+GATES: dict[str, Any] = {
     "workflow-pins": workflow_pins,
     "lockfile": lockfile,
     "hidden-text": hidden_text,
 }
 
-__all__ = ["GATES", "hidden_text", "lockfile", "workflow_pins"]
+# The remaining built-in gates live in their own module, which imports the
+# helpers above; the import sits here so that module can reach this dict.
+from ract.ship_gates_more import (  # noqa: E402 -- see the comment above
+    coverage,
+    mutation,
+    provenance,
+    secrets,
+    trust_inventory,
+    unverified,
+)
+
+GATES.update(
+    {
+        "secrets": secrets,
+        "trust-inventory": trust_inventory,
+        "provenance": provenance,
+        "unverified": unverified,
+        "coverage": coverage,
+        "mutation": mutation,
+    }
+)
+
+__all__ = [
+    "GATES",
+    "coverage",
+    "hidden_text",
+    "lockfile",
+    "mutation",
+    "provenance",
+    "secrets",
+    "trust_inventory",
+    "unverified",
+    "workflow_pins",
+]

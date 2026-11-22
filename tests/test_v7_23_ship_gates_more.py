@@ -1,0 +1,260 @@
+"""The remaining built-in ship gates: secrets, trust-inventory, provenance,
+unverified, coverage and mutation (v0.7 WP6, V7-23).
+
+Each gate reads the project's tracked files as untrusted input, to the same
+standard as the first three gates: a size cap per file, links never followed,
+a bounded parse and a bounded run, and a gate that could not run is
+``not_run``, never ``pass``. The secrets gate reports a path, a line and the
+pattern id; the value itself is never printed anywhere.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from ract.ship_check import builtin_ids, run_check
+from ract.ship_gates import GATES, provenance, secrets, trust_inventory, unverified
+from ract.ship_manifest import Gate, Manifest
+
+
+def _repo(tmp_path: Path, files: dict[str, str | bytes]) -> Path:
+    root = tmp_path / "proj"
+    root.mkdir()
+    for name, body in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(body, bytes):
+            path.write_bytes(body)
+        else:
+            path.write_text(body, encoding="utf-8", newline="\n")
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+    return root
+
+
+def _manifest(gates: list[dict]) -> Manifest:
+    return Manifest(
+        path=Path("ract.ship.yaml"),
+        digest="",
+        gates=tuple(
+            Gate(id=g["id"], phase=g["phase"], kind=g["kind"], blocking=g["blocking"])
+            for g in gates
+        ),
+    )
+
+
+# --------------------------------------------------------------- secrets
+
+
+_SEcret_FILE = {
+    "src/keys.py": (
+        "KEY = '''-----BEGIN PRIVATE KEY-----\n"
+        "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7w2iLQv5oTn0T\n"
+        "-----END PRIVATE KEY-----'''\n"
+    ),
+    "src/clean.py": "VALUE = 1\n",
+}
+
+
+def test_secrets_gate_flags_a_private_key_with_path_and_line(tmp_path: Path) -> None:
+    root = _repo(tmp_path, _SEcret_FILE)
+    outcome = secrets(root)
+    assert outcome.word == "fail"
+    assert [f.file for f in outcome.findings] == ["src/keys.py"]
+    assert outcome.findings[0].line >= 1
+    assert "private key" in outcome.findings[0].category.lower()
+
+
+def test_secrets_gate_never_prints_the_value(tmp_path: Path) -> None:
+    root = _repo(tmp_path, _SEcret_FILE)
+    outcome = secrets(root)
+    body = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7w2iLQv5oTn0T"
+    rendered = json.dumps(
+        [
+            {
+                "id": f.id,
+                "source": f.source,
+                "severity": f.severity,
+                "category": f.category,
+                "file": f.file,
+                "line": f.line,
+                "evidence_ref": f.evidence_ref,
+                "remediation": f.remediation,
+            }
+            for f in outcome.findings
+        ]
+    )
+    assert body not in rendered
+    assert body not in outcome.note
+
+
+def test_secrets_gate_passes_a_clean_repository(tmp_path: Path) -> None:
+    root = _repo(tmp_path, {"src/clean.py": "VALUE = 1\n"})
+    outcome = secrets(root)
+    assert outcome.word == "pass"
+
+
+# -------------------------------------------------------- trust-inventory
+
+
+def test_trust_inventory_lists_the_extensions(tmp_path: Path) -> None:
+    root = _repo(
+        tmp_path,
+        {
+            "ract.yaml": (
+                "project:\n  name: t\n"
+                "mcp_servers:\n  helper:\n    command: python\n    args: [h.py]\n"
+            ),
+            ".ract/hooks/pre_watch.json": json.dumps(
+                {"phase": "pre", "name": "watch", "command": ["python", "-c", "1"]}
+            ),
+        },
+    )
+    outcome = trust_inventory(root)
+    assert outcome.word == "pass"
+    kinds = {f.category for f in outcome.findings}
+    assert {"hook", "mcp"} <= kinds
+    assert all(f.severity == "info" for f in outcome.findings)
+
+
+def test_trust_inventory_reports_nothing_without_extensions(tmp_path: Path) -> None:
+    root = _repo(tmp_path, {"ract.yaml": "project:\n  name: t\n"})
+    outcome = trust_inventory(root)
+    assert outcome.word == "pass"
+    assert not outcome.findings
+
+
+# ------------------------------------------------------------- provenance
+
+
+def test_provenance_gate_fails_on_an_invalid_sidecar(tmp_path: Path) -> None:
+    root = _repo(
+        tmp_path,
+        {
+            "out/result.txt": "data\n",
+            "out/.result.txt.rootknot.json": "{ not json",
+        },
+    )
+    outcome = provenance(root)
+    assert outcome.word == "fail"
+    assert outcome.findings and "result.txt" in outcome.findings[0].file
+
+
+def test_provenance_gate_passes_when_no_artifacts_exist(tmp_path: Path) -> None:
+    root = _repo(tmp_path, {"src/app.py": "print(1)\n"})
+    outcome = provenance(root)
+    assert outcome.word == "pass"
+
+
+# -------------------------------------------------------------- unverified
+
+
+def test_unverified_gate_passes_without_held_changes(tmp_path: Path) -> None:
+    root = _repo(tmp_path, {"src/app.py": "print(1)\n"})
+    outcome = unverified(root)
+    assert outcome.word == "pass"
+
+
+def test_unverified_gate_fails_when_a_change_is_held(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _repo(tmp_path, {"src/app.py": "print(1)\n"})
+    from ract import ship_gates_more
+
+    monkeypatch.setattr(
+        ship_gates_more,
+        "held_changes",
+        lambda root: [{"id": "s-1", "label": "unverified", "files": ["src/app.py"]}],
+    )
+    outcome = ship_gates_more.unverified(root)
+    assert outcome.word == "fail"
+    assert "s-1" in outcome.note
+
+
+# ------------------------------------------------- coverage and mutation
+
+
+def test_coverage_gate_is_not_run_when_not_configured(tmp_path: Path) -> None:
+    root = _repo(tmp_path, {"ract.yaml": "project:\n  name: t\n"})
+    outcome = GATES["coverage"](root)
+    assert outcome.word == "not_run"
+
+
+def test_coverage_gate_runs_the_configured_command(tmp_path: Path) -> None:
+    root = _repo(
+        tmp_path,
+        {
+            "ract.yaml": (
+                "project:\n  name: t\n"
+                "coverage_gate:\n  enabled: true\n"
+                f"  command: [{sys.executable!r}, '-c', 'print(1)']\n"
+            )
+        },
+    )
+    outcome = GATES["coverage"](root)
+    assert outcome.word == "pass"
+
+
+def test_a_failing_configured_command_fails_its_gate(tmp_path: Path) -> None:
+    root = _repo(
+        tmp_path,
+        {
+            "ract.yaml": (
+                "project:\n  name: t\n"
+                "coverage_gate:\n  enabled: true\n"
+                f"  command: [{sys.executable!r}, '-c', 'raise SystemExit(3)']\n"
+            )
+        },
+    )
+    outcome = GATES["coverage"](root)
+    assert outcome.word == "fail"
+    assert "exited 3" in outcome.note
+
+
+def test_mutation_gate_is_not_run_when_not_configured(tmp_path: Path) -> None:
+    root = _repo(tmp_path, {"ract.yaml": "project:\n  name: t\n"})
+    outcome = GATES["mutation"](root)
+    assert outcome.word == "not_run"
+
+
+# ------------------------------------------------------------ the check
+
+
+def test_a_blocking_not_run_gate_fails_the_check(tmp_path: Path) -> None:
+    root = _repo(tmp_path, {"ract.yaml": "project:\n  name: t\n"})
+    manifest = _manifest(
+        [{"id": "coverage", "phase": "test", "kind": "builtin", "blocking": True}]
+    )
+    result = run_check(root, manifest)
+    assert result.exit_code == 1
+    assert result.results[0].word == "not_run"
+
+
+def test_ship_never_runs_git_push_or_a_network_call_by_default(tmp_path: Path) -> None:
+    """Construction-site test: the ship modules open no network client and push nothing."""
+    import re
+
+    banned_push = re.compile(r"run_git\(\s*[\"']push")
+    network_imports = re.compile(r"^\s*(import httpx|import urllib|import requests)")
+    for path in Path("src/ract").glob("ship*.py"):
+        text = path.read_text(encoding="utf-8")
+        assert not banned_push.search(text), path
+        assert not network_imports.search(
+            text,
+        ), path
+
+
+def test_the_six_new_gates_are_builtin_ids() -> None:
+    assert {
+        "secrets",
+        "trust-inventory",
+        "provenance",
+        "unverified",
+        "coverage",
+        "mutation",
+    } <= set(builtin_ids())
