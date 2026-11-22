@@ -129,6 +129,20 @@ def trust_items(root: Path | str) -> list[TrustItem]:
             try:
                 hook = json.loads(path.read_text(encoding="utf-8"))
                 detail = _command_text(hook.get("command", ""))
+                if isinstance(hook, dict) and "permissions" in hook:
+                    from ract.extension_manifest import (  # noqa: PLC0415
+                        parse_permissions,
+                    )
+
+                    declared, _refusal = parse_permissions(
+                        hook.get("permissions"), kind="hook"
+                    )
+                    if declared is not None:
+                        detail = f"{detail} ({declared.summary()})"
+                    else:
+                        detail = f"{detail} (unreadable permissions)"
+                elif isinstance(hook, dict):
+                    detail = f"{detail} (no permissions declared)"
             except (OSError, ValueError, AttributeError):
                 detail = "(unreadable hook file)"
             items.append(TrustItem("hook", path.stem, detail))
@@ -140,6 +154,20 @@ def trust_items(root: Path | str) -> list[TrustItem]:
                 if spec.get("transport") == "sse"
                 else _command_text([spec.get("command", ""), *spec.get("args", [])])
             )
+            if "permissions" in spec:
+                from ract.extension_manifest import (  # noqa: PLC0415
+                    parse_permissions,
+                )
+
+                declared, _refusal = parse_permissions(
+                    spec.get("permissions"), kind="server"
+                )
+                if declared is not None:
+                    detail = f"{detail} ({declared.summary()})"
+                else:
+                    detail = f"{detail} (unreadable permissions)"
+            else:
+                detail = f"{detail} (no permissions declared)"
             items.append(TrustItem("mcp", str(name), detail))
     for slot, spec in sorted((config.get("providers") or {}).items()):
         if isinstance(spec, dict) and spec.get("adapter") == "internal":

@@ -44,7 +44,7 @@ MAX_HOOK_FILE_BYTES = 16 * 1024
 MAX_HOOK_OUTPUT_CHARS = 16 * 1024
 HOOK_TIMEOUT_SECONDS = 30
 _REQUIRED_KEYS = frozenset({"phase", "name", "command"})
-_OPTIONAL_KEYS = frozenset({"can_block"})
+_OPTIONAL_KEYS = frozenset({"can_block", "permissions"})
 _HOOK_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 DECISIONS = ("allow", "deny", "ask")
 
@@ -141,11 +141,19 @@ def read_hook_file(path: Path, phase: str) -> Dict[str, Any]:
     can_block = data.get("can_block", False)
     if not isinstance(can_block, bool):
         raise HookFileRefused("the hook's can_block is not true or false")
+    permissions = None
+    if "permissions" in data:
+        from ract.extension_manifest import parse_permissions  # noqa: PLC0415
+
+        permissions, refusal = parse_permissions(data["permissions"], kind="hook")
+        if permissions is None:
+            raise HookFileRefused(f"the hook's permissions are not readable: {refusal}")
     return {
         "phase": phase,
         "name": name,
         "command": list(command),
         "can_block": can_block,
+        "permissions": permissions,
     }
 
 
@@ -400,10 +408,43 @@ class HookManager:
                     )
                 results.append(result)
                 continue
+            declared = hook.get("permissions")
+            if declared is not None:
+                # V7-18: a declared hook receives the standing base plus exactly
+                # the names it declared, taken from the operator's environment.
+                import os  # noqa: PLC0415
+
+                from ract.extension_manifest import cut_env_to_declaration  # noqa: PLC0415
+
+                hook_env = cut_env_to_declaration(
+                    env, dict(os.environ), declared, context
+                )
+            else:
+                hook_env = env
+            if declared is None and policy:
+                # V7-18: a policy hook that declares no permissions is refused,
+                # and a refused policy hook denies: a hook that can deny or ask
+                # must first say what it needs. An observer hook that declares
+                # nothing keeps the standing behaviour.
+                result.update(
+                    returncode=-2,
+                    stdout="",
+                    stderr=(
+                        "not run: it declares no permissions; a policy hook must "
+                        "declare what it needs before it can deny or ask"
+                    ),
+                    can_block=True,
+                    decision="deny",
+                    reason="it declares no permissions",
+                )
+                results.append(result)
+                continue
             stdout = ""
             over = False
             try:
-                returncode, stdout, stderr, over = _run_bounded(hook["command"], env)
+                returncode, stdout, stderr, over = _run_bounded(
+                    hook["command"], hook_env
+                )
             except subprocess.TimeoutExpired:
                 returncode, stderr = -1, f"timed out after {HOOK_TIMEOUT_SECONDS}s"
             except FileNotFoundError as exc:

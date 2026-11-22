@@ -154,7 +154,7 @@ def enforcing_backend(*, system: str | None = None) -> tuple[Any | None, str]:
         result = (
             None,
             "no backend runs commands confined on this platform yet "
-            "(Windows: B-028; macOS: its profile is rendered, not run)",
+            "(Windows: no backend yet; macOS: its profile is rendered, not run)",
         )
     else:
         try:

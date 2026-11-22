@@ -1666,6 +1666,68 @@ def _doctor_sandbox(*, json_output: bool) -> int:
     return 0
 
 
+def _doctor_extensions(config: Path, *, json_output: bool) -> int:
+    """`ract doctor --extensions`: each repository extension and what is enforced.
+
+    One line per governed extension (hooks, MCP servers). The state is one
+    of: declared and enforced by <backend>; declared, not enforced (<why>);
+    undeclared (refused). On a platform with no enforcing sandbox backend
+    the word "enforced" is never printed for a declaration.
+    """
+    from ract.extension_manifest import extension_states
+
+    import shutil
+
+    root = Path(config).resolve().parent
+    states = extension_states(root)
+    if json_output:
+        print(json.dumps({"extensions": states}, indent=2))
+        return 0
+    if not states:
+        print("no repository extensions found (no hooks, no MCP servers)")
+        return 0
+    width = max(40, min(80, shutil.get_terminal_size((80, 24)).columns))
+    for item in states:
+        name = safe_text(item["name"])
+        command = safe_text(item["command"])
+        state = safe_text(item["state"])
+        print(f"{item['kind']} {name}: {state}")
+        for line in _wrapped(command, width - 4, indent="  "):
+            print(line)
+        if item["declaration"]:
+            for line in _wrapped(
+                safe_text(item["declaration"]), width - 4, indent="  "
+            ):
+                print(line)
+        if item.get("refused"):
+            for line in _wrapped(safe_text(item["refused"]), width - 4, indent="  "):
+                print(line)
+    print(
+        "a subprocess is not confined by a declaration; only a sandbox backend "
+        "that enforces makes a cannot-read or cannot-reach claim true"
+    )
+    return 0
+
+
+def _wrapped(text: str, width: int, *, indent: str) -> list[str]:
+    """*text* folded to *width*, every line after the first indented."""
+    if width <= 0:
+        width = 20
+    words = text.split(" ")
+    lines: list[str] = []
+    current = ""
+    for word in words:
+        candidate = f"{current} {word}".strip()
+        if len(candidate) <= width or not current:
+            current = candidate
+        else:
+            lines.append(f"{indent}{current}" if lines else f"{indent}{current}")
+            current = word
+    if current:
+        lines.append(f"{indent}{current}")
+    return lines
+
+
 def _doctor_tier3(config: Path, *, json_output: bool) -> int:
     """`ract doctor --tier3` (B-147): reads only, signs and runs nothing."""
     import shutil
@@ -1811,9 +1873,17 @@ def _doctor_command(args: list[str]) -> int:
         help="One report of the tier-3 state: the grant, the key, the sandbox, the "
         "tools, and the command that fixes each problem (B-147).",
     )
+    parser.add_argument(
+        "--extensions",
+        action="store_true",
+        help="Each repository extension (hooks, MCP servers) with what it "
+        "declares and what this machine can enforce.",
+    )
     parsed = parser.parse_args(args)
     if parsed.tier3:
         return _doctor_tier3(parsed.config, json_output=parsed.json_output)
+    if parsed.extensions:
+        return _doctor_extensions(parsed.config, json_output=parsed.json_output)
     if parsed.sandbox:
         return _doctor_sandbox(json_output=parsed.json_output)
     if parsed.egress:

@@ -33,7 +33,13 @@ def _policy(hooks_dir: Path, name: str, command: list[str]) -> None:
     hooks_dir.mkdir(parents=True, exist_ok=True)
     (hooks_dir / f"pre_{name}.json").write_text(
         json.dumps(
-            {"phase": "pre", "name": name, "command": command, "can_block": True}
+            {
+                "phase": "pre",
+                "name": name,
+                "command": command,
+                "can_block": True,
+                "permissions": {"env": [], "executes": True},
+            }
         ),
         encoding="utf-8",
     )
