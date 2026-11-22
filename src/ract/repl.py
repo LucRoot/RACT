@@ -333,6 +333,10 @@ class ReplSession:
                     self._queue_held = False
                     from ract import console_interrupt
 
+                    if console_interrupt.take_input_flushed():
+                        # The tail of a burst was flushed away (a command's own
+                        # reader, or a hook's ask): the burst ends there.
+                        self._burst_open = False
                     now_waiting = queued is None and console_interrupt.input_waiting()
                     # A line typed ahead during a turn was not typed at a prompt either.
                     self._line_pasted = (
@@ -400,14 +404,19 @@ class ReplSession:
 
         CLI_EXPECTATIONS.md row 2 (operator ruling 2026-11-03): a daily CLI
         user expects a shell escape. Only a line typed at the prompt reaches
-        this path — the model never does — so no plan, no approval question
-        and no grant stand between the keystrokes and the run; the
-        keystrokes are the consent. A line that looks pasted (a bracketed
-        paste, or more than one command) asks once before it runs, since
-        pasted text is not keystrokes. Where this machine cannot confine
-        commands the line says so, as it does for every command RACT runs.
-        The printed output goes through the known-key redactor; it is shown,
-        recorded nowhere and never sent to the model.
+        this path (the model never does), so no plan, no approval question
+        and no grant stand between the keystrokes and the run: the
+        keystrokes are the consent. A plain command of words with nothing
+        else waiting at the console runs unasked. Anything else (a bracketed
+        paste, more than one command, or more input already waiting) asks
+        once before it runs, since pasted text is not keystrokes; a very
+        large or slow paste may not be recognised as a paste, and the banner
+        says so. Where this machine cannot confine commands the line says
+        so, as it does for every command RACT runs. The printed output goes
+        through the known-key redactor; the output itself is recorded
+        nowhere and never sent to the model. The command leaves one record
+        (the line, the folder, the exit code, the time) in the user state
+        folder.
         """
         if not command:
             self._console.print("usage: !<command>  (runs it in this project, as you)")
@@ -441,8 +450,12 @@ class ReplSession:
                     "This line looks pasted, or is more than a plain command. "
                     "Run it as you? [y/N]: "
                 )
-            except (EOFError, KeyboardInterrupt):
-                # End of input or Ctrl-C at the question: nothing runs.
+            except EOFError:
+                answer = ""
+            except KeyboardInterrupt:
+                # Ctrl-C at the prompt: end the line first, so what is printed
+                # next starts on its own line.
+                print()
                 answer = ""
             if answer.strip().lower() not in {"y", "yes"}:
                 self._console.print("not run")
@@ -458,6 +471,11 @@ class ReplSession:
         print(
             "[ract] known keys are masked in its output; other secrets it prints are not"
         )
+        for notice_line in wrap_cells(
+            "[ract] a very large or slow paste may not be recognised as a paste; type only commands you mean to run",
+            self._render_width(),
+        ):
+            print(notice_line)
         started = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         clock = time.monotonic()
         exit_code: int | None = None
@@ -503,6 +521,17 @@ class ReplSession:
         else:
             self._console.print("exit 0")
         return True
+
+    def _read_own_question(self, prompt: str) -> str:
+        """Read a command's own answer.
+
+        The read consumes whatever was waiting at the console (the tail of a
+        paste burst), so the burst ends here: a later typed `!` line is not
+        held for a question it did not earn.
+        """
+        answer = self._read_line(prompt)
+        self._burst_open = False
+        return answer
 
     # -------------------------------------------------------------- commands
 
@@ -684,7 +713,7 @@ class ReplSession:
         from ract.spec_guide import walk as spec_walk
 
         project = self.state.config.resolve().parent
-        spec_walk(project, ask=self._read_line, width=self._render_width())
+        spec_walk(project, ask=self._read_own_question, width=self._render_width())
         return True
 
     def _cmd_diff(self, args: list[str]) -> bool:
@@ -725,7 +754,7 @@ class ReplSession:
             for line in lines[:-1]:
                 self._console.print(escape(line))
             try:
-                return self._read_line(lines[-1] + " ")
+                return self._read_own_question(lines[-1] + " ")
             except EOFError:
                 return None
 
@@ -865,7 +894,7 @@ class ReplSession:
         for line in lines[:-1]:
             self._console.print(escape(line))
         try:
-            answer = self._read_line(lines[-1] + " ").strip()
+            answer = self._read_own_question(lines[-1] + " ").strip()
         except EOFError:
             answer = ""
         if not answer:
@@ -1029,7 +1058,9 @@ class ReplSession:
             for line in grant_changes(self._grant_state, grant):
                 self._print_wrapped(f"  {line}")
             try:
-                answer = self._read_line("Pin this grant for the session? [y/N]: ")
+                answer = self._read_own_question(
+                    "Pin this grant for the session? [y/N]: "
+                )
             except EOFError:
                 answer = ""
             if answer.strip().lower() not in {"y", "yes"}:
@@ -1071,7 +1102,9 @@ class ReplSession:
         from ract.ui.allow_screens import session_choices_lines
 
         self._print_wrapped(f"Tier-3 mode this session: {self._tier3_mode}")
-        for line in session_choices_lines(self._session_choices(), self._render_width()):
+        for line in session_choices_lines(
+            self._session_choices(), self._render_width()
+        ):
             self._print_wrapped(line)
         self._print_wrapped(
             "Repository commands (hooks, test gates) run only after you trust this "
@@ -1088,9 +1121,7 @@ class ReplSession:
         from ract.ui.allow_screens import SessionApproval
 
         choices = [
-            SessionApproval(
-                (path,), "this session, this exact path", kind="path"
-            )
+            SessionApproval((path,), "this session, this exact path", kind="path")
             for path in tier2_approvals.live(self.state.session_id)
         ]
         choices += [

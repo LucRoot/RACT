@@ -368,7 +368,123 @@ def test_a_real_ctrl_c_at_the_confirmation_keeps_the_session(tmp_path: Path) -> 
             session.ctrl_c()
             assert session.expect("not run", timeout=20)
             session.send_line("/settings")
-            assert session.expect("settings|model|provider", timeout=30)
+            # The one line the /settings screen prints first: its title.
+            assert session.expect(r"\n\s+Settings\s+\n", timeout=30)
         finally:
             recording = session.close()
     assert "Traceback" not in recording.plain
+
+
+def test_not_run_starts_on_its_own_line(tmp_path: Path) -> None:
+    """Ctrl-C at the question ends the line first, so the answer starts a line."""
+    from tests.fixtures.fake_model_server import FakeModelServer
+    from tests.ux import run_baseline as rb
+    from tests.ux.terminal_driver import spawn
+
+    with FakeModelServer("baseline_j6_today") as server:
+        ws = rb._workspace(tmp_path, "notrun", git=True, files=rb.APP_FILES)
+        rb._configure(ws, server.base_url, "fake-slow")
+        session = spawn([str(rb.RACT)], cwd=str(ws), env=rb._env(), cols=100, rows=30)
+        try:
+            assert session.expect(r"(ract|plan)> ", timeout=60), "no prompt at startup"
+            session.send_line("!echo a; echo b")
+            assert session.expect("Run it as you", timeout=20)
+            session.ctrl_c()
+            assert session.expect("not run", timeout=20)
+        finally:
+            recording = session.close()
+    text = recording.plain
+    question = text.find("Run it as you")
+    assert question >= 0
+    assert "\nnot run" in text[question:], (
+        "'not run' landed on the question's line: "
+        + repr(text[question : question + 60])
+    )
+
+
+def test_a_delayed_second_line_of_a_paste_is_treated_as_the_limit_says(
+    tmp_path: Path,
+) -> None:
+    """The accepted limit: a second line that arrives late is a typed line.
+
+    The paste check sees only what is waiting at the moment a line is read.
+    A very large or slow paste can cross the console in chunks with nothing
+    waiting between them, so a late line of it runs unasked. The banner says
+    so: type only commands you mean to run.
+    """
+    from tests.fixtures.fake_model_server import FakeModelServer
+    from tests.ux import run_baseline as rb
+    from tests.ux.terminal_driver import spawn
+
+    with FakeModelServer("baseline_j6_today") as server:
+        ws = rb._workspace(tmp_path, "slowpaste", git=True, files=rb.APP_FILES)
+        rb._configure(ws, server.base_url, "fake-slow")
+        session = spawn([str(rb.RACT)], cwd=str(ws), env=rb._env(), cols=100, rows=30)
+        try:
+            assert session.expect(r"(ract|plan)> ", timeout=60), "no prompt at startup"
+            session.send("!echo first-of-a-paste\r")
+            assert session.expect("running as you", timeout=20)
+            session.wait_quiet(0.5, timeout=30)
+            # Nothing is waiting any more: the late line counts as typed.
+            session.send("!echo the-late-tail\r")
+            assert session.expect("running as you", timeout=20)
+            assert session.expect("exit 0", timeout=20)
+        finally:
+            recording = session.close()
+    assert "looks pasted" not in recording.plain, (
+        "a line with nothing waiting was held for a question"
+    )
+
+
+def test_the_paste_flag_is_cleared_by_a_slash_command_that_reads_input(
+    tmp_path: Path, monkeypatch
+) -> None:  # noqa: ANN001
+    """A command's own question consumes the tail of a burst: the flag ends there."""
+    from ract import console_interrupt
+
+    from tests.test_b113_allowlist import _grant
+
+    waiting = iter([True])
+    monkeypatch.setattr(
+        console_interrupt, "input_waiting", lambda: next(waiting, False)
+    )
+    _grant(tmp_path)
+    session, _, _ = _ready(
+        tmp_path,
+        answers=["/permissions resume", "n", "!echo after-the-question", "n"],
+    )
+    session.run()
+    assert session._burst_open is False, "the paste flag outlived the command's read"
+    records = _records(tmp_path)
+    assert len(records) == 1, records
+    assert records[0]["command"] == "echo after-the-question"
+    assert records[0]["exit_code"] == 0
+
+
+def test_the_paste_flag_is_cleared_by_a_policy_hook_flush(
+    tmp_path: Path, monkeypatch
+) -> None:  # noqa: ANN001
+    """A hook's ask drops the type-ahead: the session's paste flag ends there too."""
+    import sys
+
+    from ract import console_interrupt, hook_system
+
+    session, _, _ = _ready(tmp_path, answers=["!echo after-the-flush", "n"])
+    # The tail of a paste was waiting when the hook asked.
+    session._burst_open = True
+
+    def drop_and_note() -> None:
+        # The real flush runs at a console; the note is what the session reads.
+        console_interrupt.note_input_flushed()
+
+    monkeypatch.setattr(hook_system, "_drop_typed_ahead", drop_and_note)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True, raising=False)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True, raising=False)
+    replies = iter(["y"])
+    monkeypatch.setattr(console_interrupt, "read_line", lambda prompt="": next(replies))
+    assert hook_system.ask_operator("Allow? [y/N]: ") is True
+    session.run()
+    assert session._burst_open is False, "the paste flag outlived the flush"
+    records = _records(tmp_path)
+    assert len(records) == 1, records
+    assert records[0]["command"] == "echo after-the-flush"

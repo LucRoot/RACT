@@ -98,7 +98,10 @@ Each turn after the first resumes the same session, so a follow-up like "now add
 it" has the earlier work as context.
 
 Run your own command: `!command` in a session runs what you type, as you, in the
-project. The model never reaches this path, its output is not redacted, and the model's
+project. A plain command of words with nothing waiting runs unasked; anything that
+looks pasted asks once. Known keys are masked in its output; other secrets it prints
+are not. A very large or slow paste may not be recognised as a paste; type only
+commands you mean to run. The model never reaches this path, and the model's
 own commands still go through the ask screen (see "Let RACT run your tests" below).
 
 Project instructions: RACT reads the project's small text files into the request

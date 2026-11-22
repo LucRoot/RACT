@@ -7,10 +7,16 @@ the choice changes in the threat model.
 ## 1. The `!` shell escape
 
 **What the code does now (`src/ract/repl.py`, `_cmd_shell`).** A line that starts with `!` runs in the project
-folder through the system shell, as the user. Nothing asks first: the keystrokes are the consent. The line
+folder through the system shell, as the user. A plain command of words with nothing waiting at the console runs
+unasked: the keystrokes are the consent. Anything else (a bracketed paste, more than one command, or more input
+already waiting) asks once before it runs, since pasted text is not keystrokes; a very large or slow paste may
+not be recognised as a paste, and the banner says so. The line
 prints `running as you, in <folder>: <command>` and a notice that the machine cannot confine the command and
-that the output is not redacted. Stdout is printed (at most 60 lines), stderr (at most 20 lines), then the exit
-code. The model never reaches this path. No command record is written, and the output is not sent to the model.
+that known keys are masked in the output while other secrets it prints are not. Stdout is printed (at most 60
+lines), stderr (at most 20 lines), then the exit
+code. The model never reaches this path, and the output is not sent to the model. The command leaves one record
+(kind `shell_escape`) in the user state folder's `commands.jsonl`: the line, the folder, the exit code and the
+time, never the output.
 
 **Questions the operator decides.**
 

@@ -181,6 +181,8 @@ def _drop_typed_ahead() -> None:
     """Drop keys typed before the question, so only an answer typed after it counts."""
     import sys  # noqa: PLC0415
 
+    from ract import console_interrupt  # noqa: PLC0415
+
     try:
         if sys.platform == "win32":
             import ctypes  # noqa: PLC0415
@@ -192,6 +194,8 @@ def _drop_typed_ahead() -> None:
             import termios  # noqa: PLC0415
 
             termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)
+        # Whatever was waiting is gone; a paste burst ends here.
+        console_interrupt.note_input_flushed()
     except (OSError, ValueError, AttributeError) as exc:
         print(f"[hooks] could not drop typed-ahead input: {exc}", flush=True)
 
