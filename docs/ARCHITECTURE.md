@@ -237,18 +237,47 @@ signals 7 and 8 for the master-spec source.
 
 ## Event trace as the product
 
-Status in this build: designed, not wired. No run writes the event trace yet, so the `ract trace` verbs have no run to read.
+Status in this build: wired (ADR-0051). Every real run (`ract run`,
+`ract run --loop`) registers one trace writer at its entry and clears
+it at its close, and writes its trace to
+`<state>/runs/<repository key>/<run id>/events.jsonl` in the user
+state folder, never in the workspace. The writer redacts every string
+of every payload before the event is hashed, stops at the 64 MiB
+whole-file cap and refuses an event whose line would pass the 1 MiB
+line cap, and a write that fails marks the trace failed so the run
+stops before its next model request or tool call. Each model request
+is recorded as `context.assembled`, `model.request` and
+`model.response` (digests and counts, never prompt or response text)
+through the one request encoder in `ract.trace.model_record`; the
+OpenAI-compatible, local HTTP and internal providers record their
+requests, and the doctor probe's requests go through the same encoder
+(its models listing is a GET with no body and is not recorded). A run
+that asks to keep bodies turns on the body store under
+`<state>/prompts/`, and `ract verify --run` checks each kept body
+against the digest in the trace.
+
+Reading is one loader (`ract.trace.writer.read_trace_document`): it
+checks the size with stat before reading and reads at most the 64 MiB
+cap plus one byte, refuses a line over the 1 MiB line cap or one that
+cannot be canonically encoded, keeps the first 100 refusals in words
+and counts the rest, and reports a torn last line instead of skipping
+it. Plan analyze, the writer's reopen, repair, verify, the run
+reporter and the body store all read through it. What a person reads
+goes through the one printer (`ract.trace.shown.shown_line`), and
+`--json` output is one document written with `allow_nan=False`. A
+plain writer reopen refuses a trace that ends in a torn tail or holds
+a refused line; `ract trace repair --apply` trims a torn tail (only
+when one is there) so the run can resume.
 
 module_05 (SUBSTRATE §6) makes the append-only event log the source of
 truth. Every load-bearing decision, every predicate evaluation, every
 step transaction outcome, every prompt/response pair, every sandbox
 entry, every handshake, every rootknot write, every assumption
 lifecycle transition, lands as one event in a **hash-chained JSONL
-log** at `evals/runs/<run_id>/events.jsonl`. Each event carries a
-SHA-256 of its canonical payload and a `prev_hash` reference to the
-tip hash at append time; a bit-flip anywhere in the middle of the log
-surfaces as a `ChainBrokenError` when `EventReader.load` re-hashes the
-chain.
+log**. Each event carries a SHA-256 of its canonical payload and a
+`prev_hash` reference to the tip hash at append time; a bit-flip
+anywhere in the middle of the log surfaces as a `ChainBrokenError`
+when `EventReader.load` re-hashes the chain.
 
 The vocabulary is closed (`ract.trace.events.LEGAL_EVENT_KINDS`);
 adding a kind is a schema-version bump in `docs/EVENTS.md`. The log
@@ -259,7 +288,9 @@ opt-in, a run with no endpoint configured still writes the JSONL log.
 `RunReporter` reads only the event log and derives its summary from
 it. The report is derived data; the log is the source of truth.
 
-Six CLI verbs operate on the log:
+Six CLI verbs operate on the log. A run id finds its trace in the
+state folder first, then `evals/runs/<run_id>/events.jsonl`; a path to
+an events file or a run folder is read as given:
 
 - `ract trace replay <run_id> [--until step:<step_id>]`: reconstruct
   workspace state from cached responses.
@@ -271,8 +302,9 @@ Six CLI verbs operate on the log:
   pins the model responses (fixtures in a sibling directory) and
   asserts the workspace state.
 - `ract trace repair <run_id> [--apply] [--json]`: inspect + optionally
-  extend a run's log with synthesized close events for open handles
-  (see "Write-first invariant + repair", below).
+  extend a run's log with synthesized close events for open handles,
+  and trim a torn tail when one is there (see "Write-first invariant +
+  repair", below).
 - `ract trace verify <run_id> [--cold] [--json]`: verify a run's
   event-log hash chain (warm sidecar by default; `--cold` for
   full-file replay from GENESIS).
