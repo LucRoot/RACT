@@ -685,8 +685,9 @@ def _trace_command(argv: list[str]) -> int:
         "--apply",
         action="store_true",
         help=(
-            "Extend the on-disk log with synthesized close events "
-            "(default is dry-run; repair is idempotent)."
+            "Extend the on-disk log with synthesized close events and "
+            "trim a torn tail when one is there (default is dry-run; "
+            "repair is idempotent)."
         ),
     )
     repair_parser.add_argument("--json", action="store_true", dest="json_output")

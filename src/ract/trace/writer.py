@@ -215,17 +215,13 @@ class JsonlEventWriter:
         # silently break the chain -- ``EventReader.load`` would then
         # raise ChainBrokenError on the NEXT read.
         #
-        # A tail-only replay is sufficient: reading the LAST line of
-        # the JSONL gives us the current ``hash`` value, which is what
-        # the next event's ``prev_hash`` must reference. Middle-line
-        # corruption is deferred to ``EventReader.load`` (which walks
-        # the full file and re-verifies every hash link).
-        #
-        # Tail-corruption (Lens F H2 closure): if the last line fails
-        # to parse we fall back to the second-to-last event's hash and
-        # WARN -- matching the manifest_ledger / WAL / workspace-chain
-        # tolerant idiom. Genesis (empty file) stays GENESIS.
-        self._reseed_tip_from_disk()
+        # V7-11: the file is read through the one loader, bounded by
+        # the 64 MiB read cap. A torn tail or a refused line makes a
+        # plain reopen refuse in words (:class:`TraceOpenRefused`); a
+        # resumed run converts that to the same plain message as any
+        # other trace failure, and repair (``repair_on_open=True``)
+        # trims the torn tail before anything is appended.
+        self._reseed_tip_from_disk(repair=repair_on_open)
         # v0.5.1 spec-completeness module_03: opt-in repair on open.
         # Default OFF -- automatic repair is aggressive because it
         # writes new events during __init__. Callers who want to
@@ -240,154 +236,70 @@ class JsonlEventWriter:
         """The run id this writer stamps into every event."""
         return self.chain.run_id
 
-    def _reseed_tip_from_disk(self) -> None:
+    def _reseed_tip_from_disk(self, *, repair: bool = False) -> None:
         """Replay the on-disk tail so ``self.chain.tip_hash`` matches disk.
 
-        v0.5.1 module_09 (Lens F H1 closure). Called from
-        ``__init__``; a fresh (missing or zero-byte) file leaves the
-        chain's default GENESIS tip in place. A well-formed tail line
-        seeds ``tip_hash`` from its ``hash`` field. A malformed tail
-        line falls back to the second-to-last well-formed line's hash
-        (Lens F H2 tail-tolerant alignment) and WARN-logs so the
-        operator sees the recovery.
-
-        The full-chain re-verification is intentionally deferred to
-        :meth:`EventReader.load` -- that path already re-hashes every
-        event to catch middle-line tamper. Re-running it in the
-        writer's hot construction path would add O(N) startup on
-        every reopen, which is a real cost for long-running loops.
+        V7-11: the file is read through the one loader
+        (:func:`read_trace_document`), bounded by the 64 MiB read cap.
+        A file that ends in a torn tail, or holds a refused line,
+        refuses a plain reopen in words (:class:`TraceOpenRefused`) --
+        the run's trace open converts it to the same plain message as
+        any other trace failure, and ``ract trace repair --apply``
+        (``repair_on_open=True``) trims the torn tail (only when one is
+        there) before anything is appended, so the next append lands on
+        the seeded chain tip and the log verifies whole. A missing or
+        zero-byte file leaves GENESIS in place.
         """
-        # SP Q6 [NIT] amendment: collapse the stat() + read_bytes()
-        # TOCTOU pair into a single read_bytes() call; a concurrent
-        # writer growing/shrinking the file between the two syscalls
-        # cannot then mislead the seed decision. A missing file
-        # (post-stat unlink) surfaces as FileNotFoundError; a permission
-        # flip surfaces as PermissionError. Both are handled below.
         if not self.path.is_file():
             return
-        try:
-            raw = self.path.read_bytes()
-        except OSError as exc:
-            _LOG.warning(
-                "JsonlEventWriter: could not read %s to reseed tip_hash "
-                "(errno=%r); starting from GENESIS. New appends will "
-                "break the chain if the file already carries events.",
-                self.path,
-                exc,
+        doc = read_trace_document(self.path)
+        if doc.refusal_count:
+            first = doc.refusals[0].reason if doc.refusals else "a line was refused"
+            raise TraceOpenRefused(
+                f"JsonlEventWriter: {self.path} holds a refused line, so it is "
+                f"not reopened: {first}. Inspect the trace and repair it (or "
+                "remove it and start the run again) before a writer opens it."
             )
-            return
-        if not raw:
-            return
-        # SP Q6 [DEFECT] amendment: a UTF-8 decode failure on the
-        # events.jsonl file means the on-disk state is unreadable by
-        # the writer. Falling through to GENESIS would silently break
-        # the chain (the new writer would append with prev_hash=0*32
-        # while the file already carries hex-encoded event lines whose
-        # tail hash disagrees). Refuse construction instead -- the
-        # operator inspects and repairs before the writer produces
-        # bytes.
-        try:
-            text = raw.decode("utf-8", errors="strict")
-        except UnicodeDecodeError as exc:
-            raise ChainBrokenError(
-                f"JsonlEventWriter: {self.path} is not valid UTF-8 "
-                f"({exc}); refusing to reseed to GENESIS because that "
-                "would silently break the chain. Inspect the file and "
-                "repair (or delete + restart the run) before reopening."
-            ) from exc
-        lines = [line for line in text.split("\n") if line.strip()]
-        if not lines:
-            return
-        # Walk from the tail forward: the FIRST parseable line from
-        # the end wins. Malformed tail lines are dropped with WARN
-        # (Lens F H2 alignment with the WAL/manifest-ledger tolerant
-        # pattern). Middle-line corruption is not detected here --
-        # ``EventReader.load`` is the full-verify surface.
-        dropped_tail = 0
-        seed_hash: bytes | None = None
-        for candidate in reversed(lines):
-            try:
-                data = json.loads(candidate)
-                event = Event.from_canonical_dict(data)
-                seed_hash = event.hash
-                break
-            except (json.JSONDecodeError, ValueError, KeyError, TypeError) as exc:
-                dropped_tail += 1
-                _LOG.warning(
-                    "JsonlEventWriter: %s tail line dropped (torn "
-                    "write?): %s. Falling back to prior line.",
-                    self.path,
-                    exc,
+        if doc.torn_tail:
+            if not repair:
+                raise TraceOpenRefused(
+                    f"JsonlEventWriter: {self.path} ends in a torn tail "
+                    f"({doc.torn_reason}). A plain reopen refuses it so the "
+                    "chain cannot fork mid-file: run `ract trace repair "
+                    "--apply` (repair trims a torn tail), or remove the file "
+                    "and start the run again."
                 )
-        if seed_hash is None:
-            _LOG.warning(
-                "JsonlEventWriter: %s has %d line(s) but none parse as "
-                "an Event; starting from GENESIS. New appends will "
-                "break the chain until the file is repaired.",
-                self.path,
-                len(lines),
-            )
-            return
-        self.chain.tip_hash = seed_hash
-        if dropped_tail:
-            _LOG.warning(
-                "JsonlEventWriter: %s reseeded tip_hash after "
-                "dropping %d torn tail line(s).",
-                self.path,
-                dropped_tail,
-            )
-            # SP amendment (Ox Alpha co-build Fork 2 companion
-            # rule): the writer MUST truncate the file to the
-            # end of the last good line before allowing new
-            # appends -- else the next emit() writes AFTER the
-            # torn bytes, sandwiching them mid-file. A subsequent
-            # EventReader.load walks the sandwich and raises
-            # ChainBrokenError on the (now middle) torn line.
-            # Rebuild the text with only the SEEDED prefix
-            # (through the seed_hash's own line) so the tail
-            # picks up cleanly.
-            #
-            # The seed line lives at some position in ``lines``;
-            # rebuild the file with the prefix ending just after
-            # that line. To locate it: scan from tail forward
-            # again, this time keeping the byte length of the
-            # kept prefix.
-            #
-            # We do this by re-parsing lines and stopping at the
-            # first line-from-end whose hash equals seed_hash.
-            kept_prefix_bytes = 0
-            for candidate in lines:
-                try:
-                    data = json.loads(candidate)
-                    ev = Event.from_canonical_dict(data)
-                except (json.JSONDecodeError, ValueError, KeyError, TypeError):
-                    # A malformed non-tail line here would mean
-                    # the file has been corrupted beyond the
-                    # tail-tolerant scope; keep whatever we have
-                    # so far and stop. EventReader.load will
-                    # raise on the next verify -- correct.
-                    break
-                kept_prefix_bytes += len(candidate.encode("utf-8")) + 1  # +1 for \n
-                if ev.hash == seed_hash:
-                    break
+            # Repair trims the torn tail (only when one is there): the
+            # file is rebuilt to the end of the last readable event so
+            # the next append lands on the seeded chain tip cleanly.
             try:
                 with self.path.open("r+b") as fh:
-                    fh.truncate(kept_prefix_bytes)
+                    fh.truncate(doc.good_bytes)
                 _LOG.warning(
                     "JsonlEventWriter: %s truncated to %d bytes "
                     "to reclaim torn tail; next append lands "
                     "on the seeded chain tip cleanly.",
                     self.path,
-                    kept_prefix_bytes,
+                    doc.good_bytes,
                 )
             except OSError as exc:
                 _LOG.warning(
                     "JsonlEventWriter: %s truncate failed (%s); "
-                    "next append will chain-fork mid-file. "
-                    "Operator repair required.",
+                    "the torn tail is still there and a later "
+                    "verify reports it. Operator repair required.",
                     self.path,
                     exc,
                 )
+        if doc.events:
+            self.chain.tip_hash = doc.events[-1].hash
+        elif doc.size:
+            _LOG.warning(
+                "JsonlEventWriter: %s has %d byte(s) but none parse as "
+                "an Event; starting from GENESIS. New appends will "
+                "break the chain until the file is repaired.",
+                self.path,
+                doc.size,
+            )
 
     def add_mirror(self, sink: Any) -> None:
         """Register an additional sink invoked with each appended event.
@@ -660,6 +572,19 @@ class TraceDocumentRefused(ValueError):
     ``ValueError``: the file is over the read cap, cannot be measured or
     cannot be read. The message says which, and nothing was read past
     the cap.
+    """
+
+
+class TraceOpenRefused(ChainBrokenError):
+    """A trace a writer refuses to reopen, in words.
+
+    The file ends in a torn tail, or holds a refused line, so appends
+    would chain-fork mid-file. A plain reopen refuses (this exception,
+    in words); a resumed run converts it to the same plain message as
+    any other trace failure; ``ract trace repair --apply``
+    (``repair_on_open=True``) trims the torn tail and reopens cleanly.
+    It subclasses :class:`ChainBrokenError` so existing callers that
+    treat an unchainable trace as broken keep working.
     """
 
 
