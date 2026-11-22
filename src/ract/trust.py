@@ -70,19 +70,19 @@ def _load_config(root: Path) -> dict[str, Any]:
     path = root / "ract.yaml"
     if not path.is_file() or path.is_symlink():
         return {}
-    try:
-        if path.stat().st_size > MAX_CONFIG_BYTES:
-            print(
-                f"[trust] {path} is larger than {MAX_CONFIG_BYTES} bytes; it is not read",
-                file=sys.stderr,
-            )
-            return {}
-        raw = path.read_bytes()
-        from ract.bounded_parse import Unparsed, parse
+    from ract.bounded_parse import Unparsed, parse  # noqa: PLC0415
+    from ract.untrusted_file import UntrustedFileRefused, read_untrusted  # noqa: PLC0415
 
+    try:
+        raw = read_untrusted(path, max_bytes=MAX_CONFIG_BYTES)
+        if raw is None:
+            return {}
         data = parse("yaml", raw.decode("utf-8", "replace")) or {}
     except Unparsed as exc:
         print(f"[trust] {path} could not be parsed: {exc.reason}", file=sys.stderr)
+        return {}
+    except UntrustedFileRefused as exc:
+        print(f"[trust] {path} is not read: {exc.reason}", file=sys.stderr)
         return {}
     except Exception as exc:  # noqa: BLE001 -- the run reports config errors itself
         print(f"[trust] could not read {path}: {exc}", file=sys.stderr)
@@ -144,9 +144,12 @@ def trust_items(root: Path | str) -> list[TrustItem]:
     if hooks.is_dir():
         for path in sorted(hooks.glob("*.json")):
             try:
-                if path.is_symlink() or path.stat().st_size > MAX_HOOK_BYTES:
-                    raise OSError("a link or a file over the size cap is not read")
-                hook = json.loads(path.read_text(encoding="utf-8"))
+                from ract.untrusted_file import read_untrusted
+
+                raw = read_untrusted(path, max_bytes=MAX_HOOK_BYTES)
+                if raw is None:
+                    raise OSError("nothing is there")
+                hook = json.loads(raw.decode("utf-8", "replace"))
                 detail = _command_text(hook.get("command", ""))
                 if isinstance(hook, dict) and "permissions" in hook:
                     from ract.extension_manifest import (  # noqa: PLC0415

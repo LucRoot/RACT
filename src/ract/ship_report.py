@@ -306,14 +306,22 @@ _REPORT_MAX_BYTES = 8 * 1024 * 1024
 
 
 def _load_report(path: Path) -> dict[str, Any] | None:
-    """A report file is untrusted input: a size cap checked before the read,
-    and anything unreadable or not a report is None (a refusal, not a crash)."""
+    """A report file is untrusted input: read through the shared hostile-file
+    reader (a link, a path that leaves its folder, and anything over the cap
+    is refused before it is read); anything unreadable or not a report is
+    None (a refusal, not a crash)."""
+    from ract.untrusted_file import UntrustedFileRefused, read_untrusted
+
     path = Path(path)
     try:
-        if path.stat().st_size > _REPORT_MAX_BYTES:
-            return None
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError, RecursionError, MemoryError):
+        raw = read_untrusted(path, max_bytes=_REPORT_MAX_BYTES)
+    except UntrustedFileRefused:
+        return None
+    if raw is None:
+        return None
+    try:
+        data = json.loads(raw.decode("utf-8", "replace"))
+    except (ValueError, RecursionError, MemoryError):
         return None
     if not isinstance(data, dict) or data.get("schema") != REPORT_SCHEMA:
         return None
@@ -546,9 +554,14 @@ def _approval_holds(
     if not path.is_file():
         return False, "no approval record in the state folder's approvals folder"
     try:
-        if path.stat().st_size > _REPORT_MAX_BYTES:
-            return False, "the approval record is over the read cap; it is not read"
-        data = json.loads(path.read_text(encoding="utf-8"))
+        from ract.untrusted_file import UntrustedFileRefused, read_untrusted
+
+        raw = read_untrusted(path, max_bytes=_REPORT_MAX_BYTES)
+        if raw is None:
+            return False, "the approval record is not there"
+        data = json.loads(raw.decode("utf-8", "replace"))
+    except UntrustedFileRefused as exc:
+        return False, f"the approval record is not read: {exc.reason}"
     except (OSError, ValueError, RecursionError):
         return False, "the approval record is unreadable"
     if not isinstance(data, dict) or data.get("schema") != APPROVAL_SCHEMA:

@@ -385,15 +385,26 @@ def _read_verify_sidecar(
         read_sidecar_header,
     )
 
-    # The sidecar is untrusted input: the size cap is checked before ANY
-    # read (the header reader reads the whole file, so the cap must come
-    # first).
+    # The sidecar is untrusted input: read through the shared hostile-file
+    # reader first, which refuses a link, a path that leaves the folder, and
+    # anything over the cap BEFORE any parse (the header reader reads the
+    # whole file, so the bounded read must come first).
     sidecar_cap = 8 * 1024 * 1024
     try:
-        if sidecar_path.stat().st_size > sidecar_cap:
-            raise SidecarHeaderError(
-                f"the sidecar is over {sidecar_cap} bytes; it is not read"
-            )
+        from ract.untrusted_file import UntrustedFileRefused, read_untrusted
+
+        # The read is the check: it refuses a link, a path that leaves the
+        # folder, and anything over the cap. The bytes are not used further;
+        # the header reader re-reads the now-known-small file.
+        read_untrusted(sidecar_path, max_bytes=sidecar_cap)
+    except UntrustedFileRefused as exc:
+        _LOG.warning(
+            "trace verify sidecar %s refused (%s); falling back to cold verify",
+            sidecar_path,
+            exc.reason,
+        )
+        return None
+    try:
         header = read_sidecar_header(
             sidecar_path,
             sidecar_type=TRACE_VERIFY_SIDECAR_TYPE,
