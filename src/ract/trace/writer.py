@@ -451,6 +451,16 @@ class JsonlEventWriter:
         # so a hash re-verification path can bytes-compare the on-disk
         # line to :func:`canonical_payload_bytes` output.
         line = dumps_jcs(event.to_canonical_dict()).decode("utf-8")
+        # V7-11: a line the run writes must be a line the loader reads.
+        # The loader refuses any line over TRACE_LINE_MAX_BYTES, so the
+        # event is refused HERE, in words naming the cap, before
+        # anything is written.
+        if len(line) + 1 > TRACE_LINE_MAX_BYTES:
+            raise TraceLineTooLong(
+                f"the {event.kind} event's line would be {len(line) + 1} "
+                f"bytes, over the 1 MiB line cap ({TRACE_LINE_MAX_BYTES} "
+                "bytes); nothing was written"
+            )
         # v0.5.1 spec-completeness module_03: fsync inside the lock
         # is the write-first invariant (04-RACT-DESIGN §5.1.2). The
         # context-manager close alone flushes the Python buffer to
@@ -585,6 +595,19 @@ class TraceOpenRefused(ChainBrokenError):
     (``repair_on_open=True``) trims the torn tail and reopens cleanly.
     It subclasses :class:`ChainBrokenError` so existing callers that
     treat an unchainable trace as broken keep working.
+    """
+
+
+class TraceLineTooLong(ValueError):
+    """An event whose line would exceed the 1 MiB line cap.
+
+    Raised by the writer before the event is written, in words naming
+    the cap: the loader refuses any line over
+    :data:`TRACE_LINE_MAX_BYTES`, so such an event would read as
+    damaged the moment it was written. The run's writer converts this
+    to the same trace failure the whole-file cap raises
+    (:class:`ract.trace.run_trace.TraceWriteError`, the failure
+    recorded on the writer).
     """
 
 
