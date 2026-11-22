@@ -281,11 +281,29 @@ class RedactingWriter:
 
 
 def redact_values(value: Any) -> Any:
-    """*value* with every string in it redacted, at any depth (B-201)."""
+    """*value* with every string in it redacted, at any depth (B-201).
+
+    Dict keys are redacted too (V7-11): a key can carry a secret. When
+    two keys collapse to one placeholder (two secret-shaped keys, or a
+    redacted key over an existing "[redacted]"), no entry is lost: the
+    second and later ones keep a counter ("[redacted #2]", "[redacted
+    #3]", ...).
+    """
     if isinstance(value, str):
         return redact(value)
     if isinstance(value, dict):
-        return {key: redact_values(item) for key, item in value.items()}
+        out: dict[Any, Any] = {}
+        taken: set[Any] = set()
+        for key, item in value.items():
+            new_key = redact(key) if isinstance(key, str) else key
+            if new_key in taken:
+                number = 2
+                while f"{new_key} #{number}" in taken:
+                    number += 1
+                new_key = f"{new_key} #{number}"
+            taken.add(new_key)
+            out[new_key] = redact_values(item)
+        return out
     if isinstance(value, (list, tuple)):
         return [redact_values(item) for item in value]
     return value
