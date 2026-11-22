@@ -102,8 +102,19 @@ def _load_events(path: Path) -> list[Event]:
 
 
 def _events_up_to_step(events: list[Event], step_hex: str) -> list[Event]:
-    """Return the prefix of ``events`` up to (and including) the step's terminal event."""
-    step_bytes = bytes.fromhex(step_hex)
+    """Return the prefix of ``events`` up to (and including) the step's terminal event.
+
+    A step id that is not even hexadecimal is a usage error, refused in words
+    the way the other argument shapes are.
+    """
+    try:
+        step_bytes = bytes.fromhex(step_hex)
+    except ValueError as exc:
+        print(
+            f"[ract] the step id {step_hex!r} is not a hexadecimal id: {exc}",
+            file=sys.stderr,
+        )
+        raise SystemExit(2) from None
     kept: list[Event] = []
     for ev in events:
         kept.append(ev)

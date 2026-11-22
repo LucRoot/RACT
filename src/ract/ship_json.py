@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
-from typing import TextIO
+from typing import Any, TextIO
 
 from ract.ship_check import builtin_ids, run_check
 from ract.ship_manifest import MANIFEST_NAME, ManifestError, load_manifest
@@ -25,8 +25,9 @@ def check_json(
     out: TextIO | None = None,
     allow_commands: bool = True,
 ) -> int:
+    """The output is exactly one JSON document: anything a gate prints on its
+    own behalf goes to the error stream, never into the document."""
     """Run the gates and print one JSON document. Exit codes as on the screen."""
-    import io
 
     from ract import trust
 
@@ -78,8 +79,7 @@ def check_json(
         )
         print(json.dumps(document, indent=2), file=stream)
         return 2
-    result = run_check(root, manifest, allow_commands=allow_commands)
-    buffer = io.StringIO()
+    result, gate_notes = _run_captured(root, manifest, allow_commands)
     document.update(
         {
             "manifest": "ok",
@@ -111,5 +111,18 @@ def check_json(
         }
     )
     print(json.dumps(document, indent=2), file=stream)
-    del buffer
+    if gate_notes.strip():
+        sys.stderr.write(gate_notes)
     return result.exit_code
+
+
+def _run_captured(root: Path, manifest: Any, allow_commands: bool):
+    """Run the gates with stdout captured, so a gate's own notes never land
+    inside the JSON document. Returns (result, captured text)."""
+    import contextlib
+    import io
+
+    buffer = io.StringIO()
+    with contextlib.redirect_stdout(buffer):
+        result = run_check(root, manifest, allow_commands=allow_commands)
+    return result, buffer.getvalue()

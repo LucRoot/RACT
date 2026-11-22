@@ -131,6 +131,12 @@ def ship_command(argv: list[str], *, out: TextIO | None = None) -> int:
         help="the report file (default: the newest report for this repository)",
     )
     approve_verb.add_argument("--reason", default="", help="why this is approved")
+    approve_verb.add_argument(
+        "--json",
+        dest="json_output",
+        action="store_true",
+        help="one JSON document with the approval's facts",
+    )
     verify_verb = verbs.add_parser(
         "verify", help="Check that a report holds, optionally with an approval."
     )
@@ -150,6 +156,12 @@ def ship_command(argv: list[str], *, out: TextIO | None = None) -> int:
         "--commit", default=None, help="check against this commit instead of HEAD"
     )
     verify_verb.add_argument(
+        "--approval",
+        type=Path,
+        default=None,
+        help="the approval record to check (default: the one in the state folder)",
+    )
+    verify_verb.add_argument(
         "--json",
         dest="json_output",
         action="store_true",
@@ -164,8 +176,18 @@ def ship_command(argv: list[str], *, out: TextIO | None = None) -> int:
         if args.json_output:
             from ract.ship_json import check_json
 
-            return check_json(root, trust_project=args.trust_project, out=stream)
-        return check_project(root, trust_project=args.trust_project, out=stream)
+            return check_json(
+                root,
+                trust_project=args.trust_project,
+                out=stream,
+                allow_commands=args.allow_commands,
+            )
+        return check_project(
+            root,
+            trust_project=args.trust_project,
+            out=stream,
+            allow_commands=args.allow_commands,
+        )
     from ract.core.keys import _default_state_dir
     from ract import ship_report as report_module
 
@@ -206,6 +228,7 @@ def ship_command(argv: list[str], *, out: TextIO | None = None) -> int:
             reason=args.reason,
             state_dir=state_dir,
             out=stream,
+            json_output=args.json_output,
         )
         return outcome.returncode
     if args.verb == "verify":
@@ -217,6 +240,7 @@ def ship_command(argv: list[str], *, out: TextIO | None = None) -> int:
             commit=args.commit,
             out=stream,
             json_output=args.json_output,
+            approval_path_arg=args.approval,
         )
         return outcome.returncode
     parser.print_help(stream)

@@ -24,7 +24,7 @@ from typing import Any
 PARSE_SECONDS = 5.0
 """The limit for one parse. An honest manifest or workflow file parses in milliseconds."""
 
-KINDS = ("toml", "json", "workflow-uses")
+KINDS = ("toml", "json", "yaml", "workflow-uses")
 
 
 class Unparsed(Exception):
@@ -38,7 +38,9 @@ class Unparsed(Exception):
 def parse(kind: str, text: str, *, seconds: float = PARSE_SECONDS) -> Any:
     """Parse ``text`` as ``kind`` in a child process; raise :class:`Unparsed` on any failure.
 
-    ``toml`` and ``json`` return the parsed data (TOML dates come back as strings).
+    ``toml``, ``json`` and ``yaml`` return the parsed data (TOML dates come back as strings;
+    YAML aliases are refused by the workflow walker, and ``yaml`` here is one ``safe_load`` of
+    a size-capped read).
     ``workflow-uses`` returns ``[[value, line], ...]``, every ``uses`` key with a scalar value,
     sorted by line; a file that uses YAML aliases is refused (aliases are not followed).
     """
@@ -118,6 +120,10 @@ def _child(kind: str, text: str) -> dict[str, Any]:
             return {"data": tomllib.loads(text)}
         if kind == "json":
             return {"data": json.loads(text)}
+        if kind == "yaml":
+            import yaml
+
+            return {"data": yaml.safe_load(text)}
         if kind == "workflow-uses":
             return {"data": _workflow_uses(text)}
         return {"error": f"unknown parse kind: {kind}"}

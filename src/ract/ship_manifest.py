@@ -140,7 +140,7 @@ def parse_manifest(data: bytes, path: Path, known_builtins: frozenset[str]) -> M
         )
         if not isinstance(gate_id, str) or not gate_id or len(gate_id) > 64:
             raise ManifestError(f"{where}: id must be a name of 1 to 64 characters")
-        if not _GATE_ID.match(gate_id):
+        if not _GATE_ID.fullmatch(gate_id):
             raise ManifestError(
                 f"{where}: id {gate_id!r} may hold letters, digits, _ - . only"
             )

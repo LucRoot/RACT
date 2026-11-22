@@ -428,3 +428,81 @@ def test_ship_verify_json_is_one_document(tmp_path: Path) -> None:
     assert verify.returncode == 0
     document = json_module.loads(verify.stdout)
     assert document["schema"] == "ract.ship.verify/1"
+
+
+def test_verify_fails_a_report_whose_blocking_gate_did_not_pass(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    state = _state(tmp_path)
+    (root / "pyproject.toml").write_text(
+        "[project]\nname = 't'\ndependencies = ['httpx']\n", encoding="utf-8"
+    )
+    (root / MANIFEST_NAME).write_text(
+        "gates:\n"
+        "  - id: lockfile\n    phase: dependencies\n    kind: builtin\n    blocking: true\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+    failing = ship_report.report(root, state_dir=state, trust_project=True)
+    assert failing.returncode == 1
+    result = ship_report.verify(
+        root, failing.report_path, require_approval=False, state_dir=state
+    )
+    assert result.returncode == 1
+
+
+def test_verify_exit_2_on_an_unreadable_report(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    state = _state(tmp_path)
+    path = state / "not-a-report.json"
+    path.write_text("{ not json", encoding="utf-8")
+    result = ship_report.verify(root, path, require_approval=False, state_dir=state)
+    assert result.returncode == 2
+
+
+def test_verify_refuses_a_report_with_a_hostile_number_without_a_traceback(
+    tmp_path: Path,
+) -> None:
+    root = _repo(tmp_path)
+    state = _state(tmp_path)
+    path = _run_report(root, state)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["time"] = float("nan")
+    path.write_text(json.dumps(data), encoding="utf-8")
+    result = ship_report.verify(root, path, require_approval=False, state_dir=state)
+    assert result.returncode == 1
+
+
+def test_approve_refuses_a_report_whose_digest_does_not_hold(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    state = _state(tmp_path)
+    path = _run_report(root, state)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["gates"][0]["word"] = "fail"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    result = ship_report.approve(
+        root, path, reason="no", state_dir=state, interactive=True
+    )
+    assert result.returncode == 2
+    assert "digest" in result.message
+
+
+def test_the_report_names_each_gate_network_fact(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    state = _state(tmp_path)
+    path = _run_report(root, state)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    gate = data["gates"][0]
+    assert "network" in gate
+    assert "none" in gate["network"]
+
+
+def test_the_approval_is_written_to_the_state_folder(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    state = _state(tmp_path)
+    path = _run_report(root, state)
+    result = ship_report.approve(
+        root, path, reason="ok", state_dir=state, interactive=True
+    )
+    assert result.returncode == 0
+    folder = ship_report.approvals_folder(state, root)
+    assert any(p.suffix == ".json" for p in folder.iterdir())

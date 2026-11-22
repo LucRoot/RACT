@@ -259,27 +259,67 @@ def _configured_command(root: Path, key: str) -> list[str] | None:
 
 def _run_bounded_command(root: Path, argv: list[str]) -> tuple[int, str, str]:
     """Run *argv* inside the project with a scrubbed environment, a time
-    limit and an output cap. Returns (exit code, kept stdout, kept stderr)."""
+    limit and an output cap. Returns (exit code, kept stdout, kept stderr).
+
+    The command runs in its own process group (a Job Object on Windows), so a
+    timeout stops the whole tree: a grandchild holding the output pipes cannot
+    outlive the limit.
+    """
+    import threading
+
+    from ract.executor import process_group
     from ract.security.sandbox_env import build_sandbox_env, strip_ract_internal_keys
 
     scrubbed = build_sandbox_env(process_env=dict(os.environ), allowlist_file=None)
     env, _stripped = strip_ract_internal_keys(dict(scrubbed.env))
     try:
-        done = subprocess.run(
-            argv,
-            cwd=root,
-            env=env,
-            capture_output=True,
-            timeout=_COMMAND_SECONDS,
-            input=b"",
+        handle = process_group.spawn(
+            argv, cwd=str(root), env=env, stdin=subprocess.DEVNULL
         )
-        out = done.stdout.decode("utf-8", "replace")[:_COMMAND_OUTPUT_BYTES]
-        err = done.stderr.decode("utf-8", "replace")[:_COMMAND_OUTPUT_BYTES]
-        return done.returncode, out, err
-    except subprocess.TimeoutExpired:
-        return 124, "", f"timed out after {_COMMAND_SECONDS:.0f}s"
     except (OSError, ValueError) as exc:
         return 126, "", f"the command could not be started: {exc}"
+    proc = handle.popen
+    kept: dict[str, bytearray] = {"out": bytearray(), "err": bytearray()}
+    limit = _COMMAND_OUTPUT_BYTES + 1
+
+    def drain(stream: Any, key: str) -> None:
+        while True:
+            try:
+                chunk = os.read(stream.fileno(), 65536)
+            except (OSError, ValueError):
+                return
+            if not chunk:
+                return
+            room = limit - len(kept[key])
+            if room > 0:
+                kept[key] += chunk[:room]
+
+    readers = [
+        threading.Thread(target=drain, args=(proc.stdout, "out"), daemon=True),
+        threading.Thread(target=drain, args=(proc.stderr, "err"), daemon=True),
+    ]
+    for reader in readers:
+        reader.start()
+    try:
+        code = proc.wait(timeout=_COMMAND_SECONDS)
+    except subprocess.TimeoutExpired:
+        process_group.stop_group(handle)
+        code = 124
+    finally:
+        process_group.stop_group(handle)
+        for reader in readers:
+            reader.join(timeout=2)
+        for stream in (proc.stdout, proc.stderr):
+            if stream is not None:
+                try:
+                    stream.close()
+                except OSError:
+                    pass
+    out = kept["out"].decode("utf-8", "replace")
+    err = kept["err"].decode("utf-8", "replace")
+    if code == 124:
+        err = f"timed out after {_COMMAND_SECONDS:.0f}s; the command's whole tree was stopped"
+    return code, out, err
 
 
 def _command_gate(key: str, label: str):

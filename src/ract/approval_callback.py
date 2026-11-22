@@ -29,6 +29,14 @@ def _read(prompt: str) -> str:
     """
     from ract.console_interrupt import read_answer
 
+    # Keys typed while the step in hand was running sit in the console buffer;
+    # they must never answer a question the operator has not seen yet (the
+    # policy-hook ask and the shell escape drop the buffer for the same
+    # reason). Dropping is best effort: a console it cannot flush keeps its
+    # keys, and the read goes on.
+    from ract.hook_system import _drop_typed_ahead
+
+    _drop_typed_ahead()
     return read_answer(prompt, reader=read_line)
 
 

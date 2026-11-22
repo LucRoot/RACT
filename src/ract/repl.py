@@ -421,7 +421,6 @@ class ReplSession:
         if not command:
             self._console.print("usage: !<command>  (runs it in this project, as you)")
             return True
-        import subprocess
         import time
         from datetime import datetime, timezone
 
@@ -479,25 +478,52 @@ class ReplSession:
         started = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         clock = time.monotonic()
         exit_code: int | None = None
+        handle = None
+        out_text = ""
+        err_text = ""
         try:
-            proc = subprocess.run(
-                command,
-                shell=True,
-                cwd=str(project),
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
+            # The escape runs in its own process group (a Job Object on
+            # Windows), so Ctrl-C stops the whole tree: a shell's grandchildren
+            # do not outlive the command (the tool path uses the same
+            # primitive). The output is capped like a tool's is.
+            from ract.executor import process_group
+
+            # The `!` line is a shell line by design; the shell runs as the
+            # process-group leader's argv, so the tree primitive applies.
+            if sys.platform == "win32":
+                shell_argv = ["cmd.exe", "/d", "/s", "/c", command]
+            else:
+                shell_argv = ["/bin/sh", "-c", command]
+            handle = process_group.spawn(shell_argv, cwd=str(project))
+            proc = handle.popen
+            raw_out, raw_err = proc.communicate()
+            out_text = (
+                raw_out.decode("utf-8", "replace")
+                if isinstance(raw_out, (bytes, bytearray))
+                else (raw_out or "")
+            )
+            err_text = (
+                raw_err.decode("utf-8", "replace")
+                if isinstance(raw_err, (bytes, bytearray))
+                else (raw_err or "")
             )
             exit_code = proc.returncode
         except (OSError, ValueError) as exc:
             self._console.print(f"not run: {exc}", markup=False)
             return True
         except KeyboardInterrupt:
-            # Ctrl-C ends the command (subprocess.run stopped it), never the session.
+            # Ctrl-C stops the command's whole tree, never the session.
+            if handle is not None:
+                from ract.executor import process_group as _pg
+
+                _pg.stop_group(handle)
             self._console.print("interrupted")
             return True
         finally:
+            if handle is not None:
+                from ract.executor import process_group as _pg
+
+                _pg.stop_group(handle)
             # One record per escape, also one that could not start or was cut
             # by Ctrl-C (exit code null).
             record_shell_escape(
@@ -509,15 +535,19 @@ class ReplSession:
                 duration_ms=int((time.monotonic() - clock) * 1000),
             )
         # The whole text is redacted before it is split, so a key that spans
-        # lines (a private key body) is masked in full.
-        if proc.stdout:
-            for out_line in redact(proc.stdout).splitlines()[:60]:
+        # lines (a private key body) is masked in full; every line is then
+        # cleaned, so a control or direction character in the output shows as
+        # an escape instead of restyling the terminal.
+        from ract.session_events import safe_text
+
+        if out_text:
+            for out_line in safe_text(redact(out_text)).splitlines()[:60]:
                 print(out_line)
-        if proc.stderr:
-            for err_line in redact(proc.stderr).splitlines()[:20]:
+        if err_text:
+            for err_line in safe_text(redact(err_text)).splitlines()[:20]:
                 print(err_line, file=sys.stderr)
-        if proc.returncode:
-            self._console.print(f"exit {proc.returncode}")
+        if exit_code:
+            self._console.print(f"exit {exit_code}")
         else:
             self._console.print("exit 0")
         return True

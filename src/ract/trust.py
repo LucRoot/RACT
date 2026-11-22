@@ -59,14 +59,30 @@ class TrustItem:
 visible = visible_text
 
 
+# A repository's config is hostile input: read with a size cap, and the parse
+# runs in a bounded child process, so a hostile file can neither be read whole
+# into memory nor stall the run past the cap.
+MAX_CONFIG_BYTES = 64 * 1024
+
+
 def _load_config(root: Path) -> dict[str, Any]:
     path = root / "ract.yaml"
-    if not path.is_file():
+    if not path.is_file() or path.is_symlink():
         return {}
     try:
-        import yaml
+        if path.stat().st_size > MAX_CONFIG_BYTES:
+            print(
+                f"[trust] {path} is larger than {MAX_CONFIG_BYTES} bytes; it is not read",
+                file=sys.stderr,
+            )
+            return {}
+        raw = path.read_bytes()
+        from ract.bounded_parse import Unparsed, parse
 
-        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        data = parse("yaml", raw.decode("utf-8", "replace")) or {}
+    except Unparsed as exc:
+        print(f"[trust] {path} could not be parsed: {exc.reason}", file=sys.stderr)
+        return {}
     except Exception as exc:  # noqa: BLE001 -- the run reports config errors itself
         print(f"[trust] could not read {path}: {exc}", file=sys.stderr)
         return {}

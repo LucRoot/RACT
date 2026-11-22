@@ -100,10 +100,11 @@ def test_one_byte_lines_process_fast(tmp_path: Path) -> None:
     start = time.monotonic()
     doc = read_trace_document(path)
     elapsed = time.monotonic() - start
-    # The last one-byte line is the torn tail (locked v0.5.1 semantics);
-    # the rest are counted refusals, only the first 100 kept.
-    assert doc.refusal_count == 1024 * 1024 - 1
-    assert doc.torn_tail
+    # Every line here ends its newline, so every one is a complete refused
+    # line (a torn tail is a line WITHOUT its newline); only the first 100
+    # refusals are kept, the rest counted.
+    assert doc.refusal_count == 1024 * 1024
+    assert not doc.torn_tail
     assert doc.events == []
     assert elapsed < 10.0, f"a 1 MiB file of one-byte lines took {elapsed:.1f}s"
 
@@ -224,9 +225,10 @@ def test_a_failing_last_line_is_reported_as_a_torn_tail_in_words(
     tmp_path: Path,
 ) -> None:
     """The locked v0.5.1 semantics: a valid prefix survives a failing
-    last line, and the tail is reported in words, never silent."""
+    last line that carries no newline (a cut write), and the tail is
+    reported in words, never silent."""
     path = tmp_path / "events.jsonl"
-    _write_lines(path, [_event_line(1), '{"kind": "run.st'])
+    path.write_bytes(_event_line(1).encode("utf-8") + b"\n" + b'{"kind": "run.st')
     doc = read_trace_document(path)
     assert len(doc.events) == 1
     assert doc.torn_tail

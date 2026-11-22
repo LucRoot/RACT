@@ -856,7 +856,10 @@ def read_trace_document(
             reason = (
                 f"the line is not JSON (it starts with {chr(first)!r}); it is refused"
             )
-            if is_last:
+            if is_last and not ends_with_newline:
+                # A torn tail is a line that does not end its newline: a cut
+                # write. A complete last line that fails is a refusal, the
+                # same thing the verifier calls it.
                 doc.torn_tail = True
                 doc.torn_reason = f"{reason} (the last line ends mid-write)"
             else:
@@ -873,12 +876,14 @@ def read_trace_document(
             doc.good_bytes = consumed
             continue
         reason = parsed.reason or "the line is empty; it is refused"
-        # A torn tail: the file's last line failing to parse (a cut
-        # write, or an operator edit at the end). Locked v0.5.1
-        # semantics: the valid prefix survives, the tail is WARN-dropped
-        # and reported in words -- never silent, never a raise. A NUL
-        # byte or a line over the cap is refused in any position.
-        if parsed.tail_tolerant and is_last:
+        # A torn tail: the file's last line failing to parse WITHOUT its
+        # newline (a cut write, or an operator edit at the end). Locked
+        # v0.5.1 semantics: the valid prefix survives, the tail is
+        # WARN-dropped and reported in words -- never silent, never a
+        # raise. A complete last line that fails is a refusal, the same
+        # thing the verifier calls it; a NUL byte or a line over the cap
+        # is refused in any position.
+        if parsed.tail_tolerant and is_last and not ends_with_newline:
             doc.torn_tail = True
             doc.torn_reason = f"{reason} (the last line ends mid-write)"
             continue

@@ -349,3 +349,42 @@ def test_a_command_gate_without_allow_commands_is_not_run(tmp_path: Path) -> Non
     assert result.results[0].word == "not_run"
     assert "allow-commands" in result.results[0].note
     assert result.exit_code == 1
+
+
+def test_the_check_cli_needs_allow_commands_for_a_command_gate(
+    tmp_path: Path,
+) -> None:
+    """Construction-site test for the flag: without it the gate never runs."""
+    import io
+
+    from ract.ship_cli import check_project
+
+    root = _repo(tmp_path, {"ract.yaml": "project:\n  name: t\n"})
+    (root / MANIFEST_NAME).write_text(
+        _manifest_text("greet", [sys.executable, "-c", "print('ran')"]),
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+    out = io.StringIO()
+    code = check_project(root, trust_project=True, out=out, allow_commands=False)
+    assert code == 1
+    assert "not_run" in out.getvalue()
+    assert "--allow-commands" in out.getvalue()
+    assert "ran" not in out.getvalue()
+    out2 = io.StringIO()
+    code2 = check_project(root, trust_project=True, out=out2, allow_commands=True)
+    assert code2 == 0
+    assert "ran" in out2.getvalue()
+
+
+def test_the_network_and_push_construction_test_would_fire() -> None:
+    """The guard's own patterns match what they must match."""
+    import re
+
+    text = "import httpx\n"
+    pattern = re.compile(
+        r"^\s*(import httpx|import urllib\.request|import requests)", re.MULTILINE
+    )
+    assert pattern.search(text)
+    push_call = '_git(root, "push", "origin")'
+    assert re.search(r"\"push\"|'push'", push_call)

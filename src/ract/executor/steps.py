@@ -2436,9 +2436,9 @@ class Executor:
             if plan_gate.is_skipped(self._shown(index)):
                 self.report_skipped(self._shown(index), step)
                 continue
-            self._step_started(index, step)
             if turn_context.stop_requested() and not turn_context.cancelled():
                 # V7-X1c: the first Ctrl-C stops the turn here, at a checkpoint.
+                self._step_started(index, step)
                 return Rooted(
                     value=None,
                     assumption=f"Step {self._shown(index)} runs in a turn that was not interrupted.",
@@ -2447,6 +2447,7 @@ class Executor:
                     error=f"Interrupted at the next checkpoint, before step {self._shown(index)}.",
                     hint="interrupted",
                 )
+            self._step_started(index, step)
             if turn_context.cancelled():
                 return Rooted(
                     value=None,

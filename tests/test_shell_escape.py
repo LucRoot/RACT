@@ -114,14 +114,15 @@ def test_the_record_redacts_a_key_in_the_line(tmp_path, capsys):
 def test_a_command_that_cannot_start_is_recorded_with_no_exit_code(
     tmp_path, capsys, monkeypatch
 ):
-    import subprocess
 
     session, _, _ = _ready(tmp_path)
 
     def refuse(*args, **kwargs):
         raise OSError("cannot start")
 
-    monkeypatch.setattr(subprocess, "run", refuse)
+    from ract.executor import process_group
+
+    monkeypatch.setattr(process_group, "spawn", refuse)
     session.handle("!anything")
     [record] = _escapes(tmp_path)
     assert record["exit_code"] is None
@@ -129,14 +130,15 @@ def test_a_command_that_cannot_start_is_recorded_with_no_exit_code(
 
 def test_an_escape_cut_by_ctrl_c_is_still_recorded(tmp_path, capsys, monkeypatch):
     """a KeyboardInterrupt during the command skipped the record."""
-    import subprocess
 
     session, _, _ = _ready(tmp_path)
 
     def interrupted(*args, **kwargs):
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(subprocess, "run", interrupted)
+    from ract.executor import process_group
+
+    monkeypatch.setattr(process_group, "spawn", interrupted)
     # Ctrl-C ends the command, never the session.
     assert session.handle("!sleep 100") is True
     [record] = _escapes(tmp_path)

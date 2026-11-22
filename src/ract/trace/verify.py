@@ -399,8 +399,13 @@ def _read_verify_sidecar(
             exc,
         )
         return None
-    # Read the whole file to get the body under the header envelope.
+    # Read the whole file to get the body under the header envelope. The
+    # sidecar is untrusted input like the trace: a size cap checked before
+    # the read; an over-cap sidecar falls back to the cold path.
+    sidecar_cap = 8 * 1024 * 1024
     try:
+        if sidecar_path.stat().st_size > sidecar_cap:
+            raise OSError(f"the sidecar is over {sidecar_cap} bytes; it is not read")
         raw = sidecar_path.read_text(encoding="utf-8")
         payload = json.loads(raw)
     except (OSError, json.JSONDecodeError) as exc:
@@ -656,7 +661,6 @@ def _walk_verify(
                     f"malformed event line at offset {current_offset}: {parsed.reason}"
                 ),
             )
-        event = parsed.event
         event = parsed.event
         # Bind run_id lazily from the first event (cold start) so
         # we do not require the caller to know it up front.

@@ -261,8 +261,10 @@ checks the size with stat before reading and reads at most the 64 MiB
 cap plus one byte, refuses a line over the 1 MiB line cap or one that
 cannot be canonically encoded, keeps the first 100 refusals in words
 and counts the rest, and reports a torn last line instead of skipping
-it. Plan analyze, the writer's reopen, repair, verify, the run
-reporter and the body store all read through it. What a person reads
+it. Plan analyze, the writer's reopen, repair, the run reporter and
+the body store read whole documents through it; verify walks the file
+with its own framing and reads every line through the loader's line
+parser. What a person reads
 goes through the one printer (`ract.trace.shown.shown_line`), and
 `--json` output is one document written with `allow_nan=False`. A
 plain writer reopen refuses a trace that ends in a torn tail or holds

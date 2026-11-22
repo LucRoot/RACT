@@ -89,6 +89,15 @@ def _tree_dirty(root: Path) -> bool:
     return bool(done.stdout.decode("utf-8", "replace").strip())
 
 
+def _safe_digest(body: dict[str, Any]) -> str | None:
+    """The recomputed digest, or None when the body cannot be canonicalised
+    (a hostile number in a tampered report is a refusal, not a crash)."""
+    try:
+        return _report_digest(body)
+    except Exception:  # noqa: BLE001 -- a NaN or a huge number in a report: refused
+        return None
+
+
 def _report_digest(body: dict[str, Any]) -> str:
     """The digest over the canonical report without the digest and signature keys."""
     digest_body = {
@@ -167,12 +176,18 @@ def report(
                 "word": r.word,
                 "duration_ms": r.duration_ms,
                 "note": r.note,
+                "network": (
+                    "not confined: a command gate runs the project's own program"
+                    if r.gate.kind == "command"
+                    else "none: the gate reads local files only"
+                ),
                 "findings": [_finding_json(f) for f in r.findings],
             }
             for r in result.results
         ],
         "offline": True,
         "network_used": False,
+        "artifacts": "no build artifacts are collected by this build's gates",
         "assumptions": _assumptions(root),
         "time": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"),
     }
@@ -287,8 +302,28 @@ def _blocking_failure(report_body: dict[str, Any]) -> bool:
 
 
 def approval_path(report_path: Path) -> Path:
-    """The approval record sits beside its report."""
+    """The approval record sits beside its report (the readable fallback)."""
     return Path(report_path).with_name(Path(report_path).stem + ".approval.json")
+
+
+def approvals_folder(state_dir: Path, root: Path) -> Path:
+    """Where approvals live (ADR-0052 D4): the state folder, per repository."""
+    folder = _state_folder(Path(state_dir), Path(root))
+    return folder / "approvals"
+
+
+def _write_approval(
+    root: Path, state_dir: Path, report_path: Path, record: dict[str, Any]
+) -> Path:
+    """The approval is written to the state folder's approvals folder, named by
+    the report digest, and beside the report so the two stay together."""
+    folder = approvals_folder(Path(state_dir), Path(root))
+    folder.mkdir(parents=True, exist_ok=True)
+    primary = folder / f"{record.get('report_digest', '')[:16]}.approval.json"
+    primary.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    beside = approval_path(report_path)
+    beside.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    return primary
 
 
 @dataclass
@@ -344,6 +379,7 @@ def approve(
     state_dir: Path,
     interactive: bool | None = None,
     out: TextIO | None = None,
+    json_output: bool = False,
 ) -> ReportOutcome:
     """Record a human approval of a report. Terminal-only; refused headless."""
     import sys
@@ -358,6 +394,12 @@ def approve(
             EXIT_REFUSED, message="the report is unread or not a report"
         )
     digest = str(body.get("report_digest", ""))
+    recomputed = _safe_digest(body)
+    if recomputed is None or recomputed != digest:
+        return ReportOutcome(
+            EXIT_REFUSED,
+            message="the report's digest does not hold; run the checks again",
+        )
 
     def _screen_header(stream: TextIO) -> None:
         from ract.ship_cli import _shown
@@ -409,7 +451,8 @@ def approve(
         return ReportOutcome(EXIT_REFUSED, message="an approval needs a reason")
     record: dict[str, Any] = {
         "schema": APPROVAL_SCHEMA,
-        "report_digest": body.get("report_digest", ""),
+        "report_digest": digest,
+        "commit": str(body.get("commit", "")),
         "reason": reason.strip()[:500],
         "time": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"),
     }
@@ -425,14 +468,15 @@ def approve(
     else:
         record["key_id"] = "unsigned"
         record["signature"] = "unsigned"
-    path = approval_path(report_path)
-    path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    path = _write_approval(root, state_dir, report_path, record)
     if out is not None:
         from ract.ship_cli import _shown
 
         print(f"ship approve: report {digest[:12]}", file=out)
         print("", file=out)
         print(f"approval: {_shown(str(path))}", file=out)
+        if json_output:
+            print(json.dumps(record, indent=2), file=out)
         if record["signature"] == "unsigned":
             print(
                 "the approval is a note (no operator key here); "
@@ -442,9 +486,29 @@ def approve(
     return ReportOutcome(EXIT_PASSED, report_path=path)
 
 
-def _approval_holds(root: Path, report_path: Path, state_dir: Path) -> tuple[bool, str]:
-    """(holds, why not): the approval exists, names this digest and verifies."""
-    path = approval_path(report_path)
+def _approval_holds(
+    root: Path,
+    report_path: Path,
+    state_dir: Path,
+    approval_path_arg: Path | None = None,
+) -> tuple[bool, str]:
+    """(holds, why not): the approval exists, names this digest and verifies.
+
+    Looked for at the named path, then the state folder's approvals folder
+    (ADR-0052 D4), then beside the report.
+    """
+    candidates = []
+    if approval_path_arg is not None:
+        candidates.append(Path(approval_path_arg))
+    body_for_name = _load_report(report_path)
+    digest_prefix = (
+        str(body_for_name.get("report_digest", ""))[:16] if body_for_name else ""
+    )
+    candidates.append(
+        approvals_folder(Path(state_dir), Path(root)) / f"{digest_prefix}.approval.json"
+    )
+    candidates.append(approval_path(report_path))
+    path = next((c for c in candidates if c.is_file()), candidates[0])
     if not path.is_file():
         return False, "no approval record beside the report"
     try:
@@ -492,6 +556,7 @@ def verify(
     commit: str | None = None,
     out: TextIO | None = None,
     json_output: bool = False,
+    approval_path_arg: Path | None = None,
 ) -> ReportOutcome:
     """Check the report's digest, its commit and (when asked) its approval."""
     import json as _json
@@ -524,7 +589,7 @@ def verify(
     if body is None:
         say("the report is unread or not a report")
         note("readable", False, "not a report")
-        return finish(EXIT_FAILED)
+        return finish(EXIT_REFUSED)
 
     # The screen shape is docs/ux/v07/golden/ship_verify_60.txt: the facts of
     # each check, then one result line, then the note that goes with it.
@@ -547,7 +612,7 @@ def verify(
             say(tail)
 
     recorded = body.get("report_digest", "")
-    digest_ok = bool(recorded) and _report_digest(body) == recorded
+    digest_ok = bool(recorded) and _safe_digest(body) == recorded
     if not digest_ok:
         note("digest", False)
         if not json_output:
@@ -590,10 +655,27 @@ def verify(
             )
         return finish(EXIT_FAILED)
     note("clean tree", True)
+    gates = body.get("gates") or []
+    blocking_bad = [
+        g
+        for g in gates
+        if isinstance(g, dict) and g.get("blocking") and g.get("word") != "pass"
+    ]
+    if blocking_bad:
+        names = ", ".join(str(g.get("id", "?")) for g in blocking_bad[:3])
+        say(
+            f"the report shows a blocking gate that did not pass: {names}; "
+            "the checks must pass before the report can hold"
+        )
+        note("blocking gates", False, names)
+        return finish(EXIT_FAILED)
+    note("blocking gates", True)
     approval_line = "approval: not required"
     tail = ""
     if require_approval:
-        holds, why = _approval_holds(root, report_path, state_dir)
+        holds, why = _approval_holds(
+            root, report_path, state_dir, approval_path_arg=approval_path_arg
+        )
         note("approval", holds, why)
         if not holds:
             if "unsigned" in why:

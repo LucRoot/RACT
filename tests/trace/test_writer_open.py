@@ -38,12 +38,17 @@ def _write_three(path: Path) -> bytes:
 
 
 def _torn(path: Path) -> bytes:
-    """Cut the last line mid-write; return the torn fragment."""
+    """Cut the last line mid-write; return the torn fragment.
+
+    A cut write stops mid-line: the fragment carries no trailing newline,
+    which is what makes it a torn tail rather than a complete bad line.
+    """
     raw = path.read_bytes()
     lines = raw.split(b"\n")
     fragment = lines[-2][:20]
     lines[-2] = fragment
-    path.write_bytes(b"\n".join(lines))
+    joined = b"\n".join(lines)
+    path.write_bytes(joined.rstrip(b"\n"))
     return fragment
 
 
