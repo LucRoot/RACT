@@ -193,14 +193,34 @@ def _chat_payload(model: str, prompt: str, max_tokens: int) -> dict[str, Any]:
 
 
 def _post(adapter: Any, name: str, payload: dict[str, Any]) -> dict[str, Any]:
-    """POST one probe request through the provider's client and headers."""
+    """POST one probe request through the provider's client and headers.
+
+    V7-11: the request goes through the one request encoder
+    (:func:`ract.trace.model_record.record_request`), so a probe request
+    is recorded in a run's trace like any other request when a run
+    writer is bound, and dropped when none is (the probe runs outside a
+    run, from ``ract doctor``). The body is serialized once and those
+    bytes are both digested into the record and sent.
+    """
+    from ract.trace import model_record  # noqa: PLC0415
+
     payload, redacted = egress_scan.scan_payload(payload)
     egress_scan.notify(redacted, f"probe {name!r}")
     adapter._notify_withheld_key()
+    body = json.dumps(payload).encode("utf-8")
+    model_record.record_request(
+        provider=adapter.name,
+        model=str(payload.get("model", "")),
+        adapter=type(adapter).__name__,
+        body=body,
+        messages=list(payload.get("messages") or []),
+        tools=payload.get("tools"),
+        purpose="probe",
+    )
     response = adapter.client.post(
         f"{adapter.url}/chat/completions",
         headers=adapter._stream_headers(),
-        json=payload,
+        content=body,
         timeout=PROBE_TIMEOUT_S,
     )
     response.raise_for_status()
