@@ -11,9 +11,10 @@ from __future__ import annotations
 
 import argparse
 import shutil
+import json
 import sys
 from pathlib import Path
-from typing import TextIO
+from typing import Any, TextIO
 
 from ract.ship_check import EXIT_INVALID, CheckResult, builtin_ids, run_check
 from ract.ship_manifest import MANIFEST_NAME, Manifest, ManifestError, load_manifest
@@ -203,6 +204,25 @@ def ship_command(argv: list[str], *, out: TextIO | None = None) -> int:
                 file=stream,
             )
             return EXIT_INVALID
+
+    def _refusal(outcome: Any) -> None:
+        """A refused command says why: the reason on stderr, or as a JSON
+        refusal document when --json was asked for."""
+        if outcome.message and getattr(args, "json_output", False):
+            print(
+                json.dumps(
+                    {
+                        "schema": "ract.refusal/1",
+                        "command": args.verb,
+                        "reason": outcome.message,
+                    },
+                    indent=2,
+                ),
+                file=sys.stderr,
+            )
+        elif outcome.message:
+            print(f"not run: {outcome.message}", file=sys.stderr)
+
     if args.verb == "report":
         outcome = report_module.report(
             root,
@@ -212,6 +232,8 @@ def ship_command(argv: list[str], *, out: TextIO | None = None) -> int:
             allow_commands=args.allow_commands,
             json_output=args.json_output,
         )
+        if outcome.returncode not in (0, 1):
+            _refusal(outcome)
         if args.json_output:
             return outcome.returncode
         if args.out is not None and outcome.report_path is not None:
@@ -230,6 +252,7 @@ def ship_command(argv: list[str], *, out: TextIO | None = None) -> int:
             out=stream,
             json_output=args.json_output,
         )
+        _refusal(outcome)
         return outcome.returncode
     if args.verb == "verify":
         outcome = report_module.verify(

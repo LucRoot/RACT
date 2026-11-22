@@ -277,9 +277,11 @@ def test_iter_events_reports_middle_json_error_after_restat(
     """
     events_path = tmp_path / "events.jsonl"
     _write_events(events_path, 5)
-    # Append a garbage line and then more good events.
+    # Append a garbage line and then more good events. The garbage is a cut
+    # write: no newline, so it is a torn tail at this point. (A terminated
+    # bad line would be a refusal now, not a tail.)
     with events_path.open("ab") as fp:
-        fp.write(b"{not_valid_json_here\n")
+        fp.write(b"{not_valid_json_here")
     # Now events are: [5 good, 1 garbage] -- the garbage IS the
     # last line. iter_events treats it as tail-tolerable -> WARN
     # + drop. Confirm this is our baseline (not the concurrent case yet).
@@ -317,12 +319,14 @@ def test_writer_refuses_a_torn_tail_on_reopen_and_repair_trims_it(
     for i in range(5):
         writer.emit("run.started", {"i": i})
 
-    # Truncate the last line to make it torn.
+    # Truncate the last line to make it torn: a cut write leaves NO newline
+    # after the fragment (a terminated bad line would be a refusal, not a
+    # torn tail).
     raw = events_path.read_bytes()
     lines = raw.split(b"\n")
     fragment = lines[-2][:20]
     lines[-2] = fragment
-    events_path.write_bytes(b"\n".join(lines))
+    events_path.write_bytes(b"\n".join(lines).rstrip(b"\n"))
 
     caplog.set_level(logging.WARNING, logger="ract.trace.writer")
     with pytest.raises(TraceOpenRefused, match="torn tail"):

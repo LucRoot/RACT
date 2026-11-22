@@ -501,17 +501,18 @@ def approve(
     if out is not None:
         from ract.ship_cli import _shown
 
-        print(f"ship approve: report {digest[:12]}", file=out)
-        print("", file=out)
-        print(f"approval: {_shown(str(path))}", file=out)
         if json_output:
             print(json.dumps(record, indent=2), file=out)
-        if record["signature"] == "unsigned":
-            print(
-                "the approval is a note (no operator key here); "
-                "--require-approval does not accept it",
-                file=out,
-            )
+        else:
+            print(f"ship approve: report {digest[:12]}", file=out)
+            print("", file=out)
+            print(f"approval: {_shown(str(path))}", file=out)
+            if record["signature"] == "unsigned":
+                print(
+                    "the approval is a note (no operator key here); "
+                    "--require-approval does not accept it",
+                    file=out,
+                )
     return ReportOutcome(EXIT_PASSED, report_path=path)
 
 
@@ -528,9 +529,12 @@ def _approval_holds(
     consulted: deleting the state-folder record revokes the approval even
     though the copy exists.
     """
+    named = Path(approval_path_arg) if approval_path_arg is not None else None
+    if named is not None and not named.is_file():
+        return False, f"the named approval file does not exist: {named}"
     candidates = []
-    if approval_path_arg is not None:
-        candidates.append(Path(approval_path_arg))
+    if named is not None:
+        candidates.append(named)
     body_for_name = _load_report(report_path)
     digest_prefix = (
         str(body_for_name.get("report_digest", ""))[:16] if body_for_name else ""
@@ -542,6 +546,8 @@ def _approval_holds(
     if not path.is_file():
         return False, "no approval record in the state folder's approvals folder"
     try:
+        if path.stat().st_size > _REPORT_MAX_BYTES:
+            return False, "the approval record is over the read cap; it is not read"
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError, RecursionError):
         return False, "the approval record is unreadable"
@@ -591,6 +597,8 @@ def verify(
     """Check the report's digest, its commit and (when asked) its approval."""
     import json as _json
     import sys
+
+    from ract.ship_cli import _shown
 
     root = Path(root)
     report_path = Path(report_path)
@@ -651,7 +659,7 @@ def verify(
             _screen(
                 False,
                 "report digest: changed",
-                f"commit: {str(body.get('commit', ''))[:12]}",
+                f"commit: {_shown(str(body.get('commit', ''))[:12])}",
                 "approval: not looked at",
                 f"result: the report does not hold (exit {EXIT_FAILED})",
                 "",
@@ -666,8 +674,8 @@ def verify(
             _screen(
                 False,
                 "report digest: present",
-                f"commit: {str(body.get('commit', ''))[:12]}, not HEAD "
-                f"{str(expected)[:12]}",
+                f"commit: {_shown(str(body.get('commit', ''))[:12])}, not HEAD "
+                f"{_shown(str(expected)[:12])}",
                 "approval: not looked at",
                 f"result: the report is stale (exit {EXIT_FAILED})",
                 "",
@@ -680,7 +688,7 @@ def verify(
             _screen(
                 False,
                 "report digest: present",
-                f"commit: HEAD ({str(expected)[:12]})",
+                f"commit: HEAD ({_shown(str(expected)[:12])})",
                 "approval: not looked at",
                 f"result: the tree was dirty when the checks ran (exit {EXIT_FAILED})",
                 "",
@@ -724,7 +732,7 @@ def verify(
                 _screen(
                     False,
                     "report digest: present",
-                    f"commit: HEAD ({str(expected)[:12]})",
+                    f"commit: HEAD ({_shown(str(expected)[:12])})",
                     approval_line,
                     result_line,
                     tail,
@@ -735,7 +743,7 @@ def verify(
         _screen(
             True,
             "report digest: present",
-            f"commit: HEAD ({str(expected)[:12]})",
+            f"commit: HEAD ({_shown(str(expected)[:12])})",
             approval_line,
             f"result: the report holds (exit {EXIT_PASSED})",
             "",

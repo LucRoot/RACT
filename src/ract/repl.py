@@ -463,8 +463,11 @@ class ReplSession:
 
         # Markup off: the command is shown exactly as it runs ("[bold]" or "[/x]" in it
         # must neither restyle it nor raise).
+        from ract.session_events import safe_text
+
         self._console.print(
-            f"running as you, in {project}: {redact(command)}", markup=False
+            f"running as you, in {project}: {safe_text(redact(command))}",
+            markup=False,
         )
         print("[ract] best effort here: this machine cannot confine the command")
         print(

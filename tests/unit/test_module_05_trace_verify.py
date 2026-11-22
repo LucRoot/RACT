@@ -445,14 +445,20 @@ def test_trace_verify_sidecar_type_registered(tmp_path: Path) -> None:
 # ---- G3-P1: out-of-range timestamp_ns is TAMPERED, never a crash ---------
 
 
-def _append_crafted_timestamp_tail(events_path: Path, bad_ts: int) -> None:
+def _append_crafted_timestamp_tail(
+    events_path: Path, bad_ts: int, terminated: bool = True
+) -> None:
     """Append a line identical to the first event except for the
-    crafted ``timestamp_ns`` -- the G3 seam-1 P1 hostile-log shape."""
+    crafted ``timestamp_ns`` -- the G3 seam-1 P1 hostile-log shape.
+    With ``terminated`` the line is complete (a refusal for the loader,
+    tampered for the verifier); without it the line is a cut write (a
+    torn tail for both)."""
     first = json.loads(events_path.read_bytes().split(b"\n")[0])
     first["timestamp_ns"] = bad_ts
     with events_path.open("ab") as fp:
         fp.write(
-            json.dumps(first, sort_keys=True, separators=(",", ":")).encode() + b"\n"
+            json.dumps(first, sort_keys=True, separators=(",", ":")).encode()
+            + (b"\n" if terminated else b"")
         )
 
 
@@ -506,11 +512,12 @@ def test_event_rejects_out_of_range_timestamp_ns(bad_ts: int) -> None:
 def test_eventreader_load_drops_out_of_range_timestamp_tail(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Tail-appended crafted line: load must not raise; the tampered
-    line is reported via WARN-drop and the valid prefix survives."""
+    """A cut write (the bad last line carries NO newline): load must not
+    raise; the torn tail is reported via WARN-drop and the valid prefix
+    survives. A complete bad line would be a refusal now, not a tail."""
     events_path = tmp_path / "events.jsonl"
     _write_events(events_path, 1)
-    _append_crafted_timestamp_tail(events_path, -1)
+    _append_crafted_timestamp_tail(events_path, -1, terminated=False)
     with caplog.at_level(logging.WARNING, logger="ract.trace.writer"):
         chain = EventReader.load(events_path)
     assert len(chain.events) == 1

@@ -199,6 +199,14 @@ def held_changes(root: Path) -> list[dict[str, Any]]:
     if not path.is_file():
         return []
     try:
+        if path.stat().st_size > 1024 * 1024:
+            return [
+                {
+                    "id": "(held state over the read cap)",
+                    "label": "unverified",
+                    "files": [],
+                }
+            ]
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError, RecursionError):
         return [{"id": "(unreadable held state)", "label": "unverified", "files": []}]

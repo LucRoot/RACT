@@ -640,7 +640,7 @@ def _walk_verify(
             # only when it carries no newline (a cut write); a complete
             # last line that fails is a refusal, the same thing the
             # loader now calls it, whatever its class.
-            tail_tolerable = at_file_end and not terminated
+            tail_tolerable = at_file_end and not terminated and parsed.tail_tolerant
             if tail_tolerable:
                 try:
                     fresh_size = events_path.stat().st_size

@@ -209,16 +209,23 @@ def trust_items(root: Path | str) -> list[TrustItem]:
                     f"{url} (receives your requests and the project files sent with them)",
                 )
             )
-    if (config.get("coverage_gate") or {}).get("enabled"):
-        items.append(
-            TrustItem(
-                "command", "coverage_gate", "pytest with coverage (imports conftest.py)"
-            )
+    coverage = config.get("coverage_gate") or {}
+    if isinstance(coverage, dict) and coverage.get("enabled"):
+        # The trust item names the exact argv the gate runs, so a changed
+        # command changes the item, the digest, and asks again.
+        command = coverage.get("command")
+        detail = (
+            _command_text(command)
+            if command
+            else "no command configured (the gate cannot run)"
         )
+        items.append(TrustItem("command", "coverage_gate", detail))
     mutation = config.get("mutation_gate") or {}
-    if mutation.get("enabled"):
+    if isinstance(mutation, dict) and mutation.get("enabled"):
         script = mutation.get("script_path") or "scripts/run_mutation_tests_wsl.sh"
-        items.append(TrustItem("command", "mutation_gate", f"bash {script}"))
+        command = mutation.get("command")
+        detail = _command_text(command) if command else f"bash {script}"
+        items.append(TrustItem("command", "mutation_gate", detail))
     allowlist = root / ".ract" / "sandbox_env.allowlist"
     if allowlist.is_symlink():
         items.append(

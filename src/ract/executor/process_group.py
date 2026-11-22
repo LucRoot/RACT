@@ -352,6 +352,10 @@ def _try_create_job_object(pid: int) -> Any | None:
             return None
         return job
     except OSError:
+        try:
+            kernel32.CloseHandle(job)
+        except Exception:  # noqa: BLE001 -- the leak it prevents is the point
+            pass
         return None
     except Exception:  # noqa: BLE001 -- fallback path is fine
         try:

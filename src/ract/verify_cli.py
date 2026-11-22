@@ -567,6 +567,7 @@ def verify_run(repo: Path, run_id: str, runs_root: Path, report: VerifyReport) -
         # V7-11 (ADR-0051 D4): each kept body against the body digest in the trace.
         # Every exception from a kept body is a refusal for that body (V7-11);
         # the wrapper refuses the whole check only if the walk itself fails.
+        from ract import redaction  # noqa: PLC0415 -- used in the fallback below
         from ract.trace.model_record import verify_kept_bodies  # noqa: PLC0415
 
         try:

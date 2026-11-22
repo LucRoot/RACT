@@ -141,10 +141,13 @@ def _run_gate(
         # operator switched the network off.
         from ract.egress_ledger import network_off
 
-        if network_off():
+        off_because = network_off()
+        if off_because:
             return GateOutcome(
                 "not_run",
-                note="the network is off (--no-network), so the command gate does not run",
+                note=(
+                    f"the network is off ({off_because}), so the command gate does not run"
+                ),
             )
         try:
             return _run_command_gate(root, gate)
