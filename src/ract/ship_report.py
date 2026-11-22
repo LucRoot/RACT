@@ -114,6 +114,7 @@ def report(
     trust_project: bool = False,
     out: TextIO | None = None,
     width: int = 60,
+    allow_commands: bool = True,
 ) -> ReportOutcome:
     """Run the gates and write the report. The exit code is the check's."""
     import io
@@ -148,7 +149,7 @@ def report(
                 "run `ract trust`, or pass --trust-project for this run"
             ),
         )
-    result = run_check(root, manifest)
+    result = run_check(root, manifest, allow_commands=allow_commands)
     commit = _head_commit(root)
     body: dict[str, Any] = {
         "schema": REPORT_SCHEMA,

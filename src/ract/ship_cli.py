@@ -175,6 +175,7 @@ def ship_command(argv: list[str], *, out: TextIO | None = None) -> int:
             state_dir=state_dir,
             trust_project=args.trust_project,
             out=stream,
+            allow_commands=args.allow_commands,
         )
         if args.json_output and outcome.report_path is not None:
             print(outcome.report_path.read_text(encoding="utf-8"), end="", file=stream)
@@ -217,7 +218,12 @@ def _project_root(here: Path) -> Path:
 
 
 def check_project(
-    root: Path, *, trust_project: bool, out: TextIO, width: int | None = None
+    root: Path,
+    *,
+    trust_project: bool,
+    out: TextIO,
+    width: int | None = None,
+    allow_commands: bool = True,
 ) -> int:
     """``ract ship check`` for the project at *root*; the exit code (ADR-0052 D3)."""
     from ract import trust
@@ -252,7 +258,7 @@ def check_project(
             "`ract trust`, or pass --trust-project for this run",
             width,
         )
-    result = run_check(root, manifest)
+    result = run_check(root, manifest, allow_commands=allow_commands)
     _print_check(out, root, manifest, result, width)
     return result.exit_code
 

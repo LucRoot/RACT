@@ -19,7 +19,11 @@ CHECK_SCHEMA = "ract.ship.check/1"
 
 
 def check_json(
-    root: Path, *, trust_project: bool = False, out: TextIO | None = None
+    root: Path,
+    *,
+    trust_project: bool = False,
+    out: TextIO | None = None,
+    allow_commands: bool = True,
 ) -> int:
     """Run the gates and print one JSON document. Exit codes as on the screen."""
     import io
@@ -74,7 +78,7 @@ def check_json(
         )
         print(json.dumps(document, indent=2), file=stream)
         return 2
-    result = run_check(root, manifest)
+    result = run_check(root, manifest, allow_commands=allow_commands)
     buffer = io.StringIO()
     document.update(
         {
