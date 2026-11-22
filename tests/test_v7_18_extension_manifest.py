@@ -159,7 +159,6 @@ def test_environment_is_cut_to_declared_names(tmp_path: Path, monkeypatch) -> No
     monkeypatch.setenv("RACT_TEST_SECRET_OTHER", "no")
     manager = HookManager(base_dir=root / ".ract" / "hooks")
     env_box: dict = {}
-    real_spawn = "ract.executor.process_group"
 
     import ract.hook_system as hook_system
 

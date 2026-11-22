@@ -36,9 +36,8 @@ the v0.7 release notes.
 from __future__ import annotations
 
 import json
-import os
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -209,7 +208,9 @@ def extension_states(root: Path | str) -> list[dict[str, Any]]:
     for name, spec in sorted((config.get("mcp_servers") or {}).items()):
         if not isinstance(spec, dict):
             continue
-        declared, reason = parse_permissions(spec.get("permissions"), kind="server")
+        declared, parse_reason = parse_permissions(
+            spec.get("permissions"), kind="server"
+        )
         if spec.get("transport") == "sse":
             command = str(spec.get("url", ""))
         else:
@@ -224,7 +225,7 @@ def extension_states(root: Path | str) -> list[dict[str, Any]]:
                 "command": command,
                 "state": state,
                 "declaration": declared.summary() if declared else "",
-                "refused": reason or "",
+                "refused": parse_reason or "",
             }
         )
     return states

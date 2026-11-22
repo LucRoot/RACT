@@ -12,6 +12,8 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from ract.ship_gates import workflow_pins
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
