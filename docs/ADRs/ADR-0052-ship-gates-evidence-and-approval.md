@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted, 2026-11-06, option A of D5 (the operator's ruling, recorded as D-205). Proposed 2026-11-04, card V7-20 (v0.7 WP6). The open questions below were answered with their defaults, and `--public-key <file>` (question 4) is an approved flag. It answers the v0.7 specification's question Q5 as amended by ruling R7 (signing exists in 0.6.0, so this ADR decides what is signed).
+Accepted, 2026-11-06, option A of D5 (the operator's ruling of 2026-11-06). The built-in gate ids were added under D2 on 2026-11-08 as an editorial clarification from the v0.7 specification (WP6). Proposed 2026-11-04 (v0.7 WP6). The open questions below were answered with their defaults, and `--public-key <file>` (question 4) is an approved flag. It answers the v0.7 specification's question Q5 as amended by the operator's ruling (signing exists in 0.6.0, so this ADR decides what is signed).
 
 ## Context
 
@@ -27,6 +27,24 @@ Each gate has `id`, `phase`, `kind` (`builtin`, `adapter`, `command`) and `block
 - **pass** means the gate ran and found nothing it looks for. A pass is never inferred: a gate that could not run (tool missing, network refused) is `not_run`.
 - **A blocking `not_run` fails the check**, exactly like a blocking `fail`.
 - A `command` gate is an argv list, run in the project folder with the scrubbed environment of S-003, a timeout and a 1 MiB output cap. It runs under the operator's authority because the operator typed `ract ship check`, and only with `--allow-commands`. That flag stays required in v0.7; a later ADR may replace it with a named policy, and until one is accepted nothing removes it. A headless check runs command gates only with both `--trust-project` and `--allow-commands`, and its report records that commands ran with no person present. No model turn can start a ship check, and there is no `/ship` in a session.
+
+### Built-in gate ids
+
+The closed list of `builtin` gates, from the v0.7 specification (WP6). Ids are lowercase with hyphens.
+
+| Id | Card | What it checks |
+|---|---|---|
+| `workflow-pins` | V7-22 | Every `uses:` in `.github/workflows` is pinned to a 40-character commit, or a local path, or a digest. |
+| `lockfile` | V7-22 | A lockfile exists for each manifest found, with consistency checks only where an ecosystem tool offers an offline one, through an adapter. |
+| `hidden-text` | V7-22 | Bidirectional controls, zero-width characters and control characters in tracked text, plus a short list of instruction-like phrases aimed at agents, labeled heuristic. "Zero-width characters" covers every invisible format character: Unicode categories Cf, Zl and Zp (tag characters, soft hyphen, invisible math), the Hangul fillers, and joiners or variation selectors outside an emoji or script sequence. |
+| `secrets` | V7-23 | The secret patterns (S-022) over tracked files, reporting path, line and pattern id, never the value. |
+| `trust-inventory` | V7-23 | Hooks, MCP servers, provider commands and network items listed. |
+| `provenance` | V7-23 | `ract provenance verify` over files RACT wrote: invalid fails, unsigned warns. |
+| `unverified` | V7-23 | No unpromoted sketch changes. |
+| `coverage` | V7-23 | The existing coverage gate, when configured. |
+| `mutation` | V7-23 | The existing mutation gate, when configured. |
+
+A clean tree is not a gate: `ract ship approve` refuses a dirty tree (D5).
 
 ### D3. Exit codes
 

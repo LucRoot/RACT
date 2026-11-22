@@ -609,6 +609,12 @@ _EXEMPT_SITES: dict[str, str] = {
         "substrate-internal: LoopController one-off git probe. "
         "v0.6: fold into worktree.py helpers."
     ),
+    "bounded_parse.py": (
+        "ship gates' bounded parser: one child per parse of a tracked file, argv fixed "
+        "(this interpreter with -I and the module's own path), the file text on stdin only, "
+        "a hard timeout after which the child is killed; no shell and no model input. "
+        "It exists so a parser's running time cannot outlast the gate's budget."
+    ),
     # ---- process-group primitive -------------------------------------
     "executor/process_group.py": (
         "process-group-primitive: module_05 process_group.spawn IS "

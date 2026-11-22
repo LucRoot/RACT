@@ -10,6 +10,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `ract ship check` (v0.7 WP6, ADR-0052, V7-22) reads `ract.ship.yaml` at the project root as hostile
+  input (64 KiB, one YAML mapping, a closed key set; an unknown or missing key is refused and named),
+  refuses it until the project is trusted (`ract trust`, or `--trust-project` for one run), and runs
+  its gates in a fixed phase order. Each gate ends `pass`, `fail`, `warn` or `not_run`; a gate that
+  could not run is never a pass, and a blocking gate passes only with `pass` (a blocking `fail`,
+  `not_run` or `warn` exits 1). An invalid, missing or untrusted manifest exits 2; a key given twice,
+  a merge key or alias, and booleans other than `true` and `false` are refused. The manifest's digest
+  is a new trust item: adding or changing `ract.ship.yaml` makes the whole repository untrusted again,
+  its hooks, MCP servers and provider commands included, until `ract trust`. Three built-in gates ship: `workflow-pins` (every `uses:` in
+  `.github/workflows` and composite actions, read as YAML, pinned to a commit, a local path or a
+  digest), `lockfile` (a non-empty lockfile beside, or above, each manifest that declares
+  dependencies; existence only) and `hidden-text` (bidirectional controls, invisible format and
+  control characters in tracked text, UTF-16 included, and agent-aimed phrases as a heuristic
+  warning). A finding names a path and a line, never the text, and a gate that could not read a
+  file says `warn` with the count, never `pass`. Each parse of a tracked file runs in a separate
+  process that is stopped after 5 seconds (the file then counts as unread), and each gate has a
+  five-minute budget after which it says `not_run`. Command and adapter gates are not in this build. Nothing in `ract ship` deploys, publishes, pushes, tags or
+  merges.
 - The first Ctrl-C in a session turn, in `ract -p` or in a plain `ract run` stops the turn at its next checkpoint (v0.7,
   V7-X1c): the screen says `interrupted at the next checkpoint` at once, the model call or tool in hand
   finishes and its result is kept, and the turn stops before the next step, model request or tool

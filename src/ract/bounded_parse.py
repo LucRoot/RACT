@@ -1,0 +1,145 @@
+"""Parse a repository file in a child process with a hard time limit.
+
+A tracked file is hostile input, and a parser's running time is part of that input: one
+``tomllib.loads`` of a crafted ``pyproject.toml`` can run for an hour, and a deadline checked
+between files cannot interrupt it. Every parse of a repository file made by the ship gates goes
+through :func:`parse`, which runs the parser in a separate Python process and kills it when the
+limit passes. A file whose parse is killed, fails or answers in a shape that is not expected is
+reported by :class:`Unparsed`; the caller counts it as unread, never as passed.
+
+Run as a script, this file is the child. The child imports only the standard library and
+``yaml``, reads the text on standard input and writes one JSON object on standard output. It is
+started with ``-I`` (isolated mode), so neither the current folder, the script's folder nor any
+``PYTHON*`` variable can change what it imports.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+PARSE_SECONDS = 5.0
+"""The limit for one parse. An honest manifest or workflow file parses in milliseconds."""
+
+KINDS = ("toml", "json", "workflow-uses")
+
+
+class Unparsed(Exception):
+    """The file could not be parsed within the limit, or not at all; the reason is printable."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+def parse(kind: str, text: str, *, seconds: float = PARSE_SECONDS) -> Any:
+    """Parse ``text`` as ``kind`` in a child process; raise :class:`Unparsed` on any failure.
+
+    ``toml`` and ``json`` return the parsed data (TOML dates come back as strings).
+    ``workflow-uses`` returns ``[[value, line], ...]``, every ``uses`` key with a scalar value,
+    sorted by line; a file that uses YAML aliases is refused (aliases are not followed).
+    """
+    if kind not in KINDS:
+        raise ValueError(f"unknown parse kind: {kind}")
+    if seconds <= 0:
+        raise Unparsed("no time left to parse")
+    try:
+        done = subprocess.run(  # noqa: S603 -- fixed argv: this interpreter, isolated, this file
+            [sys.executable, "-I", str(Path(__file__).resolve()), kind],
+            input=text.encode("utf-8", "surrogatepass"),
+            capture_output=True,
+            timeout=seconds,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        # subprocess.run kills the child before it raises: nothing is left running.
+        raise Unparsed(f"the parse ran past {seconds:g} s and was stopped") from None
+    except OSError as exc:
+        raise Unparsed(f"the parser could not start: {type(exc).__name__}") from None
+    if done.returncode != 0:
+        raise Unparsed(f"the parser stopped with code {done.returncode}")
+    try:
+        answer = json.loads(done.stdout.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise Unparsed("the parser's answer could not be read") from None
+    if not isinstance(answer, dict):
+        raise Unparsed("the parser's answer could not be read")
+    if "error" in answer:
+        raise Unparsed(str(answer["error"])[:200])
+    if "data" not in answer:
+        raise Unparsed("the parser's answer could not be read")
+    return answer["data"]
+
+
+# ---- the child ------------------------------------------------------------------------------
+
+
+def _workflow_uses(text: str) -> list[list[Any]]:
+    import yaml
+
+    found: list[list[Any]] = []
+    root = yaml.compose(text, Loader=yaml.SafeLoader)
+    stack = [root] if root is not None else []
+    seen: set[int] = set()
+    budget = (
+        len(text) + 16
+    )  # a file holds no more nodes than characters, without aliases
+    while stack:
+        node = stack.pop()
+        if id(node) in seen:
+            # An alias reaches a node twice: aliases are not followed (a nested-alias file
+            # would otherwise take exponential time).
+            raise ValueError("aliases are not followed")
+        seen.add(id(node))
+        if len(seen) > budget:
+            raise ValueError("more nodes than the file can hold without aliases")
+        if isinstance(node, yaml.MappingNode):
+            for key, value in node.value:
+                if (
+                    isinstance(key, yaml.ScalarNode)
+                    and key.value == "uses"
+                    and isinstance(value, yaml.ScalarNode)
+                ):
+                    found.append([str(value.value), key.start_mark.line + 1])
+                stack.append(value)
+        elif isinstance(node, yaml.SequenceNode):
+            stack.extend(node.value)
+    return sorted(found, key=lambda item: int(item[1]))
+
+
+def _child(kind: str, text: str) -> dict[str, Any]:
+    try:
+        if kind == "toml":
+            import tomllib
+
+            return {"data": tomllib.loads(text)}
+        if kind == "json":
+            return {"data": json.loads(text)}
+        if kind == "workflow-uses":
+            return {"data": _workflow_uses(text)}
+        return {"error": f"unknown parse kind: {kind}"}
+    except ValueError as exc:
+        # The two refusals of the walker are worded for the operator; parser errors by name.
+        if str(exc) in (
+            "aliases are not followed",
+            "more nodes than the file can hold without aliases",
+        ):
+            return {"error": str(exc)}
+        return {"error": f"not readable: {type(exc).__name__}"}
+    except Exception as exc:  # noqa: BLE001 -- any parser failure is an answer, never a crash
+        return {"error": f"not readable: {type(exc).__name__}"}
+
+
+def _main() -> int:
+    kind = sys.argv[1] if len(sys.argv) > 1 else ""
+    text = sys.stdin.buffer.read().decode("utf-8", "surrogatepass")
+    answer = _child(kind, text)
+    sys.stdout.write(json.dumps(answer, default=str))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_main())

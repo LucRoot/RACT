@@ -31,12 +31,15 @@ def read_untrusted(
     *,
     root: Path | str | None = None,
     max_bytes: int = DEFAULT_MAX_BYTES,
+    prefix: bool = False,
 ) -> bytes | None:
     """The bytes of *path*, or None when nothing is there.
 
     Raises UntrustedFileRefused for a link, a path whose real location
     leaves *root* (when given), something that is not a regular file, a
-    file over *max_bytes*, or a file that cannot be read.
+    file over *max_bytes*, or a file that cannot be read. With *prefix*,
+    a file over *max_bytes* is not refused: its first *max_bytes* bytes
+    are returned (every other check is the same).
     """
     target = Path(path)
     if target.is_symlink():
@@ -55,10 +58,10 @@ def read_untrusted(
     if not target.is_file():
         raise UntrustedFileRefused(target, "is not a file")
     try:
-        if target.stat().st_size > max_bytes:
+        if target.stat().st_size > max_bytes and not prefix:
             raise UntrustedFileRefused(target, f"is larger than {max_bytes} bytes")
         with open(target, "rb") as fh:
-            data = fh.read(max_bytes + 1)
+            data = fh.read(max_bytes if prefix else max_bytes + 1)
     except OSError as exc:
         raise UntrustedFileRefused(
             target, f"cannot be read ({exc.strerror or exc})"

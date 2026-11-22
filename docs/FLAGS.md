@@ -150,7 +150,7 @@ Each flag is listed once, with the first command that accepts it and the first l
 | `--token-budget` | `ract run` | Stop before a request that would start at or over N tokens for this run. Overrides token_budget in ract.yaml. |
 | `--tool` | `ract mcp` | Qualified tool name (server_name/tool_name) for invoke. |
 | `--top-k` | `ract retrieval` | Number of results (default: 5). |
-| `--trust-project` | `ract -p` | run this repository's own commands (hooks, MCP servers, gates) for this run, as if trusted; a setting in the repository cannot do this |
+| `--trust-project` | `ract ship check` | run this repository's own commands (hooks, MCP servers, gates) for this run, as if trusted; a setting in the repository cannot do this |
 | `--until` | `ract trace replay` | - |
 | `--version` | `ract` | Print the RACT version and exit. |
 | `--welcome` | `ract` | Print the RACT welcome letter and exit. |
