@@ -682,7 +682,7 @@ def test_events_session_doc_states_plan_hash_includes_profile_for_non_standard_p
         in doc
     )
     assert '{"profile": ..., "steps": [...]}' in doc
-    assert "the standard profile\'s bytes are unchanged" in doc
+    assert "the standard profile's bytes are unchanged" in doc
 
 
 def test_flags_table_has_the_correct_profile_help_text():
@@ -692,8 +692,6 @@ def test_flags_table_has_the_correct_profile_help_text():
     """
     doc = (ROOT / "docs" / "FLAGS.md").read_text(encoding="utf-8")
     # Find the --profile row
-    profile_row = next(
-        line for line in doc.splitlines() if "`--profile`" in line
-    )
+    profile_row = next(line for line in doc.splitlines() if "`--profile`" in line)
     # The row should contain the updated help text
     assert "It is in the plan hash." in profile_row
