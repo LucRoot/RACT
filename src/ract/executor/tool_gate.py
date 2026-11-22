@@ -670,14 +670,8 @@ _EXEMPT_SITES: dict[str, str] = {
     # ---- operator-invoked-diagnostic ---------------------------------
     # hook_system.py is no longer listed: since V7-17 it starts hooks through
     # process_group.spawn (the process-group primitive above), not subprocess.
-    "repl.py": (
-        "operator-invoked-diagnostic: the session's ! shell escape "
-        "(CLI_EXPECTATIONS.md row 2, 2026-11-03) runs a command the "
-        "operator typed at the prompt, in the project folder. Only "
-        "operator keystrokes reach ReplSession.handle; the model "
-        "never does, so there is no tool_use to gate. The single "
-        "subprocess.run in this file is that escape."
-    ),
+    # repl.py is no longer listed either: the ! shell escape also runs through
+    # process_group.spawn now, so the file holds no direct subprocess call.
     "test_failure_diagnoser.py": (
         "operator-invoked-diagnostic: pytest re-run for failure "
         "diagnosis. Operator-invoked, not model tool_use."

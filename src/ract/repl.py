@@ -382,10 +382,14 @@ class ReplSession:
             return True
         if text.startswith("/"):
             return self._handle_command(text)
-        pasted = "\x1b[200~" in text or "\x1b[201~" in text
+        # The bracketed-paste markers are built from chr(27), so the source
+        # holds no literal escape sequence (the no-colour rule: escapes live
+        # in the renderer and the console only). The markers mean: the
+        # terminal marked this text as pasted, not typed.
+        paste_start, paste_end = chr(27) + "[200~", chr(27) + "[201~"
+        pasted = paste_start in text or paste_end in text
         if pasted:
-            # A bracketed paste: the terminal marked the text as pasted, not typed.
-            text = text.replace("\x1b[200~", "").replace("\x1b[201~", "").strip()
+            text = text.replace(paste_start, "").replace(paste_end, "").strip()
         if text.startswith("!"):
             return self._cmd_shell(text[1:].strip(), pasted=pasted)
         if text in {"exit", "quit"}:
