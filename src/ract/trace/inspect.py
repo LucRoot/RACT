@@ -51,8 +51,6 @@ _SHOWN_CAP = 200
 # The narrowest a padded column is (so short words still line up).
 _MIN_COLUMN = 5
 
-_GREEN, _RED, _RESET = "\x1b[32m", "\x1b[31m", "\x1b[0m"
-
 
 class InspectRefused(ValueError):
     """The trace or the request for a view is refused, in words."""
@@ -513,16 +511,6 @@ def check_body(view: RunView, request: RequestRow) -> BodyCheck:
     return BodyCheck(RESULT_MISMATCH, len(body))
 
 
-def _paint(word: str, colour: bool) -> str:
-    if not colour:
-        return word
-    if word == RESULT_OK:
-        return f"{_GREEN}{word}{_RESET}"
-    if word == RESULT_MISMATCH:
-        return f"{_RED}{word}{_RESET}"
-    return word
-
-
 def render_model_view(
     view: RunView,
     step: int,
@@ -530,7 +518,6 @@ def render_model_view(
     check: BodyCheck,
     width: int,
     *,
-    colour: bool = False,
     changed: list[str] | None = None,
 ) -> list[str]:
     """The model view of request *position* of *step*, as lines."""
@@ -541,7 +528,7 @@ def render_model_view(
     if not rows:
         out += _wrap(f"model view: run {label}, step {step}", width, "", "  ")
         out += _wrap("no request was recorded for this step", width)
-        out.append(f"result: {_paint(RESULT_UNAVAILABLE, colour)}")
+        out.append(f"result: {RESULT_UNAVAILABLE}")
         out += _wrap("this is not a failure: there is nothing to show.", width)
         return out
     request = rows[position - 1]
@@ -561,7 +548,7 @@ def render_model_view(
             out.append("body: not kept (no prompts kept)")
         else:
             out += _wrap("body: not kept (the run did not keep prompts)", width)
-        out.append(f"result: {_paint(RESULT_UNAVAILABLE, colour)}")
+        out.append(f"result: {RESULT_UNAVAILABLE}")
         out += _wrap(
             "not a failure: only the manifest is shown."
             if narrow
@@ -573,7 +560,7 @@ def render_model_view(
             out += _wrap(f"body: kept, unreadable ({check.reason})", width, "", "  ")
         else:
             out.append(f"body: kept, {_noun(check.size, 'byte', 'bytes')}")
-        out.append(f"result: {_paint(check.result, colour)}")
+        out.append(f"result: {check.result}")
         if check.result == RESULT_OK:
             out += _wrap(
                 "the body's digest matches the record."
@@ -663,16 +650,6 @@ def _parse_view(spec: str) -> tuple[int, int]:
     if step < 1 or position < 1 or step > 10**6 or position > 10**6:
         raise InspectRefused("--model-view numbers start at 1")
     return step, position
-
-
-def _colour_allowed(stream: Any) -> bool:
-    if os.environ.get("NO_COLOR") or os.environ.get("TERM") == "dumb":
-        return False
-    isatty = getattr(stream, "isatty", None)
-    try:
-        return bool(isatty and isatty())
-    except (OSError, ValueError):
-        return False
 
 
 def _request_document(row: RequestRow) -> dict[str, Any]:
@@ -805,7 +782,6 @@ def run_inspect(
             selected[1],
             check,
             width,
-            colour=_colour_allowed(stream),
             changed=changed,
         )
     for line in lines:
