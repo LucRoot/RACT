@@ -29,6 +29,7 @@ from ract.atomic_write import write_atomic
 from ract.canonical import dumps_jcs
 from ract.console_interrupt import read_line
 from ract.session_events import visible_text
+from ract.untrusted_file import UntrustedFileRefused, read_untrusted
 
 STORE_NAME = "trusted_repositories.json"
 
@@ -144,8 +145,6 @@ def trust_items(root: Path | str) -> list[TrustItem]:
     if hooks.is_dir():
         for path in sorted(hooks.glob("*.json")):
             try:
-                from ract.untrusted_file import read_untrusted
-
                 raw = read_untrusted(path, max_bytes=MAX_HOOK_BYTES)
                 if raw is None:
                     raise OSError("nothing is there")
@@ -167,6 +166,10 @@ def trust_items(root: Path | str) -> list[TrustItem]:
                     detail = f"{detail} (no permissions declared)"
             except (OSError, ValueError, AttributeError):
                 detail = "(unreadable hook file)"
+            except UntrustedFileRefused as exc:
+                # A link, a folder or an oversized file named like a hook: listed,
+                # never read, never a crash.
+                detail = f"(hook file not read: {exc.reason})"
             items.append(TrustItem("hook", path.stem, detail))
     config = _load_config(root)
     for name, spec in sorted((config.get("mcp_servers") or {}).items()):
