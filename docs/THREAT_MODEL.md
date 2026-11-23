@@ -495,7 +495,7 @@ Where the rules apply:
 
 - The trust prompt, the note printed when a repository is not trusted, and
   `ract trust` show every trust item's name and detail with each hidden
-  character escaped (`​`, `\U000e0041`). An item whose name or detail
+  character escaped (`\u200b`, `\U000e0041`). An item whose name or detail
   holds a direction control or a tag character outside a subdivision flag
   is refused: the repository stays untrusted and none of its items are
   used.
