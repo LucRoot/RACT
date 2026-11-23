@@ -150,10 +150,19 @@ def pytest_summary(stdout: str, duration_ms: int, exit_code: int | None) -> Any:
 
 
 def run_tests(root: Path, args: RunTestsArgs) -> ToolResult:
+    """The model's test run under the grant's test rule.
+
+    Held-out checks (``verify.held_out``) stay hidden from the model: a
+    selector that names one is refused; with pytest every held-out path is
+    passed as ``--ignore``; with another runner an unnamed run is refused,
+    since it would run them; and an output line that names one is left out
+    of what the model is shown. The harness's own check (in its copy) runs
+    them.
+    """
     from ract import check_copy, held_out
 
+    held: tuple[str, ...] = ()
     if check_copy.current() is None:
-        # A held-out check is run by the harness only, never named by the model.
         held = held_out.paths_for(root)
         for selector in args.selectors:
             if held_out.is_held_out(selector.split("::", 1)[0], held):
@@ -173,12 +182,20 @@ def run_tests(root: Path, args: RunTestsArgs) -> ToolResult:
     is_pytest = "pytest" in [
         Path(a).name.lower().removesuffix(".exe") for a in rule.argv
     ]
+    if held and not is_pytest and not args.selectors:
+        raise ToolRefused(
+            "the grant's test rule is not pytest, so RACT cannot leave out the "
+            "held-out checks (verify.held_out) of a run that names no tests; "
+            "nothing ran",
+            "name the tests to run",
+        )
     argv = [
         *rule.argv,
+        *([f"--ignore={path}" for path in held] if is_pytest else []),
         *(["--"] if is_pytest and args.selectors else []),
         *args.selectors,
     ]
-    return run_under_rule(
+    result = run_under_rule(
         root,
         ctx,
         rule,
@@ -187,6 +204,28 @@ def run_tests(root: Path, args: RunTestsArgs) -> ToolResult:
         kind="tests",
         refused_hint="name tests inside the project",
         notes=_project_code_notes(ctx.model_written),
+    )
+    return _without_held_out(result, held) if held else result
+
+
+def _without_held_out(result: ToolResult, held: tuple[str, ...]) -> ToolResult:
+    """*result* with every output line that names a held-out path left out."""
+    names = [path.casefold() for path in held]
+    kept: list[str] = []
+    dropped = 0
+    for line in result.text.splitlines():
+        folded = line.replace(chr(92), "/").casefold()
+        if any(name in folded for name in names):
+            dropped += 1
+            continue
+        kept.append(line)
+    if dropped:
+        kept.append(
+            f"({dropped} output line{'' if dropped == 1 else 's'} that name a "
+            "held-out check (verify.held_out) left out)"
+        )
+    return ToolResult(
+        text=chr(10).join(kept), facts=result.facts, truncated=result.truncated
     )
 
 

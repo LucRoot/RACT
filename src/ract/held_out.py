@@ -11,10 +11,12 @@ both count. The file is read with a size cap; a file that cannot be read or
 parsed names no held-out path here, and the configuration check reports it
 where ract.yaml is loaded.
 
-Not built: context assembly outside the tools (the context files a single
-completion step is given) does not consult this list, and a run of the
-grant's whole test rule by the model's ``run_tests`` runs held-out tests
-with the others and shows their output.
+The context files given to a single-reply step and the keyword retrieval
+leave them out, and a step whose target is one is refused before any
+request. The model's ``run_tests`` passes each held-out path to pytest as
+``--ignore``; with another runner a run that names no tests is refused, and
+any output line that names a held-out path is left out of what the model
+is shown.
 """
 
 from __future__ import annotations
@@ -37,11 +39,11 @@ _BOUND: ContextVar[tuple[str, ...]] = ContextVar("ract_held_out", default=())
 
 
 def _norm(text: str) -> str:
-    """*text* as a relative posix path, case folded, without ``./``."""
+    """*text* as a relative posix path without ``./`` (its case is kept)."""
     posix = text.replace("\\", "/").strip()
     while posix.startswith("./"):
         posix = posix[2:]
-    return posix.strip("/").casefold()
+    return posix.strip("/")
 
 
 def entries(config: Any) -> tuple[str, ...]:
@@ -64,6 +66,8 @@ def entries(config: Any) -> tuple[str, ...]:
         norm = _norm(item)
         if not norm or ":" in norm or ".." in norm.split("/"):
             continue
+        if any(ord(c) < 32 for c in norm):
+            continue  # a control character names no project file
         if item.replace("\\", "/").startswith("/"):
             continue
         kept.append(norm)
@@ -88,8 +92,9 @@ def problems(config: Any) -> list[str]:
             f"'verify.held_out' has {len(raw)} entries; only the first "
             f"{MAX_ENTRIES} are read."
         )
-    kept = len(entries(config))
-    named = len({_norm(i) for i in raw[:MAX_ENTRIES] if isinstance(i, str)})
+    texts = [i for i in raw[:MAX_ENTRIES] if isinstance(i, str)]
+    kept = len({p.casefold() for p in entries(config)})
+    named = len({_norm(i).casefold() for i in texts})
     if kept < named or any(not isinstance(i, str) for i in raw[:MAX_ENTRIES]):
         out.append(
             "'verify.held_out' has entries that are not relative paths inside "
@@ -135,11 +140,13 @@ def paths_for(root: Path | str | None) -> tuple[str, ...]:
 
 
 def is_held_out(rel: str, paths: tuple[str, ...]) -> bool:
-    """True when *rel* is one of *paths* or under one of them."""
+    """True when *rel* is one of *paths* or under one of them, in any case."""
     if not paths:
         return False
-    norm = _norm(rel)
-    return any(norm == p or norm.startswith(p + "/") for p in paths)
+    norm = _norm(rel).casefold()
+    return any(
+        norm == p.casefold() or norm.startswith(p.casefold() + "/") for p in paths
+    )
 
 
 __all__ = [

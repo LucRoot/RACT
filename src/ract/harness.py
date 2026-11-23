@@ -224,7 +224,11 @@ def _curate_context(
     execution step as if it were project source, and the model obeyed it by
     returning another plan instead of the requested file.
     """
+    from ract import held_out
+
     candidates: list[tuple[Path, float, str]] = []
+    # verify.held_out: a held-out check is never given to a model.
+    held = held_out.paths_for(project_dir)
     prompts_prefix = prompts_dir.strip("/\\").replace("\\", "/") + "/"
     for file_path in project_dir.rglob("*"):
         if not file_path.is_file():
@@ -245,7 +249,7 @@ def _curate_context(
         rel = file_path.relative_to(project_dir).as_posix()
         # Same rule as every path that sends file content to a model: nothing
         # from .git/ or .ract/ in any letter case, no secret-shaped file.
-        if is_never_sent(rel):
+        if is_never_sent(rel) or held_out.is_held_out(rel, held):
             continue
         # Skip the harness's own prompt files; they are handled by Manager.
         if rel.startswith(prompts_prefix) or rel.startswith("prompts/"):

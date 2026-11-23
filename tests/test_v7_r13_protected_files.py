@@ -177,7 +177,7 @@ def test_the_verifier_reads_from_a_copy_the_tools_cannot_write(
         seen["cwd"] = Path(cwd)
         seen["text"] = calc.read_text(encoding="utf-8")
         seen["writable"] = os.access(calc, os.W_OK)
-        seen["git"] = (Path(cwd) / ".git").exists()
+        seen["git"] = _commits(Path(cwd))
         return original(self, argv, cwd=cwd, env=env, timeout_s=timeout_s)
 
     monkeypatch.setattr(_CountedRunner, "run", run)
@@ -188,10 +188,10 @@ def test_the_verifier_reads_from_a_copy_the_tools_cannot_write(
     # Outside every folder the tools are rooted in, and gone afterwards.
     assert ws.resolve() not in copy.resolve().parents
     assert not copy.exists()
-    # The step's result, read-only, without the repository's internals.
+    # The step's result, read-only, in a fresh repository of its own.
     assert "return a + b" in seen["text"]
     assert seen["writable"] is False
-    assert seen["git"] is False
+    assert seen["git"] == ("1", "")
     assert _unverified(events) == []
     assert _finished(events)["verification"]["status"] == "verified"
 
@@ -329,7 +329,9 @@ def test_the_check_copy_is_outside_read_only_and_removed(project: Path) -> None:
         calc = copy.path / "src" / "calc.py"
         assert calc.read_text(encoding="utf-8").startswith("def add")
         assert not os.access(calc, os.W_OK)
-        assert not (copy.path / ".git").exists()
+        # The project's .git is not copied; the copy has a fresh one.
+        assert (copy.path / ".git" / "HEAD").read_text(encoding="utf-8") != "ref\n"
+        assert _commits(copy.path) == ("1", "")
         assert copy.skipped >= 1 and copy.files == 2
         # The tools are rooted in the project: the copy is out of their reach.
         refused = run_tool(
@@ -344,6 +346,152 @@ def test_the_check_copy_is_outside_read_only_and_removed(project: Path) -> None:
     assert copy.removed == "removed"
     event = copy.event()
     assert event["outcome"] == "copied" and len(event["tree_digest"]) == 64
+    assert event["git"] == "fresh"
+
+
+def _commits(tree: Path) -> tuple[str, str]:
+    """The commit count and the remotes of the repository at *tree*."""
+    from ract.git_run import run_git
+
+    count = run_git("rev-list", "--count", "HEAD", cwd=tree, text=True)
+    remotes = run_git("remote", cwd=tree, text=True)
+    return count.stdout.strip(), remotes.stdout.strip()
+
+
+def test_a_copy_without_a_safe_repository_is_not_run(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("ract.programs.git", lambda: str(project / "no-git"))
+    with check_copy.snapshot(project, "test") as copy:
+        assert not copy.made and check_copy.current() is None
+        assert "git repository" in copy.reason
+    assert copy.event()["outcome"] == "not_run"
+
+
+# ------------------------------------------------- held-out, model test runs
+
+
+def _grant_rule(root: Path, argv: str) -> None:
+    from datetime import datetime, timedelta, timezone
+
+    from ract.policy.grant import sign
+    from ract.policy.operator_key import generate, unlock
+    from tests.test_j4_named_test_runs import PASS
+
+    key = generate(PASS)
+    now = datetime.now(timezone.utc) - timedelta(hours=1)
+    (root / ".ract").mkdir(exist_ok=True)
+    (root / ".ract" / "policy.yaml").write_text(
+        "version: 1\n"
+        f"binding:\n  project_root: '{os.path.realpath(root)}'\n"
+        f"issued_at: {now:%Y-%m-%dT%H:%M:%SZ}\n"
+        f"expires_at: {now + timedelta(days=30):%Y-%m-%dT%H:%M:%SZ}\n"
+        f"key_id: {key.key_id}\n"
+        "sandbox: best_effort\n"
+        f"commands:\n  allow:\n    - id: tests\n      argv: {argv}\n",
+        encoding="utf-8",
+    )
+    sign(root, unlock(PASS), key)
+
+
+class _Echo:
+    """A runner counted as real that runs nothing and prints held-out names."""
+
+    name = "process"
+
+    def __init__(self) -> None:
+        self.calls: list[list[str]] = []
+
+    def run(self, argv, *, cwd, env, timeout_s):  # type: ignore[no-untyped-def]  # noqa: F811
+        from ract.tools.command import RawRun
+
+        self.calls.append(list(argv))
+        out = b"tests/hidden/test_secret.py::test_x FAILED ANSWER\n1 passed\n"
+        return RawRun(0, out, b"", 5)
+
+
+def _model_run(root: Path, selectors: list[str]) -> tuple[Any, _Echo]:
+    from ract.policy import tier3
+
+    runner = _Echo()
+    ctx = tier3.for_project(root, lambda facts: True, runner)
+    with tier3.bound(ctx):
+        result = run_tool(root, "run_tests", {"selectors": selectors, "reason": "x"})
+    return result, runner
+
+
+def test_a_models_unnamed_test_run_leaves_held_out_checks_out(
+    project: Path,
+    env: None,  # noqa: F811
+) -> None:
+    _held(project, "tests/hidden")
+    _grant_rule(project, "[python, -m, pytest]")
+    result, runner = _model_run(project, [])
+    assert result.is_ok(), result.error
+    assert "--ignore=tests/hidden" in runner.calls[0]
+    # Output that names a held-out check never reaches the model.
+    text = result.unwrap().text
+    assert "test_secret" not in text and "ANSWER" not in text
+    assert "held-out" in text
+
+
+def test_a_runner_that_cannot_leave_them_out_refuses_an_unnamed_run(
+    project: Path,
+    tmp_path: Path,
+    env: None,  # noqa: F811
+) -> None:
+    exe = tmp_path / "bin" / ("npm.exe" if os.name == "nt" else "npm")
+    exe.write_text("", encoding="utf-8")
+    exe.chmod(0o755)
+    _held(project, "tests/hidden")
+    _grant_rule(project, "[npm, test]")
+    result, runner = _model_run(project, [])
+    assert not result.is_ok() and runner.calls == []
+    assert "cannot leave out the held-out checks" in (result.error or "")
+    named, runner = _model_run(project, ["tests/test_calc.py"])
+    assert named.is_ok(), named.error
+    assert "test_secret" not in named.unwrap().text
+
+
+def test_without_held_out_checks_the_model_run_is_unchanged(
+    project: Path,
+    env: None,  # noqa: F811
+) -> None:
+    _grant_rule(project, "[python, -m, pytest]")
+    result, runner = _model_run(project, [])
+    assert result.is_ok(), result.error
+    assert not any(a.startswith("--ignore") for a in runner.calls[0])
+
+
+# ------------------------------------------------- held-out, context files
+
+
+def test_context_files_leave_out_held_out_checks(project: Path) -> None:
+    from ract.harness import _curate_context
+    from ract.retrieval_adapter import KeywordRetrievalAdapter
+
+    (project / "tests" / "hidden").mkdir()
+    (project / "tests" / "hidden" / "test_secret.py").write_text(
+        "ANSWER = 42\n", encoding="utf-8"
+    )
+    _held(project, "tests/hidden")
+    context = _curate_context(project, "fix add ANSWER", 100_000)
+    assert "src/calc.py" in context and "test_secret" not in context
+    found = KeywordRetrievalAdapter(project).search("ANSWER add")
+    paths = [r.source for r in found.unwrap()] if found.is_ok() else []
+    assert not any("test_secret" in str(p) for p in paths)
+
+
+def test_a_single_reply_step_never_sends_a_held_out_target(project: Path) -> None:
+    _held(project, "tests/test_calc.py")
+    step = Step(
+        action="fix", provider_hint="local", expected_artifact="tests/test_calc.py"
+    )
+    executor: Any = SimpleNamespace(project_dir=project, _shown=lambda i: i + 1)
+    refused = Executor._held_out_target(executor, 0, step)
+    assert refused is not None and "held-out check" in (refused.error or "")
+    plain = Step(action="fix", provider_hint="local", expected_artifact="src/calc.py")
+    assert Executor._held_out_target(executor, 0, plain) is None
 
 
 def test_without_a_copy_the_check_is_not_run(

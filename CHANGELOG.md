@@ -18,9 +18,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   file stays an ordinary write. A step that works through the tools and changes files outside its
   declared target fails, naming them, and nothing is applied (a step writing a test file may create
   new test files; a step with no declared target is not judged). The harness's own acceptance check
-  runs in a read-only copy of the step's result outside the tools' folder, recorded as a
-  `check.copied` trace event; without a copy it is not run. `verify.held_out` in `ract.yaml` lists
-  checks the read, write and test tools never show to or take from the model.
+  runs in a read-only copy of the step's result outside the tools' folder, with a fresh git
+  repository of its own (one commit, fixed identity, hooks off, no remote), recorded as a
+  `check.copied` trace event; without the copy or its repository it is not run. `verify.held_out`
+  in `ract.yaml` lists checks the model is never shown: the read and write tools and the context
+  files leave them out, the model's pytest runs pass them as `--ignore` (another runner refuses a
+  run that names no tests), and output lines that name them are left out.
 - A claim that the tests pass, lint is clean or the build works now needs a receipt: a passing
   run of the same kind that the harness recorded after the last change. Each command record keeps
   when it started (UTC), the files it changed, and for a test run the passed, failed and skipped

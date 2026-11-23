@@ -123,18 +123,27 @@ a copy of the step's result made in a temporary folder outside the folder
 the tools work in, with every copied file read-only where the platform
 allows. The copy leaves out `.git`, `.ract`, virtual environments and cache
 folders, and does not follow links; it is bounded (20,000 files, 512 MiB,
-60 seconds to make) and removed afterwards. Each copy is recorded as a
-`check.copied` trace event. When no copy can be made the check is not run,
-and the reason says so; it is never run in place. The model's own
-`run_tests` still runs in the step's folder.
+60 seconds to make) and removed afterwards. The copy then gets a fresh git
+repository of its own: `git init` with no template and one commit of the
+copied tree with a fixed identity and date, with hooks off, no signing, no
+user or system git configuration and no remote, each git call bounded to
+60 seconds. Tests that use git see that repository, never the project's.
+Each copy is recorded as a `check.copied` trace event. When the copy or its
+repository cannot be made the check is not run, and the reason says so; it
+is never run in place. The model's own `run_tests` still runs in the step's
+folder.
 
 `verify.held_out` in `ract.yaml` lists checks the model is never shown (see
 `HARNESS.md`). The read tools refuse to read them and leave them out of
-listings, searches and the repository map, the write tools refuse to change
-them, and the model's `run_tests` refuses to name them. Not built: the
-context files a single-reply step is given do not consult this list, and a
-model's `run_tests` without names runs the grant's whole test rule, held-out
-tests included, and shows their output.
+listings, searches and the repository map; the write tools refuse to change
+them; the context files and keyword retrieval given to a model leave them
+out; and a step whose target is one is refused before any request. The
+model's `run_tests` refuses to name them. When the grant's test rule is
+pytest, every held-out path is passed to it as `--ignore`, relative to the
+folder the rule runs in; with another runner, a run that names no tests is
+refused while held-out checks are configured. Any output line that names a
+held-out path is left out of what the model is shown. The harness's own
+check runs them.
 
 ## Commands that delete or overwrite
 

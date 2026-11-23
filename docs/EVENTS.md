@@ -1183,7 +1183,8 @@ tests`, `claim: lint`, `claim: build` or `named tests`), `outcome` (string:
 virtual environments and cache folders left out), `tree_digest` (hex,
 SHA-256 over each copied file's path and content digest; empty when not
 copied), `removed` (string: `removed`, `not removed`, or empty when no
-folder was made).
+folder was made), `git` (string: `fresh` when the copy was given its own
+git repository, else empty).
 
 ### `loop.stopped`
 

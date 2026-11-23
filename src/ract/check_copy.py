@@ -9,8 +9,12 @@ calls can reach the copy, and every file in the copy is made read-only
 where the platform allows (folders stay writable, so a test runner can keep
 its caches). The copy leaves out ``.git``, ``.ract``, virtual environments
 and cache folders; links are not copied, and the record counts what was
-left out. It is bounded (``MAX_FILES`` files, ``MAX_BYTES`` bytes,
-``MAX_SECONDS`` seconds to make); past a bound, or when the copy cannot be
+left out. The copy then gets a fresh git repository of its own (``git
+init`` and one commit with a fixed identity, hooks off, no user or system
+configuration, no remote), so tests that use git work and never touch the
+project's repository; when that cannot be made the check is not run.
+It is bounded (``MAX_FILES`` files, ``MAX_BYTES`` bytes, ``MAX_SECONDS``
+seconds to make); past a bound, or when the copy cannot be
 made, the check is not run and the reason says so. It never runs in place.
 Each copy is recorded as a ``check.copied`` trace event (the source, what
 was checked, the file count, the bytes, a digest of the copied files, and
@@ -28,7 +32,7 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -66,7 +70,8 @@ class CheckCopy:
     skipped: int = 0
     digest: str = ""
     removed: str = ""
-    extra: dict[str, Any] = field(default_factory=dict)
+    # "fresh" once the copy has its own repository, else empty.
+    git: str = ""
 
     @property
     def made(self) -> bool:
@@ -77,13 +82,20 @@ class CheckCopy:
         return {
             "source": self.source[:200],
             "outcome": "copied" if self.made else "not_run",
-            "reason": self.reason[:300],
+            "reason": _safe(self.reason)[:300],
             "files": self.files,
             "bytes": self.bytes,
             "skipped": self.skipped,
             "tree_digest": self.digest,
             "removed": self.removed,
+            "git": self.git,
         }
+
+
+def _safe(text: str) -> str:
+    from ract.session_events import safe_text
+
+    return safe_text(text)
 
 
 def current() -> Path | None:
@@ -149,6 +161,56 @@ def _make(root: Path, into: Path, made: CheckCopy) -> str:
     return ""
 
 
+# The fixed identity and date of the copy's one commit.
+_IDENTITY = {
+    "GIT_AUTHOR_NAME": "RACT check copy",
+    "GIT_AUTHOR_EMAIL": "check-copy@localhost",
+    "GIT_COMMITTER_NAME": "RACT check copy",
+    "GIT_COMMITTER_EMAIL": "check-copy@localhost",
+    "GIT_AUTHOR_DATE": "2000-01-01T00:00:00Z",
+    "GIT_COMMITTER_DATE": "2000-01-01T00:00:00Z",
+}
+
+
+def _git_init(tree: Path, made: CheckCopy) -> str:
+    """Give the copy a fresh repository of its own; "" when done, else why not.
+
+    ``git init`` with no template, then one commit of the copied tree with a
+    fixed identity and date: hooks off and no signing (``run_git``'s
+    hardening), no user or system configuration, no remote. Each git call is
+    bounded by ``MAX_SECONDS``. Tests that use git then see a repository,
+    and it is never the project's.
+    """
+    import subprocess
+
+    from ract.git_run import run_git
+
+    env = {
+        **_IDENTITY,
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CEILING_DIRECTORIES": str(tree.parent),
+    }
+    steps = (
+        ("init", "-q", "--template="),
+        ("add", "-A"),
+        ("commit", "-q", "--no-verify", "--allow-empty", "-m", "RACT check copy"),
+    )
+    try:
+        for args in steps:
+            done = run_git(
+                *args, cwd=tree, extra_env=env, timeout=MAX_SECONDS, text=True
+            )
+            if done.returncode != 0:
+                first = (done.stderr or "").strip().splitlines()[:1]
+                why = first[0][:200] if first else f"exit {done.returncode}"
+                return f"a git repository for the copy could not be made ({why})"
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return f"a git repository for the copy could not be made ({type(exc).__name__})"
+    made.git = "fresh"
+    return ""
+
+
 def _remove(path: Path) -> str:
     """Remove the copy; "removed", or why it is still there."""
     errors: list[str] = []
@@ -198,7 +260,7 @@ def snapshot(root: Path | str, source: str) -> Iterator[CheckCopy]:
                     "the copy would be in reach of the tools"
                 )
             else:
-                why = _make(root, temp / "tree", made)
+                why = _make(root, temp / "tree", made) or _git_init(temp / "tree", made)
                 if why:
                     made.reason = why
                 else:

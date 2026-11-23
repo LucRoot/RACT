@@ -1211,6 +1211,9 @@ class Executor:
                 if candidate not in candidates:
                     candidates.append(candidate)
 
+        held = self._held_out_target(index, step)
+        if held is not None:
+            return held
         secrets = self._target_secrets(step.expected_artifact)
         if secrets:
             # LR:: The outbound scan (S-022) would send this file with the
@@ -1941,6 +1944,35 @@ class Executor:
                 "agent loop is off here, so nothing was run."
             ),
             hint="set agent.step_tools: true in ract.yaml, or ask for a plan",
+        )
+
+    def _held_out_target(self, index: int, step: Step) -> Rooted[Any] | None:
+        """Refuse a step whose target is a held-out check, before any request.
+
+        LR:: The target's text goes into the request (``_target_file_block``)
+        and the reply replaces it, so a held-out check (``verify.held_out``)
+        is never a step's target. None lets the step go on.
+        """
+        if self.project_dir is None or not step.expected_artifact:
+            return None
+        from ract import held_out
+
+        # The operator's ract.yaml counts as well as the step worktree's own.
+        held = held_out.paths_for(self.project_dir) + held_out.from_project(
+            getattr(self, "grant_root", None)
+        )
+        if not held_out.is_held_out(step.expected_artifact, held):
+            return None
+        return Rooted(
+            value=None,
+            assumption=f"Step {self._shown(index)}'s target may be shown to a model.",
+            confidence=0.0,
+            provenance=[f"executor.step:{index}", "held_out"],
+            error=(
+                f"Step {self._shown(index)} refused: {step.expected_artifact} "
+                f"{held_out.REFUSAL}. Nothing was sent or written."
+            ),
+            hint="ask for a change to another file",
         )
 
     def _hold_protected_write(
