@@ -189,7 +189,10 @@ LEGITIMATE = {
     "cjk variation sequence": "\u845b\U000e0100",
     "kana with combining mark": "\u304b\u3099",
     "hangul": "\ud55c\uad6d\uc5b4 \u1112\u1161\u11ab",
-    "hangul with joiners": "\ud55c\u200d\uad6d \ud55c\u200c\uad6d",
+    "tamil with zwnj": "\u0b95\u0bcd\u200c\u0bb7",
+    "bengali with zwnj": "\u0995\u09cd\u200c\u09b7",
+    "profession with skin tone": "\U0001f469\U0001f3fd\u200d\u2695\ufe0f",
+    "gender sign with skin tone": "\U0001f3c3\U0001f3fd\u200d\u2640\ufe0f",
     "accents": "cafe\u0301 na\u00efve",
 }
 
@@ -228,6 +231,30 @@ HIDDEN = {
     "byte order mark": ("a\ufeffb", "a\\ufeffb"),
     "mongolian vowel separator": ("a\u180eb", "a\\u180eb"),
     "joiner after an escaped character": ("\u00e9\u2062\u200d", "\u00e9\\u2062\\u200d"),
+    "grapheme joiner and selector pairs": (
+        "a\u034f\U000e0100\u034f\U000e0101b",
+        "a\\u034f\\U000e0100\\u034f\\U000e0101b",
+    ),
+    "invisible letters and blanks": (
+        "a\u17b4\u17b5\u2800\u3164\u115f\u1160\uffa0b",
+        "a\\u17b4\\u17b5\\u2800\\u3164\\u115f\\u1160\\uffa0b",
+    ),
+    "selector after a latin letter": ("\u00e9\U000e0101", "\u00e9\\U000e0101"),
+    "selector after a cyrillic letter": ("\u0434\ufe0f", "\u0434\\ufe0f"),
+    "selector after a no-break space": ("a\u00a0\ufe0f", "a\u00a0\\ufe0f"),
+    "joiner between latin letters": ("caf\u00e9\u200dx", "caf\u00e9\\u200dx"),
+    "joiner after an ideographic space": ("\u3000\u200d\u4e00", "\u3000\\u200d\u4e00"),
+    "joiner between hangul syllables": ("\ud55c\u200d\uad6d", "\ud55c\\u200d\uad6d"),
+    "joiner after an emoji with nothing after": (
+        "\U0001f600\u200dx",
+        "\U0001f600\\u200dx",
+    ),
+    "a flag that is not recommended": (
+        "\U0001f3f4\U000e0075\U000e0073\U000e0063\U000e0061\U000e007f",
+        "\U0001f3f4\\U000e0075\\U000e0073\\U000e0063\\U000e0061\\U000e007f",
+    ),
+    "noncharacters": ("a\ufffe\ufdd0\U0001fffeb", "a\\ufffe\\ufdd0\\U0001fffeb"),
+    "unassigned after the tag block": ("a\U000e0080b", "a\\U000e0080b"),
 }
 
 
@@ -244,11 +271,130 @@ def test_hidden_characters_are_escaped_on_every_screen(name: str) -> None:
 
 
 def test_escaping_is_stable_and_never_raises_on_hostile_text() -> None:
-    hostile = "".join(chr(code) for code in range(0, 0x3000)) + TAGS + "\ud800"
+    hostile = "".join(chr(code) for code in range(0, 0x3000)) + TAGS + chr(0xD800)
     once = visible_text(hostile)
     assert visible_text(once) == once
     assert safe_text(safe_text(hostile)) == safe_text(hostile)
     assert len(shown_line(hostile * 50)) < 400
+
+
+def test_a_lone_surrogate_is_escaped_so_strict_printing_never_raises() -> None:
+    text = "a" + chr(0xD800) + "b"
+    for shown in (
+        visible_text(text),
+        safe_text(text),
+        screen_text(text),
+        hidden_text.for_model(text, "x"),
+        shown_line(text),
+    ):
+        shown.encode("utf-8", "strict")
+    assert visible_text(text) == "a\\ud800b"
+    assert hidden_text.first_hidden(text) == hidden_text.SURROGATE_KIND
+
+
+def test_text_for_a_model_has_every_control_escaped_but_newline_and_tab() -> None:
+    text = "line one" + chr(13) + chr(10) + "\tline two\x1b[2J\x9b1m\x07"
+    assert hidden_text.for_model(text, "x") == (
+        "line one\n\tline two\\x1b[2J\\x9b1m\\x07"
+    )
+
+
+def test_a_typed_escape_cannot_pass_for_a_real_one_on_single_pass_screens(
+    tmp_path: Path, state: None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    typed = "echo \\u202e and \\x1b and \\U000e0041"
+    real = "echo \u202e and \x1b and \U000e0041"
+    assert visible_text(typed, backslashes=True) != visible_text(real, backslashes=True)
+    assert screen_text(typed, backslashes=True) == (
+        "echo \\\\u202e and \\\\x1b and \\\\U000e0041"
+    )
+    assert shown_line(typed) != shown_line(real)
+    # A Windows path keeps its backslashes: none of them reads like an escape.
+    assert visible_text("C:\\tools\\x.exe", backslashes=True) == "C:\\tools\\x.exe"
+    # The trust prompt shows the typed form doubled.
+    ws = tmp_path / "ws"
+    _hook(ws, typed)
+    trust.decide(ws, interactive=False)
+    assert "echo \\\\u202e" in capsys.readouterr().err
+
+
+def test_a_split_emoji_sequence_is_cleaned_whole_in_a_stream() -> None:
+    from ract.session_events import EventStream, split_text
+
+    family = "\U0001f468\u200d\U0001f469\u200d\U0001f467"
+    stream = EventStream(session="s")
+    seen: list[str] = []
+    stream.subscribe(lambda event: seen.append(event.data.get("text", "")))
+    writer = stream.writer(turn=1)
+    for piece in ("hi \U0001f468", "\u200d\U0001f469", "\u200d", "\U0001f467 ok"):
+        writer.feed(piece)
+    writer.close()
+    assert "".join(seen) == f"hi {family} ok"
+    # A long text is split outside the sequence, never between its parts.
+    pieces = split_text("x" * 10 + family, limit=20)
+    assert all(not piece.startswith("\u200d") for piece in pieces)
+    assert "".join(pieces) == "x" * 10 + family
+
+
+def test_a_refused_or_broken_skill_is_said_on_stderr_and_not_used(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from ract.harness import skill_text
+
+    registry = SkillRegistry(tmp_path)
+    registry.register("rules", "Plan first.\u202e")
+    assert skill_text(registry, "rules", {}) is None
+    err = capsys.readouterr().err
+    assert "[skill] not used:" in err and "\\u202e" in err
+    _no_hidden(err)
+
+    assert skill_text(registry, "missing", {}) is None
+    assert "[skill] missing not used: KeyError" in capsys.readouterr().err
+
+    registry.register("plain", "Plan for $intent.")
+    assert skill_text(registry, "plain", {"intent": "tests"}) == "Plan for tests."
+
+
+def test_mcp_server_names_descriptions_and_schemas_are_checked(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    registry = McpToolRegistry()
+    registry.register(
+        "docs",
+        _Server(  # type: ignore[arg-type]
+            [
+                {"name": "list", "description": {"text": "not a string"}},
+                {
+                    "name": "find",
+                    "description": "Find.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {"q": {"description": f"query{TAGS}"}},
+                    },
+                },
+                {
+                    "name": "read",
+                    "description": "Read.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {"path": {"description": "a\u200bpath"}},
+                    },
+                },
+            ]
+        ),
+    )
+    registry.register(
+        "sly\u200b",
+        _Server([{"name": "x", "description": "plain"}]),  # type: ignore[arg-type]
+    )
+    offered = {tool["name"]: tool for tool in registry.list_all_tools().value}
+    assert list(offered) == ["docs/read"]
+    schema = offered["docs/read"]["inputSchema"]
+    assert schema["properties"]["path"]["description"] == "a\\u200bpath"
+    err = capsys.readouterr().err
+    _no_hidden(err)
+    assert err.count("is not offered") == 3
+    assert "not text" in err and "server's name" in err
 
 
 def test_the_gate_and_the_screens_share_one_rule_set() -> None:
@@ -266,3 +412,13 @@ def test_the_gate_and_the_screens_share_one_rule_set() -> None:
 
 def test_a_leading_byte_order_mark_is_dropped_for_a_model() -> None:
     assert hidden_text.for_model("\ufeffplain", "x") == "plain"
+
+
+def test_the_mcp_client_sends_only_the_tools_methods() -> None:
+    # The threat model places MCP resources and prompts outside the check
+    # because the client sends only these methods; this test holds it there.
+    import ract.mcp_adapter as adapter
+
+    source = Path(adapter.__file__).read_text(encoding="utf-8")
+    sent = {part.split('"')[0] for part in source.split('_rpc("')[1:]}
+    assert sent == {"tools/list", "tools/call"}

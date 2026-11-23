@@ -34,7 +34,7 @@ import math
 import re
 from typing import Any
 
-from ract.hidden_text import escape_counted
+from ract.hidden_text import ESCAPE_SHAPED, escape_counted
 
 # The cap on one shown line. A longer value is cut and the cut is counted.
 SHOWN_LIMIT = 300
@@ -88,6 +88,10 @@ def shown_line(text: object, limit: int = SHOWN_LIMIT) -> str:
     """Return *text* as one safe, capped line for a person to read."""
     value = _SURROGATE.sub("\ufffd", str(text))
     changed = len(_CHANGED.findall(value))
+    # V7-R05: a typed backslash that reads like an escape is doubled first, so
+    # it cannot pass for one of the escapes written below.
+    value, doubled = ESCAPE_SHAPED.subn(r"\\\\", value)
+    changed += doubled
     value = value.translate(_SHOW_MAP)
     head = value[: limit + 1]
     if not head.isascii():

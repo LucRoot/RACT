@@ -59,7 +59,8 @@ class TrustItem:
         sees that they were there, and the text is never cut. The digest is
         taken over the raw fields, not this line.
         """
-        return f"{self.kind} {visible(self.name)}: {visible(self.detail)}"
+        name = visible(self.name, backslashes=True)
+        return f"{self.kind} {name}: {visible(self.detail, backslashes=True)}"
 
 
 # The escaped, visible form for the trust prompt now lives in session_events,
