@@ -23,7 +23,11 @@ CLAIM_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "tests pass",
         re.compile(
-            r"\b(?:all\s+(?:the\s+)?)?tests?\s+(?:now\s+)?pass(?:es|ed|ing)?\b", re.I
+            r"\b(?:all\s+(?:of\s+)?(?:the\s+|my\s+)?)?(?:unit\s+)?tests?\s+"
+            r"(?:are\s+|is\s+)?(?:now\s+|all\s+|still\s+)*pass(?:es|ed|ing)?\b"
+            r"|\b(?:the\s+)?test\s+suite\s+(?:now\s+|is\s+)*(?:pass(?:es|ed|ing)?|green)\b"
+            r"|\btests?\s*:\s*(?:all\s+)?pass(?:es|ed|ing)\b",
+            re.I,
         ),
     ),
     (
@@ -43,6 +47,8 @@ CLAIM_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         re.compile(
             r"\b(?:the\s+)?lint(?:er|ing)?\s+(?:now\s+|is\s+|are\s+)*"
             r"(?:clean|pass(?:es|ed)?|green)\b"
+            r"|\b(?:ruff|flake8|eslint|pylint)(?:\s+check)?\s+(?:now\s+|is\s+)*"
+            r"(?:clean|pass(?:es|ed)?|green|happy)\b"
             r"|\bno\s+(?:more\s+)?lint(?:er)?\s+(?:errors?|warnings?|issues?)\b"
             r"|\blint[- ]clean\b",
             re.I,
@@ -53,29 +59,54 @@ CLAIM_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         re.compile(
             r"\b(?:the\s+)?build\s+(?:now\s+|is\s+)*"
             r"(?:works|succeeds|succeeded|pass(?:es|ed)?|green|clean)\b"
-            r"|\bbuilds\s+(?:cleanly|successfully|fine)\b",
+            r"|\bbuilds\s+(?:cleanly|successfully|fine)\b"
+            r"|\b(?:the\s+)?(?:code|project|program|it|everything)\s+(?:now\s+)?"
+            r"compiles(?:\s+(?:cleanly|successfully|fine))?\b",
+            re.I,
+        ),
+    ),
+    (
+        "checks pass",
+        re.compile(
+            r"\ball\s+(?:the\s+)?checks\s+(?:now\s+|are\s+)*pass(?:es|ed|ing)?\b"
+            r"|\b(?:the\s+)?CI\s+is\s+(?:now\s+)?green\b",
             re.I,
         ),
     ),
 )
 
-# V7-R11: the kind of harness run that can back each claim. "verified" names
-# no check, so any passing run after the last change backs it.
+# V7-R11: the kind of harness run that can back each claim. "verified" and
+# "checks pass" name no one check: a passing test, lint or build run backs them.
 CLAIM_KINDS: dict[str, str] = {
     "tests pass": "tests",
     "tested": "tests",
     "lint clean": "lint",
     "build works": "build",
     "verified": "any",
+    "checks pass": "any",
 }
 
+# Claims that need not end their clause ("I verified that the loader ...").
+_ANY_ENDING = frozenset({"verified"})
 
-# Words before a match, in the same sentence, that make it an instruction,
-# a condition or a negation instead of a claim ("run pytest to check that
-# the tests pass", "until the tests pass", "the tests do not pass").
-_NOT_A_CLAIM = re.compile(
-    r"\b(?:check|checks|ensure|make sure|verify|confirm|whether|if|until|should|"
-    r"to see|expect|once|when|not|n't|never|fail\w*|run|rerun)\b",
+# A word among the three just before a match, in the same clause, that makes
+# it an instruction, a condition, a negation or a wish ("check that the tests
+# pass", "until the tests pass", "no tests pass"). Further back it is another
+# clause's business: "Fixed the failing test; all tests pass now." is a claim.
+_NEAR_NOT_A_CLAIM = re.compile(
+    r"^(?:check|checks|checking|ensure|sure|verify|confirm|whether|if|until|"
+    r"unless|should|see|expect|when|not|never|no|none|nothing|run|rerun|hope|"
+    r"might|may|could|would|want|need|fail\w*|\w+n't)$",
+    re.I,
+)
+# What may follow the matched verb before its clause ends: an adverb, or a
+# short place ("on this machine"). "passes --release to cargo", "passes over
+# each file" and "passes 3 tests to the runner" do not end the clause.
+_CLAUSE_END = re.compile(
+    r"\s*(?:(?:now|again|too|locally|cleanly|successfully|fine|as\s+well|here)\b\s*)*"
+    r"(?:(?:on|in|under|with|for)\s+(?:this|the|my|your|all|both|every|each)\s+"
+    r"\w+\s*)?"
+    r"(?:$|[.,;:!)\n]|(?:and|but|so)\b)",
     re.I,
 )
 
@@ -110,15 +141,30 @@ def unverified_claims(text: str) -> list[str]:
     return [name for name, _sentence in claim_sentences(text)]
 
 
-# The sentence kept with a claim is cut to this many characters.
+# The claim text an event carries is cut to this many characters, after
+# redaction (claim_check). The sentence kept here is cut far later, so a
+# key is never cut in half before it is redacted.
 CLAIM_TEXT_CAP = 160
+_SENTENCE_CAP = 4000
+
+
+def _is_claim(name: str, text: str, start: int, end: int, sentence: str) -> bool:
+    """False for an instruction, a condition, a negation or a question."""
+    lead = sentence.strip().lower()
+    if lead.startswith("none of") or sentence.rstrip().endswith("?"):
+        return False
+    before = text[:start]
+    clause = re.split(r"[,;:(]", before[-400:])[-1]
+    if any(_NEAR_NOT_A_CLAIM.match(word) for word in clause.split()[-3:]):
+        return False
+    return name in _ANY_ENDING or bool(_CLAUSE_END.match(text, end))
 
 
 def claim_sentences(text: str) -> list[tuple[str, str]]:
     """Each distinct claim in ``text`` with the sentence that makes it (V7-R11).
 
-    The sentence is cut to ``CLAIM_TEXT_CAP`` characters, and runs of white
-    space are one space. Anything that is not a string has no claims.
+    Runs of white space in the sentence are one space. Anything that is not
+    a string has no claims.
     """
     if not isinstance(text, str):
         return []
@@ -133,14 +179,12 @@ def claim_sentences(text: str) -> list[tuple[str, str]]:
                 text.rfind("!", 0, match.start()),
                 text.rfind("?", 0, match.start()),
             )
-            before = text[sentence_start + 1 : match.start()]
-            if _NOT_A_CLAIM.search(before):
-                continue
             ends = [i for i in (text.find(c, match.end()) for c in ".\n!?") if i >= 0]
             end = min(ends) + 1 if ends else len(text)
-            sentence = " ".join(text[sentence_start + 1 : end].split())
-            if len(sentence) > CLAIM_TEXT_CAP:
-                sentence = sentence[: CLAIM_TEXT_CAP - 3].rstrip() + "..."
+            raw = text[sentence_start + 1 : end]
+            if not _is_claim(name, text, match.start(), match.end(), raw):
+                continue
+            sentence = " ".join(raw.split())[:_SENTENCE_CAP]
             found.append((name, sentence))
             break
     return found

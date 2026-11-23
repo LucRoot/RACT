@@ -145,10 +145,10 @@ next turn (`turn.started` with `queued: true`).
 | Field | Type | Meaning |
 |---|---|---|
 | `status` | `verified`, `failed`, `stale`, `no-tests`, `not-run` | `verified`: tests ran after the last change and passed. `failed`: a check ran after the last change and failed. `stale`: they passed before a later change. `no-tests`: the project has none RACT can find. `not-run`: tests exist and did not run. |
-| `runs` | list of `{command, exit_code, duration_ms, started, test_counts}` | Each test or check command the harness ran in this turn, in order. `started` (ISO 8601 UTC, from the wall clock) and `test_counts` (`{passed, failed, skipped}`, read from the test runner's own summary line; absent when it has none or the run is not a test run) are present only when known. |
+| `runs` | list of `{command, exit_code, duration_ms, started, test_counts}` | Each test or check command the harness ran in this turn, in order. `started` (ISO 8601 UTC, from the wall clock) and `test_counts` (`{passed, failed, skipped}`, read from the last summary line of the run's output, with or without its border of `=`; absent when there is none or the run is not a test run) are present only when known. The counts are for display: code the run executes can print a line of its own, so the status and every claim check read the exit code, never the counts. |
 | `no_project_code` | list of paths, present only when not empty | Test files the turn created or rewrote that import no module of the project and start no process, so they cannot exercise project code (for example a test that defines the value it checks). A warning shown next to the verified line; it never makes a turn verified. |
-| `claims` | list of strings | Claims in the turn's answer text or a step summary that a verifier run would have to back (`tests pass`, `tested`, `lint clean`, `build works`, `verified`) and that no receipt backs. Instructions, conditions and negations ("check that the tests pass", "the build does not work") are not claims. |
-| `claim_checks` | list, present only when the turn made a claim | Each claim as the harness checked it: `{claim, kind, text, source, backed, reason, why, receipt}`, the same fields as `claim.unverified`. `backed` is true only when the last real run of the claim's kind (`tests`, `lint`, `build`; `any` for `verified`) that saw every change passed; `receipt` is that run's command. A passing run of another kind does not back a claim, and a run by the scripted runner never does. |
+| `claims` | list of strings | Claims in the turn's answer text or a step summary that a verifier run would have to back (`tests pass`, `tested`, `lint clean`, `build works`, `checks pass`, `verified`) and that no receipt backs. Instructions, conditions, negations and questions are not claims: a word such as "check", "if", "until", "not" or "no" among the three words just before the phrase in the same clause, a sentence that starts "none of" or ends with "?", or a phrase that does not end its clause ("the build passes a release flag to cargo"). |
+| `claim_checks` | list, present only when the turn made a claim | Each claim as the harness checked it: `{claim, kind, text, source, backed, reason, why, receipt}`, the same fields as `claim.unverified`. `backed` is true only when the last real run of the claim's kind (`tests`, `lint`, `build`; `any` for `verified` and `checks pass`, which a test, lint or build run backs, never another command) that saw every change passed; `receipt` is that run's command. A passing run of another kind does not back a claim, and a run by the scripted runner never does. A file a harness command changed (a test hook, a lint tool that fixes files) counts as a change after that run, and so does a file changed during the turn that RACT did not write; the verdict then ends with "files changed that RACT did not write". |
 | `test_named` | `true`, present only with `not-run` | True when the request names a test (a test file, a test function, a node id) or says a test fails. RACT cannot run tests yet (slice c), so such a turn is not verified: the summary says `verified: no` and ends with "not verified: RACT cannot run tests yet (slice c)". |
 
 `provenance`:
@@ -179,7 +179,7 @@ outcome. A second Ctrl-C is the hard stop: `turn.interrupting` again without
 
 | Kind | `data` fields |
 |---|---|
-| `claim.unverified` | `claim` (`tests pass`, `tested`, `lint clean`, `build works` or `verified`), `kind` (`tests`, `lint`, `build` or `any`), `text` (string: the sentence that makes the claim, redacted, control characters escaped, at most 160 characters), `source` (`answer`, or `step <n>` for a step's summary, including the summary of a step that writes one file, which is not shown), `backed` (always false here), `reason` (`no_receipt`: no run of that kind backs it; `stale`: one passed before a later change; `failed`: the run after the last change failed), `why` (string: the reason in plain words, and why the harness did not run the check when it could not), `receipt` (null) |
+| `claim.unverified` | `claim` (`tests pass`, `tested`, `lint clean`, `build works`, `checks pass` or `verified`), `kind` (`tests`, `lint`, `build` or `any`), `text` (string: the sentence that makes the claim, redacted and then cut to at most 160 characters, control characters escaped), `source` (`answer`, or `step <n>` for a step's summary, including the summary of a step that writes one file, which is not shown), `backed` (always false here), `reason` (`no_receipt`: no run of that kind backs it; `stale`: one passed before a later change; `failed`: the run after the last change failed), `why` (string: the reason in plain words, and why the harness did not run the check when it could not), `receipt` (null) |
 
 Emitted before `turn.finished`, once per claim that no receipt backs. A
 receipt is a command the harness ran and recorded, never the model's text.
@@ -187,8 +187,10 @@ When a step's summary claims a check passes and no receipt backs it, the
 harness runs the grant's rule for that kind itself (the test rule, or the
 `lint` or `build` rule) through the same tier-3 path as any command: the
 grant must hold, the operator is asked in `ask` mode, and with nobody to ask
-or no rule nothing runs. The turn's answer gets the same at the turn's end.
-That run is the receipt, and it counts in the verdict like any other run.
+or no rule nothing runs. Each step that makes a claim can ask once per kind,
+and a kind whose run after the last change already failed is not run again.
+The turn's answer gets the same at the turn's end. That run is the receipt,
+and it counts in the verdict like any other run.
 
 ### Plan and steps
 

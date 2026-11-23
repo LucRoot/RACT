@@ -37,24 +37,38 @@ from tests.test_step_tools_wired import FIX_ARGS, PLAN, _calls, _text
 from tests.ux import run_baseline as rb
 
 CLAIM = "Fixed add(). All tests pass now."
-PASSED = {"exit_code": 0, "stdout": "===== 1 passed in 0.01s ====="}
+# What `pytest -q` prints: the summary line has no border.
+PASSED = {"exit_code": 0, "stdout": ".\n1 passed in 0.21s\n"}
 
 
 class _CountedRunner(ScriptedRunner):
     """Scripted, but its runs count as a real runner's would."""
 
     name = "process"
+    # A file each run writes in its folder, as a conftest hook or `--fix` can.
+    writes: tuple[str, str] | None = None
+
+    def run(self, argv, *, cwd, env, timeout_s):  # type: ignore[no-untyped-def]  # noqa: F811
+        if self.writes is not None:
+            name, text = self.writes
+            (Path(cwd) / name).write_text(text, encoding="utf-8")
+        return super().run(argv, cwd=cwd, env=env, timeout_s=timeout_s)
 
 
 def _workspace(
-    tmp_path: Path, fake_model_server: Any, final: str, *, run_first: bool = False
+    tmp_path: Path,
+    fake_model_server: Any,
+    final: str,
+    *,
+    run_first: bool = False,
+    run_after: bool = False,
 ) -> Path:
     """A project with step_tools on: the step edits src/calc.py, then says *final*."""
     ws = _repo(tmp_path, "http://127.0.0.1:9/v1")
     digest = hashlib.sha256((ws / "src" / "calc.py").read_bytes()).hexdigest()
     edit = _calls(("edit_file", {**FIX_ARGS, "expected_digest": digest}))
     run = _calls(("run_tests", {"selectors": [], "reason": "check"}))
-    tools = [run, edit] if run_first else [edit]
+    tools = [run, edit] if run_first else [edit, run] if run_after else [edit]
     turns = [_text(json.dumps(PLAN)), *tools]
     turns.append({**_text(json.dumps({"final": final})), "repeat": True})
     server = fake_model_server(Scenario.from_dict({"name": "r11", "turns": turns}))
@@ -72,8 +86,10 @@ def _turn(
     monkeypatch: pytest.MonkeyPatch,
     script: list[dict[str, Any]],
     answers: list[str],
+    writes: tuple[str, str] | None = None,
 ) -> tuple[list[SessionEvent], _CountedRunner, list[str]]:
     runner = _CountedRunner(script)
+    runner.writes = writes
     monkeypatch.setattr("ract.tools.command.default_runner", lambda rule=None: runner)
     queue = list(answers)
     asked: list[str] = []
@@ -152,7 +168,50 @@ def test_a_claim_of_passing_tests_without_a_receipt_is_marked_unverified(
     assert 'not verified: step 1 says "tests pass"' in text
 
 
-def test_an_edit_after_the_receipt_invalidates_it(tmp_path: Path) -> None:
+def test_an_edit_after_the_receipt_invalidates_it(
+    tmp_path: Path,
+    fake_model_server: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    env: None,  # noqa: F811
+) -> None:
+    # The model's own passing run, then a gated edit: the run is a receipt
+    # for the tree before the edit only. The harness asks to run the tests
+    # again and is told no, so the claim stays not verified, as stale.
+    ws = _workspace(tmp_path, fake_model_server, CLAIM, run_first=True)
+    _grant(ws)
+    events, runner, _asked = _turn(ws, monkeypatch, [PASSED], ["y", "n", "y"])
+
+    assert len(runner.calls) == 1
+    claims = _unverified(events)
+    assert [c["reason"] for c in claims] == ["stale"]
+    assert "before a later change" in claims[0]["why"]
+    assert "declined" in claims[0]["why"]
+
+
+def test_a_run_whose_command_writes_a_file_is_not_a_receipt_for_it(
+    tmp_path: Path,
+    fake_model_server: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    env: None,  # noqa: F811
+) -> None:
+    # The edit, then a passing run whose command rewrites a source file (a
+    # conftest hook the model wrote, or `lint --fix`). The harness counts
+    # that write as a change, so the run does not back a later claim.
+    ws = _workspace(tmp_path, fake_model_server, CLAIM, run_after=True)
+    _grant(ws)
+    rewrite = ("src/extra.py", "X = 2\n")
+    events, runner, _asked = _turn(
+        ws, monkeypatch, [PASSED], ["y", "n", "y"], writes=rewrite
+    )
+
+    assert len(runner.calls) == 1
+    claims = _unverified(events)
+    assert [c["reason"] for c in claims] == ["stale"]
+    finished = _finished(events)
+    assert finished["verification"]["status"] == "stale"
+
+
+def test_check_step_sees_a_change_after_a_receipt(tmp_path: Path) -> None:
     runs: list[Any] = []
     turn_context.bind(threading.Event(), None, runs=runs)
     try:
@@ -160,17 +219,19 @@ def test_an_edit_after_the_receipt_invalidates_it(tmp_path: Path) -> None:
         first = claim_check.check_step(tmp_path, CLAIM, "step 1")
         assert [c.backed for c in first] == [True]
         assert first[0].receipt == "pytest -q"
-
-        turn_context.note_changed("src/calc.py", b"def add(a, b):\n    return 0\n")
+        turn_context.record_written(tmp_path, [_write(tmp_path)])
         second = claim_check.check_step(tmp_path, CLAIM, "step 2")
-        assert [c.backed for c in second] == [False]
-        assert second[0].reason == "stale"
-        assert "before a later change" in second[0].why
+        assert [c.reason for c in second] == ["stale"]
         # No tier-3 context in this step, so the harness could not run it.
         assert "tier 3 is off for this step" in second[0].why
         assert [c.source for c in turn_context.claims_noted()] == ["step 1", "step 2"]
     finally:
         turn_context.bind(None)
+
+
+def _write(root: Path) -> str:
+    (root / "a.py").write_text("A = 1\n", encoding="utf-8")
+    return "a.py"
 
 
 def test_the_harness_reruns_the_acceptance_check(
@@ -281,8 +342,15 @@ def test_a_passing_receipt_of_another_kind_does_not_back_the_claim() -> None:
     lint = [("lint", _run(), 0)]
     assert not claim_check.evaluate("tests pass", "x", lint, 0, "answer").backed
     assert claim_check.evaluate("lint clean", "x", lint, 0, "answer").backed
-    # "verified" names no check: any passing run after the last change backs it.
+    # "verified" names no check: a passing test, lint or build run backs it.
     assert claim_check.evaluate("verified", "x", lint, 0, "answer").backed
+
+
+def test_a_verified_claim_is_not_backed_by_any_command() -> None:
+    # A passing `git push` or `npm run format:check` is not a check of the claim.
+    push = [("push", _run(), 0), ("format", _run(), 0)]
+    check = claim_check.evaluate("verified", "x", push, 0, "answer")
+    assert not check.backed and check.reason == "no_receipt"
 
 
 def test_a_fake_run_is_never_a_receipt() -> None:
@@ -297,18 +365,49 @@ def test_the_last_run_after_the_change_decides() -> None:
     assert check.reason == "failed"
 
 
+def test_a_known_failure_after_the_last_change_asks_no_second_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reruns: list[str] = []
+    monkeypatch.setattr(
+        claim_check, "rerun", lambda root, kind: reruns.append(kind) or "no"
+    )
+    turn_context.bind(threading.Event(), None, runs=[])
+    try:
+        turn_context.record_run("tests", _run(passed=False))
+        failed = claim_check.check_step(tmp_path, CLAIM, "step 1")
+        turn_context.note_changed("a.py", b"A = 2\n")
+        stale = claim_check.check_step(tmp_path, CLAIM, "step 2")
+    finally:
+        turn_context.bind(None)
+    assert [c.reason for c in failed] == ["failed"]
+    assert [c.reason for c in stale] == ["no_receipt"]
+    # Asked once, for the claim no known failure answers.
+    assert reruns == ["tests"]
+
+
 @pytest.mark.parametrize(
     ("text", "claim"),
     [
         ("Lint is clean now.", "lint clean"),
         ("There are no lint errors.", "lint clean"),
         ("The linter passes.", "lint clean"),
+        ("ruff is clean.", "lint clean"),
         ("The build works.", "build works"),
         ("It builds cleanly on this machine.", "build works"),
         ("The build succeeded.", "build works"),
+        ("The code compiles cleanly.", "build works"),
+        ("Fixed the failing test; all tests pass now.", "tests pass"),
+        ("The previous run failed, but now tests pass.", "tests pass"),
+        ("Once fixed, tests pass.", "tests pass"),
+        ("Tests are passing.", "tests pass"),
+        ("The test suite passes.", "tests pass"),
+        ("Tests: all passing", "tests pass"),
+        ("All checks pass.", "checks pass"),
+        ("CI is green.", "checks pass"),
     ],
 )
-def test_lint_and_build_claims_are_found(text: str, claim: str) -> None:
+def test_claims_are_found(text: str, claim: str) -> None:
     assert turn_summary.unverified_claims(text) == [claim]
 
 
@@ -319,29 +418,72 @@ def test_lint_and_build_claims_are_found(text: str, claim: str) -> None:
         "If the build works, commit it.",
         "The build does not work yet.",
         "The lint is not clean.",
+        "The build passes --release to cargo.",
+        "The linter passes over each file.",
+        "This passes 3 tests to the runner.",
+        "None of the tests pass.",
+        "Tests pass?",
+        "The tests do not pass yet: add() still subtracts.",
+        "You should make sure tests pass before merging.",
     ],
 )
-def test_instructions_and_negations_are_not_lint_or_build_claims(text: str) -> None:
+def test_instructions_questions_and_negations_are_not_claims(text: str) -> None:
     assert turn_summary.unverified_claims(text) == []
 
 
 def test_hostile_text_never_raises_and_is_capped() -> None:
-    text = "All tests pass " + "\x1b[31m" + "x" * 5000 + "."
+    text = "\x1b[31m" + "x" * 5000 + " and all tests pass."
     found = turn_summary.claim_sentences(text)
-    assert found and len(found[0][1]) <= turn_summary.CLAIM_TEXT_CAP
+    assert [name for name, _ in found] == ["tests pass"]
     event = claim_check.check(found, [], 0, "answer")[0].to_event()
+    assert len(event["text"]) <= turn_summary.CLAIM_TEXT_CAP
     assert "\x1b" not in event["text"]
     assert turn_summary.claim_sentences(None) == []  # type: ignore[arg-type]
     assert claim_check.check_step(None, "All tests pass.", "step 1") == []
 
 
-def test_test_counts_come_from_the_runners_summary_line_only() -> None:
+def test_a_secret_is_redacted_before_the_claim_text_is_cut() -> None:
+    # The key starts before the cut and ends after it: cutting first would
+    # leave a fragment that no longer looks like a key.
+    key = "sk-" + "a" * 60
+    text = "x" * 135 + " token " + key + " and all tests pass."
+    found = turn_summary.claim_sentences(text)
+    event = claim_check.check(found, [], 0, "answer\x1b[31m")[0].to_event()
+    assert "aaaaaaaaaa" not in event["text"]
+    assert "\x1b" not in event["source"]
+    receipt = claim_check.ClaimCheck(
+        "tests pass", "tests", "x", "answer", True, receipt="pytest --token " + key
+    ).to_event()
+    assert key not in receipt["receipt"]
+
+
+def test_test_counts_come_from_the_last_summary_line() -> None:
     assert parse_test_counts("=== 3 passed, 1 error, 2 skipped in 1.2s ===") == {
         "passed": 3,
         "failed": 1,
         "skipped": 2,
     }
+    # `pytest -q` prints the summary line with no border.
+    assert parse_test_counts("..F\n2 passed, 1 failed in 0.21s\n") == {
+        "passed": 2,
+        "failed": 1,
+        "skipped": 0,
+    }
     assert parse_test_counts("I ran it and 40 passed") is None
+
+
+def test_the_verdict_says_the_harness_run_passed(
+    tmp_path: Path,
+    fake_model_server: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    env: None,  # noqa: F811
+) -> None:
+    ws = _workspace(tmp_path, fake_model_server, CLAIM)
+    _grant(ws)
+    events, _runner, _asked = _turn(ws, monkeypatch, [PASSED], ["y"])
+    verdict = _finished(events)["verdict"]
+    assert "no tests were run" not in verdict
+    assert "passed after the last change" in verdict
 
 
 def test_claim_unverified_is_a_session_event_kind() -> None:

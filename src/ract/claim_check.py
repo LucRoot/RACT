@@ -47,15 +47,22 @@ class ClaimCheck:
         from ract.redaction import redact
         from ract.session_events import safe_text
 
+        cap = turn_summary.CLAIM_TEXT_CAP
+        # Redacted first, then cut: a key cut in half no longer looks like one.
+        text = safe_text(redact(self.text))
+        if len(text) > cap:
+            text = text[: cap - 3].rstrip() + "..."
         return {
             "claim": self.claim,
             "kind": self.kind,
-            "text": safe_text(redact(self.text))[: turn_summary.CLAIM_TEXT_CAP],
-            "source": self.source,
+            "text": text,
+            "source": safe_text(redact(self.source)),
             "backed": self.backed,
             "reason": self.reason,
-            "why": safe_text(self.why),
-            "receipt": None if self.receipt is None else safe_text(self.receipt),
+            "why": safe_text(redact(self.why)),
+            "receipt": (
+                None if self.receipt is None else safe_text(redact(self.receipt))
+            ),
         }
 
 
@@ -81,15 +88,18 @@ def evaluate(
     """The claim against *receipts*, as (kind, result, changes seen), now.
 
     Backed only when the last real run of the claim's kind that saw every
-    change (``changes seen == changes_now``) passed. A run by the scripted
-    runner is never a receipt.
+    change (``changes seen == changes_now``) passed. A claim of kind
+    ``any`` ("verified", "all checks pass") counts test, lint and build runs
+    only, never another command such as a push. A run by the scripted runner
+    is never a receipt.
     """
     kind = turn_summary.CLAIM_KINDS.get(claim, "any")
     noun = _NOUN.get(kind, "check")
     real = [
         (seen, result)
         for run_kind, result, seen in receipts
-        if _real(result) and (kind == "any" or run_kind == kind)
+        if _real(result)
+        and (run_kind == kind or (kind == "any" and run_kind in RERUN_KINDS))
     ]
     current = [result for seen, result in real if seen == changes_now]
     if current and _passed(current[-1]):
@@ -185,8 +195,10 @@ def check_step(root: Path | None, text: str, source: str) -> list[ClaimCheck]:
     Called by the executor when a step's tool loop ends, with the step's
     tier-3 context bound, for every step (the summary of a step that writes
     one file is not shown, and is checked all the same). The checks are kept
-    on the turn for its summary. Without a turn that keeps runs nothing is
-    checked. It never raises.
+    on the turn for its summary. Each step that makes a claim can ask once
+    per kind; a kind whose run after the last change already failed is not
+    run again. Without a turn that keeps runs nothing is checked. It never
+    raises.
     """
     try:
         if not turn_context.recording_runs():
@@ -199,7 +211,9 @@ def check_step(root: Path | None, text: str, source: str) -> list[ClaimCheck]:
         )
         notes: dict[str, str] = {}
         for kind in dict.fromkeys(
-            item.kind for item in checks if not item.backed and item.kind in RERUN_KINDS
+            item.kind
+            for item in checks
+            if not item.backed and item.reason != "failed" and item.kind in RERUN_KINDS
         ):
             notes[kind] = rerun(root, kind) if root is not None else "no folder"
         if notes:
