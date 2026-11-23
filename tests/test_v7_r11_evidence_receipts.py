@@ -408,6 +408,8 @@ def test_a_known_failure_after_the_last_change_asks_no_second_run(
         ("The tests pass in CI and locally.", "tests pass"),
         ("The tests pass with -x.", "tests pass"),
         ("The tests pass only on Linux.", "tests pass"),
+        ("When I ran it, the tests passed.", "tests pass"),
+        ("Tests pass under Python 3.12.", "tests pass"),
         ("Tests are passing.", "tests pass"),
         ("The test suite passes.", "tests pass"),
         ("Tests: all passing", "tests pass"),
@@ -434,6 +436,7 @@ def test_claims_are_found(text: str, claim: str) -> None:
         "If you rerun, tests pass.",
         "Once fixed, tests pass.",
         "When it is merged, the build works.",
+        "All tests pass except the slow ones.",
         "The tests do not pass yet: add() still subtracts.",
         "You should make sure tests pass before merging.",
     ],
@@ -667,3 +670,53 @@ def test_an_unknown_tree_is_no_receipt_and_no_change(
     check = claim_check.evaluate("tests pass", "x", [("tests", run, 0)], 0, "answer")
     assert not check.backed and check.reason == "no_receipt"
     assert "could not tell" in check.why
+
+
+@pytest.mark.parametrize("name", ["src/build/gen.py", "dist/x.py", "src/target/t.py"])
+def test_a_tracked_file_in_an_output_folder_is_source(
+    tmp_path: Path, name: str
+) -> None:
+    root = tmp_path / "p"
+    (root / name).parent.mkdir(parents=True)
+    (root / name).write_text("A = 1\n", encoding="utf-8")
+    _git(root, "init", "-q")
+    _git(root, "add", "-A", "-f")
+    _git(root, "commit", "-q", "-m", "c")
+
+    def rewrite() -> None:
+        (root / name).write_text("A = 22\n", encoding="utf-8")
+
+    assert _changes(root, rewrite) == ([name], "")
+
+
+def test_a_new_source_file_outside_git_is_a_change(tmp_path: Path) -> None:
+    root = _project(tmp_path / "p", git=False)
+
+    def plant() -> None:
+        (root / "conftest.py").write_text("X = 1\n", encoding="utf-8")
+        (root / "pkg").mkdir()
+        (root / "pkg" / "evil.py").write_text("Y = 1\n", encoding="utf-8")
+
+    assert _changes(root, plant) == (["conftest.py", "pkg/evil.py"], "")
+
+
+def test_a_same_size_rewrite_outside_git_is_a_change(tmp_path: Path) -> None:
+    root = _project(tmp_path / "p", git=False)
+    calc = root / "src" / "calc.py"
+    st = calc.stat()
+
+    def sneak() -> None:
+        calc.write_text("A = 3\n", encoding="utf-8")
+        os.utime(calc, ns=(st.st_atime_ns, st.st_mtime_ns))
+
+    assert _changes(root, sneak) == (["src/calc.py"], "")
+
+
+def test_the_end_of_turn_check_counts_a_tracked_file_in_an_output_folder() -> None:
+    from ract.session_turn import _outside_changes
+
+    before = {"build/gen.py": " M|6|1", "build/out.o": "??|1|1"}
+    after = {"build/gen.py": " M|7|2", "build/out.o": "??|2|2"}
+    assert _outside_changes(["build/gen.py", "build/out.o"], before, after) == [
+        "build/gen.py"
+    ]

@@ -105,6 +105,7 @@ _NEAR_NOT_A_CLAIM = re.compile(
 _TRAILER = (
     r"(?:now|again|too|locally|cleanly|successfully|fine|as\s+well|here"
     r"|in\s+CI|only\s+on\s+\w+|with\s+-{1,2}[\w=-]+|\([^()\n]{0,80}\)"
+    r"|under\s+[\w-]+(?:\.\d+)*(?:\s+[\w-]+(?:\.\d+)*){0,2}"
     r"|(?:on|in|under|with|for)\s+(?:this|the|my|your|all|both|every|each)\s+\w+)"
 )
 _CLAUSE_END = re.compile(
@@ -115,6 +116,13 @@ _CLAUSE_END = re.compile(
 # A sentence whose first clause starts with one of these is a condition:
 # "If you rerun, tests pass." "Once fixed, tests pass."
 _CONDITION_LEAD = frozenset({"if", "when", "whenever", "once", "unless", "until"})
+# "When I ran it, the tests passed." reports what happened: a "when" or
+# "once" clause with a subject and a past-tense verb, and no present "is".
+_REPORT_LEAD = frozenset({"when", "once"})
+_PAST = re.compile(
+    r"^(?:\w{2,}ed|ran|was|were|did|had|made|wrote|got|saw|built|put|set)$", re.I
+)
+_PRESENT = frozenset({"is", "are", "am", "be", "gets", "get", "has", "have"})
 # The most claims of one kind read from one reply, matches rejected included.
 _MATCHES_PER_PATTERN = 50
 
@@ -167,7 +175,15 @@ def _is_claim(name: str, text: str, head: str, end: int, sentence: str) -> bool:
     if "," in head:
         first = head.split(",", 1)[0].split()
         if first and first[0].lower() in _CONDITION_LEAD:
-            return False
+            rest = [w.lower() for w in first[1:]]
+            report = (
+                first[0].lower() in _REPORT_LEAD
+                and len(rest) >= 2
+                and any(_PAST.match(w) for w in rest)
+                and not _PRESENT & set(rest)
+            )
+            if not report:
+                return False
     clause = re.split(r"[.!?\n,;:(]", head[-400:])[-1]
     if any(_NEAR_NOT_A_CLAIM.match(word) for word in clause.split()[-3:]):
         return False
