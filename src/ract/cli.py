@@ -1715,7 +1715,7 @@ def _doctor_extensions(config: Path, *, json_output: bool) -> int:
     if not states:
         for line in _wrapped(
             "no repository extensions found (no hooks, no MCP servers)",
-            width,
+            width - 2,
             indent="  ",
         ):
             print(line)
