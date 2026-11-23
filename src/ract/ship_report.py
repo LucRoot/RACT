@@ -125,6 +125,7 @@ def report(
     width: int = 60,
     allow_commands: bool = True,
     json_output: bool = False,
+    allow_network: tuple[str, ...] = (),
 ) -> ReportOutcome:
     """Run the gates and write the report. The exit code is the check's.
 
@@ -153,11 +154,7 @@ def report(
     try:
         if trust_project:
             trust.allow_for_this_process(root)
-        items = [i for i in trust.trust_items(root) if i.kind != "ship"]
-        refused = trust.refused_items(items)
-        if refused:
-            raise ValueError("; ".join(item.line() for item in refused))
-        allowed = trust.allowed_with(root, [*items, trust.ship_item(manifest.digest)])
+        allowed, adapters = trust.ship_check_allowed(root, manifest.digest)
     except Exception as exc:  # noqa: BLE001 -- a hostile project file: refused, not a crash
         return ReportOutcome(
             EXIT_INVALID, message=f"the project's trust items cannot be read ({exc})"
@@ -172,7 +169,14 @@ def report(
         )
     captured = io.StringIO()
     with contextlib.redirect_stdout(captured):
-        result = run_check(root, manifest, allow_commands=allow_commands)
+        result = run_check(
+            root,
+            manifest,
+            allow_commands=allow_commands,
+            adapters=adapters,
+            allow_network=allow_network,
+        )
+    network_used = any(r.network == "used" for r in result.results)
     commit = _head_commit(root)
     body: dict[str, Any] = {
         "schema": REPORT_SCHEMA,
@@ -190,17 +194,13 @@ def report(
                 "word": r.word,
                 "duration_ms": r.duration_ms,
                 "note": r.note,
-                "network": (
-                    "not confined: this gate runs the project's own program"
-                    if r.gate.kind == "command" or r.gate.id in ("coverage", "mutation")
-                    else "none: the gate reads local files only"
-                ),
+                "network": _gate_network(r),
                 "findings": [_finding_json(f) for f in r.findings],
             }
             for r in result.results
         ],
-        "offline": True,
-        "network_used": False,
+        "offline": not network_used,
+        "network_used": network_used,
         "artifacts": "no build artifacts are collected by this build's gates",
         "assumptions": _assumptions(root),
         "time": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"),
@@ -295,6 +295,18 @@ def _echo(stream: TextIO) -> None:
         sys.stdout.write(stream.getvalue())
 
 
+def _gate_network(r: Any) -> str:
+    """What the report says about one gate's network use."""
+    if r.gate.kind == "adapter":
+        return {
+            "used": "used: the operator allowed it with --allow-network",
+            "refused": "refused: the adapter needs the network and it was not allowed",
+        }.get(r.network, "none: the adapter ran offline or did not run")
+    if r.gate.kind == "command" or r.gate.id in ("coverage", "mutation"):
+        return "not confined: this gate runs the project's own program"
+    return "none: the gate reads local files only"
+
+
 def _finding_json(f: Any) -> dict[str, Any]:
     return {
         "id": getattr(f, "id", ""),
@@ -306,6 +318,7 @@ def _finding_json(f: Any) -> dict[str, Any]:
         "evidence_ref": getattr(f, "evidence_ref", ""),
         "remediation": getattr(f, "remediation", ""),
         "tool": getattr(f, "tool", ""),
+        "network_used": bool(getattr(f, "network_used", False)),
     }
 
 

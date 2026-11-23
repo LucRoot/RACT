@@ -278,6 +278,27 @@ def _configured_command(root: Path, key: str) -> list[str] | None:
 def _run_bounded_command(root: Path, argv: list[str]) -> tuple[int, str, str]:
     """Run *argv* inside the project with a scrubbed environment, a time
     limit and an output cap. Returns (exit code, kept stdout, kept stderr).
+    """
+    code, out_bytes, err_bytes = run_bounded_bytes(root, argv)
+    out = out_bytes.decode("utf-8", "replace")
+    err = err_bytes.decode("utf-8", "replace")
+    if code == 124:
+        err = f"timed out after {_COMMAND_SECONDS:.0f}s; the command's whole tree was stopped"
+    return code, out, err
+
+
+def run_bounded_bytes(
+    root: Path,
+    argv: list[str],
+    *,
+    seconds: float = _COMMAND_SECONDS,
+    cap: int = _COMMAND_OUTPUT_BYTES,
+) -> tuple[int, bytes, bytes]:
+    """Run *argv* as :func:`_run_bounded_command` does; the output as bytes.
+
+    At most *cap* + 1 bytes of each stream are kept, so a caller can tell an
+    output that passed the cap from one that fit. A run past *seconds* is
+    stopped and exits 124; a program that could not start is 126.
 
     The command runs in its own process group (a Job Object on Windows), so a
     timeout stops the whole tree: a grandchild holding the output pipes cannot
@@ -295,10 +316,10 @@ def _run_bounded_command(root: Path, argv: list[str]) -> tuple[int, str, str]:
             argv, cwd=str(root), env=env, stdin=subprocess.DEVNULL
         )
     except (OSError, ValueError) as exc:
-        return 126, "", f"the command could not be started: {exc}"
+        return 126, b"", f"the command could not be started: {exc}".encode()
     proc = handle.popen
     kept: dict[str, bytearray] = {"out": bytearray(), "err": bytearray()}
-    limit = _COMMAND_OUTPUT_BYTES + 1
+    limit = cap + 1
 
     def drain(stream: Any, key: str) -> None:
         while True:
@@ -319,7 +340,7 @@ def _run_bounded_command(root: Path, argv: list[str]) -> tuple[int, str, str]:
     for reader in readers:
         reader.start()
     try:
-        code = proc.wait(timeout=_COMMAND_SECONDS)
+        code = proc.wait(timeout=seconds)
     except subprocess.TimeoutExpired:
         process_group.stop_group(handle)
         code = 124
@@ -333,11 +354,7 @@ def _run_bounded_command(root: Path, argv: list[str]) -> tuple[int, str, str]:
                     stream.close()
                 except OSError:
                     pass
-    out = kept["out"].decode("utf-8", "replace")
-    err = kept["err"].decode("utf-8", "replace")
-    if code == 124:
-        err = f"timed out after {_COMMAND_SECONDS:.0f}s; the command's whole tree was stopped"
-    return code, out, err
+    return code, bytes(kept["out"]), bytes(kept["err"])
 
 
 def _command_gate(key: str, label: str):

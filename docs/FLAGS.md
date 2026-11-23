@@ -8,12 +8,14 @@ Each flag is listed once, with the first command that accepts it and the first l
 | `--about` | `ract` | Print the RACT manifesto, authorship, and license summary. |
 | `--accept-edits` | `ract -p` | let this run change files; without it a step that changes a file is refused (exit 3), since a headless run cannot ask first |
 | `--accept-version-change` | `ract run` | With --resume: allow a version, provider or model change. A run that started on another minor or major version of RACT, or with another provider or model, is otherwise |
+| `--adapters` | `ract doctor` | Each verifier adapter: found on PATH or not, its version, its network need and its declared license. Installs nothing. |
 | `--add-provider` | `ract setup` | add one more provider to ract.yaml (the same questions; a diff first) |
 | `--after` | `ract coverage` | Path to a pytest-cov coverage.json (after). |
 | `--against-workspace` | `ract trace inspect` | with --model-view, also list the manifest items that name a workspace file changed since the run, as information |
 | `--allow-commands` | `ract ship check` | run the manifest's command gates (they run the project's own program) |
 | `--allow-debt` | `ract run` | Allow the loop to complete even if the refactor-tax ratio is breached. |
 | `--allow-load-bearing` | `ract run` | Allow writes that modify code marked with a # load-bearing: annotation. |
+| `--allow-network` | `ract ship check` | let this verifier adapter use the network for this run (repeat for more); --no-network wins |
 | `--allow-novelty-overrun` | `ract run` | Allow writes that exceed the configured novelty budget. |
 | `--answers` | `ract setup` | answer the questions from a YAML file |
 | `--apply` | `ract trace repair` | Extend the on-disk log with synthesized close events and trim a torn tail when one is there (default is dry-run; repair is idempotent). |

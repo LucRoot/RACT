@@ -24,6 +24,7 @@ def check_json(
     trust_project: bool = False,
     out: TextIO | None = None,
     allow_commands: bool = True,
+    allow_network: tuple[str, ...] = (),
 ) -> int:
     """The output is exactly one JSON document: anything a gate prints on its
     own behalf goes to the error stream, never into the document."""
@@ -55,11 +56,7 @@ def check_json(
     try:
         if trust_project:
             trust.allow_for_this_process(root)
-        items = [i for i in trust.trust_items(root) if i.kind != "ship"]
-        refused = trust.refused_items(items)
-        if refused:
-            raise ValueError("; ".join(item.line() for item in refused))
-        allowed = trust.allowed_with(root, [*items, trust.ship_item(manifest.digest)])
+        allowed, adapters = trust.ship_check_allowed(root, manifest.digest)
     except Exception as exc:  # noqa: BLE001 -- a hostile project file: refused, exit 2
         document.update(
             {
@@ -82,7 +79,9 @@ def check_json(
         )
         print(json.dumps(document, indent=2), file=stream)
         return 2
-    result, gate_notes = _run_captured(root, manifest, allow_commands)
+    result, gate_notes = _run_captured(
+        root, manifest, allow_commands, adapters, allow_network
+    )
     document.update(
         {
             "manifest": "ok",
@@ -95,6 +94,7 @@ def check_json(
                     "word": r.word,
                     "duration_ms": r.duration_ms,
                     "note": r.note,
+                    "network": r.network or None,
                     "findings": [
                         {
                             "id": f.id,
@@ -119,7 +119,13 @@ def check_json(
     return result.exit_code
 
 
-def _run_captured(root: Path, manifest: Any, allow_commands: bool):
+def _run_captured(
+    root: Path,
+    manifest: Any,
+    allow_commands: bool,
+    adapters: Any = None,
+    allow_network: tuple[str, ...] = (),
+):
     """Run the gates with stdout captured, so a gate's own notes never land
     inside the JSON document. Returns (result, captured text)."""
     import contextlib
@@ -127,5 +133,11 @@ def _run_captured(root: Path, manifest: Any, allow_commands: bool):
 
     buffer = io.StringIO()
     with contextlib.redirect_stdout(buffer):
-        result = run_check(root, manifest, allow_commands=allow_commands)
+        result = run_check(
+            root,
+            manifest,
+            allow_commands=allow_commands,
+            adapters=adapters,
+            allow_network=allow_network,
+        )
     return result, buffer.getvalue()

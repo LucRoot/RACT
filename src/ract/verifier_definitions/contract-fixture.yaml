@@ -1,0 +1,27 @@
+# A contract-test fixture, not a real verifier. RACT's own tests put a tiny
+# fake tool named ract-fixture-verifier on PATH and check this definition
+# end to end. No real tool has this name, so on any other machine the gate
+# is not_run ("not on PATH").
+name: contract-fixture
+kind: other
+source: "fixture: used only by RACT's adapter contract tests"
+license: PolyForm-Noncommercial-1.0.0
+version_probe: [ract-fixture-verifier, --version]
+run: [ract-fixture-verifier, scan, "{project}"]
+network: none
+output: json
+map:
+  findings: /results
+  id: /id
+  severity: /level
+  category: /rule
+  file: /location/path
+  line: /location/line
+  remediation: /advice
+  severities:
+    LOW: low
+    MODERATE: medium
+    HIGH: high
+    CRITICAL: critical
+    NOTE: info
+  fail_at: medium

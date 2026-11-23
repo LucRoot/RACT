@@ -98,6 +98,7 @@ include = [
     "src/ract/roles/*.yaml",
     "src/ract/roles/prompts/*.txt",
     "src/ract/playbooks/*.yaml",
+    "src/ract/verifier_definitions/*.yaml",
 ]
 
 [tool.pytest.ini_options]

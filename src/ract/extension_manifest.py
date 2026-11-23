@@ -1,9 +1,12 @@
 """The extension manifest: what a repository extension declares it needs (V7-18).
 
 Two kinds of repository extension carry a declaration today: a hook in
-``.ract/hooks`` and an MCP server in ``ract.yaml``. Verifier adapters,
-playbooks and roles have no declaration yet; the adapter schema adds one
-later. A declaration is a ``permissions`` object with five closed keys:
+``.ract/hooks`` and an MCP server in ``ract.yaml``. A verifier adapter
+declares its one need in its own closed schema (``ract.verifier_adapters``):
+``network`` is ``none``, ``optional`` or ``required``, and the tool runs
+with the scrubbed environment of a command gate; the other kinds,
+playbooks and roles have no declaration yet. A declaration is a
+``permissions`` object with five closed keys:
 
 - ``read``: file patterns the extension reads.
 - ``write``: file patterns the extension writes.
