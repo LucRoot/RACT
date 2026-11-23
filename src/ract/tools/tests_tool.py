@@ -22,7 +22,7 @@ from pathlib import Path, PurePosixPath
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ract.core.threat_model import CapabilityTier
-from ract.tools import ToolRefused, ToolResult, ToolSpec
+from ract.tools import ToolDenied, ToolRefused, ToolResult, ToolSpec
 
 _RESULT_CAP = 64 * 1024
 
@@ -101,11 +101,11 @@ def tier3_context() -> Any:
 
     ctx = tier3.current()
     if ctx is None:
-        raise ToolRefused("tier 3 is off for this step", tier3.NO_GRANT_HINT)
+        raise ToolDenied("tier 3 is off for this step", tier3.NO_GRANT_HINT)
     # G-216 W1: the pin is checked at each command, not only at the step's start.
     ctx.check_pin()
     if not ctx.grant.holds or ctx.grant.policy is None:
-        raise ToolRefused(
+        raise ToolDenied(
             f"tier 3 is off: {ctx.grant.reason}",
             tier3.RESUME_HINT
             if ctx.grant.status == "suspended"
@@ -209,7 +209,7 @@ def run_under_rule(
         also_outside=(ctx.project,),
     )
     if match.outcome == "refused":
-        raise ToolRefused(f"refused: {match.reason}", refused_hint)
+        raise ToolDenied(f"refused: {match.reason}", refused_hint)
     # B-028 (D-142): a rule that names another backend never runs on this host.
     for named in (
         rule,
@@ -234,7 +234,7 @@ def run_under_rule(
         turn_context.record_denial(
             "T3", " ".join(match.argv), rule=match.rule_id or "", reason=reason
         )
-        raise ToolRefused(
+        raise ToolDenied(
             "tier 3 asks you before a command runs, and nobody can answer here",
             "run it in a session at a terminal; headless runs and --yolo never run tier 3",
         )
@@ -306,7 +306,7 @@ def run_under_rule(
         )
         answer = ctx.approve(facts)
         if not answer:
-            raise ToolRefused(
+            raise ToolDenied(
                 "you declined the command; nothing ran",
                 "the model can ask again or stop",
             )
@@ -320,7 +320,7 @@ def run_under_rule(
     # The question can be open for minutes: the grant is checked again before the run.
     ctx.check_pin()
     if ctx.grant.status == "suspended":
-        raise ToolRefused(
+        raise ToolDenied(
             f"tier 3 is off: {ctx.grant.reason}; nothing ran", tier3.RESUME_HINT
         )
     command_id = f"a-{uuid.uuid4().hex[:12]}"

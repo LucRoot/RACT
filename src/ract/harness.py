@@ -1331,6 +1331,16 @@ def _read_tools_budgets(config: dict[str, Any]) -> Any:
         max_tool_calls=int(number("max_tool_calls", defaults.max_tool_calls)),
         max_wall_seconds=float(number("max_wall_seconds", defaults.max_wall_seconds)),
         max_tokens_per_step=int(number("max_tokens_per_step", 0)) or None,
+        # V7-R03: a project can lower the denial limits, never raise them.
+        max_consecutive_denials=int(
+            min(
+                defaults.max_consecutive_denials,
+                number("max_consecutive_denials", defaults.max_consecutive_denials),
+            )
+        ),
+        max_denials=int(
+            min(defaults.max_denials, number("max_denials", defaults.max_denials))
+        ),
     )
 
 

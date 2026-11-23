@@ -37,6 +37,7 @@ import json
 import os
 import re
 import time
+import weakref
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -89,6 +90,10 @@ class LoopBudgets:
     # In plus out over the step; None: no token bound (the caller sets the
     # provider context times 4, ADR-0047 D5).
     max_tokens_per_step: int | None = None
+    # V7-R03: denials in a row in one step, and in the whole run, before the
+    # loop stops and asks the operator. A project can only lower them.
+    max_consecutive_denials: int = 3
+    max_denials: int = 20
 
 
 def tool_lines(tools: dict[str, Any] | None = None) -> str:
@@ -342,7 +347,7 @@ def _run_call(
     facts_out: list[dict[str, Any]] | None = None,
     root: Path | None = None,
     contract_repairs: tuple[str, ...] = (),
-) -> tuple[bool, str, str | None]:
+) -> tuple[bool, str, str | None, bool]:
     """Run one call through the gate; report it; return (ok, text, hint).
 
     *contract_repairs* are the tool-contract repairs already applied to
@@ -368,6 +373,7 @@ def _run_call(
     )
     started = time.monotonic()
     truncated = False
+    denied = False
     try:
         rooted: Rooted[ToolResult] = gate.invoke(call.name, arguments)
         if rooted.is_ok():
@@ -377,6 +383,7 @@ def _run_call(
                 facts_out.append({"tool": call.name, **result.facts})
         else:
             ok, text, hint = False, rooted.error or "refused", rooted.hint
+            denied = "denied" in (rooted.provenance or [])
     except ToolInvocationRefused as exc:
         ok, text, hint = (
             False,
@@ -392,9 +399,10 @@ def _run_call(
             "summary": summary,
             "truncated": truncated,
             "hint": None if ok else (hint or text),
+            "denied": denied,
         },
     )
-    return ok, text, hint
+    return ok, text, hint, denied
 
 
 def _expected_shape(spec: Any) -> str:
@@ -525,6 +533,44 @@ def _edit_paths(
         for raw in raw_paths
     ]
     return tuple(dict.fromkeys(names))
+
+
+_RUN_DENIALS: weakref.WeakKeyDictionary[Any, int] = weakref.WeakKeyDictionary()
+
+
+def _denied_action(call: ToolCall) -> str:
+    """The action a denial is counted against: the tool and what it targets."""
+    for key in ("path", "url", "remote", "command", "argv"):
+        value = call.arguments.get(key)
+        if not value:
+            continue
+        text = str(value)
+        if key == "path":
+            # One file, one action: ./a, a and A (where the file system folds
+            # case) are the same target.
+            text = os.path.normcase(os.path.normpath(text)).casefold()
+        elif key == "url":
+            text = text.strip().casefold()
+        return f"{call.name}:{text}"[:500]
+    return call.name
+
+
+def _count_run_denial() -> int | None:
+    """Count one denial for the run whose trace is open; None when no trace is open.
+
+    The count lives as long as the run's trace writer, so it spans every step
+    of the run and ends with it.
+    """
+    from ract.trace import sink  # noqa: PLC0415
+
+    writer = sink.current_writer()
+    if writer is None:
+        return None
+    try:
+        _RUN_DENIALS[writer] = _RUN_DENIALS.get(writer, 0) + 1
+        return _RUN_DENIALS[writer]
+    except TypeError:
+        return None
 
 
 def _stopped(why: str, hint: str) -> Rooted[str]:
@@ -693,6 +739,9 @@ def _drive(
     # V7-R14: repeats are judged on the call AND its result, so polling whose
     # output changes is not a loop; a loop stops the step for the operator.
     detector = LoopDetector()
+    denials_in_a_row = 0
+    denials_here = 0
+    per_action: dict[str, int] = {}
     ids = itertools.count(1)
     deadline = time.monotonic() + budgets.max_wall_seconds
     reformat_tried = False
@@ -796,9 +845,50 @@ def _drive(
                         )
                     continue
                 before = len(facts_out) if facts_out is not None else 0
-                ok, text, _hint = _run_call(
+                ok, text, _hint, denied = _run_call(
                     gate, call, ids, tools, facts_out, root, contract_repairs
                 )
+                if denied:
+                    # V7-R03: a denial goes back as a denial, with the reason and
+                    # the instruction not to work around it; it is counted, in a
+                    # row and per action (the same tool on the same target), so a
+                    # cheap call in between does not reset the second count.
+                    denials_in_a_row += 1
+                    action = _denied_action(call)
+                    per_action[action] = per_action.get(action, 0) + 1
+                    denials_here += 1
+                    run_total = _count_run_denial()
+                    total = run_total if run_total is not None else denials_here
+                    text = (
+                        "DENIED by RACT. This action was denied by the operator's "
+                        "rules or answer. Do not try to work around it (another "
+                        "tool, another spelling, a script): continue without it, "
+                        "or stop and explain what you need." + chr(10) + "The "
+                        f"refusal, as recorded: {text}"
+                    )
+                    limit = None
+                    if denials_in_a_row >= budgets.max_consecutive_denials:
+                        limit = f"{denials_in_a_row} denials in a row"
+                    elif per_action[action] >= budgets.max_consecutive_denials:
+                        limit = (
+                            f"{per_action[action]} denials in a row of the same "
+                            f"action ({call.name})"
+                        )
+                    elif total >= budgets.max_denials:
+                        limit = f"{total} denials in this run"
+                    if limit is not None:
+                        why = (
+                            f"RACT stopped: {limit}. Nothing was allowed; it goes "
+                            "on only if you ask again."
+                        )
+                        turn_context.report(
+                            "notice", {"text": why, "reason": "denial_limit"}
+                        )
+                        return _stopped(
+                            why, "look at what was denied, then ask again to go on"
+                        )
+                elif ok:
+                    denials_in_a_row = 0
                 if work is not None:
                     work.tool_calls += 1
                     work.changes += [

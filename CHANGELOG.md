@@ -100,6 +100,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   arguments repaired (a namespaced or differently written tool name is still resolved, and
   recorded). A key a tool does not take is refused in words, never dropped. The tool list offered to
   the model always ends with the option to call no tool.
+- Denials go back to the model, with a circuit breaker (V7-R03): a tier-2 write the operator did not
+  approve, a tier-3 command or web fetch a rule refused, the operator declined or nobody could answer,
+  and a push whose handshake is not approved return to the model as a denial that gives the reason
+  and says not to work around it. Three denials in a row in a step, three of the same action in a
+  step, or twenty in a run (every iteration of a `--loop` run counts) stop the loop and leave the
+  decision to you, with exit 3; nothing is ever
+  allowed by the limit. `agent.max_consecutive_denials` and `agent.max_denials` in ract.yaml can
+  lower the limits, never raise them. A tool that fails for another reason is not a denial.
 - `ract trace inspect <run>` (v0.7 WP1, V7-12) prints one run's timeline at 80, 60 or 40 columns: the
   steps, the requests by purpose with token counts, the gate decisions and the halt cause; `--json`
   gives the same facts as one document. `--model-view STEP[.N]` shows one request of a step: its
