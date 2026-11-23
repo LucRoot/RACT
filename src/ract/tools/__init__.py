@@ -44,6 +44,16 @@ class ToolRefused(Exception):
         self.hint = hint
 
 
+class ToolDenied(ToolRefused):
+    """The operator's rules or answer denied the call (V7-R03).
+
+    Not a tool failure: a tier-2 write without the operator's approval, a
+    tier-3 command a rule refused, the operator declined, or nobody could
+    answer. The agent loop tells the model not to work around it and counts
+    it toward the denial limits.
+    """
+
+
 @dataclass(frozen=True)
 class ToolResult:
     """What a tool returns: the text for the model and the facts behind it."""
@@ -159,7 +169,7 @@ def run_tool(
             from ract.policy import tier3
 
             if tier3.current() is None:
-                raise ToolRefused(f"{name} would act at tier 3", tier3.NO_GRANT_HINT)
+                raise ToolDenied(f"{name} would act at tier 3", tier3.NO_GRANT_HINT)
         if spec.prepare is not None:
             spec.prepare(Path(root), args)
         if tier is CapabilityTier.TIER_2_ENV and not (
@@ -174,7 +184,7 @@ def run_tool(
                 turn_context.record_denial(
                     "T2", f"{name} {paths}".strip(), rule="tier-2 write"
                 )
-            raise ToolRefused(
+            raise ToolDenied(
                 f"{name} touches a control or executable-configuration file (tier 2), "
                 "which needs the operator's approval",
                 "a tier-2 write asks the operator first; change a project file instead",
@@ -191,7 +201,9 @@ def run_tool(
             value=None,
             assumption=f"{name} can do what was asked inside the project.",
             confidence=0.0,
-            provenance=["tools.run_tool", name],
+            # V7-R03: the loop reads "denied" here to tell a denial from a failure.
+            provenance=["tools.run_tool", name]
+            + (["denied"] if isinstance(exc, ToolDenied) else []),
             error=f"{name} refused: {exc}",
             hint=exc.hint,
         )
