@@ -28,11 +28,11 @@ from ract.executor.tool_gate import ToolArgSchema
 FINISHED = "finished"
 FINISHED_TEXT = "no tool, I am finished"
 
-_INT = re.compile(r"[+-]?\d{1,18}")
+_INT = re.compile(r"[+-]?[0-9]{1,18}")
 # A coercion is only for short, exact text: a longer number stays as given (and
 # the schema check refuses it), so no coercion can raise or become infinite.
 _MAX_NUMBER_TEXT = 40
-_FLOAT = re.compile(r"[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?")
+_FLOAT = re.compile(r"[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?")
 
 
 @dataclass(frozen=True)
@@ -61,6 +61,9 @@ def _coerce(value: Any, want: type) -> tuple[bool, Any]:
         if want is bool and text.lower() in ("true", "false"):
             return True, text.lower() == "true"
     if want is float and isinstance(value, int) and not isinstance(value, bool):
+        if abs(value) > 2**53:
+            # Not exact as a float (and 10**400 would overflow): left as given.
+            return False, value
         return True, float(value)
     return False, value
 

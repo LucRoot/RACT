@@ -50,6 +50,11 @@ _MIN_WIDTH, _MAX_WIDTH = 40, 80
 _SHOWN_CAP = 200
 # The narrowest a padded column is (so short words still line up).
 _MIN_COLUMN = 5
+# A hostile trace can hold hundreds of thousands of steps: the screen shows at
+# most this many rows per section, and --json at most MAX_JSON_ROWS per list;
+# what is left out is counted and said.
+MAX_SCREEN_ROWS = 200
+MAX_JSON_ROWS = 2000
 
 
 class InspectRefused(ValueError):
@@ -109,6 +114,7 @@ class RequestRow:
     body_kept: bool
     body_ref: str
     body_digest: str
+    body_reason: str = ""
     tokens_in: int = 0
     tokens_out: int = 0
     answered: bool = False
@@ -142,12 +148,22 @@ class RunView:
     halt_detail: str = ""
     halt_exit: int | None = None
     notes: list[str] = field(default_factory=list)
+    _by_step: dict[int, list[RequestRow]] = field(default_factory=dict, repr=False)
+
+    def index_requests(self) -> None:
+        """Group the requests by step once (every lookup after is O(1))."""
+        self._by_step = {}
+        for request in self.requests:
+            if request.step_index is not None:
+                self._by_step.setdefault(request.step_index, []).append(request)
 
     def step_requests(self, index: int) -> list[RequestRow]:
-        return [r for r in self.requests if r.step_index == index]
+        return self._by_step.get(index, [])
 
 
 _GATE_KINDS = {
+    "tool.invocation.pre": "ran",
+    "tool.invocation.refused": "refused",
     "tool.called": "",
     "tool.refused": "refused",
     "sandbox.denied": "denied by the sandbox",
@@ -160,6 +176,7 @@ def view_from_events(events: list[Any], run_id: str = "") -> RunView:
     view = RunView(run_id=run_id)
     open_step: StepRow | None = None
     by_step_id: dict[bytes, StepRow] = {}
+    unanswered: list[RequestRow] = []
     for event in events:
         payload = event.payload if isinstance(event.payload, dict) else {}
         kind = str(event.kind)
@@ -194,17 +211,20 @@ def view_from_events(events: list[Any], run_id: str = "") -> RunView:
                     body_kept=payload.get("body_kept") is True,
                     body_ref=_text(payload.get("body_ref")),
                     body_digest=_first(payload, "body_digest", "request_digest"),
+                    body_reason=_text(payload.get("body_reason")),
                 )
             )
+            unanswered.append(view.requests[-1])
         elif kind == "model.response":
             usage = payload.get("usage")
             usage = usage if isinstance(usage, dict) else {}
-            for request in reversed(view.requests):
-                if not request.answered:
-                    request.answered = True
-                    request.tokens_in = _count(usage.get("input_tokens"))
-                    request.tokens_out = _count(usage.get("output_tokens"))
-                    break
+            # A reply answers the latest request still waiting (one pop, never
+            # a scan: a hostile trace of replies costs linear time).
+            if unanswered:
+                request = unanswered.pop()
+                request.answered = True
+                request.tokens_in = _count(usage.get("input_tokens"))
+                request.tokens_out = _count(usage.get("output_tokens"))
         elif kind in _GATE_KINDS:
             tier = payload.get("tier")
             view.gates.append(
@@ -212,9 +232,13 @@ def view_from_events(events: list[Any], run_id: str = "") -> RunView:
                     step_index=open_step.index if open_step is not None else None,
                     tool=_first(payload, "tool", "tool_id", "name")
                     or ("approval" if kind == "handshake.resolved" else "tool"),
-                    target=_first(payload, "target", "path", "argv", "description"),
+                    target=_first(
+                        payload, "target", "path", "argv", "description", "args_repr"
+                    ),
                     tier=f"tier {tier}" if _count(tier) or tier == 0 else "",
-                    decision=_first(payload, "decision", "resolution", "status")
+                    decision=_first(
+                        payload, "decision", "resolution", "status", "reason"
+                    )
                     or _GATE_KINDS[kind]
                     or kind,
                 )
@@ -236,6 +260,7 @@ def view_from_events(events: list[Any], run_id: str = "") -> RunView:
         view.steps.append(StepRow(index=1, kind="run", word="recorded"))
         for request in view.requests:
             request.step_index = 1
+    view.index_requests()
     for step in view.steps:
         if not step.kind:
             rows = view.step_requests(step.index)
@@ -336,6 +361,19 @@ def _halt_short(view: RunView) -> str:
     return text
 
 
+def _left_out(count: int, noun: str, width: int) -> list[str]:
+    """The plain note for rows a capped section did not show."""
+    if count <= 0:
+        return []
+    return _wrap(
+        f"... and {count:,} more {noun}, not shown (--json lists up to "
+        f"{MAX_JSON_ROWS:,})",
+        width,
+        "  ",
+        "    ",
+    )
+
+
 def _halt_long(view: RunView) -> str:
     text = _shown(view.halt_cause)
     if view.halt_detail:
@@ -368,7 +406,7 @@ def render_timeline(view: RunView, width: int) -> list[str]:
 
     out += ["", "steps"]
     step_rows = []
-    for step in view.steps:
+    for step in view.steps[:MAX_SCREEN_ROWS]:
         rows = view.step_requests(step.index)
         tin = sum(r.tokens_in for r in rows)
         tout = sum(r.tokens_out for r in rows)
@@ -410,6 +448,7 @@ def render_timeline(view: RunView, width: int) -> list[str]:
             out += _wrap(
                 f"verdict: {_shown(step.verdict)}", width, indent, indent + "  "
             )
+    out += _left_out(len(view.steps) - MAX_SCREEN_ROWS, "steps", width)
 
     out += ["", "requests by purpose"]
     groups: dict[str, list[RequestRow]] = {}
@@ -418,7 +457,7 @@ def render_timeline(view: RunView, width: int) -> list[str]:
     if not groups:
         out.append("  (no requests recorded)")
     purpose_rows = []
-    for purpose, rows in groups.items():
+    for purpose, rows in list(groups.items())[:MAX_SCREEN_ROWS]:
         tin = sum(r.tokens_in for r in rows)
         tout = sum(r.tokens_out for r in rows)
         purpose_rows.append(
@@ -439,12 +478,13 @@ def render_timeline(view: RunView, width: int) -> list[str]:
             )
         else:
             out += _wrap(f"{cells[0]}: {cells[1]}, {tokens_short}", width, "  ", "    ")
+    out += _left_out(len(groups) - MAX_SCREEN_ROWS, "purposes", width)
 
     out += ["", "gate decisions"]
     if not view.gates:
         out.append("  (none recorded)")
     gate_rows = []
-    for gate in view.gates:
+    for gate in view.gates[:MAX_SCREEN_ROWS]:
         where = f"step {gate.step_index}" if gate.step_index is not None else "run"
         gate_rows.append(
             [
@@ -471,6 +511,7 @@ def render_timeline(view: RunView, width: int) -> list[str]:
             out += _wrap(f"{where}, {tool} {target}".rstrip(), width, "  ", "    ")
             out += _wrap(verdict, width, "    ")
 
+    out += _left_out(len(view.gates) - MAX_SCREEN_ROWS, "gate decisions", width)
     out += ["", "halt cause"]
     out += _wrap(_halt_long(view), width, "  ")
     return out
@@ -488,6 +529,9 @@ class BodyCheck:
     result: str
     size: int | None = None
     reason: str = ""
+    # Set when the trace's own hash chain does not verify: then no body,
+    # however well it matches, is vouched for by the record.
+    chain: str = ""
 
 
 def check_body(view: RunView, request: RequestRow) -> BodyCheck:
@@ -544,10 +588,12 @@ def render_model_view(
         out += _wrap(f"model view: run {label}, {where}", width, "", "  ")
         out += _wrap(f"request digest: {digest} (first 12 characters)", width, "", "  ")
     if check.result == RESULT_UNAVAILABLE:
-        if narrow:
-            out.append("body: not kept (no prompts kept)")
-        else:
-            out += _wrap("body: not kept (the run did not keep prompts)", width)
+        why = _NOT_KEPT.get(request.body_reason)
+        if why is None and request.body_reason:
+            why = f"not kept: {_shown(request.body_reason)}"
+        if why is None:
+            why = "no prompts kept" if narrow else "the run did not keep prompts"
+        out += _wrap(f"body: not kept ({why})", width, "", "  ")
         out.append(f"result: {RESULT_UNAVAILABLE}")
         out += _wrap(
             "not a failure: only the manifest is shown."
@@ -560,6 +606,14 @@ def render_model_view(
             out += _wrap(f"body: kept, unreadable ({check.reason})", width, "", "  ")
         else:
             out.append(f"body: kept, {_noun(check.size, 'byte', 'bytes')}")
+        if check.chain:
+            out += _wrap(
+                f"chain: not verified ({_shown(check.chain)}); the trace cannot "
+                "vouch for the body",
+                width,
+                "",
+                "  ",
+            )
         out.append(f"result: {check.result}")
         if check.result == RESULT_OK:
             out += _wrap(
@@ -591,6 +645,25 @@ def render_model_view(
             for name in changed:
                 out += _wrap(_shown(name), width, "  ", "    ")
     return out
+
+
+_NOT_KEPT = {
+    "over_cap": "it was over the size cap",
+    "link": "the body store is reached through a link",
+}
+
+
+def _chain_problem(events_path: Path) -> str:
+    """Empty when the trace's hash chain verifies (a torn tail allowed); else why not."""
+    from ract.trace.verify import verify_trace  # noqa: PLC0415
+
+    try:
+        result = verify_trace(events_path, force_cold=True, persist=False)
+    except Exception as exc:  # noqa: BLE001 -- a chain that cannot be checked is not verified
+        return f"the chain could not be checked: {type(exc).__name__}"
+    if result.status in {"VALID", "TORN_TAIL"} and result.events_verified:
+        return ""
+    return str(result.status)
 
 
 def changed_sources(events_path: Path, workspace: Path) -> list[str]:
@@ -686,6 +759,11 @@ def run_inspect(
     try:
         view = load_run(events_path, label)
         selected = _parse_view(model_view) if model_view is not None else None
+        if against_workspace and selected is None:
+            raise InspectRefused(
+                "--against-workspace compares one request's manifest; "
+                "give it with --model-view STEP"
+            )
         if selected is not None:
             step, position = selected
             if step > len(view.steps):
@@ -712,6 +790,10 @@ def run_inspect(
             if rows
             else BodyCheck(RESULT_UNAVAILABLE)
         )
+        if check.result == RESULT_OK:
+            problem = _chain_problem(events_path)
+            if problem:
+                check = BodyCheck(RESULT_MISMATCH, check.size, "", problem)
         if against_workspace:
             try:
                 changed = changed_sources(events_path, workspace or Path.cwd())
@@ -737,9 +819,9 @@ def run_inspect(
                         r.tokens_out for r in view.step_requests(s.index)
                     ),
                 }
-                for s in view.steps
+                for s in view.steps[:MAX_JSON_ROWS]
             ],
-            "requests": [_request_document(r) for r in view.requests],
+            "requests": [_request_document(r) for r in view.requests[:MAX_JSON_ROWS]],
             "gate_decisions": [
                 {
                     "step": g.step_index,
@@ -748,7 +830,7 @@ def run_inspect(
                     "tier": g.tier,
                     "decision": g.decision,
                 }
-                for g in view.gates
+                for g in view.gates[:MAX_JSON_ROWS]
             ],
             "halt": {
                 "cause": view.halt_cause,
@@ -756,6 +838,11 @@ def run_inspect(
                 "exit": view.halt_exit,
             },
             "notes": view.notes,
+            "omitted": {
+                "steps": max(0, len(view.steps) - MAX_JSON_ROWS),
+                "requests": max(0, len(view.requests) - MAX_JSON_ROWS),
+                "gate_decisions": max(0, len(view.gates) - MAX_JSON_ROWS),
+            },
         }
         if selected is not None and check is not None:
             document["model_view"] = {
@@ -764,6 +851,7 @@ def run_inspect(
                 "result": check.result,
                 "body_bytes": check.size,
                 "reason": check.reason,
+                "chain": check.chain or "verified",
                 "changed_in_workspace": changed,
             }
         try:
