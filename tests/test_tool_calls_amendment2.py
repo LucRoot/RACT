@@ -19,8 +19,10 @@ from ract.tool_calls import ToolSignature, accumulate_stream, extract
 
 from tests.test_tool_calls import TOOLS, _native, _resp
 
-WRITE = [ToolSignature("write_file", frozenset({"path", "content"}))]
-GREP = [ToolSignature("grep", frozenset({"pattern", "ignore_case"}))]
+# These pin the key-repair mechanism itself, so the signatures allow it. The agent
+# loops never allow it for a tool that writes (tests/test_v7_r14_r21_wiring.py).
+WRITE = [ToolSignature("write_file", frozenset({"path", "content"}), repair_keys=True)]
+GREP = [ToolSignature("grep", frozenset({"pattern", "ignore_case"}), repair_keys=True)]
 
 
 def _envelope(tool: str, args: dict[str, Any]) -> dict[str, Any]:

@@ -96,8 +96,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   answer from what it read.
 - The weak-model tool contract (V7-R21): a read tool's arguments get only deterministic repairs
   (short, exact text turned into a whole number, a finite decimal, true or false), each recorded on
-  the tool call, and are checked again; a tool that writes, or any tool above tier 0, is never
-  repaired. A key a tool does not take is refused in words, never dropped. The tool list offered to
+  the tool call, and are checked again; a tool that writes, or any tool above tier 0, never has its
+  arguments repaired (a namespaced or differently written tool name is still resolved, and
+  recorded). A key a tool does not take is refused in words, never dropped. The tool list offered to
   the model always ends with the option to call no tool.
 - `ract trace inspect <run>` (v0.7 WP1, V7-12) prints one run's timeline at 80, 60 or 40 columns: the
   steps, the requests by purpose with token counts, the gate decisions and the halt cause; `--json`

@@ -88,10 +88,10 @@ class ToolSignature:
 
     name: str
     arg_keys: frozenset[str] = frozenset()
-    # V7-R21: False for a tool that writes or sits above tier 0. Its arguments
-    # are taken by their exact names only: a near-miss key is refused, never
-    # renamed, so nothing the harness changed reaches a write.
-    repair_keys: bool = True
+    # V7-R21: True only for a tool that reads and sits at tier 0. Any other
+    # tool (and one nobody classified) takes its arguments by their exact
+    # names: a near-miss key is refused, never renamed.
+    repair_keys: bool = False
 
 
 @dataclass(frozen=True)
