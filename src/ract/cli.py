@@ -192,7 +192,7 @@ def _trust_command(args: list[str]) -> int:
             print(trust.visible(key))
         return 0
     if parsed.remove:
-        if trust.untrust(root):
+        if trust.untrust(root, config_path=parsed.config.resolve()):
             print(f"no longer trusted: {root}")
         else:
             print(f"was not trusted: {root}")
@@ -613,7 +613,8 @@ def _mcp_command(args: list[str]) -> int:
     if not trust.decide(root, interactive=interactive, config_path=parsed.config):
         print(
             "[ract] not started: this repository is not trusted, so RACT does "
-            "not start its MCP servers. Run `ract trust` to allow them.",
+            "not start its MCP servers. Run "
+            f"`{trust.trust_hint(root, parsed.config)}` to allow them.",
             file=sys.stderr,
         )
         return 1
@@ -1726,7 +1727,7 @@ def _doctor_extensions(config: Path, *, json_output: bool) -> int:
     import shutil
 
     root = Path(config).resolve().parent
-    states = extension_states(root)
+    states = extension_states(root, config_path=Path(config).resolve())
     if json_output:
         print(json.dumps({"extensions": states}, indent=2))
         return 0

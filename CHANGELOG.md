@@ -142,12 +142,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   refused. Read, write and network stay declared, not enforced, and `ract doctor --extensions` says
   so. An MCP server's whole entry is in the trust digest, and the trust prompt shows its env names,
   folder and header names. A repository whose `ract.yaml` or hook file RACT cannot read or check (a
-  link, an oversized file, YAML aliases, a wrong shape) is never trusted and its items are not used,
+  link, an oversized file, aliases that expand far past the file, a wrong shape) is never trusted
+  and its items are not used,
   and trust is recorded only for the items that were shown. Trust is decided on the config a run
-  loads (`--config`), `ract mcp list` and `ract mcp invoke` start servers only in a trusted
+  loads (`--config`), with one record per config file, `ract mcp list` and `ract mcp invoke` start servers only in a trusted
   repository, `--trust-project` does not load a repository with a refused item, and the run reads
-  its config the way trust does: at most 64 KiB, parsed in a separate process, YAML aliases refused.
-  The trust prompt shows a server's env values and hides a query string or password in its address.
+  its config the way trust does: at most 64 KiB, parsed in a separate process; an ordinary YAML
+  anchor loads, an alias expansion far past the file's size is refused. The trust prompt shows a
+  server's env values as written in the config, known secrets masked, and hides a query string or
+  password in its address. `ract doctor --extensions --config` reports that config.
 
 ## [0.6.0] - 2026-11-04
 

@@ -112,6 +112,9 @@ REFUSED_ENV_NAMES: frozenset[str] = frozenset(
         "GIT_PROXY_COMMAND",
         "GIT_EXTERNAL_DIFF",
         "GIT_EXEC_PATH",
+        "GIT_CONFIG",
+        "NODE_REPL_EXTERNAL_MODULE",
+        "PROMPT_COMMAND",
         "GIT_PAGER",
         "GIT_EDITOR",
         "GIT_SEQUENCE_EDITOR",
@@ -307,9 +310,10 @@ class McpServerSpec:
         )
         parts = [f"{self.command_line()} ({declared})"]
         if self.env:
-            parts.append(
-                "sets env " + ", ".join(f"{name}={value}" for name, value in self.env)
-            )
+            from ract.redaction import redact  # noqa: PLC0415
+
+            shown = ", ".join(f"{name}={redact(value)}" for name, value in self.env)
+            parts.append(f"sets env (as written in the repository's config) {shown}")
         if self.cwd is not None:
             parts.append(f"runs in {self.cwd}")
         if self.headers:
@@ -558,7 +562,9 @@ def _shown_command(path: Path) -> str:
     return "(no command)"
 
 
-def extension_states(root: Path | str) -> list[dict[str, Any]]:
+def extension_states(
+    root: Path | str, *, config_path: Path | str | None = None
+) -> list[dict[str, Any]]:
     """Every governed extension of this repository and its manifest state.
 
     One record per extension: ``kind``, ``name``, ``command`` (the text
@@ -567,7 +573,7 @@ def extension_states(root: Path | str) -> list[dict[str, Any]]:
     ``refused`` (why it is not run, empty when it runs). A file or entry
     that cannot be read is reported, never skipped silently.
     """
-    from ract.trust import load_repository_config  # noqa: PLC0415
+    from ract.trust import config_file, load_repository_config  # noqa: PLC0415
 
     root = Path(root)
     states: list[dict[str, Any]] = []
@@ -575,16 +581,17 @@ def extension_states(root: Path | str) -> list[dict[str, Any]]:
     if hooks.is_dir():
         for path in sorted(hooks.glob("*.json")):
             states.append(_hook_record(path))
-    config, refusal = load_repository_config(root)
+    config, refusal = load_repository_config(root, config_path)
     if refusal:
+        shown = config_file(root, config_path).name
         states.append(
             {
                 "kind": "config",
-                "name": "ract.yaml",
+                "name": shown,
                 "command": "",
                 "state": UNDECLARED,
                 "declaration": "",
-                "refused": f"ract.yaml is not read, so no MCP server starts: {refusal}",
+                "refused": f"{shown} is not read, so no MCP server starts: {refusal}",
             }
         )
     for name, raw, spec, why in read_mcp_servers(config):

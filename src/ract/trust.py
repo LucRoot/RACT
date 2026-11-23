@@ -453,6 +453,33 @@ def repository_key(root: Path | str) -> str:
     return os.path.normcase(os.path.realpath(os.fspath(root)))
 
 
+def _is_default_config(root: Path | str, config_path: Path | str | None) -> bool:
+    if config_path is None:
+        return True
+    where = os.path.normcase(os.path.realpath(config_path))
+    return where == os.path.normcase(os.path.realpath(Path(root) / "ract.yaml"))
+
+
+def _store_key(root: Path | str, config_path: Path | str | None = None) -> str:
+    """The trust record's key: the repository, and the config when it is not ract.yaml.
+
+    The root's ract.yaml keeps the plain repository key, so a record made
+    before configs were told apart stays valid; another config has a
+    record of its own, so trusting one never replaces another.
+    """
+    key = repository_key(root)
+    if config_path is None or _is_default_config(root, config_path):
+        return key
+    return f"{key}|{os.path.normcase(os.path.realpath(config_path))}"
+
+
+def trust_hint(root: Path | str, config_path: Path | str | None = None) -> str:
+    """The command that trusts this repository with this config."""
+    if config_path is None or _is_default_config(root, config_path):
+        return "ract trust"
+    return f"ract trust --config {visible(Path(config_path).name)}"
+
+
 def store_path() -> Path:
     from ract.core.keys import _default_state_dir
 
@@ -499,7 +526,7 @@ def is_trusted(root: Path | str, *, config_path: Path | str | None = None) -> bo
         return True
     if refused_items(items):
         return False
-    return _read_store().get(repository_key(root)) == digest(
+    return _read_store().get(_store_key(root, config_path)) == digest(
         root, items, config_path=config_path
     )
 
@@ -515,7 +542,7 @@ def allowed_now(root: Path | str, *, config_path: Path | str | None = None) -> b
     items = trust_items(root, config_path=config_path)
     if refused_items(items):
         return False
-    key = (repository_key(root), digest(root, items, config_path=config_path))
+    key = (_store_key(root, config_path), digest(root, items, config_path=config_path))
     return _DECIDED.get(key) is True
 
 
@@ -523,7 +550,7 @@ def has_trust_record(
     root: Path | str, *, config_path: Path | str | None = None
 ) -> bool:
     """True when the operator ran `ract trust` here and nothing changed since."""
-    return _read_store().get(repository_key(root)) == digest(
+    return _read_store().get(_store_key(root, config_path)) == digest(
         root, config_path=config_path
     )
 
@@ -608,14 +635,14 @@ def trust(
             "the repository changed after its list was shown; run ract trust again"
         )
     store = _read_store()
-    store[repository_key(root)] = value
+    store[_store_key(root, config_path)] = value
     _write_store(store)
     return value
 
 
-def untrust(root: Path | str) -> bool:
+def untrust(root: Path | str, *, config_path: Path | str | None = None) -> bool:
     store = _read_store()
-    removed = store.pop(repository_key(root), None) is not None
+    removed = store.pop(_store_key(root, config_path), None) is not None
     if removed:
         _write_store(store)
     return removed
@@ -651,7 +678,10 @@ def decide(
         return False
     # One answer per process and per set of items: a session or a --loop
     # run asks once, not on every turn or iteration.
-    memo_key = (repository_key(root), digest(root, items, config_path=config_path))
+    memo_key = (
+        _store_key(root, config_path),
+        digest(root, items, config_path=config_path),
+    )
     if memo_key in _DECIDED:
         return _DECIDED[memo_key]
     allowed = _ask(
@@ -676,7 +706,7 @@ def allowed_with(
         return True
     if refused_items(items):
         return False
-    key = repository_key(root)
+    key = _store_key(root, config_path)
     expected = digest(root, items, config_path=config_path)
     return _read_store().get(key) == expected or _DECIDED.get((key, expected)) is True
 
@@ -693,7 +723,9 @@ def allow_for_this_process(
     For an operator's explicit command-line grant (`ract -p --trust-project`):
     nothing is stored, and a later run asks or skips as usual.
     """
-    _DECIDED[(repository_key(root), digest(root, config_path=config_path))] = True
+    _DECIDED[(_store_key(root, config_path), digest(root, config_path=config_path))] = (
+        True
+    )
 
 
 def _ask(
@@ -710,7 +742,7 @@ def _ask(
         print(
             "note: this repository is not trusted, so RACT does not run its own "
             f"commands or contact its endpoints this run:\n{listing}\n"
-            "  To allow them: ract trust",
+            f"  To allow them: {trust_hint(root, config_path)}",
             file=sys.stderr,
             flush=True,
         )
