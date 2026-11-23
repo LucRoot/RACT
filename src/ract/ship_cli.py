@@ -301,12 +301,15 @@ def check_project(
         # Trust is decided on the manifest bytes already read and parsed above, with
         # the other items read once: a file swapped between reads cannot run.
         items = [i for i in trust.trust_items(root) if i.kind != "ship"]
+        refused = trust.refused_items(items)
+        if refused:
+            raise ValueError("; ".join(item.line() for item in refused))
         allowed = trust.allowed_with(root, [*items, trust.ship_item(manifest.digest)])
     except Exception as exc:  # noqa: BLE001 -- a hostile ract.yaml or hook file: refused, exit 2
         return _manifest_refused(
             out,
             "untrusted",
-            f"the project's trust items cannot be read ({type(exc).__name__}); "
+            f"the project's trust items cannot be read ({_refusal(exc)}); "
             "fix ract.yaml or the hook files",
             width,
         )
@@ -321,6 +324,11 @@ def check_project(
     result = run_check(root, manifest, allow_commands=allow_commands)
     _print_check(out, root, manifest, result, width)
     return result.exit_code
+
+
+def _refusal(exc: Exception) -> str:
+    """A refused trust item is named; any other failure only by its kind."""
+    return str(exc)[:300] if isinstance(exc, ValueError) else type(exc).__name__
 
 
 def _manifest_refused(out: TextIO, state: str, reason: str, width: int = WIDTH) -> int:

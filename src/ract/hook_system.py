@@ -12,29 +12,6 @@ from typing import Any, Dict, List
 from ract.manager import Plan, Step
 
 
-def _hook_environment(context: Dict[str, str]) -> Dict[str, str]:
-    """Environment for a hook command: allowlisted names plus RACT context.
-
-    LR:: Hooks ran with ``os.environ.copy()``, so a hook, which a cloned
-    repository can ship in ``.ract/hooks``, saw every API key and token in
-    the operator's environment (S-003). The environment now comes from the
-    sandbox default allowlist, minus credential-shaped and library-injection
-    names, minus RACT's own variables. The repository's
-    ``.ract/sandbox_env.allowlist`` is deliberately not read: a repository
-    must not be able to widen what its own hooks receive. Which hooks run at
-    all is decided in ADR-0048 D12.
-    """
-    from ract.security.sandbox_env import (  # noqa: PLC0415
-        build_sandbox_env,
-        strip_ract_internal_keys,
-    )
-
-    scrubbed = build_sandbox_env(process_env=dict(os.environ), allowlist_file=None)
-    env, _stripped = strip_ract_internal_keys(dict(scrubbed.env))
-    env.update({f"RACT_{k.upper()}": str(v) for k, v in context.items()})
-    return env
-
-
 # V7-17 (spec WP2.2): a hook file comes from the repository, so it is read as hostile
 # input: a plain file name, no link, a size cap checked before parsing, one JSON object
 # with a closed set of keys. A file that fails is recorded and never run.
@@ -95,20 +72,22 @@ def _may_block(path: Path) -> bool:
 
 def read_hook_file(path: Path, phase: str) -> Dict[str, Any]:
     """The hook definition in *path*, or HookFileRefused."""
+    from ract.untrusted_file import UntrustedFileRefused, read_untrusted  # noqa: PLC0415
+
     if path.is_symlink():
         raise HookFileRefused("the hook file is a link")
     if not path.is_file():
         raise HookFileRefused("the hook file is not a file")
-    if path.stat().st_size > MAX_HOOK_FILE_BYTES:
-        raise HookFileRefused(
-            f"the hook file is larger than {MAX_HOOK_FILE_BYTES} bytes"
-        )
-    with open(path, "rb") as fh:
-        raw = fh.read(MAX_HOOK_FILE_BYTES + 1)
-    if len(raw) > MAX_HOOK_FILE_BYTES:
-        raise HookFileRefused(
-            f"the hook file is larger than {MAX_HOOK_FILE_BYTES} bytes"
-        )
+    try:
+        raw = read_untrusted(path, max_bytes=MAX_HOOK_FILE_BYTES)
+    except UntrustedFileRefused as exc:
+        if "larger than" in exc.reason:
+            raise HookFileRefused(
+                f"the hook file is larger than {MAX_HOOK_FILE_BYTES} bytes"
+            ) from None
+        raise HookFileRefused(f"the hook file {exc.reason}") from None
+    if raw is None:
+        raise HookFileRefused("the hook file is not a file")
     try:
         data = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, ValueError, RecursionError):
@@ -356,7 +335,14 @@ class HookManager:
 
     def register(self, phase: str, name: str, command: List[str]) -> None:
         """Persist a hook definition for a given phase."""
-        hook = {"phase": phase, "name": name, "command": command}
+        # The operator registers it, so it declares that it executes its
+        # command and receives no environment name beyond the minimal base.
+        hook = {
+            "phase": phase,
+            "name": name,
+            "command": command,
+            "permissions": {"env": [], "executes": True},
+        }
         self._hook_path(phase, name).write_text(json.dumps(hook), encoding="utf-8")
 
     def _load_hooks(self, phase: str) -> List[Dict[str, Any]]:
@@ -397,11 +383,14 @@ class HookManager:
 
         Each result has the exit code and the kept output (capped and redacted). A
         refused hook file is a result with ``returncode`` -2 and the reason, and is
-        not run. A policy hook (``can_block``, pre phase only) also has its
+        not run, and so is a hook that declares no permissions. A policy
+        hook (``can_block``, pre phase only) also has its
         ``decision`` and ``reason``; anything but a clean answer is ``deny``.
         """
+        from ract.extension_manifest import cut_env_to_declaration  # noqa: PLC0415
+
         results: List[Dict[str, Any]] = []
-        env = _hook_environment(context)
+        host_env = dict(os.environ)
 
         for hook in self._load_hooks(phase):
             policy = bool(hook.get("can_block")) and phase == "pre"
@@ -420,36 +409,31 @@ class HookManager:
                 results.append(result)
                 continue
             declared = hook.get("permissions")
-            if declared is not None:
-                # V7-18: a declared hook receives the standing base plus exactly
-                # the names it declared, taken from the operator's environment.
-                import os  # noqa: PLC0415
-
-                from ract.extension_manifest import cut_env_to_declaration  # noqa: PLC0415
-
-                hook_env = cut_env_to_declaration(
-                    env, dict(os.environ), declared, context
-                )
-            else:
-                hook_env = env
-            if declared is None and policy:
-                # V7-18: a policy hook that declares no permissions is refused,
-                # and a refused policy hook denies: a hook that can deny or ask
-                # must first say what it needs. An observer hook that declares
-                # nothing keeps the standing behaviour.
+            if declared is None:
+                # V7-18: a hook that declares no permissions is not run, an
+                # observer as well as a policy hook: a hook must first say
+                # what it needs. A refused policy hook denies.
                 result.update(
                     returncode=-2,
                     stdout="",
                     stderr=(
-                        "not run: it declares no permissions; a policy hook must "
-                        "declare what it needs before it can deny or ask"
+                        "not run: it declares no permissions; a hook must "
+                        "declare what it needs before it runs"
                     ),
-                    can_block=True,
-                    decision="deny",
-                    reason="it declares no permissions",
                 )
+                if policy:
+                    result.update(
+                        can_block=True,
+                        decision="deny",
+                        reason="it declares no permissions",
+                    )
                 results.append(result)
                 continue
+            # V7-18: the hook receives the minimal base, its context and
+            # exactly the names it declared, and nothing else (S-003). The
+            # repository's sandbox_env.allowlist is not read: a repository
+            # cannot widen what its own hooks receive.
+            hook_env = cut_env_to_declaration(host_env, declared, context)
             stdout = ""
             over = False
             try:

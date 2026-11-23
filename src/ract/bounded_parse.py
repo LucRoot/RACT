@@ -24,7 +24,7 @@ from typing import Any
 PARSE_SECONDS = 5.0
 """The limit for one parse. An honest manifest or workflow file parses in milliseconds."""
 
-KINDS = ("toml", "json", "yaml", "workflow-uses")
+KINDS = ("toml", "json", "yaml", "yaml-config", "workflow-uses")
 
 
 class Unparsed(Exception):
@@ -41,6 +41,9 @@ def parse(kind: str, text: str, *, seconds: float = PARSE_SECONDS) -> Any:
     ``toml``, ``json`` and ``yaml`` return the parsed data (TOML dates come back as strings;
     YAML aliases are refused by the workflow walker, and ``yaml`` here is one ``safe_load`` of
     a size-capped read).
+    ``yaml-config`` is the same load for a repository's config: a file that uses
+    YAML aliases is refused before anything is built from it, so a small file
+    cannot expand into a huge answer.
     ``workflow-uses`` returns ``[[value, line], ...]``, every ``uses`` key with a scalar value,
     sorted by line; a file that uses YAML aliases is refused (aliases are not followed).
     """
@@ -112,6 +115,36 @@ def _workflow_uses(text: str) -> list[list[Any]]:
     return sorted(found, key=lambda item: int(item[1]))
 
 
+def _yaml_config(text: str) -> Any:
+    """One YAML document, refused when it uses aliases (they are never expanded)."""
+    import yaml
+
+    loader = yaml.SafeLoader(text)
+    try:
+        root = loader.get_single_node()
+        if root is None:
+            return None
+        stack = [root]
+        seen: set[int] = set()
+        budget = len(text) + 16
+        while stack:
+            node = stack.pop()
+            if id(node) in seen:
+                raise ValueError("aliases are not followed")
+            seen.add(id(node))
+            if len(seen) > budget:
+                raise ValueError("more nodes than the file can hold without aliases")
+            if isinstance(node, yaml.MappingNode):
+                for key, value in node.value:
+                    stack.append(key)
+                    stack.append(value)
+            elif isinstance(node, yaml.SequenceNode):
+                stack.extend(node.value)
+        return loader.construct_document(root)
+    finally:
+        loader.dispose()
+
+
 def _child(kind: str, text: str) -> dict[str, Any]:
     try:
         if kind == "toml":
@@ -124,6 +157,8 @@ def _child(kind: str, text: str) -> dict[str, Any]:
             import yaml
 
             return {"data": yaml.safe_load(text)}
+        if kind == "yaml-config":
+            return {"data": _yaml_config(text)}
         if kind == "workflow-uses":
             return {"data": _workflow_uses(text)}
         return {"error": f"unknown parse kind: {kind}"}

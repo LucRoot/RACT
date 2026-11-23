@@ -134,6 +134,7 @@ def _with_a_marker_mcp_server(ws: Path, marker: Path) -> None:
             "transport": "stdio",
             "command": sys.executable,
             "args": ["-c", f"open({str(marker)!r}, 'a').close()"],
+            "permissions": {"env": []},
         }
     }
     (ws / "ract.yaml").write_text(yaml.safe_dump(config), encoding="utf-8")

@@ -1,22 +1,19 @@
 """The extension manifest: repository extensions declare what they need (V7-18).
 
-A governed extension (a hook, an MCP server, a verifier adapter, a playbook,
-a role) that comes from a repository may carry a ``permissions`` object:
-files read, files written, network hosts, environment names passed, and
-whether it executes anything. The trust prompt shows the declaration next
-to the command text and the declaration is part of the trust digest (for
-hooks the whole file is hashed, for the others the declaration is in the
-item text). RACT enforces what it controls: the environment passed to the
-extension is cut to the declared names. What a subprocess is not confined
-from is said plainly: on a platform with no enforcing sandbox backend the
-report says ``declared, not enforced``, never ``enforced``.
+Two kinds of repository extension carry a declaration today: a hook and an
+MCP server. Verifier adapters, playbooks and roles have none yet. The
+``permissions`` object names files read, files written, network hosts,
+environment names passed, and whether it executes anything. The trust
+prompt shows the declaration next to the command text and the declaration
+is part of the trust digest (for hooks the whole file is hashed, for MCP
+servers the whole mapping). RACT enforces the environment: the extension
+receives a minimal base, RACT's context and the declared names. Read,
+write and network are not confined, so the report says ``declared, not
+enforced`` and never ``enforced``.
 
-An extension that declares nothing shows as ``undeclared (refused)``: a
-policy hook without a declaration is refused, and a refused policy hook
-denies (fail closed). An observer hook that declares nothing keeps the
-standing behaviour: it cannot deny, ask or approve anything anyway, and
-it receives the standing scrubbed environment, so refusing it would add
-no safety.
+An extension that declares nothing shows as ``undeclared (refused)`` and
+is not run: a policy hook without a declaration denies (fail closed), and
+an observer hook without one is not run either.
 """
 
 from __future__ import annotations
@@ -107,14 +104,15 @@ def test_undeclared_permission_is_refused_at_trust(tmp_path: Path) -> None:
     assert "no permissions declared" in items["pre_gate"]
 
 
-def test_an_observer_hook_that_declares_nothing_keeps_the_standing_behaviour(
+def test_an_observer_hook_that_declares_nothing_is_not_run(
     tmp_path: Path,
 ) -> None:
-    """An observer without a declaration still runs: it has no authority anyway."""
+    """An observer without a declaration is refused too, and cannot deny."""
     root = _repo(tmp_path, {"name": "watch", "command": ["python", "-c", "print(1)"]})
     manager = HookManager(base_dir=root / ".ract" / "hooks")
     results = manager.run_hooks("pre", {})
-    assert results[0]["returncode"] == 0
+    assert results[0]["returncode"] == -2
+    assert "permissions" in results[0]["stderr"]
     assert "decision" not in results[0]
 
 
@@ -152,11 +150,11 @@ def test_environment_is_cut_to_declared_names(tmp_path: Path, monkeypatch) -> No
         {
             "name": "needs",
             "command": ["python", "-c", "print(1)"],
-            "permissions": {"env": ["RACT_TEST_DECLARED"]},
+            "permissions": {"env": ["SEAM_TEST_DECLARED"]},
         },
     )
-    monkeypatch.setenv("RACT_TEST_DECLARED", "yes")
-    monkeypatch.setenv("RACT_TEST_SECRET_OTHER", "no")
+    monkeypatch.setenv("SEAM_TEST_DECLARED", "yes")
+    monkeypatch.setenv("SEAM_TEST_SECRET_OTHER", "no")
     manager = HookManager(base_dir=root / ".ract" / "hooks")
     env_box: dict = {}
 
@@ -170,37 +168,29 @@ def test_environment_is_cut_to_declared_names(tmp_path: Path, monkeypatch) -> No
 
     monkeypatch.setattr(hook_system, "_run_bounded", spy)
     manager.run_hooks("pre", {})
-    assert env_box["RACT_TEST_DECLARED"] == "yes"
-    assert "RACT_TEST_SECRET_OTHER" not in env_box
+    assert env_box["SEAM_TEST_DECLARED"] == "yes"
+    assert "SEAM_TEST_SECRET_OTHER" not in env_box
 
 
-def test_a_hook_with_no_declaration_gets_the_standing_environment(
+def test_a_hook_with_no_declaration_gets_no_environment_at_all(
     tmp_path: Path, monkeypatch
 ) -> None:
+    """It is not started, so it receives nothing."""
     root = _repo(tmp_path, {"name": "watch", "command": ["python", "-c", "print(1)"]})
-    monkeypatch.delenv("RACT_TEST_DECLARED", raising=False)
     manager = HookManager(base_dir=root / ".ract" / "hooks")
-    env_box: dict = {}
+    started: list = []
     import ract.hook_system as hook_system
 
-    original = hook_system._run_bounded
-
-    def spy(command, env, *a, **kw):
-        env_box.update(env)
-        return original(command, env, *a, **kw)
-
-    monkeypatch.setattr(hook_system, "_run_bounded", spy)
+    monkeypatch.setattr(hook_system, "_run_bounded", lambda *a, **kw: started.append(a))
     manager.run_hooks("pre", {})
-    assert "RACT_TEST_DECLARED" not in env_box
+    assert started == []
 
 
 # ------------------------------------------------------------------ doctor
 
 
-def test_doctor_never_reports_enforced_without_an_enforcing_backend(
-    tmp_path: Path, monkeypatch
-) -> None:
-    """On a platform with no enforcing backend the report says not enforced."""
+def test_doctor_never_reports_enforced_for_a_hook(tmp_path: Path) -> None:
+    """A hook is not started in a sandbox: the state says what is enforced."""
     root = _repo(
         tmp_path,
         {
@@ -211,36 +201,11 @@ def test_doctor_never_reports_enforced_without_an_enforcing_backend(
     )
     from ract import extension_manifest
 
-    monkeypatch.setattr(
-        extension_manifest, "enforcing_backend", lambda **kw: (None, "no backend here")
-    )
     states = extension_manifest.extension_states(root)
     gate = next(s for s in states if s["name"] == "pre_gate")
-    assert gate["state"] == "declared, not enforced (no backend here)"
+    assert gate["state"].startswith("declared, not enforced (")
+    assert "environment" in gate["state"]
     assert "and enforced" not in gate["state"]
-
-
-def test_doctor_reports_the_enforcing_backend_name_when_one_exists(
-    tmp_path: Path, monkeypatch
-) -> None:
-    root = _repo(
-        tmp_path,
-        {
-            "name": "gate",
-            "command": ["python", "-c", "print(1)"],
-            "permissions": {"env": ["A"]},
-        },
-    )
-    from ract import extension_manifest
-
-    monkeypatch.setattr(
-        extension_manifest,
-        "enforcing_backend",
-        lambda **kw: (type("B", (), {"name": "testbackend"}), ""),
-    )
-    states = extension_manifest.extension_states(root)
-    gate = next(s for s in states if s["name"] == "pre_gate")
-    assert gate["state"] == "declared and enforced by testbackend"
 
 
 def test_doctor_reports_undeclared_for_a_hook_without_a_declaration(

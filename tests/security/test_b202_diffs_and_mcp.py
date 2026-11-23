@@ -67,12 +67,14 @@ def test_mcp_credentials_from_config_are_registered() -> None:
                 "mcp_servers": {
                     "local": {
                         "command": "srv",
-                        "env": {"API_TOKEN": token, "PATH": path_value},
+                        "env": {"API_TOKEN": token, "TOOL_DIRS": path_value},
+                        "permissions": {"env": []},
                     },
                     "web": {
                         "transport": "sse",
                         "url": "https://mcp.invalid/sse",
                         "headers": {"Authorization": f"Bearer {token}x"},
+                        "permissions": {"network": ["mcp.invalid"]},
                     },
                 }
             }

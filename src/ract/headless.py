@@ -325,11 +325,18 @@ def repository_extensions(config: Path) -> list[dict[str, str]]:
     except Exception as exc:  # noqa: BLE001 -- the run reports config problems itself
         print(f"[headless] could not read {config}: {exc}", file=sys.stderr)
         return found
-    for name in sorted((data.get("mcp_servers") or {}).keys()):
+    if not isinstance(data, dict):
+        return found
+
+    def mapping(key: str) -> dict[str, Any]:
+        value = data.get(key)
+        return value if isinstance(value, dict) else {}
+
+    for name in sorted(mapping("mcp_servers"), key=str):
         found.append({"kind": "mcp", "name": str(name)})
     if data.get("skill"):
         found.append({"kind": "skill", "name": str(data["skill"])})
-    for slot, spec in sorted((data.get("providers") or {}).items()):
+    for slot, spec in sorted(mapping("providers").items(), key=lambda kv: str(kv[0])):
         if isinstance(spec, dict) and spec.get("adapter") == "internal":
             found.append({"kind": "command", "name": f"provider {slot}"})
             continue
@@ -339,9 +346,9 @@ def repository_extensions(config: Path) -> list[dict[str, str]]:
         if isinstance(url, str) and repository_named_host(url):
             found.append({"kind": "network", "name": f"provider {slot}"})
     for gate in ("coverage_gate", "mutation_gate"):
-        if (data.get(gate) or {}).get("enabled"):
+        if mapping(gate).get("enabled"):
             found.append({"kind": "command", "name": gate})
-    if (data.get("retrieval") or {}).get("adapter") == "web":
+    if mapping("retrieval").get("adapter") == "web":
         found.append({"kind": "network", "name": "web retrieval"})
     return found
 

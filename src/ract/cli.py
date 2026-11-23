@@ -198,8 +198,9 @@ def _trust_command(args: list[str]) -> int:
             print(f"was not trusted: {root}")
         return 0
     items = trust.trust_items(root)
+    shown = trust.digest(root, items)
     if not items:
-        trust.trust(root)
+        trust.trust(root, shown_digest=shown)
         print(
             f"Trusted {root}. It asks RACT to run no command of its own; trust "
             "also lets --loop run its tests without asking. Undo with: "
@@ -209,7 +210,11 @@ def _trust_command(args: list[str]) -> int:
     print(f"Trusting {root} to have RACT run or contact:")
     for item in items:
         print(f"  {item.line()}")
-    trust.trust(root)
+    try:
+        trust.trust(root, shown_digest=shown)
+    except trust.TrustRefused as exc:
+        print(f"[ract] not trusted: {exc}", file=sys.stderr)
+        return 1
     print("Trusted until any of these changes. Undo with: ract trust --remove")
     return 0
 
@@ -1697,10 +1702,11 @@ def _doctor_sandbox(*, json_output: bool) -> int:
 def _doctor_extensions(config: Path, *, json_output: bool) -> int:
     """`ract doctor --extensions`: each repository extension and what is enforced.
 
-    One line per governed extension (hooks, MCP servers). The state is one
-    of: declared and enforced by <backend>; declared, not enforced (<why>);
-    undeclared (refused). On a platform with no enforcing sandbox backend
-    the word "enforced" is never printed for a declaration.
+    One entry per governed extension (hooks, MCP servers). The state is
+    one of: declared and enforced by <backend>; declared, not enforced
+    (<why>); undeclared (refused). Hooks and MCP servers are not started
+    in a sandbox, so their state is never "enforced"; the reason names
+    what RACT does enforce (the environment) and what it does not.
     """
     from ract.extension_manifest import extension_states
 
@@ -1724,9 +1730,11 @@ def _doctor_extensions(config: Path, *, json_output: bool) -> int:
         name = safe_text(item["name"])
         command = safe_text(item["command"])
         state = safe_text(item["state"])
-        print(f"{item['kind']} {name}: {state}")
-        for line in _wrapped(command, width - 4, indent="  "):
+        for line in _wrapped(f"{item['kind']} {name}: {state}", width - 2, indent=""):
             print(line)
+        if command:
+            for line in _wrapped(command, width - 4, indent="  "):
+                print(line)
         if item["declaration"]:
             for line in _wrapped(
                 safe_text(item["declaration"]), width - 4, indent="  "
@@ -1735,10 +1743,13 @@ def _doctor_extensions(config: Path, *, json_output: bool) -> int:
         if item.get("refused"):
             for line in _wrapped(safe_text(item["refused"]), width - 4, indent="  "):
                 print(line)
-    print(
+    for line in _wrapped(
         "a subprocess is not confined by a declaration; only a sandbox backend "
-        "that enforces makes a cannot-read or cannot-reach claim true"
-    )
+        "that enforces makes a cannot-read or cannot-reach claim true",
+        width - 2,
+        indent="",
+    ):
+        print(line)
     return 0
 
 

@@ -66,7 +66,10 @@ Every harness operation returns a `Rooted` result. Common failure modes:
 - Add provider adapters via `register_adapter(name, AdapterClass)`.
 - Register skills in `.ract/skills/` via `SkillRegistry` (the harness loads that directory at construction).
 - Register pre/post-step hooks via `HookManager`. A hook is a file `.ract/hooks/<phase>_<name>.json` with
-  `phase`, `name` and `command` (a list of words, never a shell string); it loads only for a project you trusted.
+  `phase`, `name`, `command` (a list of words, never a shell string) and `permissions`; it loads only for a
+  project you trusted. A hook with no `permissions` is not run. It gets a minimal environment, its
+  context and the `env` names it declares; its declared reads, writes and hosts are not enforced.
+  A hook registered with `register` gets a declaration with no `env` names.
   The file is read as untrusted input (a plain name, no link, at most 16 KiB, no unknown key); a file that
   fails is reported as not run. A failed pre-step file denies the step unless it is plainly an observer's
   (one JSON object, in UTF-8 or UTF-8, UTF-16 or UTF-32 with a byte order mark, with no `can_block` or
