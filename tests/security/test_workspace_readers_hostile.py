@@ -503,7 +503,12 @@ def test_trust_items_bad_hook_is_listed_unreadable(tmp_path: Path, body: bytes) 
 
 def test_trust_items_directory_where_hook_file_is_expected(tmp_path: Path) -> None:
     _plant_dir(tmp_path, HOOK_FILE)
-    assert trust_items(tmp_path) is not None
+    items = trust_items(tmp_path)
+    # Listed so the operator sees it, never read, never a crash.
+    assert any(
+        item.kind == "hook" and item.detail.startswith("(hook file not read")
+        for item in items
+    )
 
 
 def test_trust_items_control_in_hook_command_is_shown_escaped(tmp_path: Path) -> None:

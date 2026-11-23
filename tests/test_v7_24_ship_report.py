@@ -114,10 +114,12 @@ def test_the_report_shows_every_gate_and_the_fixed_sentence(tmp_path: Path) -> N
         "report digest:",
     ):
         assert line in text, line
+    # The fixed sentence wraps to the screen width (40 to 80 columns), never cut.
     assert (
         "These checks passed. This is a record of the checks listed, not a security audit."
-        in text
+        in " ".join(text.split())
     )
+    assert all(len(line) <= 80 for line in text.splitlines())
 
 
 def test_a_report_for_a_failing_check_records_the_failure(tmp_path: Path) -> None:
