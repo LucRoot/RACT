@@ -11,8 +11,8 @@ the last feature lands and the claims check is run again on the final tip.
   `hidden-text`, `secrets`, `trust-inventory`, `provenance`, `unverified`,
   `coverage` and `mutation`. Each gate ends `pass`, `fail`, `warn` or `not_run`.
   A gate that could not run is never a pass. `ract ship check` exits 0 when
-  the blocking gates pass, 1 when one fails, and 2 when the manifest is invalid,
-  missing or untrusted. Adapter gates are not in this release.
+  every blocking gate passes. It exits 1 when a blocking gate fails, does not run or warns,
+  and 2 when the manifest is invalid, missing or untrusted. Adapter gates are not in this release.
 - **Ship report, approval and verify.** `ract ship report` writes a report with
   the commit, the gate results and a digest. `ract ship approve` records a
   person's approval at a terminal. `ract ship verify` checks the report against
@@ -48,7 +48,8 @@ the last feature lands and the claims check is run again on the final tip.
   `ract.yaml`, stops a run when its time is up. A running subprocess is not
   interrupted when the limit is reached.
 - **Resumed runs check what they started on.** A resumed run is refused when the
-  RACT version changed, unless you pass `--accept-version-change`. A changed
+  RACT minor or major version changed, unless you pass `--accept-version-change`. A patch
+  version change resumes with a notice. A changed
   provider or model is asked about first.
 - **Policy hooks.** A pre-step hook marked `"can_block": true` can deny a step or
   ask you about it. It cannot approve a step.
