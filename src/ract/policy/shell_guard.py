@@ -55,6 +55,58 @@ _SWITCH_PROGRAMS = {
     "takeown",
     "icacls",
 }
+# Options whose value is never a place (a header, a user, a pattern, a separator).
+_NOT_PLACES: dict[str, frozenset[str]] = {
+    "curl": frozenset(
+        {
+            "-H",
+            "--header",
+            "-u",
+            "--user",
+            "-d",
+            "--data",
+            "--data-raw",
+            "--data-binary",
+            "--data-urlencode",
+            "-A",
+            "--user-agent",
+            "-e",
+            "--referer",
+            "-X",
+            "--request",
+            "-w",
+            "--write-out",
+            "-b",
+            "--cookie",
+            "-F",
+            "--form",
+            "--resolve",
+            "-x",
+            "--proxy",
+        }
+    ),
+    "wget": frozenset(
+        {"--header", "-U", "--user-agent", "--user", "--password", "--referer"}
+    ),
+    "rsync": frozenset(
+        {
+            "--exclude",
+            "--include",
+            "--filter",
+            "-f",
+            "-e",
+            "--rsh",
+            "--chmod",
+            "--chown",
+        }
+    ),
+    "tar": frozenset(
+        {"--exclude", "--include", "--transform", "--owner", "--group", "--mode"}
+    ),
+    "unzip": frozenset({"-x"}),
+    "sort": frozenset({"-t", "--field-separator", "-k", "--key"}),
+    "install": frozenset({"-m", "--mode", "-o", "--owner", "-g", "--group"}),
+}
 _ENV_WORD = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
 
 _DELETE = {
@@ -142,17 +194,32 @@ def _name(word: str) -> str:
 
 
 def _place_words(
-    args: list[str], *, symbolic_modes: bool = False, switches: bool = False
+    args: list[str],
+    *,
+    symbolic_modes: bool = False,
+    switches: bool = False,
+    not_places: frozenset[str] = frozenset(),
+    owner_first: bool = False,
 ) -> list[str]:
-    """Every word of *args* that can name a place (see the module docstring)."""
+    """Every word of *args* that can name a place (see the module docstring).
+
+    *not_places* are options whose value is never a place (a header, a user,
+    a pattern, a separator): their value is skipped, attached or not. With
+    *owner_first*, the first operand is an owner (``user:group``), not a place.
+    """
     windows = sys.platform == "win32"
     out: list[str] = []
     after_dashes = False
+    skip_next = False
+    owner_pending = owner_first
     for word in args:
+        if skip_next:
+            skip_next = False
+            continue
         if not after_dashes and word == "--":
             after_dashes = True
             continue
-        if "://" in word:
+        if "://" in word and not word.lower().startswith("rsync://"):
             continue
         if not after_dashes and switches and windows and _WINDOWS_SWITCH.match(word):
             _switch, _sep, value = word.partition(":")
@@ -162,21 +229,34 @@ def _place_words(
         if not after_dashes and word.startswith("-") and len(word) > 1:
             if symbolic_modes and re.fullmatch(r"-[rwxXst]+", word):
                 continue
-            _option, eq, value = word.partition("=")
+            option, eq, value = word.partition("=")
+            if option in not_places or (
+                not option.startswith("--") and option[:2] in not_places
+            ):
+                # The value is not a place: skip it, attached or next.
+                if not eq and not (not option.startswith("--") and len(option) > 2):
+                    skip_next = True
+                continue
             if eq:
                 out.append(value)
                 continue
-            # A path attached to an option cluster: -t/etc, -o.., -C..\x
-            cut = min((i for i, c in enumerate(word) if c in "/\\."), default=None)
-            if cut is not None and cut > 1:
-                out.append(word[cut:])
+            # A path attached to an option cluster: -t/etc, -o.., -C..\x, -tD:x
+            cuts = [i for i, c in enumerate(word) if c in "/\\." and i > 1]
+            drive = re.search(r"[A-Za-z]:", word[2:])
+            if drive:
+                cuts.append(drive.start() + 2)
+            if cuts:
+                out.append(word[min(cuts) :])
+            continue
+        if owner_pending:
+            owner_pending = False
             continue
         out.append(word)
     return out
 
 
 def _judge_target(
-    word: str, workspace: Path, verb: str, *, deleting: bool
+    word: str, workspace: Path, verb: str, *, deleting: bool, remote: bool = False
 ) -> str | None:
     if word.strip() == "":
         return f"it would {verb} an empty target"
@@ -185,7 +265,11 @@ def _judge_target(
             f"it would {verb} {word!r}, which only a shell would expand; commands "
             "run without a shell, so it is refused rather than guessed"
         )
-    if _REMOTE.match(word) and not re.match(r"^[A-Za-z]:", word):
+    if remote and (
+        (_REMOTE.match(word) and not re.match(r"^[A-Za-z]:", word))
+        or "::" in word
+        or word.lower().startswith("rsync://")
+    ):
         return f"it would {verb} {word!r}, a remote target that cannot be checked"
     if re.fullmatch(r"[A-Za-z]:[\\/]?", word):
         return f"it would {verb} a whole drive"
@@ -209,10 +293,15 @@ def _judge_target(
 
 
 def _judge_all(
-    words: list[str], workspace: Path, verb: str, *, deleting: bool = False
+    words: list[str],
+    workspace: Path,
+    verb: str,
+    *,
+    deleting: bool = False,
+    remote: bool = False,
 ) -> str | None:
     for word in words:
-        why = _judge_target(word, workspace, verb, deleting=deleting)
+        why = _judge_target(word, workspace, verb, deleting=deleting, remote=remote)
         if why:
             return why
     return None
@@ -233,7 +322,8 @@ def _git(args: list[str], env: dict[str, str], workspace: Path) -> str | None:
         i += 1
     rest = args[i:]
     if rest[:1] == ["clean"]:
-        return _judge_all(places + _place_words(rest[1:]), workspace, "clean")
+        words = _place_words(rest[1:], not_places=frozenset({"-e", "--exclude"}))
+        return _judge_all(places + words, workspace, "clean")
     if rest[:2] == ["worktree", "remove"]:
         return _judge_all(
             places + _place_words(rest[2:]), workspace, "remove", deleting=True
@@ -297,7 +387,7 @@ def judge(
             return _judge_all(_place_words(rest), workspace, "write to")
         return None
     if name == "tar" and any(
-        w == "--absolute-names"
+        (w.startswith("--abs") and "--absolute-names".startswith(w.split("=")[0]))
         or (w.startswith("-") and not w.startswith("--") and "P" in w[1:])
         or (not w.startswith("-") and i == 0 and "P" in w)
         for i, w in enumerate(args)
@@ -312,10 +402,18 @@ def judge(
         )
     if name in _OTHER:
         modes = name in {"chmod", "chown", "chgrp", "chattr"}
+        reference = any(w.startswith("--reference") for w in args)
         return _judge_all(
-            _place_words(args, symbolic_modes=modes, switches=switches),
+            _place_words(
+                args,
+                symbolic_modes=modes,
+                switches=switches,
+                not_places=_NOT_PLACES.get(name, frozenset()),
+                owner_first=name in {"chown", "chgrp"} and not reference,
+            ),
             workspace,
             "write to or change",
+            remote=name == "rsync",
         )
     return None
 
