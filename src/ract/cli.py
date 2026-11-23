@@ -192,14 +192,16 @@ def _trust_command(args: list[str]) -> int:
             print(trust.visible(key))
         return 0
     if parsed.remove:
-        if trust.untrust(root):
+        if trust.untrust(root, config_path=parsed.config.resolve()):
             print(f"no longer trusted: {root}")
         else:
             print(f"was not trusted: {root}")
         return 0
-    items = trust.trust_items(root)
+    config_path = parsed.config.resolve()
+    items = trust.trust_items(root, config_path=config_path)
+    shown = trust.digest(root, items, config_path=config_path)
     if not items:
-        trust.trust(root)
+        trust.trust(root, shown_digest=shown, config_path=config_path)
         print(
             f"Trusted {root}. It asks RACT to run no command of its own; trust "
             "also lets --loop run its tests without asking. Undo with: "
@@ -209,7 +211,11 @@ def _trust_command(args: list[str]) -> int:
     print(f"Trusting {root} to have RACT run or contact:")
     for item in items:
         print(f"  {item.line()}")
-    trust.trust(root)
+    try:
+        trust.trust(root, shown_digest=shown, config_path=config_path)
+    except trust.TrustRefused as exc:
+        print(f"[ract] not trusted: {exc}", file=sys.stderr)
+        return 1
     print("Trusted until any of these changes. Undo with: ract trust --remove")
     return 0
 
@@ -589,13 +595,26 @@ def _mcp_command(args: list[str]) -> int:
         _config_not_found(parsed.config)
         return 1
 
-    import yaml
+    from ract import trust
 
-    try:
-        config = yaml.safe_load(parsed.config.read_text(encoding="utf-8")) or {}
-    except yaml.YAMLError as exc:
+    # The servers are the repository's own commands: they start only for a
+    # trusted repository, as on a run, and the config is read capped and
+    # parsed bounded.
+    root = parsed.config.resolve().parent
+    config, refusal = trust.load_repository_config(root, parsed.config)
+    if refusal:
         print(
-            f"[ract] failed to parse config: {config_errors.yaml_problem(exc)}",
+            f"[ract] {trust.visible(parsed.config.name)} is not read: "
+            f"{trust.visible(refusal)}",
+            file=sys.stderr,
+        )
+        return 1
+    interactive = sys.stdin.isatty() and sys.stderr.isatty()
+    if not trust.decide(root, interactive=interactive, config_path=parsed.config):
+        print(
+            "[ract] not started: this repository is not trusted, so RACT does "
+            "not start its MCP servers. Run "
+            f"`{trust.trust_hint(root, parsed.config)}` to allow them.",
             file=sys.stderr,
         )
         return 1
@@ -1697,17 +1716,18 @@ def _doctor_sandbox(*, json_output: bool) -> int:
 def _doctor_extensions(config: Path, *, json_output: bool) -> int:
     """`ract doctor --extensions`: each repository extension and what is enforced.
 
-    One line per governed extension (hooks, MCP servers). The state is one
-    of: declared and enforced by <backend>; declared, not enforced (<why>);
-    undeclared (refused). On a platform with no enforcing sandbox backend
-    the word "enforced" is never printed for a declaration.
+    One entry per governed extension (hooks, MCP servers). The state is
+    one of: declared and enforced by <backend>; declared, not enforced
+    (<why>); undeclared (refused). Hooks and MCP servers are not started
+    in a sandbox, so their state is never "enforced"; the reason names
+    what RACT does enforce (the environment) and what it does not.
     """
     from ract.extension_manifest import extension_states
 
     import shutil
 
     root = Path(config).resolve().parent
-    states = extension_states(root)
+    states = extension_states(root, config_path=Path(config).resolve())
     if json_output:
         print(json.dumps({"extensions": states}, indent=2))
         return 0
@@ -1724,9 +1744,11 @@ def _doctor_extensions(config: Path, *, json_output: bool) -> int:
         name = safe_text(item["name"])
         command = safe_text(item["command"])
         state = safe_text(item["state"])
-        print(f"{item['kind']} {name}: {state}")
-        for line in _wrapped(command, width - 4, indent="  "):
+        for line in _wrapped(f"{item['kind']} {name}: {state}", width - 2, indent=""):
             print(line)
+        if command:
+            for line in _wrapped(command, width - 4, indent="  "):
+                print(line)
         if item["declaration"]:
             for line in _wrapped(
                 safe_text(item["declaration"]), width - 4, indent="  "
@@ -1735,10 +1757,13 @@ def _doctor_extensions(config: Path, *, json_output: bool) -> int:
         if item.get("refused"):
             for line in _wrapped(safe_text(item["refused"]), width - 4, indent="  "):
                 print(line)
-    print(
+    for line in _wrapped(
         "a subprocess is not confined by a declaration; only a sandbox backend "
-        "that enforces makes a cannot-read or cannot-reach claim true"
-    )
+        "that enforces makes a cannot-read or cannot-reach claim true",
+        width - 2,
+        indent="",
+    ):
+        print(line)
     return 0
 
 
@@ -5649,6 +5674,7 @@ def main(argv: list[str] | None = None) -> int:
         if not _trust.confirm_loop(
             args.config.resolve().parent,
             interactive=sys.stdin.isatty() and sys.stderr.isatty(),
+            config_path=args.config.resolve(),
         ):
             console.error(
                 "not run: --loop runs this project's tests. hint: run `ract trust` "

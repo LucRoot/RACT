@@ -24,7 +24,7 @@ from typing import Any
 PARSE_SECONDS = 5.0
 """The limit for one parse. An honest manifest or workflow file parses in milliseconds."""
 
-KINDS = ("toml", "json", "yaml", "workflow-uses")
+KINDS = ("toml", "json", "yaml", "yaml-config", "workflow-uses")
 
 
 class Unparsed(Exception):
@@ -41,6 +41,9 @@ def parse(kind: str, text: str, *, seconds: float = PARSE_SECONDS) -> Any:
     ``toml``, ``json`` and ``yaml`` return the parsed data (TOML dates come back as strings;
     YAML aliases are refused by the workflow walker, and ``yaml`` here is one ``safe_load`` of
     a size-capped read).
+    ``yaml-config`` is the same load for a repository's config: anchors are
+    allowed, and a file whose aliases would expand far past what its text
+    could hold is refused before anything is built from it.
     ``workflow-uses`` returns ``[[value, line], ...]``, every ``uses`` key with a scalar value,
     sorted by line; a file that uses YAML aliases is refused (aliases are not followed).
     """
@@ -112,6 +115,66 @@ def _workflow_uses(text: str) -> list[list[Any]]:
     return sorted(found, key=lambda item: int(item[1]))
 
 
+# How many nodes a config may expand to, per character of its text. An
+# anchor used a few times stays far below it; nested aliases that multiply
+# (a file a few hundred bytes long that expands to millions of nodes) do not.
+_EXPANSION_PER_CHAR = 4
+
+
+def _yaml_config(text: str) -> Any:
+    """One YAML document. Anchors are allowed; an expansion past the budget is refused.
+
+    The size each node would have once every alias is expanded is counted
+    over the composed graph, each node once, so the count itself is fast
+    even for a file built to explode. A file whose expanded size passes
+    ``_EXPANSION_PER_CHAR`` nodes per character, or whose aliases loop
+    back on themselves, is refused with "aliases are not followed".
+    """
+    import yaml
+
+    loader = yaml.SafeLoader(text)
+    try:
+        root = loader.get_single_node()
+        if root is None:
+            return None
+        budget = _EXPANSION_PER_CHAR * len(text) + 64
+        size: dict[int, int] = {}
+        open_nodes: set[int] = set()
+        stack: list[tuple[Any, bool]] = [(root, False)]
+        while stack:
+            node, children_done = stack.pop()
+            key = id(node)
+            if children_done:
+                open_nodes.discard(key)
+                total = 1 + sum(size[id(child)] for child in _children(node))
+                if total > budget:
+                    raise ValueError("aliases are not followed")
+                size[key] = total
+                continue
+            if key in size:
+                continue
+            if key in open_nodes:
+                raise ValueError("aliases are not followed")  # a loop
+            open_nodes.add(key)
+            stack.append((node, True))
+            for child in _children(node):
+                if id(child) not in size:
+                    stack.append((child, False))
+        return loader.construct_document(root)
+    finally:
+        loader.dispose()
+
+
+def _children(node: Any) -> list[Any]:
+    import yaml
+
+    if isinstance(node, yaml.MappingNode):
+        return [part for pair in node.value for part in pair]
+    if isinstance(node, yaml.SequenceNode):
+        return list(node.value)
+    return []
+
+
 def _child(kind: str, text: str) -> dict[str, Any]:
     try:
         if kind == "toml":
@@ -124,6 +187,18 @@ def _child(kind: str, text: str) -> dict[str, Any]:
             import yaml
 
             return {"data": yaml.safe_load(text)}
+        if kind == "yaml-config":
+            import yaml
+
+            try:
+                return {"data": _yaml_config(text)}
+            except yaml.MarkedYAMLError as exc:
+                # The line, column and the parser's own words, never the text.
+                mark = exc.problem_mark
+                if mark is not None and exc.problem:
+                    where = f"line {mark.line + 1}, column {mark.column + 1}"
+                    return {"error": f"{where}: {exc.problem}"}
+                return {"error": f"not readable: {type(exc).__name__}"}
         if kind == "workflow-uses":
             return {"data": _workflow_uses(text)}
         return {"error": f"unknown parse kind: {kind}"}

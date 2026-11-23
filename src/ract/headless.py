@@ -309,6 +309,36 @@ def _unsupported(args: argparse.Namespace) -> str | None:
     return None
 
 
+def repository_trusted(
+    config: Path, *, bare: bool, trust_project: bool
+) -> tuple[bool, str]:
+    """Whether a headless run may use the repository's own extensions.
+
+    Trust is decided on the config the run loads. ``--bare`` never loads
+    them; ``--trust-project`` grants them for this process, except when an
+    item RACT could not read or check is refused: then nothing is loaded
+    and the second value says why.
+    """
+    from ract import trust
+
+    config_path = Path(config).resolve()
+    root = config_path.parent
+    if bare:
+        return False, ""
+    items = trust.trust_items(root, config_path=config_path)
+    refused = trust.refused_items(items)
+    if refused:
+        return False, (
+            "RACT could not read or check "
+            + "; ".join(item.line() for item in refused)
+            + ", so it loads none of this repository's extensions"
+        )
+    if trust_project:
+        trust.allow_for_this_process(root, config_path=config_path)
+        return True, ""
+    return trust.is_trusted(root, config_path=config_path), ""
+
+
 def repository_extensions(config: Path) -> list[dict[str, str]]:
     """Extensions the repository supplies, as session.started lists them."""
     from ract.trust import repository_named_host
@@ -325,11 +355,18 @@ def repository_extensions(config: Path) -> list[dict[str, str]]:
     except Exception as exc:  # noqa: BLE001 -- the run reports config problems itself
         print(f"[headless] could not read {config}: {exc}", file=sys.stderr)
         return found
-    for name in sorted((data.get("mcp_servers") or {}).keys()):
+    if not isinstance(data, dict):
+        return found
+
+    def mapping(key: str) -> dict[str, Any]:
+        value = data.get(key)
+        return value if isinstance(value, dict) else {}
+
+    for name in sorted(mapping("mcp_servers"), key=str):
         found.append({"kind": "mcp", "name": str(name)})
     if data.get("skill"):
         found.append({"kind": "skill", "name": str(data["skill"])})
-    for slot, spec in sorted((data.get("providers") or {}).items()):
+    for slot, spec in sorted(mapping("providers").items(), key=lambda kv: str(kv[0])):
         if isinstance(spec, dict) and spec.get("adapter") == "internal":
             found.append({"kind": "command", "name": f"provider {slot}"})
             continue
@@ -339,9 +376,9 @@ def repository_extensions(config: Path) -> list[dict[str, str]]:
         if isinstance(url, str) and repository_named_host(url):
             found.append({"kind": "network", "name": f"provider {slot}"})
     for gate in ("coverage_gate", "mutation_gate"):
-        if (data.get(gate) or {}).get("enabled"):
+        if mapping(gate).get("enabled"):
             found.append({"kind": "command", "name": gate})
-    if (data.get("retrieval") or {}).get("adapter") == "web":
+    if mapping("retrieval").get("adapter") == "web":
         found.append({"kind": "network", "name": "web retrieval"})
     return found
 
@@ -678,7 +715,6 @@ def _run(
     err: TextIO,
 ) -> int:
     from ract.session_turn import TurnRequest, run_turn
-    from ract.trust import allow_for_this_process, is_trusted
     from ract.turn_context import CancelSignal, repository_extensions_off
 
     cancel = CancelSignal()
@@ -718,10 +754,11 @@ def _run(
     # A trusted repository's extensions run (`ract trust` was the operator's
     # decision); `--bare` loads none even then. An untrusted one: none, and
     # nobody is asked (S-025).
-    root = Path(args.config).resolve().parent
-    trusted = not args.bare and (args.trust_project or is_trusted(root))
-    if trusted and args.trust_project:
-        allow_for_this_process(root)
+    trusted, refused_why = repository_trusted(
+        Path(args.config), bare=args.bare, trust_project=args.trust_project
+    )
+    if refused_why:
+        print(f"note: {refused_why}", file=err, flush=True)
 
     def work() -> None:
         try:
@@ -742,7 +779,7 @@ def _run(
     previous = _install_terminate_handlers(on_terminate)
     started = time.monotonic()
     provider, model = _provider_and_model(Path(args.config))
-    reason = "--bare" if args.bare else "the project is not trusted"
+    reason = "--bare" if args.bare else (refused_why or "the project is not trusted")
     skipped = (
         []
         if trusted

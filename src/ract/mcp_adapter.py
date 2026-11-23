@@ -10,7 +10,9 @@ left as extensions.
 """
 
 import json
+import os
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -90,7 +92,12 @@ class McpAdapter:
 
 
 class StdioMcpClient(McpAdapter):
-    """Connect to an MCP server over stdio and issue JSON-RPC requests."""
+    """Connect to an MCP server over stdio and issue JSON-RPC requests.
+
+    The server gets exactly *env* as its whole environment. Without one it
+    gets only the minimal base (``MINIMAL_CHILD_ENV``), never a copy of
+    the operator's environment.
+    """
 
     def __init__(
         self,
@@ -99,9 +106,18 @@ class StdioMcpClient(McpAdapter):
         env: dict[str, str] | None = None,
         cwd: Path | str | None = None,
     ) -> None:
+        from ract.extension_manifest import (  # noqa: PLC0415
+            Permissions,
+            cut_env_to_declaration,
+        )
+
         self.command = command
         self.args = args or []
-        self.env = env
+        self.env = (
+            env
+            if env is not None
+            else cut_env_to_declaration(dict(os.environ), Permissions(), {})
+        )
         self.cwd = Path(cwd) if cwd else None
         self._request_id = 0
 
@@ -363,6 +379,19 @@ class McpToolRegistry:
 
     def __init__(self) -> None:
         self._servers: dict[str, McpAdapter] = {}
+        # Servers that are not started, by name, with the reason in words.
+        self.refused: dict[str, str] = {}
+
+    def refuse(self, name: str, reason: str) -> None:
+        """Record that server *name* is not started, and say so on stderr."""
+        from ract.session_events import visible_text  # noqa: PLC0415
+
+        self.refused[name] = reason
+        print(
+            f"[mcp] server {visible_text(name)} is not started: {visible_text(reason)}",
+            file=sys.stderr,
+            flush=True,
+        )
 
     def register(self, name: str, adapter: McpAdapter) -> None:
         """Register an MCP server adapter under *name*."""
@@ -374,34 +403,53 @@ class McpToolRegistry:
 
     @classmethod
     def from_config(cls, config: dict[str, Any]) -> "McpToolRegistry":
-        """Build a registry from the ``mcp_servers`` section of a config dict."""
+        """Build a registry from the ``mcp_servers`` section of a config dict.
+
+        Every entry is checked field by field (``check_mcp_server``). An
+        entry that fails, or that declares no ``permissions``, is not
+        started: it is recorded in ``refused`` and said on stderr, and a
+        call to one of its tools returns that reason. A stdio server is
+        started with the cut environment: the minimal base, its declared
+        names and its own ``env``, nothing else of the operator's.
+        """
+        from ract.extension_manifest import (  # noqa: PLC0415
+            read_mcp_servers,
+            server_environment,
+        )
+
         registry = cls()
-        servers = config.get("mcp_servers", {})
-        for name, spec in servers.items():
-            if not isinstance(spec, dict):
+        for name, _raw, spec, why in read_mcp_servers(config):
+            if spec is None:
+                registry.refuse(name, why or "the server entry is not readable")
+                continue
+            if spec.permissions is None:
+                registry.refuse(
+                    name,
+                    "it declares no permissions; an MCP server must declare "
+                    "what it needs before it starts",
+                )
                 continue
             # B-202: a credential configured for a server is masked wherever
             # it would be printed, as a provider's key is.
-            _register_credentials(spec.get("env"))
-            _register_credentials(spec.get("headers"))
-            transport = spec.get("transport", "stdio")
-            if transport == "stdio":
+            _register_credentials(dict(spec.env))
+            _register_credentials(dict(spec.headers))
+            if spec.transport == "stdio":
                 registry.register(
                     name,
                     StdioMcpClient(
-                        command=spec["command"],
-                        args=spec.get("args", []),
-                        env=spec.get("env"),
-                        cwd=spec.get("cwd"),
+                        command=spec.command,
+                        args=list(spec.args),
+                        env=server_environment(spec),
+                        cwd=spec.cwd,
                     ),
                 )
-            elif transport == "sse":
+            else:
                 registry.register(
                     name,
                     SseMcpClient(
-                        url=spec["url"],
-                        headers=spec.get("headers"),
-                        timeout=float(spec.get("timeout", 60.0)),
+                        url=spec.url,
+                        headers=dict(spec.headers),
+                        timeout=spec.timeout if spec.timeout is not None else 60.0,
                     ),
                 )
         return registry
@@ -438,6 +486,17 @@ class McpToolRegistry:
                 error=f"Unqualified tool name: {qualified_name}",
             )
         server_name, tool_name = qualified_name.split("/", 1)
+        if server_name in self.refused:
+            return Rooted(
+                value=None,
+                assumption=f"MCP server '{server_name}' is started.",
+                confidence=0.0,
+                provenance=["mcp_tool_registry.call_tool"],
+                error=(
+                    f"MCP server '{server_name}' is not started: "
+                    f"{self.refused[server_name]}"
+                ),
+            )
         adapter = self._servers.get(server_name)
         if adapter is None:
             return Rooted(

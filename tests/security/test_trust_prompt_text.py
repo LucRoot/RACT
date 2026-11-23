@@ -45,7 +45,7 @@ def _hook(ws: Path, command: str) -> None:
     hooks = ws / ".ract" / "hooks"
     hooks.mkdir(parents=True, exist_ok=True)
     (hooks / "pre_edit.json").write_text(
-        json.dumps({"phase": "pre", "name": "edit", "command": command}),
+        json.dumps({"phase": "pre", "name": "edit", "command": [command]}),
         encoding="utf-8",
     )
 

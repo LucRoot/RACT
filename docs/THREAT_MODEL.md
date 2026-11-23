@@ -346,8 +346,11 @@ Read this before relying on any statement above.
 
 - No sandbox backend executes anything. The Linux backend renders a
   bubblewrap command and the macOS backend renders a Seatbelt profile; neither
-  is run, and there is no Landlock or seccomp call. The scrubbed
-  environment reaches hook commands. Step subprocesses get it only when
+  is run, and there is no Landlock or seccomp call. Hook commands and
+  stdio MCP servers get only a minimal environment, RACT's context and the
+  names they declare; one that declares nothing is not started. Their
+  declared reads, writes and hosts are not enforced. The scrubbed
+  environment reaches step subprocesses only when
   the substrate loop has a manifest and a Linux or macOS backend, which the
   `ract run` path never passes, so they inherit the full environment, as
   do the test and lint commands of loop mode. `ract doctor` says so.
@@ -363,7 +366,8 @@ Read this before relying on any statement above.
   the per-run sandbox keys and the ALM verifier keys live under `.ract/`
   inside the workspace.
 - Fixed in v0.6: `.ract/hooks/*.json` commands ran with the full
-  environment; they now get the scrubbed default allowlist.
+  environment; they got the scrubbed default allowlist, and since v0.7
+  the minimal environment and their declared names.
 - Fixed in v0.6: a repository's own commands and endpoints ran with no
   question when the operator ran `ract` in it: hook commands, MCP servers,
   an `internal` provider command, coverage and mutation gates switched on in

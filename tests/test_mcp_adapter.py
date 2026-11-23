@@ -141,6 +141,7 @@ def test_registry_from_config_builds_stdio_clients():
                 "transport": "stdio",
                 "command": "npx",
                 "args": ["-y", "@modelcontextprotocol/server-filesystem"],
+                "permissions": {"env": []},
             }
         }
     }
@@ -226,6 +227,7 @@ def test_registry_from_config_builds_sse_clients():
                 "transport": "sse",
                 "url": "http://localhost:8081/sse",
                 "headers": {"Authorization": "Bearer token"},
+                "permissions": {"network": ["localhost:8081"]},
             }
         }
     }

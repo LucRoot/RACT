@@ -1392,7 +1392,9 @@ def _usable_allowlist(path: Path) -> str | None:
 
 
 @contextmanager
-def trusted_repository_allowlist(root: Path) -> Iterator[None]:
+def trusted_repository_allowlist(
+    root: Path, config_path: Path | None = None
+) -> Iterator[None]:
     """Honor ``root``'s allowlist for this run, at its current bytes, if allowed.
 
     Allowed means the repository is trusted, or the operator answered "run
@@ -1402,7 +1404,11 @@ def trusted_repository_allowlist(root: Path) -> Iterator[None]:
 
     path = default_allowlist_path(Path(root))
     data: bytes | None = None
-    if path.is_file() and _usable_allowlist(path) is None and trust.allowed_now(root):
+    if (
+        path.is_file()
+        and _usable_allowlist(path) is None
+        and trust.allowed_now(root, config_path=config_path)
+    ):
         try:
             data = path.read_bytes()
         except OSError as exc:

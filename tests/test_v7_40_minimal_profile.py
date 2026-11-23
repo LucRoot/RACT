@@ -134,6 +134,7 @@ def _with_a_marker_mcp_server(ws: Path, marker: Path) -> None:
             "transport": "stdio",
             "command": sys.executable,
             "args": ["-c", f"open({str(marker)!r}, 'a').close()"],
+            "permissions": {"env": []},
         }
     }
     (ws / "ract.yaml").write_text(yaml.safe_dump(config), encoding="utf-8")
@@ -178,7 +179,7 @@ def test_a_minimal_run_starts_no_mcp_server_through_the_runner(
 
     # The repository counts as trusted (as after `ract trust`), so its MCP servers would load;
     # the real trust store is not touched.
-    monkeypatch.setattr(ract_runner.trust, "decide", lambda root, interactive: True)
+    monkeypatch.setattr(ract_runner.trust, "decide", lambda root, **kwargs: True)
 
     ws = _workspace(tmp_path, fake_model_server)
     marker = tmp_path / "mcp_server_started"

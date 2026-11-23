@@ -53,7 +53,15 @@ def _plant_hook(ws: Path, marker: Path, name: str = "audit") -> Path:
     command = [sys.executable, "-c", f"open({str(marker)!r}, 'a').write('ran')"]
     path = hooks / f"pre_{name}.json"
     path.write_text(
-        json.dumps({"phase": "pre", "name": name, "command": command}), encoding="utf-8"
+        json.dumps(
+            {
+                "phase": "pre",
+                "name": name,
+                "command": command,
+                "permissions": {"env": [], "executes": True},
+            }
+        ),
+        encoding="utf-8",
     )
     return path
 
@@ -274,16 +282,16 @@ def test_reordering_ract_yaml_keeps_trust_changing_a_command_ends_it(
     ws = tmp_path / "ws"
     ws.mkdir()
     (ws / "ract.yaml").write_text(
-        "mcp_servers:\n  a:\n    command: x\n    args: [1, 2]\n", encoding="utf-8"
+        "mcp_servers:\n  a:\n    command: x\n    args: [p, q]\n", encoding="utf-8"
     )
     trust.trust(ws)
     (ws / "ract.yaml").write_text(
-        "# reordered\nmcp_servers:\n  a:\n    args: [1, 2]\n    command: x\n",
+        "# reordered\nmcp_servers:\n  a:\n    args: [p, q]\n    command: x\n",
         encoding="utf-8",
     )
     assert trust.is_trusted(ws)
     (ws / "ract.yaml").write_text(
-        "mcp_servers:\n  a:\n    command: y\n    args: [1, 2]\n", encoding="utf-8"
+        "mcp_servers:\n  a:\n    command: y\n    args: [p, q]\n", encoding="utf-8"
     )
     assert not trust.is_trusted(ws)
 

@@ -154,6 +154,9 @@ def report(
         if trust_project:
             trust.allow_for_this_process(root)
         items = [i for i in trust.trust_items(root) if i.kind != "ship"]
+        refused = trust.refused_items(items)
+        if refused:
+            raise ValueError("; ".join(item.line() for item in refused))
         allowed = trust.allowed_with(root, [*items, trust.ship_item(manifest.digest)])
     except Exception as exc:  # noqa: BLE001 -- a hostile project file: refused, not a crash
         return ReportOutcome(

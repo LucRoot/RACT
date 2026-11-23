@@ -297,7 +297,14 @@ def _plant_hook(ws: Path, marker: Path) -> None:
     hooks.mkdir(parents=True, exist_ok=True)
     command = [sys.executable, "-c", f"open({str(marker)!r}, 'a').write('ran')"]
     (hooks / "pre_audit.json").write_text(
-        json.dumps({"phase": "pre", "name": "audit", "command": command}),
+        json.dumps(
+            {
+                "phase": "pre",
+                "name": "audit",
+                "command": command,
+                "permissions": {"env": [], "executes": True},
+            }
+        ),
         encoding="utf-8",
     )
 
