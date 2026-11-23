@@ -2027,6 +2027,18 @@ class Executor:
                         profile=self.profile,
                         work=work,
                     )
+                    if done.is_ok():
+                        # V7-R11: a claim in the summary (kept or dropped
+                        # below) is checked against the harness's receipts,
+                        # and the harness runs the check itself under the
+                        # grant. check_step never raises.
+                        from ract import claim_check
+
+                        claim_check.check_step(
+                            self.project_dir,
+                            work.summary or "",
+                            f"step {self._shown(index)}",
+                        )
             except Exception as exc:  # noqa: BLE001
                 info = classify_error(exc)
                 errors.append(f"{adapter.name}: {info.category} {info.message}")

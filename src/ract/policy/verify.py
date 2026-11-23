@@ -69,4 +69,37 @@ def run_named_tests(
     return list(ctx.runs), ""
 
 
-__all__ = ["named_selectors", "run_named_tests"]
+def rerun_claimed_check(
+    project: Path | str,
+    kind: str,
+    approve: Callable[[dict[str, Any]], bool] | None,
+    runner: Any = None,
+    expected_pin: str | None = None,
+    *,
+    mode: str = "ask",
+    session_approvals: Any = None,
+) -> tuple[list[Any], str]:
+    """V7-R11: run the grant's *kind* rule because the turn's answer claims it passes.
+
+    The same tier-3 path as every command (``claim_check.rerun``): the grant
+    must hold, the operator is asked in ``ask`` mode, and with nobody to ask
+    nothing runs. The runs, and why nothing ran when nothing did.
+    """
+    from ract import claim_check
+    from ract.policy import tier3
+
+    project = Path(project)
+    ctx = tier3.for_project(
+        project,
+        approve,
+        runner,
+        expected_pin=expected_pin,
+        mode=mode,
+        session_approvals=session_approvals,
+    )
+    with tier3.bound(ctx):
+        why = claim_check.rerun(project, kind)
+    return list(ctx.runs), why
+
+
+__all__ = ["named_selectors", "rerun_claimed_check", "run_named_tests"]

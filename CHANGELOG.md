@@ -10,6 +10,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- A claim that the tests pass, lint is clean or the build works now needs a receipt: a passing
+  run of the same kind that the harness recorded after the last change. Each command record keeps
+  when it started (UTC), the files it changed, and for a test run the passed, failed and skipped
+  counts (for display; the verdict reads the exit code). A file a command changes counts as a
+  change after it. The claims in
+  every step summary (also the unshown summary of a step that writes one file) and in the turn's
+  answer are checked; one without a receipt is shown as "not verified" with the reason and recorded
+  as a `claim.unverified` event, and a passing run of another kind no longer clears it. When a claim
+  has no receipt, the harness runs the grant's rule for that kind itself, asked like any tier-3
+  run and never without the grant; that run, not the model's sentence, is the receipt.
 - `ract ship check` (v0.7 WP6, ADR-0052, V7-22) reads `ract.ship.yaml` at the project root as hostile
   input (64 KiB, one YAML mapping, a closed key set; an unknown or missing key is refused and named),
   refuses it until the project is trusted (`ract trust`, or `--trust-project` for one run), and runs

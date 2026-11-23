@@ -28,17 +28,25 @@ class CheckRun:
     duration_ms: int
     # How many changes the turn had made when this run started.
     changes_seen: int
+    # V7-R11: when it started (ISO 8601 UTC) and, for a test run, its counts.
+    started: str = ""
+    test_counts: dict[str, int] | None = None
 
     @property
     def passed(self) -> bool:
         return self.exit_code == 0
 
     def to_event(self) -> dict[str, Any]:
-        return {
+        event: dict[str, Any] = {
             "command": " ".join(self.command),
             "exit_code": self.exit_code,
             "duration_ms": self.duration_ms,
         }
+        if self.started:
+            event["started"] = self.started
+        if self.test_counts is not None:
+            event["test_counts"] = dict(self.test_counts)
+        return event
 
 
 @dataclass(frozen=True)
@@ -90,7 +98,13 @@ class VerificationRecord:
         return self._changes
 
     def record(
-        self, command: list[str] | tuple[str, ...], exit_code: int, duration_ms: int
+        self,
+        command: list[str] | tuple[str, ...],
+        exit_code: int,
+        duration_ms: int,
+        *,
+        started: str = "",
+        test_counts: dict[str, int] | None = None,
     ) -> None:
         """A check command finished with ``exit_code``."""
         self._runs.append(
@@ -99,6 +113,10 @@ class VerificationRecord:
                 exit_code=int(exit_code),
                 duration_ms=int(duration_ms),
                 changes_seen=self._changes,
+                started=started if isinstance(started, str) else "",
+                test_counts=dict(test_counts)
+                if isinstance(test_counts, dict)
+                else None,
             )
         )
 
