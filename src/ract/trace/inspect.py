@@ -1,0 +1,831 @@
+"""``ract trace inspect``: the timeline of one run and its model view (V7-12).
+
+The screen follows docs/ux/v07/SCREEN_SPEC_TRACE_INSPECT.md and its golden
+captures in docs/ux/v07/golden/: a timeline of the run's steps, the requests
+by purpose with token counts, the gate decisions and the halt cause, at 80,
+60 or 40 columns (any other width is clamped into that range).
+
+``--model-view <step>`` prints one request of one step: the recorded request
+digest, whether a body was kept, and the check of the kept body against the
+digest the trace recorded for it. The three results are fixed words:
+
+- ``MODEL_VIEW_OK``: the body was kept and its digest matches the record.
+- ``MODEL_VIEW_MISMATCH``: the body was kept and does not match (or cannot
+  be read); the command exits 1 and ``ract trace verify`` reports the run
+  as not verified.
+- ``MODEL_VIEW_UNAVAILABLE``: no body was kept; shown plainly, never a
+  failure.
+
+The trace is hostile input. It is read only through the one loader
+(:func:`ract.trace.writer.read_trace_document`); every value taken from it is
+shown through the one printer (:func:`ract.trace.shown.shown_line`); every
+number is converted without trusting its type; ``--json`` is exactly one
+document written by :func:`ract.trace.shown.machine_json`.
+
+Requests are matched to steps by their place in the log: a request belongs to
+the step that was open when it was recorded (the recording path does not put
+a step id on a request). A request recorded while no step was open belongs to
+step 1 when the run has no steps at all, so a run of bare requests can still
+be viewed.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import shutil
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+RESULT_OK = "MODEL_VIEW_OK"
+RESULT_MISMATCH = "MODEL_VIEW_MISMATCH"
+RESULT_UNAVAILABLE = "MODEL_VIEW_UNAVAILABLE"
+
+INSPECT_SCHEMA = "ract.trace.inspect/1"
+
+_MIN_WIDTH, _MAX_WIDTH = 40, 80
+# A value shown on the screen is capped; the cut is counted by the printer.
+_SHOWN_CAP = 200
+# The narrowest a padded column is (so short words still line up).
+_MIN_COLUMN = 5
+
+_GREEN, _RED, _RESET = "\x1b[32m", "\x1b[31m", "\x1b[0m"
+
+
+class InspectRefused(ValueError):
+    """The trace or the request for a view is refused, in words."""
+
+
+# ---------------------------------------------------------------------------
+# Hostile values in, plain values out
+# ---------------------------------------------------------------------------
+
+
+def _shown(text: Any) -> str:
+    """Any trace-derived text as the screen shows it: escaped, one line, capped."""
+    from ract.trace.shown import shown_line  # noqa: PLC0415
+
+    return shown_line(str(text), limit=_SHOWN_CAP)
+
+
+def _count(value: Any) -> int:
+    """A non-negative count from a hostile value; anything else counts as 0."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        return 0
+    return value if 0 <= value < 10**15 else 0
+
+
+def _text(value: Any) -> str:
+    """A hostile scalar as text; a list of words is joined with spaces."""
+    if value is None:
+        return ""
+    if isinstance(value, (list, tuple)):
+        return " ".join(str(part) for part in value[:64])
+    if isinstance(value, dict):
+        return ""
+    return str(value)
+
+
+def _first(payload: dict[str, Any], *keys: str) -> str:
+    for key in keys:
+        value = _text(payload.get(key))
+        if value:
+            return value
+    return ""
+
+
+# ---------------------------------------------------------------------------
+# The view of a run
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class RequestRow:
+    position: int
+    step_index: int | None
+    purpose: str
+    request_digest: str
+    attempt: int
+    body_kept: bool
+    body_ref: str
+    body_digest: str
+    tokens_in: int = 0
+    tokens_out: int = 0
+    answered: bool = False
+
+
+@dataclass
+class StepRow:
+    index: int
+    kind: str
+    word: str = "started"
+    verdict: str = ""
+
+
+@dataclass
+class GateRow:
+    step_index: int | None
+    tool: str
+    target: str
+    tier: str
+    decision: str
+
+
+@dataclass
+class RunView:
+    run_id: str
+    label: str = ""
+    steps: list[StepRow] = field(default_factory=list)
+    requests: list[RequestRow] = field(default_factory=list)
+    gates: list[GateRow] = field(default_factory=list)
+    halt_cause: str = ""
+    halt_detail: str = ""
+    halt_exit: int | None = None
+    notes: list[str] = field(default_factory=list)
+
+    def step_requests(self, index: int) -> list[RequestRow]:
+        return [r for r in self.requests if r.step_index == index]
+
+
+_GATE_KINDS = {
+    "tool.called": "",
+    "tool.refused": "refused",
+    "sandbox.denied": "denied by the sandbox",
+    "handshake.resolved": "",
+}
+
+
+def view_from_events(events: list[Any], run_id: str = "") -> RunView:
+    """Assemble a run's timeline from loaded events (never raises on a payload)."""
+    view = RunView(run_id=run_id)
+    open_step: StepRow | None = None
+    by_step_id: dict[bytes, StepRow] = {}
+    for event in events:
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        kind = str(event.kind)
+        if not view.run_id and getattr(event, "run_id", None):
+            view.run_id = bytes(event.run_id).hex()
+        if kind == "step.started":
+            step = StepRow(
+                index=len(view.steps) + 1, kind=_first(payload, "kind", "action")
+            )
+            view.steps.append(step)
+            open_step = step
+            if getattr(event, "step_id", None):
+                by_step_id[bytes(event.step_id)] = step
+        elif kind in ("step.committed", "step.rolled_back"):
+            step_id = getattr(event, "step_id", None)
+            ended = by_step_id.get(bytes(step_id)) if step_id else None
+            ended = ended or open_step
+            if ended is not None:
+                ended.word = "done" if kind == "step.committed" else "failed"
+                ended.verdict = _first(payload, "verdict", "reason")
+                if ended is open_step:
+                    open_step = None
+        elif kind == "model.request":
+            step_index = open_step.index if open_step is not None else None
+            view.requests.append(
+                RequestRow(
+                    position=len(view.requests) + 1,
+                    step_index=step_index,
+                    purpose=_text(payload.get("purpose")) or "request",
+                    request_digest=_text(payload.get("request_digest")),
+                    attempt=_count(payload.get("attempt")) or 1,
+                    body_kept=payload.get("body_kept") is True,
+                    body_ref=_text(payload.get("body_ref")),
+                    body_digest=_first(payload, "body_digest", "request_digest"),
+                )
+            )
+        elif kind == "model.response":
+            usage = payload.get("usage")
+            usage = usage if isinstance(usage, dict) else {}
+            for request in reversed(view.requests):
+                if not request.answered:
+                    request.answered = True
+                    request.tokens_in = _count(usage.get("input_tokens"))
+                    request.tokens_out = _count(usage.get("output_tokens"))
+                    break
+        elif kind in _GATE_KINDS:
+            tier = payload.get("tier")
+            view.gates.append(
+                GateRow(
+                    step_index=open_step.index if open_step is not None else None,
+                    tool=_first(payload, "tool", "tool_id", "name")
+                    or ("approval" if kind == "handshake.resolved" else "tool"),
+                    target=_first(payload, "target", "path", "argv", "description"),
+                    tier=f"tier {tier}" if _count(tier) or tier == 0 else "",
+                    decision=_first(payload, "decision", "resolution", "status")
+                    or _GATE_KINDS[kind]
+                    or kind,
+                )
+            )
+        elif kind in ("run.completed", "run.aborted"):
+            view.halt_cause = _first(
+                payload, "termination_cause", "cause", "reason"
+            ) or ("done" if kind == "run.completed" else "stopped")
+            view.halt_detail = _first(payload, "detail", "message")
+            exit_value = payload.get("exit")
+            view.halt_exit = (
+                exit_value
+                if isinstance(exit_value, int)
+                and not isinstance(exit_value, bool)
+                and 0 <= exit_value <= 255
+                else None
+            )
+    if not view.steps and view.requests:
+        view.steps.append(StepRow(index=1, kind="run", word="recorded"))
+        for request in view.requests:
+            request.step_index = 1
+    for step in view.steps:
+        if not step.kind:
+            rows = view.step_requests(step.index)
+            step.kind = rows[0].purpose if rows else "step"
+    if not view.halt_cause:
+        view.halt_cause = "not recorded (the run has no end event)"
+    return view
+
+
+def load_run(events_path: Path, label: str = "") -> RunView:
+    """Read a trace through the one loader and assemble its view.
+
+    A trace the loader refuses is :class:`InspectRefused`, in words.
+    """
+    from ract.trace.writer import TraceDocumentRefused, read_trace_document  # noqa: PLC0415
+
+    try:
+        doc = read_trace_document(events_path)
+    except (TraceDocumentRefused, OSError, MemoryError) as exc:
+        raise InspectRefused(f"the trace could not be read: {exc}") from exc
+    view = view_from_events(list(doc.events))
+    view.label = label or view.run_id[:12] or "unknown"
+    if doc.refusal_count:
+        view.notes.append(f"{doc.refusal_count} line(s) of the trace were refused")
+    if doc.torn_tail:
+        view.notes.append("the trace ends in a torn line")
+    return view
+
+
+# ---------------------------------------------------------------------------
+# Layout
+# ---------------------------------------------------------------------------
+
+
+def screen_width(columns: int | None = None) -> int:
+    """The width to draw at: the terminal's, clamped to 40..80."""
+    if columns is None:
+        columns = shutil.get_terminal_size((80, 24)).columns
+    return max(_MIN_WIDTH, min(_MAX_WIDTH, columns))
+
+
+def _wrap(text: str, width: int, first: str = "", rest: str | None = None) -> list[str]:
+    """Words to lines of at most *width* characters; nothing is cut.
+
+    The first line starts with *first*, the others with *rest* (default the
+    same). A single word longer than the room is split, never dropped.
+    """
+    rest = first if rest is None else rest
+    if len(first) + len(text) <= width:
+        # It fits: keep the text as given (column padding included).
+        return [(first + text).rstrip()]
+    lines: list[str] = []
+    current = first
+    lead = first
+    for word in text.split(" "):
+        if not word:
+            continue
+        joined = f"{current} {word}" if current.strip() else f"{lead}{word}"
+        if len(joined) <= width:
+            current = joined
+            continue
+        if current.strip():
+            lines.append(current)
+        lead = rest
+        while len(rest) + len(word) > width:
+            room = max(1, width - len(rest))
+            lines.append(rest + word[:room])
+            word = word[room:]
+        current = f"{rest}{word}"
+    if current.strip() or not lines:
+        lines.append(current)
+    return [line.rstrip() for line in lines]
+
+
+def _columns(rows: list[list[str]]) -> list[int]:
+    """Each column's padded width: the longest cell (at least 5) plus two."""
+    widths: list[int] = []
+    for row in rows:
+        for i, cell in enumerate(row):
+            if i == len(widths):
+                widths.append(0)
+            widths[i] = max(widths[i], len(cell))
+    return [max(w, _MIN_COLUMN) + 2 for w in widths]
+
+
+def _row(cells: list[str], widths: list[int]) -> str:
+    return "".join(cell.ljust(w) for cell, w in zip(cells, widths)).rstrip()
+
+
+def _noun(count: int, one: str, many: str) -> str:
+    return f"{count:,} {one if count == 1 else many}"
+
+
+def _halt_short(view: RunView) -> str:
+    text = f"halt: {_shown(view.halt_cause)}"
+    if view.halt_exit is not None:
+        text += f" (exit {view.halt_exit})"
+    return text
+
+
+def _halt_long(view: RunView) -> str:
+    text = _shown(view.halt_cause)
+    if view.halt_detail:
+        text += f": {_shown(view.halt_detail)}"
+    if view.halt_exit is not None:
+        text += f" (exit {view.halt_exit})"
+    return text
+
+
+def render_timeline(view: RunView, width: int) -> list[str]:
+    """The timeline at *width* (80, 60 or 40 layout), as plain lines."""
+    wide, mid = width >= 80, 60 <= width < 80
+    label = _shown(view.label)
+    counts = (
+        f"{_noun(len(view.steps), 'step', 'steps')}, "
+        f"{_noun(len(view.requests), 'request', 'requests')}"
+    )
+    out: list[str] = []
+    if wide:
+        out += _wrap(f"run {label}: {counts}, {_halt_short(view)}", width, "", "  ")
+    elif mid:
+        out += _wrap(f"run {label}: {counts}", width, "", "  ")
+        out += _wrap(_halt_short(view), width, "", "  ")
+    else:
+        out += _wrap(f"run {label}", width, "", "  ")
+        out.append(counts)
+        out += _wrap(_halt_short(view), width, "", "  ")
+    for note in view.notes:
+        out += _wrap(f"note: {_shown(note)}", width, "", "  ")
+
+    out += ["", "steps"]
+    step_rows = []
+    for step in view.steps:
+        rows = view.step_requests(step.index)
+        tin = sum(r.tokens_in for r in rows)
+        tout = sum(r.tokens_out for r in rows)
+        step_rows.append(
+            (
+                step,
+                len(rows),
+                [
+                    _shown(step.kind),
+                    _shown(step.word),
+                    _noun(len(rows), "request", "requests"),
+                ],
+                f"{tin:,} in / {tout:,} out tokens",
+                f"{tin:,} in, {tout:,} out",
+            )
+        )
+    if not step_rows:
+        out.append("  (no steps recorded)")
+    widths = _columns([cells for _, _, cells, _, _ in step_rows])
+    for step, n_requests, cells, tokens, tokens_short in step_rows:
+        lead = f"  {step.index}  "
+        under = " " * len(lead)
+        if wide:
+            if n_requests:
+                line = "".join(c.ljust(w) for c, w in zip(cells, widths)) + tokens
+            else:
+                line = _row(cells[:2], widths[:2])
+            out += _wrap(line, width, lead, under)
+        elif mid:
+            out += _wrap(_row(cells[:2], widths[:2]), width, lead, under)
+            if n_requests:
+                out += _wrap(f"{cells[2]}, {tokens}", width, under)
+        else:
+            out += _wrap(f"{cells[0]}: {cells[1]}", width, f"  {step.index} ", "    ")
+            out.append(f"    requests: {n_requests:,}")
+            out += _wrap(f"tokens: {tokens_short}", width, "    ", "      ")
+        if step.verdict:
+            indent = under if width >= 60 else "    "
+            out += _wrap(
+                f"verdict: {_shown(step.verdict)}", width, indent, indent + "  "
+            )
+
+    out += ["", "requests by purpose"]
+    groups: dict[str, list[RequestRow]] = {}
+    for request in view.requests:
+        groups.setdefault(_shown(request.purpose), []).append(request)
+    if not groups:
+        out.append("  (no requests recorded)")
+    purpose_rows = []
+    for purpose, rows in groups.items():
+        tin = sum(r.tokens_in for r in rows)
+        tout = sum(r.tokens_out for r in rows)
+        purpose_rows.append(
+            (
+                [purpose, _noun(len(rows), "request", "requests")],
+                f"{tin:,} in / {tout:,} out tokens",
+                f"{tin:,} in, {tout:,} out",
+            )
+        )
+    widths = _columns([cells for cells, _, _ in purpose_rows])
+    for cells, tokens, tokens_short in purpose_rows:
+        if width >= 60:
+            out += _wrap(
+                "".join(c.ljust(w) for c, w in zip(cells, widths)) + tokens,
+                width,
+                "  ",
+                "    ",
+            )
+        else:
+            out += _wrap(f"{cells[0]}: {cells[1]}, {tokens_short}", width, "  ", "    ")
+
+    out += ["", "gate decisions"]
+    if not view.gates:
+        out.append("  (none recorded)")
+    gate_rows = []
+    for gate in view.gates:
+        where = f"step {gate.step_index}" if gate.step_index is not None else "run"
+        gate_rows.append(
+            [
+                where,
+                _shown(gate.tool),
+                _shown(gate.target),
+                gate.tier,
+                _shown(gate.decision),
+            ]
+        )
+    widths = _columns(gate_rows)
+    for where, tool, target, tier, decision in gate_rows:
+        verdict = ", ".join(part for part in (tier, decision) if part)
+        if wide:
+            cells = [where, tool, target, tier] if tier else [where, tool, target]
+            line = "".join(c.ljust(w) for c, w in zip(cells, widths)) + decision
+            out += _wrap(line, width, "  ", "    ")
+        elif mid:
+            head = "".join(c.ljust(w) for c, w in zip([where, tool], widths)) + target
+            out += _wrap(head, width, "  ", "    ")
+            under = " " * (2 + widths[0])
+            out += _wrap(verdict, width, under)
+        else:
+            out += _wrap(f"{where}, {tool} {target}".rstrip(), width, "  ", "    ")
+            out += _wrap(verdict, width, "    ")
+
+    out += ["", "halt cause"]
+    out += _wrap(_halt_long(view), width, "  ")
+    return out
+
+
+# ---------------------------------------------------------------------------
+# The model view
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class BodyCheck:
+    """What the body check found: the result word, the body size, a reason."""
+
+    result: str
+    size: int | None = None
+    reason: str = ""
+
+
+def check_body(view: RunView, request: RequestRow) -> BodyCheck:
+    """Compare a kept body with the digest the trace recorded for it.
+
+    The body file is read as untrusted data by the body store's own reader
+    (checked name, no link, size cap, closed schema). Nothing in the file
+    decides whether it is checked: only the trace's ``body_kept`` does.
+    """
+    if not request.body_kept:
+        return BodyCheck(RESULT_UNAVAILABLE)
+    from ract.trace.model_record import load_body  # noqa: PLC0415
+
+    try:
+        record = load_body(view.run_id, request.body_ref)
+        body = str(record["body"]).encode("utf-8", "surrogatepass")
+    except Exception as exc:  # noqa: BLE001 -- an unread body is a mismatch in words
+        return BodyCheck(RESULT_MISMATCH, None, _shown(f"{type(exc).__name__}: {exc}"))
+    if hashlib.sha256(body).hexdigest() == request.body_digest:
+        return BodyCheck(RESULT_OK, len(body))
+    return BodyCheck(RESULT_MISMATCH, len(body))
+
+
+def _paint(word: str, colour: bool) -> str:
+    if not colour:
+        return word
+    if word == RESULT_OK:
+        return f"{_GREEN}{word}{_RESET}"
+    if word == RESULT_MISMATCH:
+        return f"{_RED}{word}{_RESET}"
+    return word
+
+
+def render_model_view(
+    view: RunView,
+    step: int,
+    position: int,
+    check: BodyCheck,
+    width: int,
+    *,
+    colour: bool = False,
+    changed: list[str] | None = None,
+) -> list[str]:
+    """The model view of request *position* of *step*, as lines."""
+    rows = view.step_requests(step)
+    narrow = width < 60
+    label = _shown(view.label)
+    out: list[str] = []
+    if not rows:
+        out += _wrap(f"model view: run {label}, step {step}", width, "", "  ")
+        out += _wrap("no request was recorded for this step", width)
+        out.append(f"result: {_paint(RESULT_UNAVAILABLE, colour)}")
+        out += _wrap("this is not a failure: there is nothing to show.", width)
+        return out
+    request = rows[position - 1]
+    where = (
+        f"step {step}, request {position} of {len(rows)} ({_shown(request.purpose)})"
+    )
+    digest = _shown(request.request_digest[:12]) or "none recorded"
+    if narrow:
+        out += _wrap(f"model view: run {label}", width, "", "  ")
+        out += _wrap(where, width, "", "  ")
+        out += _wrap(f"digest: {digest} (first 12)", width, "", "  ")
+    else:
+        out += _wrap(f"model view: run {label}, {where}", width, "", "  ")
+        out += _wrap(f"request digest: {digest} (first 12 characters)", width, "", "  ")
+    if check.result == RESULT_UNAVAILABLE:
+        if narrow:
+            out.append("body: not kept (no prompts kept)")
+        else:
+            out += _wrap("body: not kept (the run did not keep prompts)", width)
+        out.append(f"result: {_paint(RESULT_UNAVAILABLE, colour)}")
+        out += _wrap(
+            "not a failure: only the manifest is shown."
+            if narrow
+            else "this is not a failure: only the manifest is shown.",
+            width,
+        )
+    else:
+        if check.size is None:
+            out += _wrap(f"body: kept, unreadable ({check.reason})", width, "", "  ")
+        else:
+            out.append(f"body: kept, {_noun(check.size, 'byte', 'bytes')}")
+        out.append(f"result: {_paint(check.result, colour)}")
+        if check.result == RESULT_OK:
+            out += _wrap(
+                "the body's digest matches the record."
+                if narrow
+                else "the body's digest matches the recorded digest.",
+                width,
+            )
+        else:
+            out += _wrap(
+                "the stored body does not match the record. It was changed or "
+                "damaged. trace verify exits 1."
+                if narrow
+                else "the stored body does not match the recorded digest. The body "
+                "was changed or damaged. ract trace verify reports the run as not "
+                "verified and exits 1.",
+                width,
+            )
+    if changed is not None:
+        out.append("")
+        if not changed:
+            out += _wrap(
+                "against the workspace: the manifest names no workspace file "
+                "that changed since the run.",
+                width,
+            )
+        else:
+            out += _wrap("changed in the workspace since the run (information):", width)
+            for name in changed:
+                out += _wrap(_shown(name), width, "  ", "    ")
+    return out
+
+
+def changed_sources(events_path: Path, workspace: Path) -> list[str]:
+    """Manifest items that name a workspace file which changed since the run.
+
+    Only items whose pointer is a relative path inside *workspace* are
+    compared (message items are not files). Each file is read as untrusted
+    input: no link, nothing outside the workspace, under the size cap.
+    """
+    from ract.trace.writer import read_trace_document  # noqa: PLC0415
+    from ract.untrusted_file import UntrustedFileRefused, read_untrusted  # noqa: PLC0415
+
+    doc = read_trace_document(events_path)
+    changed: list[str] = []
+    seen: set[str] = set()
+    for event in doc.events:
+        if event.kind != "context.assembled" or not isinstance(event.payload, dict):
+            continue
+        items = event.payload.get("items")
+        for item in items if isinstance(items, list) else []:
+            if not isinstance(item, dict):
+                continue
+            pointer, digest = _text(item.get("pointer")), _text(item.get("sha256"))
+            if (
+                not pointer
+                or not digest
+                or pointer in seen
+                or pointer.startswith("messages/")
+                or os.path.isabs(pointer)
+                or ".." in Path(pointer).parts
+            ):
+                continue
+            seen.add(pointer)
+            try:
+                raw = read_untrusted(workspace / pointer, root=workspace)
+            except UntrustedFileRefused as exc:
+                changed.append(f"{pointer}: not read ({exc})")
+                continue
+            if raw is None:
+                changed.append(f"{pointer}: missing")
+            elif hashlib.sha256(raw).hexdigest() != digest:
+                changed.append(pointer)
+    return changed
+
+
+def _parse_view(spec: str) -> tuple[int, int]:
+    """``STEP`` or ``STEP.N`` as (step, request position); refused in words."""
+    head, _, tail = spec.partition(".")
+    try:
+        step = int(head)
+        position = int(tail) if tail else 1
+    except ValueError:
+        raise InspectRefused(
+            f"--model-view takes a step number, or STEP.N for request N of the "
+            f"step; {_shown(spec)!s} is neither"
+        ) from None
+    if step < 1 or position < 1 or step > 10**6 or position > 10**6:
+        raise InspectRefused("--model-view numbers start at 1")
+    return step, position
+
+
+def _colour_allowed(stream: Any) -> bool:
+    if os.environ.get("NO_COLOR") or os.environ.get("TERM") == "dumb":
+        return False
+    isatty = getattr(stream, "isatty", None)
+    try:
+        return bool(isatty and isatty())
+    except (OSError, ValueError):
+        return False
+
+
+def _request_document(row: RequestRow) -> dict[str, Any]:
+    return {
+        "position": row.position,
+        "step": row.step_index,
+        "purpose": row.purpose,
+        "request_digest": row.request_digest,
+        "attempt": row.attempt,
+        "body_kept": row.body_kept,
+        "body_digest": row.body_digest,
+        "tokens_in": row.tokens_in,
+        "tokens_out": row.tokens_out,
+    }
+
+
+def run_inspect(
+    events_path: Path,
+    *,
+    label: str = "",
+    model_view: str | None = None,
+    against_workspace: bool = False,
+    workspace: Path | None = None,
+    json_output: bool = False,
+    columns: int | None = None,
+    out: Any = None,
+    err: Any = None,
+) -> int:
+    """``ract trace inspect``: exit 0, 1 for a body mismatch, 2 for a refusal."""
+    from ract.trace.shown import MachineJSONRefused, machine_json  # noqa: PLC0415
+
+    stream = out if out is not None else sys.stdout
+    errors = err if err is not None else sys.stderr
+    try:
+        view = load_run(events_path, label)
+        selected = _parse_view(model_view) if model_view is not None else None
+        if selected is not None:
+            step, position = selected
+            if step > len(view.steps):
+                raise InspectRefused(
+                    f"run {_shown(view.label)} has no step {step} "
+                    f"({_noun(len(view.steps), 'step', 'steps')})"
+                )
+            rows = view.step_requests(step)
+            if rows and position > len(rows):
+                raise InspectRefused(
+                    f"step {step} has {_noun(len(rows), 'request', 'requests')}; "
+                    f"there is no request {position}"
+                )
+    except InspectRefused as exc:
+        print(f"[ract] {exc}", file=errors)
+        return 2
+    check: BodyCheck | None = None
+    changed: list[str] | None = None
+    if selected is not None:
+        step, position = selected
+        rows = view.step_requests(step)
+        check = (
+            check_body(view, rows[position - 1])
+            if rows
+            else BodyCheck(RESULT_UNAVAILABLE)
+        )
+        if against_workspace:
+            try:
+                changed = changed_sources(events_path, workspace or Path.cwd())
+            except Exception as exc:  # noqa: BLE001 -- information only; say why
+                changed = [
+                    f"the workspace could not be compared ({type(exc).__name__})"
+                ]
+    exit_code = 1 if check is not None and check.result == RESULT_MISMATCH else 0
+    if json_output:
+        document: dict[str, Any] = {
+            "schema": INSPECT_SCHEMA,
+            "run_id": view.run_id,
+            "label": view.label,
+            "steps": [
+                {
+                    "index": s.index,
+                    "kind": s.kind,
+                    "result": s.word,
+                    "verdict": s.verdict,
+                    "requests": len(view.step_requests(s.index)),
+                    "tokens_in": sum(r.tokens_in for r in view.step_requests(s.index)),
+                    "tokens_out": sum(
+                        r.tokens_out for r in view.step_requests(s.index)
+                    ),
+                }
+                for s in view.steps
+            ],
+            "requests": [_request_document(r) for r in view.requests],
+            "gate_decisions": [
+                {
+                    "step": g.step_index,
+                    "tool": g.tool,
+                    "target": g.target,
+                    "tier": g.tier,
+                    "decision": g.decision,
+                }
+                for g in view.gates
+            ],
+            "halt": {
+                "cause": view.halt_cause,
+                "detail": view.halt_detail,
+                "exit": view.halt_exit,
+            },
+            "notes": view.notes,
+        }
+        if selected is not None and check is not None:
+            document["model_view"] = {
+                "step": selected[0],
+                "request": selected[1],
+                "result": check.result,
+                "body_bytes": check.size,
+                "reason": check.reason,
+                "changed_in_workspace": changed,
+            }
+        try:
+            print(machine_json(document), file=stream)
+        except MachineJSONRefused as exc:
+            print(f"[ract] {exc}", file=errors)
+            return 2
+        return exit_code
+    width = screen_width(columns)
+    lines = render_timeline(view, width)
+    if selected is not None and check is not None:
+        lines.append("")
+        lines += render_model_view(
+            view,
+            selected[0],
+            selected[1],
+            check,
+            width,
+            colour=_colour_allowed(stream),
+            changed=changed,
+        )
+    for line in lines:
+        print(line, file=stream)
+    return exit_code
+
+
+__all__ = [
+    "INSPECT_SCHEMA",
+    "RESULT_MISMATCH",
+    "RESULT_OK",
+    "RESULT_UNAVAILABLE",
+    "BodyCheck",
+    "InspectRefused",
+    "RunView",
+    "check_body",
+    "load_run",
+    "render_model_view",
+    "render_timeline",
+    "run_inspect",
+    "screen_width",
+    "view_from_events",
+]

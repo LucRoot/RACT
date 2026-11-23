@@ -19,5 +19,4 @@ gate decisions
           tier 3, approved once
 
 halt cause
-  T5 budget: the time limit ran out
-  during step 2 (exit 4)
+  T5 budget: the time limit ran out during step 2 (exit 4)

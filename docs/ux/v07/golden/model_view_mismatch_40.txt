@@ -3,6 +3,6 @@ step 2, request 1 of 2 (edit)
 digest: 9b1c3e5f7a20 (first 12)
 body: kept, 812 bytes
 result: MODEL_VIEW_MISMATCH
-the stored body does not match
-the record. It was changed or
-damaged. trace verify exits 1.
+the stored body does not match the
+record. It was changed or damaged. trace
+verify exits 1.

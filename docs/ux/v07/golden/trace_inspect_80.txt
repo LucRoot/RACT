@@ -10,8 +10,8 @@ requests by purpose
   edit   2 requests  1,470 in / 210 out tokens
 
 gate decisions
-  step 2  write  src/sample.py      tier 1  allowed by policy
-  step 2  run    python -m pytest   tier 3  approved once
+  step 2  write  src/sample.py     tier 1  allowed by policy
+  step 2  run    python -m pytest  tier 3  approved once
 
 halt cause
   T5 budget: the time limit ran out during step 2 (exit 4)

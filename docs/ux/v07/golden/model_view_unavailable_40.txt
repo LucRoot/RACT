@@ -3,5 +3,5 @@ step 2, request 1 of 2 (edit)
 digest: 9b1c3e5f7a20 (first 12)
 body: not kept (no prompts kept)
 result: MODEL_VIEW_UNAVAILABLE
-not a failure: only the manifest
-is shown.
+not a failure: only the manifest is
+shown.

@@ -309,7 +309,21 @@ an events file or a run folder is read as given:
   repair", below).
 - `ract trace verify <run_id> [--cold] [--json]`: verify a run's
   event-log hash chain (warm sidecar by default; `--cold` for
-  full-file replay from GENESIS).
+  full-file replay from GENESIS); a kept body whose bytes no longer
+  match the digest the trace recorded makes the run not verified
+  (exit 1).
+- `ract trace inspect <run> [--model-view STEP[.N]] [--against-workspace]
+  [--json]`: print one run's timeline (the steps, the requests by
+  purpose with token counts, the gate decisions, the halt cause) at
+  80, 60 or 40 columns. A request belongs to the step that was open
+  when it was recorded. With `--model-view`, one request of one step
+  (request N, the first by default): the request digest, whether a
+  body was kept, and the check of a kept body against the digest the
+  trace recorded for it: `MODEL_VIEW_OK`, `MODEL_VIEW_MISMATCH` (exit
+  1), or `MODEL_VIEW_UNAVAILABLE` when no body was kept, which is not a
+  failure. `--against-workspace` lists manifest items that name a
+  workspace file changed since the run, as information; today's
+  manifests name messages, not files, and the screen says so.
 
 See ADR-0015 for the design rationale and rejected alternatives, and
 `docs/RACT_v0.4.0_SUBSTRATE_SPEC.md` §6 (Substrate Layer 5) plus §11

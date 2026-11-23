@@ -1,10 +1,9 @@
 """V7-12: the screen spec for ``ract trace inspect`` (v0.7 WP2), as expected failures.
 
-The screen is not built yet: ``ract trace`` has replay, fork, diff, to-test, repair and verify, and no
-``inspect``. The spec is docs/ux/v07/SCREEN_SPEC_TRACE_INSPECT.md. The golden-content tests are written when
-the screen exists; their goldens land with the spec group. Each test is an ``xfail(strict=True)`` that names V7-11, the
-trace writer; the mark is removed when the screen lands. Every run happens in a temporary folder with the home
-and state folders pointed there, so nothing reads or writes the real ones.
+The screen exists (``ract trace inspect``, with ``--model-view`` and
+``--against-workspace``). The spec is docs/ux/v07/SCREEN_SPEC_TRACE_INSPECT.md. The strict
+expected-failure marks came off when the screen landed. Every run happens in a temporary folder with the
+home and state folders pointed there, so nothing reads or writes the real ones.
 """
 
 from __future__ import annotations
@@ -14,7 +13,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-import pytest
 
 REPO = Path(__file__).resolve().parents[1]
 SRC = REPO / "src" / "ract"
@@ -47,21 +45,11 @@ def _run(tmp_path: Path, *args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="V7-12 gap: ract trace inspect is not built; needs the trace writer (V7-11)",
-)
 def test_trace_inspect_help_exits_zero(tmp_path: Path) -> None:
     result = _run(tmp_path, "trace", "inspect", "--help")
     assert result.returncode == 0, result.stderr[-300:]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="V7-12 gap: the three model-view result names are not defined anywhere in src (needs V7-11)",
-)
 def test_model_view_result_names_are_defined() -> None:
     text = "\n".join(
         path.read_text(encoding="utf-8") for path in sorted(SRC.rglob("*.py"))

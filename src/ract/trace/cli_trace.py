@@ -605,6 +605,22 @@ def cmd_verify(args: argparse.Namespace) -> int:
         "is_healthy": result.is_healthy,
         "tamper_details": result.tamper_details,
     }
+    # V7-12: a kept body whose bytes no longer match the digest the trace
+    # recorded makes the run not verified, whatever the chain says: the
+    # record of what the model saw is part of the evidence.
+    from ract.trace.model_record import verify_kept_bodies  # noqa: PLC0415
+
+    body_problems: list[str] = []
+    try:
+        body_problems = verify_kept_bodies(log_path) or []
+    except Exception as exc:  # noqa: BLE001 -- a hostile body is a refusal, not a crash
+        body_problems = [f"the kept bodies could not be checked ({type(exc).__name__})"]
+    if body_problems:
+        payload["kept_body_problems"] = body_problems
+        if result.status in {"VALID", "TORN_TAIL"}:
+            # The chain holds but the evidence does not: not verified.
+            payload["is_valid"] = False
+            payload["is_healthy"] = False
     if args.json_output:
         print_machine(payload)
     else:
@@ -618,11 +634,46 @@ def cmd_verify(args: argparse.Namespace) -> int:
             if result.tamper_details:
                 print(f"  tamper offset: {result.tamper_details.get('offset')}")
         print(f"  reason: {result.reason}")
+        if body_problems:
+            print(f"  kept bodies: not verified ({'; '.join(body_problems[:2])})")
+    if body_problems and result.status in {"VALID", "TORN_TAIL"}:
+        # The chain holds but a kept body does not match: not verified (1),
+        # as the trace inspect screen says; a broken chain stays 2.
+        return 1
     if result.status == "TAMPERED":
         return 2
     if result.status == "INVALID":
         return 1
     return 0
+
+
+def cmd_inspect(args: argparse.Namespace) -> int:
+    """``ract trace inspect <run> [--model-view STEP[.N]]`` (V7-12)."""
+    from ract.trace.inspect import run_inspect  # noqa: PLC0415
+    from ract.trace.run_trace import TraceRefused, _plain_name, locate_trace  # noqa: PLC0415
+
+    try:
+        events = locate_trace(Path.cwd(), args.run_id, args.runs_root, allow_path=True)
+    except (TraceRefused, OSError) as exc:
+        print(f"[ract] the trace is not read: {exc}", file=sys.stderr)
+        return 2
+    if events is None:
+        print(
+            f"[ract] no trace found for {args.run_id}; a run id finds it in "
+            "the user state folder, or pass a path to an events file",
+            file=sys.stderr,
+        )
+        return 2
+    given_as_path = Path(args.run_id).exists()
+    label = args.run_id if _plain_name(args.run_id) and not given_as_path else ""
+    return run_inspect(
+        events,
+        label=label,
+        model_view=args.model_view,
+        against_workspace=args.against_workspace,
+        workspace=Path.cwd(),
+        json_output=args.json_output,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -721,7 +772,33 @@ def _trace_command(argv: list[str]) -> int:
     )
     verify_parser.add_argument("--json", action="store_true", dest="json_output")
 
+    inspect_parser = subparsers.add_parser(
+        "inspect",
+        help=(
+            "Print one run's timeline: the steps, the requests by purpose "
+            "with token counts, the gate decisions and the halt cause; "
+            "--model-view shows one step's recorded request."
+        ),
+    )
+    inspect_parser.add_argument("run_id")
+    inspect_parser.add_argument(
+        "--model-view",
+        default=None,
+        metavar="STEP[.N]",
+        help="show one step's model request (request N of the step, 1 by "
+        "default): the digest, whether a body was kept, and the digest check",
+    )
+    inspect_parser.add_argument(
+        "--against-workspace",
+        action="store_true",
+        help="with --model-view, also list the manifest items that name a "
+        "workspace file changed since the run, as information",
+    )
+    inspect_parser.add_argument("--json", action="store_true", dest="json_output")
+
     parsed = parser.parse_args(argv)
+    if parsed.verb == "inspect":
+        return cmd_inspect(parsed)
     if parsed.verb == "replay":
         return cmd_replay(parsed)
     if parsed.verb == "fork":

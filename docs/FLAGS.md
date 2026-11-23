@@ -10,6 +10,7 @@ Each flag is listed once, with the first command that accepts it and the first l
 | `--accept-version-change` | `ract run` | With --resume: allow a version, provider or model change. A run that started on another minor or major version of RACT, or with another provider or model, is otherwise |
 | `--add-provider` | `ract setup` | add one more provider to ract.yaml (the same questions; a diff first) |
 | `--after` | `ract coverage` | Path to a pytest-cov coverage.json (after). |
+| `--against-workspace` | `ract trace inspect` | with --model-view, also list the manifest items that name a workspace file changed since the run, as information |
 | `--allow-commands` | `ract ship check` | run the manifest's command gates (they run the project's own program) |
 | `--allow-debt` | `ract run` | Allow the loop to complete even if the refactor-tax ratio is breached. |
 | `--allow-load-bearing` | `ract run` | Allow writes that modify code marked with a # load-bearing: annotation. |
@@ -86,6 +87,7 @@ Each flag is listed once, with the first command that accepts it and the first l
 | `--min-percent` | `ract coverage` | Minimum required coverage percent for the after snapshot. |
 | `--min-schema` | `ract provenance verify` | Minimum acceptable schema_version. When set, the verifier refuses any sidecar labelled below this floor with a RK-DOWNGRADE-REFUSED reason -- closes the deep-audit A M-1 |
 | `--mode` | `ract run` | Run mode: default, documentation, or git. |
+| `--model-view` | `ract trace inspect` | show one step's model request (request N of the step, 1 by default): the digest, whether a body was kept, and the digest check |
 | `--module` | `ract refactor` | Restrict rename to this module (dot notation). If omitted, all module-level symbols named --old are renamed. |
 | `--mutation-current` | `ract merge-gate` | - |
 | `--mutation-previous` | `ract merge-gate` | - |

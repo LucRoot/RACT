@@ -88,6 +88,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   response text. Every string is redacted before it is written. A trace that cannot be written, or
   that would pass 64 MiB, stops the run with outcome error; RACT never deletes a trace.
   `ract trace` and `ract verify --run` find a run by its id. `docs/EVENTS.md` is now schema 12.
+- `ract trace inspect <run>` (v0.7 WP1, V7-12) prints one run's timeline at 80, 60 or 40 columns: the
+  steps, the requests by purpose with token counts, the gate decisions and the halt cause; `--json`
+  gives the same facts as one document. `--model-view STEP[.N]` shows one request of a step: its
+  digest, whether a body was kept, and the check of a kept body against the digest the trace
+  recorded (`MODEL_VIEW_OK`; `MODEL_VIEW_MISMATCH`, exit 1; `MODEL_VIEW_UNAVAILABLE` when no body was
+  kept, which is not a failure). `ract trace verify` now reports a run whose kept body no longer
+  matches its recorded digest as not verified, with exit 1.
 - `--profile minimal` on `ract run` and `ract -p` (v0.7 WP4, V7-40, V7-41): the run loads no hook, no
   MCP server and no retrieval adapter, and the step agent loop offers only the read, search, edit, write,
   patch and run-tests tools. Every safety check stays on (the path jail, the approvals, the budgets). It
