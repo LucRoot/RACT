@@ -1158,6 +1158,17 @@ records no `model.*` events and keeps no bodies; ADR-0051 D4's "always on in
 }
 ```
 
+### `policy.decided`
+
+Added in schema_version 12 (V7-R01). Emitted by the tier-3 run path
+(`src/ract/tools/tests_tool.py`) for each decision on a command. Fields:
+`verdict` (string: `deny` or `allow`), `layer` (string: `user`, `project`,
+`session`, `operator` for an answer at the terminal, or `none` when a
+built-in check refused it), `rule` (string, at most 200 characters: the
+rule that decided, or empty), `reason` (string, at most 300 characters),
+`argv_digest` (string, SHA-256 of the command's canonical JSON; the command
+itself is in the command record, not here).
+
 ## Audit round 2 documentation closure (schema_version 11, no new kind)
 
 The round-2 audit (seam 1, events and schemas) found eight kinds that were

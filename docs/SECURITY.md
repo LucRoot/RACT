@@ -57,6 +57,42 @@ A command runs only under a signed tier-3 grant and, in `ask` mode, only after y
 
 `RACT_FAKE_RUNNER` names a JSON script of results that answers each command instead of running it. It exists for RACT's own tests and walkthroughs, which never run a command; every result it gives says `runner: fake`, and a fake run never makes a turn verified.
 
+## Which rule decides
+
+Rules come from three layers, highest first: your user configuration
+(`config.yaml` in the user config folder), the project's signed policy, and
+the approvals you gave in this session. A deny beats an allow in every layer,
+whatever order the rules are written in, and a lower layer can only narrow
+what a higher one set: a project allow never lifts a user deny, and a session
+approval counts only after the project's rule has matched. A rule names the
+program by its plain name (`git`, not a path); the program is compared by
+that name however the command spells it (`bin/git.exe` is `git`), and a deny
+rule's next word must come after only options and their values, and its
+remaining words in order anywhere after that, so `[git, push]` also covers
+`git -C . push` and `[git, push, --force]` covers `git push origin --force`.
+An interpreter's clustered options are read as it reads them (`python -mpip`
+is `python -m pip`). Option aliases are not folded (`-f` is not `--force`),
+and a program name is matched as written apart from case, `.exe` and a
+python version (`pip3` is not `pip`): deny each spelling you mean. Rules
+never match the raw command text.
+
+The user file may hold:
+
+```yaml
+commands:
+  deny:
+    - [git, push]
+tier3: disabled        # or enabled (the default)
+max_mode: ask          # or allowlist (the default): a ceiling on the session mode
+```
+
+It is read with a size cap and parsed in a bounded child process. A user
+file that cannot be read, is reached through a link, or holds anything else
+refuses tier 3 (commands and web fetch) for every project until it is fixed,
+and says why. Each tier-3 decision is recorded in
+the run's trace as `policy.decided`, naming the layer and the rule. There is
+no organisation layer above the user in this release.
+
 ## Commands on Windows
 
 On Windows no backend confines a command yet. A tier-3 command (`run_tests`,

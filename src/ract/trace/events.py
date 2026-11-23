@@ -396,6 +396,9 @@ EventKind = Literal[
     "tool.invocation.pre",
     "tool.invocation.post",
     "tool.invocation.refused",
+    # v0.7 (V7-R01): a tier-3 command was denied or allowed, naming the layer
+    # and rule that decided. Producer: ract.tools.tests_tool._record_decision.
+    "policy.decided",
     # ``compensator.installed|discarded|applied|refused`` -- commit
     # compensators installed on a commit that moved HEAD and drained on a
     # non-T1 exit. Producer:

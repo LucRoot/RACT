@@ -110,14 +110,18 @@ def for_project(
     grant = load_grant(project)
     if expected_pin is not None and grant.pin != expected_pin:
         grant = suspend(grant)
-    # B-113: the session asks for a mode; the grant's max_mode caps it.
+    # B-113: the session asks for a mode; the grant's max_mode caps it, and
+    # the user layer's ceiling caps it again (V7-R01: a lower layer only tightens).
+    from ract.policy.layers import cap_mode, load_user_rules
+
     allowed = getattr(getattr(grant, "policy", None), "max_mode", "ask")
+    granted = "allowlist" if mode == "allowlist" and allowed == "allowlist" else "ask"
     return Tier3Context(
         project=project,
         grant=grant,
         approve=approve,
         runner=runner,
-        mode="allowlist" if mode == "allowlist" and allowed == "allowlist" else "ask",
+        mode=cap_mode(granted, load_user_rules()),
         expected_pin=expected_pin if expected_pin is not None else grant.pin,
         session_approvals=session_approvals,
     )

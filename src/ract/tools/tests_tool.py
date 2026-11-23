@@ -102,6 +102,14 @@ def tier3_context() -> Any:
     ctx = tier3.current()
     if ctx is None:
         raise ToolDenied("tier 3 is off for this step", tier3.NO_GRANT_HINT)
+    # V7-R01: the user layer can turn tier 3 off for every tool (commands,
+    # web fetch); a user file that cannot be read turns it off too.
+    from ract.policy.layers import load_user_rules
+
+    off = load_user_rules().allows_tier3()
+    if off:
+        _record_decision("deny", "user", "", off, ())
+        raise ToolDenied(off, "change or fix your user configuration to run tier 3")
     # G-216 W1: the pin is checked at each command, not only at the step's start.
     ctx.check_pin()
     if not ctx.grant.holds or ctx.grant.policy is None:
@@ -177,6 +185,39 @@ def run_tests(root: Path, args: RunTestsArgs) -> ToolResult:
     )
 
 
+PROJECT_LAYER = "project"
+SESSION_LAYER = "session"
+
+
+def _record_decision(
+    verdict: str, layer: str, rule: str, reason: str, argv: tuple[str, ...]
+) -> None:
+    """Record one tier-3 decision in the run's trace (``policy.decided``, V7-R01).
+
+    It names the verdict, the layer and the rule that decided; the command
+    is recorded by digest, never as text (the command record holds the argv).
+    """
+    import hashlib
+
+    from ract.canonical import dumps_jcs
+    from ract.trace.sink import emit
+
+    try:
+        argv_digest = hashlib.sha256(dumps_jcs(list(argv))).hexdigest()
+    except (TypeError, ValueError):
+        argv_digest = ""
+    emit(
+        "policy.decided",
+        {
+            "verdict": verdict,
+            "layer": layer or "none",
+            "rule": rule[:200],
+            "reason": reason[:300],
+            "argv_digest": argv_digest,
+        },
+    )
+
+
 def run_under_rule(
     root: Path,
     ctx: Any,
@@ -209,6 +250,14 @@ def run_under_rule(
         also_outside=(ctx.project,),
     )
     if match.outcome == "refused":
+        # A built-in check's reason can quote the command; only a rule's reason is kept.
+        _record_decision(
+            "deny",
+            match.layer,
+            match.rule_id or "",
+            match.reason if match.layer else "a built-in check refused the command",
+            match.argv,
+        )
         raise ToolDenied(f"refused: {match.reason}", refused_hint)
     # B-028 (D-142): a rule that names another backend never runs on this host.
     for named in (
@@ -230,6 +279,7 @@ def run_under_rule(
                 "use a rule without a backend, or wait for the backend (B-028)",
             )
     if ctx.approve is None:
+        _record_decision("deny", "none", "", "nobody can answer here", match.argv)
         # B-193: the approval nobody can answer is recorded as denied.
         turn_context.record_denial(
             "T3", " ".join(match.argv), rule=match.rule_id or "", reason=reason
@@ -306,6 +356,9 @@ def run_under_rule(
         )
         answer = ctx.approve(facts)
         if not answer:
+            _record_decision(
+                "deny", "operator", "", "declined at the terminal", match.argv
+            )
             raise ToolDenied(
                 "you declined the command; nothing ran",
                 "the model can ask again or stop",
@@ -323,6 +376,15 @@ def run_under_rule(
         raise ToolDenied(
             f"tier 3 is off: {ctx.grant.reason}; nothing ran", tier3.RESUME_HINT
         )
+    _record_decision(
+        "allow",
+        {"allow-rule": PROJECT_LAYER, "session": SESSION_LAYER}.get(
+            approved_by, "operator"
+        ),
+        match.rule_id or "",
+        approved_by,
+        match.argv,
+    )
     command_id = f"a-{uuid.uuid4().hex[:12]}"
     rooted = run_command(
         match,

@@ -108,6 +108,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   decision to you, with exit 3; nothing is ever
   allowed by the limit. `agent.max_consecutive_denials` and `agent.max_denials` in ract.yaml can
   lower the limits, never raise them. A tool that fails for another reason is not a denial.
+- Deny-wins layered precedence for tier-3 commands (V7-R01): your user configuration
+  (`config.yaml` in the user config folder) may hold deny rules for every project, `tier3: disabled`
+  and a `max_mode` ceiling; it is consulted before the project's signed policy, a deny beats an
+  allow in every layer whatever the order, and a project allow never lifts a user deny. A user file
+  that cannot be read or does not fit its keys refuses tier 3 until it is fixed. Each decision is
+  recorded in the trace as `policy.decided`, naming the layer and the rule.
 - `ract trace inspect <run>` (v0.7 WP1, V7-12) prints one run's timeline at 80, 60 or 40 columns: the
   steps, the requests by purpose with token counts, the gate decisions and the halt cause; `--json`
   gives the same facts as one document. `--model-view STEP[.N]` shows one request of a step: its

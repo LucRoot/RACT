@@ -121,6 +121,7 @@ _DANGEROUS_FLAGS = {
 }
 _FIND_EXEC = {"-exec", "-execdir", "-ok", "-okdir", "-delete"}
 _PLAIN_ARG = re.compile(r"^[A-Za-z0-9_./:=@+-]+$")
+from ract.policy.layers import PROJECT, USER, UserRules, load_user_rules, user_deny
 
 
 @dataclass(frozen=True)
@@ -137,6 +138,9 @@ class Match:
     # G-215 C3: the executable's SHA-256 when it was resolved, so the run can
     # refuse a file that changed between the classification and the spawn.
     executable_sha256: str | None = None
+    # V7-R01: the layer whose rule decided (user, project, session), empty
+    # when no rule decided (the command asks, or a built-in check refused it).
+    layer: str = ""
 
 
 def file_digest(path: str) -> str | None:
@@ -312,6 +316,89 @@ def _prefix(rule: list[str], argv: list[str]) -> bool:
     return all(a == b for a, b in zip(rule[1:], argv[1 : len(rule)]))
 
 
+def deny_matches(rule: list[str] | tuple[str, ...], argv: list[str]) -> bool:
+    """True when a deny rule covers *argv* (V7-R01): it leans toward matching.
+
+    The program is compared by its normalised name whether either side is
+    written as a path (``bin/git.exe`` is ``git``). The rule's other words
+    must then appear in *argv* in order; the only words skipped between them
+    are options (``-c``, ``--no-pager``, ``-I``) and the value right after an
+    option that takes one (``-c k=v``, ``-C dir``). So ``[git, push]`` covers
+    ``git -c k=v push origin`` and ``git -C . push``, and ``[python, -m, pip]``
+    covers ``python -I -m pip``, but ``git log push`` is not a push.
+    """
+    if not rule or not argv or _name(str(rule[0])) != _name(str(argv[0])):
+        return False
+    need = [str(word) for word in rule[1:]]
+    words = [str(word) for word in argv[1:]]
+    interpreter = _name(str(argv[0])) in {"python", "pypy"}
+    if interpreter:
+        words = _split_interpreter_options(words)
+    if not need:
+        return True
+    # The first rule word: only options and option values may come before it.
+    after_option = False
+    start = None
+    for index, word in enumerate(words):
+        if word == need[0]:
+            start = index
+            break
+        if need[0].startswith("-") and not interpreter:
+            # A rule that starts with an option ([rm, -rf]) finds it anywhere:
+            # many programs read options after their operands. An interpreter's
+            # own options end at its script; later ones belong to the script.
+            continue
+        if word.startswith("-") and len(word) > 1:
+            after_option = "=" not in word
+        elif after_option:
+            after_option = False
+        else:
+            return False
+    if start is None:
+        return False
+    # The rest, in order, anywhere after it: [git, push, --force] covers
+    # ``git push origin main --force``.
+    rest = iter(words[start + 1 :])
+    return all(word in rest for word in need[1:])
+
+
+def _split_interpreter_options(words: list[str]) -> list[str]:
+    """``-Im`` as ``-I -m`` and ``-mpip`` as ``-m pip``, as the interpreter reads them.
+
+    Only the leading options (before the first operand) are split; ``-m`` and
+    ``-c`` end the cluster, and the rest of the word is their value.
+    """
+    out: list[str] = []
+    index = 0
+    while index < len(words):
+        word = words[index]
+        if not word.startswith("-") or word == "-":
+            # An operand (the script) ends the interpreter's own options.
+            out.extend(words[index:])
+            return out
+        if word.startswith("--"):
+            out.append(word)
+            index += 1
+            continue
+        letters = word[1:]
+        for position, letter in enumerate(letters):
+            out.append(f"-{letter}")
+            if letter in "mcWX":
+                tail = letters[position + 1 :]
+                if tail:
+                    out.append(tail)
+                elif index + 1 < len(words):
+                    # A bare -X, -W, -m or -c takes the next word as its value.
+                    index += 1
+                    out.append(words[index])
+                if letter in "mc":
+                    out.extend(words[index + 1 :])
+                    return out
+                break
+        index += 1
+    return out
+
+
 def classify(
     argv: list[str] | tuple[str, ...],
     policy: Policy | None,
@@ -320,10 +407,22 @@ def classify(
     model_written: frozenset[str] = frozenset(),
     path_env: str | None = None,
     also_outside: tuple[Path, ...] = (),
+    user: UserRules | None = None,
 ) -> Match:
-    """Refuse, ask or match *argv* under *policy* for the project at *project* (D4)."""
+    """Refuse, ask or match *argv* under *policy* for the project at *project* (D4).
+
+    V7-R01: the user layer (*user*, read from the user config folder when not
+    given) is consulted before the project's rules: its tier-3 switch and its
+    deny rules win over any project allow, and a deny beats an allow in every
+    layer whatever order the rules are written in.
+    """
     project = Path(project)
     original = tuple(str(a) for a in argv)
+    if user is None:
+        user = load_user_rules()
+    off = user.allows_tier3()
+    if off:
+        return Match("refused", off, original, layer=USER)
     if not original or not original[0]:
         return Match("refused", "the command is empty", original)
     if any("\x00" in a for a in original):
@@ -415,12 +514,27 @@ def classify(
             executable,
         )
 
-    # ---- deny rules win
+    # ---- deny rules win, the user layer's first (V7-R01)
+    denied = user_deny(user, inner)
+    if denied is not None:
+        return Match(
+            "refused",
+            f"denied by your user rule {list(denied)} (user layer)",
+            original,
+            executable,
+            " ".join(denied),
+            layer=USER,
+        )
     if policy is not None:
         for rule in policy.commands.deny:
-            if _prefix(rule.argv, inner):
+            if deny_matches(rule.argv, inner):
                 return Match(
-                    "refused", f"denied by the rule {rule.argv}", original, executable
+                    "refused",
+                    f"denied by the rule {rule.argv} (project layer)",
+                    original,
+                    executable,
+                    " ".join(rule.argv),
+                    layer=PROJECT,
                 )
 
     notes: list[str] = []
@@ -472,6 +586,7 @@ def classify(
                 in_repo,
                 tuple(notes),
                 file_digest(executable),
+                layer=PROJECT,
             )
     return Match(
         "asks",
