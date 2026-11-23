@@ -106,6 +106,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   allow in every layer whatever the order, and a project allow never lifts a user deny. A user file
   that cannot be read or does not fit its keys refuses tier 3 until it is fixed. Each decision is
   recorded in the trace as `policy.decided`, naming the layer and the rule.
+- A destructive-command floor (V7-R07): for a program that deletes, overwrites, forces or recurses,
+  every target must be a plain path inside the workspace. A word a shell would expand (`$`, a
+  backtick, a leading `~`, a glob, `%NAME%`), an empty word, the filesystem root, the home folder,
+  the workspace root and any path outside the workspace are refused, whatever rule allows the
+  program. It reads command words only; a script the model writes and runs is not covered, which
+  `docs/SECURITY.md` says plainly.
 - `ract trace inspect <run>` (v0.7 WP1, V7-12) prints one run's timeline at 80, 60 or 40 columns: the
   steps, the requests by purpose with token counts, the gate decisions and the halt cause; `--json`
   gives the same facts as one document. `--model-view STEP[.N]` shows one request of a step: its

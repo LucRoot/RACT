@@ -88,6 +88,20 @@ and says why. Each tier-3 decision is recorded in
 the run's trace as `policy.decided`, naming the layer and the rule. There is
 no organisation layer above the user in this release.
 
+## Commands that delete or overwrite
+
+A command the model proposes runs as a list of words, never through a shell,
+so nothing expands `$HOME`, `~`, a glob or a command substitution. For a
+program that deletes, overwrites, forces or recurses (`rm`, `rmdir`, `del`,
+`find -delete`, `git clean -f`, `mv`, `cp`, `dd of=`, `rsync`, `chmod -R` and
+the like), every target must be a plain path inside the workspace: a word a
+shell would expand, an empty word, the filesystem root, your home folder,
+the workspace root itself and any path outside the workspace are refused,
+whatever rule allows the program. This reads the command's words only. A
+script the model writes and then runs does whatever its code says, and no
+check of command text sees inside it: the sandbox, where one enforces, is
+the real boundary, and on a platform without one nothing confines it.
+
 ## Commands on Windows
 
 On Windows no backend confines a command yet. A tier-3 command (`run_tests`,
