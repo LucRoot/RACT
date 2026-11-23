@@ -55,6 +55,8 @@ _MIN_COLUMN = 5
 # what is left out is counted and said.
 MAX_SCREEN_ROWS = 200
 MAX_JSON_ROWS = 2000
+# --against-workspace reads at most this many distinct files.
+MAX_WORKSPACE_ITEMS = 200
 
 
 class InspectRefused(ValueError):
@@ -622,6 +624,16 @@ def render_model_view(
                 else "the body's digest matches the recorded digest.",
                 width,
             )
+        elif check.chain:
+            out += _wrap(
+                "the record itself is not verified, so it cannot vouch for the "
+                "body. trace verify exits 2."
+                if narrow
+                else "the trace's hash chain does not verify, so the record cannot "
+                "vouch for the body. ract trace verify reports the run as tampered "
+                "and exits 2.",
+                width,
+            )
         else:
             out += _wrap(
                 "the stored body does not match the record. It was changed or "
@@ -642,8 +654,9 @@ def render_model_view(
             )
         else:
             out += _wrap("changed in the workspace since the run (information):", width)
-            for name in changed:
+            for name in changed[:MAX_SCREEN_ROWS]:
                 out += _wrap(_shown(name), width, "  ", "    ")
+            out += _left_out(len(changed) - MAX_SCREEN_ROWS, "changed items", width)
     return out
 
 
@@ -679,6 +692,9 @@ def changed_sources(events_path: Path, workspace: Path) -> list[str]:
     doc = read_trace_document(events_path)
     changed: list[str] = []
     seen: set[str] = set()
+    resolved: set[str] = set()
+    examined = 0
+    skipped = 0
     for event in doc.events:
         if event.kind != "context.assembled" or not isinstance(event.payload, dict):
             continue
@@ -697,6 +713,16 @@ def changed_sources(events_path: Path, workspace: Path) -> list[str]:
             ):
                 continue
             seen.add(pointer)
+            # One file is read once however it is spelled, and at most
+            # MAX_WORKSPACE_ITEMS files are read; the rest are counted.
+            real = os.path.normcase(os.path.realpath(workspace / pointer))
+            if real in resolved:
+                continue
+            if examined >= MAX_WORKSPACE_ITEMS:
+                skipped += 1
+                continue
+            resolved.add(real)
+            examined += 1
             try:
                 raw = read_untrusted(workspace / pointer, root=workspace)
             except UntrustedFileRefused as exc:
@@ -706,6 +732,11 @@ def changed_sources(events_path: Path, workspace: Path) -> list[str]:
                 changed.append(f"{pointer}: missing")
             elif hashlib.sha256(raw).hexdigest() != digest:
                 changed.append(pointer)
+    if skipped:
+        changed.append(
+            f"({skipped:,} more workspace items were not compared; at most "
+            f"{MAX_WORKSPACE_ITEMS} files are read)"
+        )
     return changed
 
 
@@ -851,7 +882,10 @@ def run_inspect(
                 "result": check.result,
                 "body_bytes": check.size,
                 "reason": check.reason,
-                "chain": check.chain or "verified",
+                # The chain is checked only before a body is called OK; say so
+                # plainly instead of claiming it verified.
+                "chain": check.chain
+                or ("verified" if check.result == RESULT_OK else "not_checked"),
                 "changed_in_workspace": changed,
             }
         try:

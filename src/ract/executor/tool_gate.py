@@ -402,7 +402,12 @@ class ToolInvocationGate:
             "budget_max": self._budget.max_invocations,
         }
         if repairs:
-            pre["repairs"] = [str(r)[:200] for r in repairs[:16]]
+            # A repair names the model's own key or tool name: hostile text.
+            # Shown through the one printer (escaped, a lone surrogate
+            # replaced), so it can never break the hash of the event.
+            from ract.trace.shown import shown_line  # noqa: PLC0415
+
+            pre["repairs"] = [shown_line(str(r), limit=200) for r in repairs[:16]]
         self._emit("tool.invocation.pre", pre)
         # ADR-0051 D6: the sink error above is suppressed for the step, but a
         # trace that could not take the pre-event has failed; the tool never runs.

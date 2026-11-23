@@ -1,9 +1,11 @@
 """The weak-model tool contract (V7-R21).
 
 A model's tool call is checked against its strict schema. Only deterministic
-repairs are applied: a key the schema does not know is stripped, and a simple
-value is coerced when its text says exactly one thing (a whole number, a
-decimal, true or false). Each repair is recorded. The repaired call is then
+repairs are applied: a simple value is coerced when its text says exactly one
+thing (a whole number, a decimal, true or false). ``repair_call`` can also
+strip a key the schema does not know, but in the agent loops such a call is
+refused in words before it gets here (the reply reader checks every key), so
+nothing is ever dropped there. Each repair is recorded. The repaired call is then
 validated again by the same schema check the tool gate uses, read-only.
 
 A call to a risky tool (a write, a delete, anything that changes the world) is

@@ -469,8 +469,9 @@ def _contract(
 ) -> tuple[ToolCall, tuple[str, ...]]:
     """V7-R21: a read tool's call after the deterministic repairs, and the repairs.
 
-    Only a tool that does not write and is declared tier 0 is repaired (an
-    unknown key stripped, short exact text coerced), and only when the result
+    Only a tool that does not write and is declared tier 0 is repaired (short
+    exact text coerced; an unknown key never gets here, the reply reader
+    refuses it in words), and only when the result
     then validates; any other call is returned as the model sent it, so the
     tier gate and every approval see exactly the model's arguments.
     """

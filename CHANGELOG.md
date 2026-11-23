@@ -94,8 +94,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   than eight times in a step (a patch or a move counts every file it touches) stops the step and
   leaves the decision to you, and the stop is recorded in the trace as `loop.stopped`. The read-only
   answer loop instead gets one turn without tools to answer from what it read; a reply that still
-  calls a tool ends it. Under `ract run --loop` a stopped step fails that iteration; the next
-  iteration, if the iteration limit allows one, starts with a fresh count.
+  calls a tool ends it. Under `ract run --loop` a stopped step ends the loop (it counts as a
+  regression); it is not retried.
 - The weak-model tool contract (V7-R21): a read tool's arguments get only deterministic repairs
   (short, exact ASCII text turned into a whole number, a finite decimal, true or false), each
   recorded on the call's `tool.invocation.pre` event in the trace, and are checked again; a tool
