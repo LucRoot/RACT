@@ -171,6 +171,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Hidden characters are escaped or refused by one set of rules (`src/ract/hidden_text.py`), shared by
+  the `hidden-text` ship gate, the trust prompt, the approval and session screens, streamed replies
+  and the trace printer. Direction controls, tag characters (U+E0000 to U+E007F), zero-width, format
+  and blank characters, private-use and unassigned code points, lone surrogates, and a variation
+  selector or joiner that no visible character takes show as `\xHH`, `\uXXXX` or `\UXXXXXXXX`
+  escapes. A selector is kept only after an emoji, in a keycap, after a CJK ideograph (U+E0100 to
+  U+E010F; a selector above that, used in some Japanese text, is shown escaped, a known false
+  positive) or after a Mongolian letter; a joiner only between emoji, after a virama or between a
+  letter and a virama of its block, or after an Arabic-script letter at the end of a word, and a
+  non-joiner after a virama or between Arabic-script letters; a script mark that draws as nothing
+  (the Duployan selector, the Tifinagh, Brahmi, Zanabazar, Soyombo and Kawi joiners) once after its
+  own script;
+  tags only as the England, Scotland and Wales flags. A character newer than the interpreter's
+  Unicode data (15.0 for Python 3.12) is shown escaped. A trust item, a prompt file from `prompts_dir`, a project
+  skill file, or an MCP server name, tool name, description or `inputSchema` string that holds a
+  direction control or a stray tag character is refused as untrusted, with the escaped text shown;
+  other hidden characters reach the model escaped, controls other than newline and tab included. A
+  skill that cannot be used is now said on stderr. The ship gate passes the three recommended
+  flags, fails an unassigned code point and the newly hidden characters, and still passes a
+  private-use character, which the screens escape.
 - Extension permissions (V7-18) apply to hooks and MCP servers. A hook or MCP server that declares
   no `permissions` is not run, an observer hook too. A declared one is started with a minimal
   environment (the program path, the system, temporary and home folders, and the locale), RACT's own

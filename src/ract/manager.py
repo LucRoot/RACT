@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ract import egress_ledger
+from ract import egress_ledger, hidden_text
 from ract.model_output import describe_output_problem, strip_reasoning
 from ract.providers.base import ProviderAdapter
 from ract.rooted import DEFAULT_CONFIDENCE_FLOOR, Rooted
@@ -188,6 +188,20 @@ class Manager:
                 confidence=0.0,
                 provenance=["manager.from_path"],
                 error=f"Failed to read prompt file: {exc}",
+            )
+        # V7-R05: the prompt file can come from the repository. A direction or tag
+        # character refuses it; other hidden characters reach the model escaped.
+        try:
+            system_prompt = hidden_text.for_model(
+                system_prompt, f"prompt file {prompt_path}"
+            )
+        except hidden_text.HiddenTextRefused as exc:
+            return Rooted(
+                value=None,
+                assumption=f"Prompt file holds no hidden characters: {prompt_path}",
+                confidence=0.0,
+                provenance=["manager.from_path"],
+                error=str(exc),
             )
         return Rooted(
             value=cls(

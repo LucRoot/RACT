@@ -364,6 +364,84 @@ class SseMcpClient(McpAdapter):
         )
 
 
+# The deepest nesting of a tool's inputSchema that is read; deeper is refused.
+_SCHEMA_DEPTH = 32
+
+
+def _schema_for_model(value: Any, depth: int = 0) -> Any:
+    """A tool's inputSchema with every string checked; HiddenTextRefused or ValueError."""
+    from ract import hidden_text  # noqa: PLC0415
+
+    if depth > _SCHEMA_DEPTH:
+        raise ValueError(f"its inputSchema nests more than {_SCHEMA_DEPTH} levels")
+    if isinstance(value, str):
+        return hidden_text.for_model(value, "a string in its inputSchema")
+    if isinstance(value, list):
+        return [_schema_for_model(item, depth + 1) for item in value]
+    if isinstance(value, dict):
+        out: dict[str, Any] = {}
+        for key, item in value.items():
+            if hidden_text.first_hidden(str(key)) is not None:
+                raise ValueError(
+                    f"a key in its inputSchema, {hidden_text.escape(str(key))}, "
+                    "holds a hidden character"
+                )
+            out[key] = _schema_for_model(item, depth + 1)
+        return out
+    return value
+
+
+def _offered_tool(server_name: str, tool: Any) -> dict[str, Any] | None:
+    """One listed tool as a model is offered it, or None when it is refused.
+
+    V7-R05: the server's name (from the repository's config), a tool's name,
+    description and inputSchema are text that reaches a model and the
+    ``ract mcp`` list. A server or tool name with any hidden character, a
+    description that is not a string, or a description or schema string
+    with a direction or tag character refuses the tool (said once on
+    stderr, escaped); other hidden characters are escaped, so the model
+    reads what a screen shows.
+    """
+    from ract import hidden_text  # noqa: PLC0415
+
+    where = f"MCP tool {hidden_text.escape(server_name)}"
+    if not isinstance(tool, dict):
+        print(
+            f"[mcp] {where}: a listed tool is not a mapping; not offered",
+            file=sys.stderr,
+        )
+        return None
+    tool = dict(tool)
+    tool_name = str(tool.get("name", ""))
+    why = None
+    if hidden_text.first_hidden(server_name) is not None:
+        why = "the server's name holds a hidden character"
+    elif hidden_text.first_hidden(tool_name) is not None:
+        why = f"its name {hidden_text.escape(tool_name)} holds a hidden character"
+    description = tool.get("description")
+    if why is None and description is not None and not isinstance(description, str):
+        why = "its description is not text"
+    if why is None:
+        try:
+            if isinstance(description, str):
+                tool["description"] = hidden_text.for_model(
+                    description, "its description"
+                )
+            if "inputSchema" in tool:
+                tool["inputSchema"] = _schema_for_model(tool["inputSchema"])
+        except (hidden_text.HiddenTextRefused, ValueError) as exc:
+            why = str(exc)
+    if why is not None:
+        print(
+            f"[mcp] {where}/{hidden_text.escape(tool_name)} is not offered: {why}",
+            file=sys.stderr,
+            flush=True,
+        )
+        return None
+    tool["name"] = f"{server_name}/{tool_name}"
+    return tool
+
+
 class McpToolRegistry:
     """Collect and dispatch calls across configured MCP servers.
 
@@ -462,10 +540,9 @@ class McpToolRegistry:
             if not tools_rooted.is_ok():
                 continue
             for tool in tools_rooted.unwrap():
-                tool = dict(tool)
-                tool_name = tool.get("name", "")
-                tool["name"] = f"{server_name}/{tool_name}"
-                unified.append(tool)
+                offered = _offered_tool(server_name, tool)
+                if offered is not None:
+                    unified.append(offered)
         return Rooted(
             value=unified,
             assumption="At least one configured MCP server is reachable.",

@@ -27,6 +27,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
+from ract.hidden_text import escape as escape_hidden
+from ract.hidden_text import sequence_cut
 from ract.redaction import StreamingRedactor, redact
 
 SCHEMA_VERSION = 2
@@ -111,10 +113,15 @@ def safe_text(text: str) -> str:
     Direction marks are replaced like control characters, for every screen
     and for streamed replies (L-141).
     """
-    return _UNSAFE.sub("\ufffd", text.replace("\r", "")).translate(_REPLACE_DIRECTION)
+    # V7-R05: every other hidden character (zero-width outside a sequence, the tag
+    # block, private use, a selector with nothing to select) is escaped by the
+    # shared rules of ract.hidden_text, before the replacements, so a joiner after
+    # a replaced character is still seen as stray.
+    escaped = escape_hidden(text.replace("\r", ""), controls=False, bidi=False)
+    return _UNSAFE.sub("\ufffd", escaped).translate(_REPLACE_DIRECTION)
 
 
-def visible_text(text: str) -> str:
+def visible_text(text: str, *, backslashes: bool = False) -> str:
     """``text`` with control characters and direction marks shown as escapes.
 
     LR:: For repository and server text the operator reads to decide or to
@@ -122,27 +129,22 @@ def visible_text(text: str) -> str:
     that such characters were there, not hide them (S-034). Newlines and tabs
     are escaped too, so one item stays one line. Nothing is removed or cut.
     Backslashes stay as they are, so Windows paths read normally. Streamed
-    model replies use ``safe_text``.
+    model replies use ``safe_text``. V7-R05: the characters escaped are those
+    of ``ract.hidden_text`` (format, tag, zero-width, private-use and stray
+    selector characters too); emoji and script sequences stay as they are.
+    With *backslashes*, a literal backslash that reads like an escape is
+    doubled, so typed text cannot pass for a real escape; only for a line
+    that is escaped once (the trust prompt, a tier 2 card), since a second
+    pass would double the escapes the first one wrote.
     """
-    out: list[str] = []
-    for ch in str(text):
-        code = ord(ch)
-        if ch in "\r\n\t":
-            out.append({"\r": "\\r", "\n": "\\n", "\t": "\\t"}[ch])
-        elif code < 0x20 or 0x7F <= code <= 0x9F:
-            out.append(f"\\x{code:02x}")
-        elif ch in _DIRECTION_MARKS:
-            out.append(f"\\u{code:04x}")
-        else:
-            out.append(ch)
-    return "".join(out)
+    return escape_hidden(str(text), backslashes=backslashes)
 
 
 # B-204: invisible format characters that can make a command read differently.
 _HIDDEN_FORMAT = frozenset(chr(code) for code in (0x200B, 0x200C, 0x200D, 0xFEFF))
 
 
-def screen_text(text: str) -> str:
+def screen_text(text: str, *, backslashes: bool = False) -> str:
     """Text for an approval screen: ``visible_text`` with zero-width characters escaped too.
 
     B-204: four screens each had a copy of an escape that passed U+061C and
@@ -151,27 +153,35 @@ def screen_text(text: str) -> str:
     character as an escape, so it cannot look different from what runs.
     """
     return "".join(
-        f"\\u{ord(ch):04x}" if ch in _HIDDEN_FORMAT else ch for ch in visible_text(text)
+        f"\\u{ord(ch):04x}" if ch in _HIDDEN_FORMAT else ch
+        for ch in visible_text(text, backslashes=backslashes)
     )
 
 
 def split_text(text: str, limit: int = MAX_DELTA_BYTES) -> list[str]:
     """Split ``text`` into pieces of at most ``limit`` UTF-8 bytes.
 
-    Splits only at character boundaries, so every piece decodes on its own.
+    Splits only at character boundaries, so every piece decodes on its own,
+    and (V7-R05) never inside an emoji or script sequence when a place
+    outside one is near, so each piece is cleaned with its sequence whole.
     """
     pieces: list[str] = []
-    current: list[str] = []
-    size = 0
-    for ch in text:
-        width = len(ch.encode("utf-8"))
-        if size + width > limit and current:
-            pieces.append("".join(current))
-            current, size = [], 0
-        current.append(ch)
-        size += width
-    if current:
-        pieces.append("".join(current))
+    start = 0
+    while start < len(text):
+        size = 0
+        end = start
+        while end < len(text):
+            width = len(text[end].encode("utf-8", "surrogatepass"))
+            if size + width > limit and end > start:
+                break
+            size += width
+            end += 1
+        if end < len(text):
+            cut = sequence_cut(text, end)
+            if cut > start:
+                end = cut
+        pieces.append(text[start:end])
+        start = end
     return pieces
 
 
@@ -369,6 +379,7 @@ class TextWriter:
         if path and not reasoning:
             self._extra["path"] = path
         self._redactor = StreamingRedactor()
+        self._held = ""
         self.emitted = ""
 
     def _emit(self, text: str) -> None:
@@ -379,12 +390,24 @@ class TextWriter:
             self.emitted += piece
 
     def feed(self, piece: str) -> None:
-        ready = self._redactor.feed(piece)
-        if ready:
-            self._emit(ready)
+        ready = self._held + self._redactor.feed(piece)
+        # V7-R05: each delta is cleaned on its own, so the last cluster is held
+        # back until the next piece: a joiner or selector that arrives next is
+        # judged with the emoji or letter before it, never as stray.
+        # A piece that ends in plain ASCII other than a keycap base (a digit, # or *)
+        # cannot be continued by a sequence, so it goes out whole.
+        last = ready[-1:]
+        if last.isascii() and last not in "0123456789#*":
+            cut = len(ready)
+        else:
+            cut = sequence_cut(ready, len(ready) - 1)
+        self._held = ready[cut:]
+        if cut:
+            self._emit(ready[:cut])
 
     def close(self) -> None:
-        rest = self._redactor.close()
+        rest = self._held + self._redactor.close()
+        self._held = ""
         if rest:
             self._emit(rest)
 

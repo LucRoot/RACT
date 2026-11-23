@@ -25,6 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ract import hidden_text
 from ract.atomic_write import write_atomic
 from ract.canonical import dumps_jcs
 from ract.console_interrupt import read_line
@@ -58,7 +59,8 @@ class TrustItem:
         sees that they were there, and the text is never cut. The digest is
         taken over the raw fields, not this line.
         """
-        return f"{self.kind} {visible(self.name)}: {visible(self.detail)}"
+        name = visible(self.name, backslashes=True)
+        return f"{self.kind} {name}: {visible(self.detail, backslashes=True)}"
 
 
 # The escaped, visible form for the trust prompt now lives in session_events,
@@ -277,7 +279,30 @@ def trust_items(
             TrustItem("network", "web retrieval", str(retrieval.get("endpoint", "")))
         )
     items.extend(_ship_items(root))
-    return items
+    return [_hidden_refused(item) for item in items]
+
+
+def _hidden_refused(item: TrustItem) -> TrustItem:
+    """The item, refused when its name or detail holds a direction or tag character.
+
+    V7-R05: such a character can make the line the operator reads differ
+    from what runs or what a model reads. The item is listed escaped and
+    keeps the repository untrusted; other hidden characters are shown
+    escaped by ``line``.
+    """
+    if item.refused:
+        return item
+    for field_name, text in (("name", item.name), ("detail", item.detail)):
+        why = hidden_text.refusal(text)
+        if why is not None:
+            return TrustItem(
+                item.kind,
+                item.name,
+                f"{item.detail} (refused: its {field_name} is untrusted text: {why})",
+                refused=True,
+                covers=item.covers,
+            )
+    return item
 
 
 def _refused_section(key: str) -> TrustItem:

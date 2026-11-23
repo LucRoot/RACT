@@ -176,7 +176,7 @@ def console_tier_2_choice(name: str, args: object, note: str = "") -> str:
             )
             for line in question_lines(name, args):
                 # B-184: the command as it runs, every character kept and escaped.
-                for part in wrap_exact(screen_text(line), width):
+                for part in wrap_exact(screen_text(line, backslashes=True), width):
                     print(f"  {part}")
             prompt = "Run it once? [y/N]: "
         question_gate.open_question()
@@ -193,7 +193,7 @@ def console_tier_2_choice(name: str, args: object, note: str = "") -> str:
     )
     for line in _tier_2_change(name, args):
         # B-184: the change as written: indentation, double spaces and tabs kept.
-        for part in wrap_exact(screen_text(line), width):
+        for part in wrap_exact(screen_text(line, backslashes=True), width):
             print(part)
     _print_wrapped(
         "y allows it once, s for this session (this exact path only), N refuses"

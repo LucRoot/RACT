@@ -477,6 +477,112 @@ request that carries content is scanned for secret-shaped values first.
 outbound sites, what each carries and the exempt sites is in
 [EGRESS.md](EGRESS.md).
 
+## Hidden characters: the approval view equals the model view
+
+Some characters draw as nothing or reorder a line: direction controls,
+the tag block (U+E0000 to U+E007F, invisible copies of ASCII), zero-width
+and other format characters (U+2060 to U+2064, U+FEFF, U+180E among
+them), characters that draw as nothing although they are letters, marks or
+symbols (U+034F, U+17B4, U+17B5, U+2800 and the Hangul fillers),
+private-use and unassigned code points (noncharacters included), lone
+surrogates, and a variation selector or joiner outside a sequence. One
+module, `src/ract/hidden_text.py`, says which characters are hidden. They
+are shown as a backslash and the hex code (`\xHH`, `\uXXXX` or
+`\UXXXXXXXX`).
+
+Emoji and script sequences are allowed by rule, each rule needing a
+visible character that takes the sequence:
+
+- U+FE0E or U+FE0F after an emoji (an Extended_Pictographic character) or
+  in a keycap (a digit, `#` or `*`, the selector, U+20E3); U+E0100 to
+  U+E010F after a CJK ideograph; a Mongolian free variation selector
+  (U+180B to U+180D, U+180F) after a Mongolian letter. A selector after
+  any other character, a Latin or Cyrillic letter or a space among them,
+  is hidden, and so is a second selector. No U+FE00 to U+FE0F selector is
+  kept after an ideograph.
+- A zero-width joiner between two emoji (after an emoji, after a skin tone
+  or U+FE0F that follows one, and before an emoji).
+- A zero-width joiner or non-joiner after a virama (Devanagari, Bengali,
+  Tamil, Malayalam, Sinhala and the other scripts whose virama has
+  combining class 9), a joiner between a letter and a virama of the same
+  block (the Bengali ya-phala), a joiner after an Arabic-script letter at
+  the end of a word or before a character that does not join (Urdu and
+  Persian joining forms), and a non-joiner between two Arabic-script
+  letters. A joiner between letters anywhere else is hidden, a joiner
+  between two Arabic letters included.
+- A script mark that draws as nothing alone (the Duployan thick letter
+  selector, the Tifinagh consonant joiner, the Brahmi number joiner, the
+  Zanabazar Square and Soyombo subjoiners, the Kawi conjoiner) once, right
+  after a character of its own script.
+- Tag characters only as one of the recommended subdivision flags
+  (England, Scotland, Wales); any other run of tags is hidden.
+
+What remains: one ideographic selector after an ideograph can carry one
+of sixteen values the screen does not draw, one Mongolian selector after a
+Mongolian letter one of four, and one joiner, selector or script mark in
+any other allowed place one choice. Each needs a visible character that
+takes it, and none of them repeats.
+
+A known false positive: an ideographic variation sequence with a selector
+above U+E010F, which some Japanese text uses, is shown escaped (never
+hidden), and the hidden-text gate fails the line.
+
+The rules read the Unicode data of the Python that runs RACT (Unicode 15.0
+for Python 3.12). A character assigned in a later version, a newer emoji
+among them, counts as unassigned and is shown escaped, never hidden; a
+joiner next to it is escaped too.
+
+Combining marks that draw, skin tones and country flags are ordinary
+visible characters.
+
+Where the rules apply:
+
+- The trust prompt, the note printed when a repository is not trusted, and
+  `ract trust` show every trust item's name and detail with each hidden
+  character escaped, and a typed backslash that reads like an escape
+  doubled, so typed text cannot pass for an escape. An item whose name or
+  detail holds a direction control or a tag character outside a
+  recommended flag is refused: the repository stays untrusted and none of
+  its items are used.
+- Repository and server text placed in a model prompt: the prompt file
+  read from `prompts_dir`, a project skill file in `.ract/skills/` (its
+  template), and for each tool an MCP server lists, the server's name from
+  the config, the tool's name and description and every string in its
+  `inputSchema`. A direction control or a stray tag character refuses the
+  text: a refused prompt file stops the run with the reason, a refused or
+  broken skill is not used and one line on stderr says why, and a refused
+  MCP tool is not offered. A server or tool name with any hidden
+  character, a description that is not text, or a schema key with a hidden
+  character refuses the tool too. Every other hidden character reaches the
+  model escaped, as a screen shows it, controls other than newline and tab
+  included.
+- Approval and session screens: the text helpers in
+  `src/ract/session_events.py` (`visible_text`, `screen_text`,
+  `safe_text`) escape hidden characters by the same rules. The tier 2
+  card shows the command or change through `screen_text` with typed
+  escapes doubled; the tier 3 card, the plan approval screen (the step
+  text the model wrote), the per-hunk diff review and the session renderer
+  show text through `safe_text`. Screens whose text is escaped more than
+  once keep typed backslashes as they are, so there a typed escape and a
+  real one can read alike. Where typed escapes are doubled, a Windows path
+  whose folder name reads like an escape (a backslash, then x and two hex
+  digits) shows that backslash doubled too.
+- Streamed model text: each piece of a streamed reply is cleaned through
+  `safe_text` when its event is made. The writer holds back the last
+  character cluster until the next piece arrives, and a long text is split
+  outside a sequence where one is near, so an emoji or script sequence is
+  cleaned whole.
+- The trace printer (`shown_line` in `src/ract/trace/shown.py`) uses the
+  same rules for the part it shows and doubles typed escapes.
+- The `hidden-text` ship gate reads the same rules for tracked files. It
+  does not fail a private-use character, which is a glyph in the font
+  that defines it; the screens and model inputs above still escape one.
+
+The list above is the whole of this check. File contents, retrieved text
+and tool results that a run places in a prompt as data are outside it, and
+so are MCP resources and prompts: the MCP client in this build sends the
+`tools/list` and `tools/call` methods.
+
 ## Reporting
 
 See [SECURITY.md](../SECURITY.md) for the vulnerability reporting
