@@ -341,6 +341,49 @@ ract report --last --config ract.yaml
 
 The report shows the final decision, summary, handshake milestones, and per-iteration test results.
 
+## Find a run's trace
+
+Every run writes a trace: a file with one event per line. It records what the run did, and it holds digests and counts of the model requests and replies, not their text. The trace is kept in your user state folder, never in the project folder:
+
+- on Windows, `%LOCALAPPDATA%\ract\`;
+- on other systems, `$XDG_STATE_HOME/ract/`, or `~/.local/state/ract/` when `XDG_STATE_HOME` is not set.
+
+Inside that folder, `runs/` holds one folder for each repository (named by a hash of its full path), and inside that one folder for each run. Each run folder holds `events.jsonl`.
+
+A trace can grow to 64 MiB. When a run's trace would pass that size, the run stops with an error that names the limit. RACT does not delete traces; remove old runs by hand.
+
+To check a run's trace:
+
+```bash
+ract verify --run <run_id>
+```
+
+Run it from the project folder the run used, because a trace is found by the repository's path. It prints how many events the trace has and whether the chain is valid, and it exits 0 when the trace is valid.
+
+A trace keeps digests, not the text of the prompts. To keep each request body as well, use `ract run --keep-prompts`, or set `keep_prompts: true` under `trace:` in `ract.yaml`. Each kept body is redacted and at most 1 MiB; the bodies go in the `prompts/` folder beside `runs/`. This is off by default.
+
+`ract doctor` reports how many runs and kept prompts there are, how large they are, and where the folders are.
+
+## Check your project before you ship
+
+`ract ship` runs the gates listed in `ract.ship.yaml` at the project root.
+
+```bash
+ract ship check
+ract ship report
+ract ship verify
+```
+
+- `ract ship check` runs the gates and prints one line per gate. It ends with `result: pass (exit 0)` or `result: fail (exit 1)`. An invalid, missing or untrusted manifest exits 2. A gate that could not run says `not_run`, and that is never a pass.
+- The manifest must be trusted first: run `ract trust`, or pass `--trust-project` for one run. Changing `ract.ship.yaml` makes the repository untrusted again until you run `ract trust`.
+- A gate that runs a command from the manifest needs `--allow-commands`. Without it that gate says `not_run`.
+- `ract ship report` writes a report with the commit, the gate results and a digest, into the state folder, or to the path you give with `--out`. The report is unsigned.
+- `ract ship approve` records your approval at a terminal, and it is refused when there is no terminal. With the operator's key set up, the approval is signed. Without the key it is a note, and a note is not proof.
+- `ract ship verify` checks the report against its commit. With `--require-approval` it exits 3 unless a signed approval of the report exists and verifies.
+- Each `ract ship` command takes `--json` and prints one JSON document.
+
+Nothing in `ract ship` deploys, publishes, pushes, tags or merges.
+
 ## Operator handshakes
 
 High-risk milestones (e.g., destructive operations) do not pause the loop. Instead, they are queued as handshakes for operator review:
