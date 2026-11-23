@@ -349,7 +349,14 @@ Read this before relying on any statement above.
   is run, and there is no Landlock or seccomp call. Hook commands and
   stdio MCP servers get only a minimal environment, RACT's context and the
   names they declare; one that declares nothing is not started. Their
-  declared reads, writes and hosts are not enforced. The scrubbed
+  declared reads, writes and hosts are not enforced. A policy hook, a
+  before-request model hook or an MCP server that fails (a crash, a
+  timeout, a malformed or oversized answer, a server that cannot be
+  reached) denies the action and the denial is recorded
+  (`extension.denied`); only an operator at a real terminal can allow one
+  such action after a hook failed, and that is recorded too. A model-request
+  hook gets digests and counts, never the request or reply text unless it
+  declares `model_body`, and cannot change what is sent or recorded. The scrubbed
   environment reaches step subprocesses only when
   the substrate loop has a manifest and a Linux or macOS backend, which the
   `ract run` path never passes, so they inherit the full environment, as

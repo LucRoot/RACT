@@ -74,13 +74,24 @@ class InternalProvider(ProviderAdapter):
         from ract.trace import model_record  # noqa: PLC0415
 
         body = last_user.encode("utf-8")
-        model_record.record_request(
-            provider=self.name,
-            model="internal",
-            adapter=type(self).__name__,
-            body=body,
-            messages=list(messages),
-        )
+        try:
+            model_record.record_request(
+                provider=self.name,
+                model="internal",
+                adapter=type(self).__name__,
+                body=body,
+                messages=list(messages),
+            )
+        except model_record.RequestRefused as exc:
+            # Refused before the command ran (V7-11), or denied by a model hook
+            # (V7-R22): in words, never a traceback.
+            return Rooted(
+                value=None,
+                assumption="The request can be recorded and its hooks allow it.",
+                confidence=0.0,
+                provenance=["internal_provider"],
+                error=str(exc),
+            )
         try:
             proc = subprocess.run(
                 self.command,

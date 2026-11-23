@@ -695,6 +695,18 @@ class OpenAICompatibleProvider(ProviderAdapter):
             budget.add_usage(data.get("usage"), self.name)
 
         if last_error is not None:
+            from ract.trace.model_record import RequestRefused  # noqa: PLC0415
+
+            if isinstance(last_error, RequestRefused):
+                # V7-11, V7-R22: refused before anything was sent (a request
+                # that cannot be recorded, or one a model hook denied).
+                return Rooted(
+                    value=None,
+                    assumption="The request can be recorded and its hooks allow it.",
+                    confidence=0.0,
+                    provenance=["openai.complete"],
+                    error=str(last_error),
+                )
             if isinstance(last_error, egress_ledger.NetworkRefused):
                 # V7-06: the offline switch refused it before any connection.
                 return Rooted(

@@ -24,6 +24,14 @@ _REQUIRED_KEYS = frozenset({"phase", "name", "command"})
 _OPTIONAL_KEYS = frozenset({"can_block", "permissions"})
 _HOOK_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 DECISIONS = ("allow", "deny", "ask")
+# The hook phases. ``pre`` and ``post`` run around each step; ``before-request``
+# and ``after-request`` run around each model request (V7-R22). A hook with
+# ``can_block`` is a policy hook only in a blocking phase; elsewhere it observes.
+BEFORE_REQUEST = "before-request"
+AFTER_REQUEST = "after-request"
+PHASES = ("pre", "post", BEFORE_REQUEST, AFTER_REQUEST)
+BLOCKING_PHASES = frozenset({"pre", BEFORE_REQUEST})
+MODEL_PHASES = frozenset({BEFORE_REQUEST, AFTER_REQUEST})
 
 
 class HookFileRefused(ValueError):
@@ -127,6 +135,11 @@ def read_hook_file(path: Path, phase: str) -> Dict[str, Any]:
         permissions, refusal = parse_permissions(data["permissions"], kind="hook")
         if permissions is None:
             raise HookFileRefused(f"the hook's permissions are not readable: {refusal}")
+        if permissions.model_body and phase not in MODEL_PHASES:
+            raise HookFileRefused(
+                "the hook declares model_body, which only a before-request or "
+                "after-request hook can declare"
+            )
     return {
         "phase": phase,
         "name": name,
@@ -146,18 +159,34 @@ def _kept(text: str) -> str:
     return text
 
 
-def _decision_from(stdout: str, returncode: int) -> tuple[str, str]:
-    """A policy hook's decision and reason; anything but a clean answer is a denial."""
+def _failure_of(stdout: str, returncode: int) -> str:
+    """Why a policy hook gave no clean answer, in words; empty when it gave one.
+
+    A crash or any other non-zero exit, a timeout (exit -1), a command that
+    could not start, output past the cap, output that is not one JSON object
+    and an unknown decision are each a failure, and a failure is a denial.
+    """
+    if returncode == -1:
+        return f"the policy hook timed out after {HOOK_TIMEOUT_SECONDS}s"
     if returncode != 0:
-        return "deny", f"the policy hook exited {returncode}"
+        return f"the policy hook exited {returncode}"
     if len(stdout) > MAX_HOOK_OUTPUT_CHARS:
-        return "deny", "the policy hook printed more than the output cap"
+        return "the policy hook printed more than the output cap"
     try:
         answer = json.loads(stdout)
     except (ValueError, RecursionError):
-        return "deny", "the policy hook did not print one JSON object"
+        return "the policy hook did not print one JSON object"
     if not isinstance(answer, dict) or answer.get("decision") not in DECISIONS:
-        return "deny", "the policy hook printed no allow, deny or ask decision"
+        return "the policy hook printed no allow, deny or ask decision"
+    return ""
+
+
+def _decision_from(stdout: str, returncode: int) -> tuple[str, str]:
+    """A policy hook's decision and reason; anything but a clean answer is a denial."""
+    failure = _failure_of(stdout, returncode)
+    if failure:
+        return "deny", failure
+    answer = json.loads(stdout)
     reason = answer.get("reason", "")
     if not isinstance(reason, str):
         reason = ""
@@ -218,10 +247,13 @@ def ask_operator(question: str) -> bool | None:
         return False
 
 
-def _run_bounded(command: List[str], env: Dict[str, str]) -> tuple[int, str, str, bool]:
+def _run_bounded(
+    command: List[str], env: Dict[str, str], stdin_bytes: bytes | None = None
+) -> tuple[int, str, str, bool]:
     """Run *command* keeping at most the output cap of each stream (P2: bounded memory).
 
-    The hook gets no terminal: stdin is empty, and it runs in a session of its own
+    The hook gets no terminal: stdin is empty (or, for a model-request hook,
+    *stdin_bytes*, a copy of the event, after which it is closed), and it runs in a session of its own
     (POSIX) or with no console (Windows), so it cannot type into a later prompt. A
     hook that prints past the cap is stopped and its result says so. When it ends,
     is stopped or times out, its whole process tree is stopped, so a child it left
@@ -236,10 +268,28 @@ def _run_bounded(command: List[str], env: Dict[str, str]) -> tuple[int, str, str
     handle = process_group.spawn(
         command,
         env=env,
-        stdin=subprocess.DEVNULL,
+        stdin=subprocess.DEVNULL if stdin_bytes is None else subprocess.PIPE,
         extra_creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     proc = handle.popen
+    if stdin_bytes is not None:
+        stdin_stream = proc.stdin
+
+        def feed() -> None:
+            if stdin_stream is None:
+                return
+            try:
+                stdin_stream.write(stdin_bytes)
+            except (OSError, ValueError) as exc:
+                # A hook that exits without reading its input is not a crash here.
+                print(f"[hooks] a hook did not take its input: {exc}", flush=True)
+            finally:
+                try:
+                    stdin_stream.close()
+                except (OSError, ValueError) as exc:
+                    print(f"[hooks] a hook's input did not close: {exc}", flush=True)
+
+        threading.Thread(target=feed, daemon=True).start()
     kept: Dict[str, bytearray] = {"out": bytearray(), "err": bytearray()}
     over = threading.Event()
     stopping = threading.Lock()
@@ -361,7 +411,7 @@ class HookManager:
                     "phase": phase,
                     "name": "hooks-folder",
                     "refused": "the hooks folder is a link",
-                    "policy_file": phase == "pre",
+                    "policy_file": phase in BLOCKING_PHASES,
                 }
             ]
         for path in sorted(self.base_dir.glob(f"{phase}_*.json")):
@@ -373,19 +423,48 @@ class HookManager:
                         "phase": phase,
                         "name": path.stem[:64],
                         "refused": str(exc),
-                        "policy_file": phase == "pre" and _may_block(path),
+                        "policy_file": phase in BLOCKING_PHASES and _may_block(path),
                     }
                 )
         return hooks
 
-    def run_hooks(self, phase: str, context: Dict[str, str]) -> List[Dict[str, Any]]:
+    def has_hooks(self, phase: str) -> bool:
+        """True when any file of *phase* is in the hooks folder (cheap: no file is read).
+
+        A hooks folder that is a link counts as having hooks, so that
+        :meth:`run_hooks` refuses it (and a blocking phase denies).
+        """
+        if not self.base_dir.exists():
+            return False
+        if self.base_dir.is_symlink() or os.path.normcase(
+            os.path.realpath(self.base_dir)
+        ) != os.path.normcase(
+            os.path.join(os.path.realpath(self.base_dir.parent), self.base_dir.name)
+        ):
+            return True
+        return any(self.base_dir.glob(f"{phase}_*.json"))
+
+    def run_hooks(
+        self,
+        phase: str,
+        context: Dict[str, str],
+        *,
+        event: Dict[str, Any] | None = None,
+        body: str | None = None,
+    ) -> List[Dict[str, Any]]:
         """Execute every hook for the given phase.
 
         Each result has the exit code and the kept output (capped and redacted). A
         refused hook file is a result with ``returncode`` -2 and the reason, and is
         not run, and so is a hook that declares no permissions. A policy
-        hook (``can_block``, pre phase only) also has its
-        ``decision`` and ``reason``; anything but a clean answer is ``deny``.
+        hook (``can_block``, pre or before-request phase only) also has its
+        ``decision`` and ``reason``; anything but a clean answer is ``deny``,
+        and then ``failure`` says what went wrong (V7-R02).
+
+        For a model-request hook (V7-R22) *event* is written to its stdin as
+        one JSON object, a copy; *body* is added as ``body`` only when the
+        hook's own declaration says ``model_body: true``. The result says
+        whether it was given (``body_given``).
         """
         from ract.extension_manifest import cut_env_to_declaration  # noqa: PLC0415
 
@@ -393,7 +472,7 @@ class HookManager:
         host_env = dict(os.environ)
 
         for hook in self._load_hooks(phase):
-            policy = bool(hook.get("can_block")) and phase == "pre"
+            policy = bool(hook.get("can_block")) and phase in BLOCKING_PHASES
             result: Dict[str, Any] = {"phase": phase, "name": hook["name"]}
             if "refused" in hook:
                 result.update(
@@ -434,11 +513,18 @@ class HookManager:
             # repository's sandbox_env.allowlist is not read: a repository
             # cannot widen what its own hooks receive.
             hook_env = cut_env_to_declaration(host_env, declared, context)
+            stdin_bytes: bytes | None = None
+            if event is not None:
+                given = dict(event)
+                if body is not None and declared.model_body:
+                    given["body"] = body
+                result["body_given"] = "body" in given
+                stdin_bytes = json.dumps(given).encode("utf-8")
             stdout = ""
             over = False
             try:
                 returncode, stdout, stderr, over = _run_bounded(
-                    hook["command"], hook_env
+                    hook["command"], hook_env, stdin_bytes=stdin_bytes
                 )
             except subprocess.TimeoutExpired:
                 returncode, stderr = -1, f"timed out after {HOOK_TIMEOUT_SECONDS}s"
@@ -460,6 +546,9 @@ class HookManager:
                 result.update(
                     can_block=True, decision=decision, reason=_kept(reason)[:500]
                 )
+                failure = _failure_of(stdout, returncode)
+                if failure:
+                    result["failure"] = failure
             results.append(result)
 
         return results

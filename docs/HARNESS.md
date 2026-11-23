@@ -88,6 +88,28 @@ Every harness operation returns a `Rooted` result. Common failure modes:
   never skipped. A policy hook that exits
   non-zero, times out after 30 seconds, prints anything but one such object with a known decision, or prints more than 16 Ki
   characters denies the step.
+- A failure denies (V7-R02). A policy hook that crashes, exits non-zero, times out, cannot start or
+  prints a malformed or oversized answer denies the step; an MCP server that crashes, times out,
+  cannot be reached or answers with something other than a JSON-RPC object with an object result, a
+  list of content objects and at most 4 MiB denies the tool call. Each such denial says why and is
+  recorded in the run's trace (`extension.denied`). After a hook failed, an operator at a real
+  terminal is asked "Allow it this once? [y/N]" for that one step or request; a yes is recorded
+  (`extension.allowed_once`) and is not kept for the next one. No one is asked in a headless run or
+  a run that reports to a caller, and `--yolo` approves tool calls but does not override an
+  extension's failure. A clean `deny` is a verdict, not a failure, and is never offered. A failed MCP
+  server is never offered either: it gave no usable answer. Verifier adapters, a reviewer and a
+  notification hook are not part of this build, so nothing here covers them yet.
+- Model-request hooks (V7-R22). A hook file whose phase is `before-request` or `after-request`
+  (`.ract/hooks/before-request_<name>.json`) runs around each model request of a run. It gets, on
+  its stdin as one JSON object and as `RACT_*` names, the request id, the attempt number, the
+  provider, the model and the request digest, and after the request the response digest and the
+  token usage. It never gets the request or reply text unless its `permissions` say
+  `"model_body": true`; any other hook or MCP server that declares `model_body` is refused. The
+  request is digested before a hook runs and sent as those bytes, and the trace is written by RACT,
+  so a hook cannot change the trace, the request or the reply: its output is ignored, except that a
+  `before-request` hook with `"can_block": true` is a policy hook and can deny the request (or ask)
+  under the rule above. Each hook's verdict is recorded (`model.hook`). With no such file, nothing
+  runs.
 - Wrap `Harness` in a UI, scheduler, or CI step.
 
 ## Status

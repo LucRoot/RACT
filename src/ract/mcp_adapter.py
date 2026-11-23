@@ -67,6 +67,85 @@ class McpToolResult:
     is_error: bool = False
 
 
+# V7-R02: an MCP server's answer is hostile input. One larger than this, or one
+# that is not a JSON-RPC object with an object result, is a failure of the
+# server, and a failure denies the call.
+MAX_MCP_REPLY_CHARS = 4 * 1024 * 1024
+
+
+def _rpc_failure(where: str, assumption: str, error: str) -> Rooted[dict[str, Any]]:
+    return Rooted(
+        value=None,
+        assumption=assumption,
+        confidence=0.0,
+        provenance=[where],
+        error=error,
+    )
+
+
+def _checked_reply(message: Any, where: str) -> Rooted[dict[str, Any]]:
+    """One JSON-RPC answer, checked: an object, with an error message or an object result."""
+    if not isinstance(message, dict):
+        return _rpc_failure(
+            where,
+            "MCP server returns valid JSON-RPC.",
+            "the MCP server's answer is not a JSON-RPC object",
+        )
+    if "error" in message:
+        error = message["error"]
+        text = error.get("message") if isinstance(error, dict) else None
+        return _rpc_failure(
+            where,
+            "MCP method succeeds.",
+            redaction.redact(text[:500])
+            if isinstance(text, str) and text
+            else "unknown MCP error",
+        )
+    result = message.get("result", {})
+    if not isinstance(result, dict):
+        return _rpc_failure(
+            where,
+            "MCP server returns valid JSON-RPC.",
+            "the MCP server's result is not an object",
+        )
+    return Rooted(
+        value=result,
+        assumption="MCP method succeeds.",
+        confidence=1.0,
+        provenance=[where],
+    )
+
+
+def _tool_result(name: str, result: Rooted[dict[str, Any]]) -> Rooted[McpToolResult]:
+    """A tools/call answer as a tool result, or a failure when its content is malformed."""
+    if not result.is_ok():
+        return Rooted(
+            value=None,
+            assumption=result.assumption,
+            confidence=result.confidence,
+            provenance=result.provenance,
+            error=result.error,
+        )
+    data = result.unwrap()
+    content = data.get("content", [])
+    if not isinstance(content, list) or not all(isinstance(c, dict) for c in content):
+        return Rooted(
+            value=None,
+            assumption="MCP tool call returns content.",
+            confidence=0.0,
+            provenance=[*result.provenance, "mcp_adapter.call_tool"],
+            error="the MCP server's content is not a list of objects",
+        )
+    return Rooted(
+        value=McpToolResult(
+            tool=name, content=content, is_error=bool(data.get("isError"))
+        ),
+        assumption="MCP tool call returns content.",
+        confidence=1.0,
+        provenance=[*result.provenance, "mcp_adapter.call_tool"],
+    )
+
+
 class McpAdapter:
     """Base class for MCP server adapters."""
 
@@ -163,30 +242,21 @@ class StdioMcpClient(McpAdapter):
                 error=redaction.redact(proc.stderr.strip())
                 or f"exit code {proc.returncode}",
             )
+        if len(proc.stdout) > MAX_MCP_REPLY_CHARS:
+            return _rpc_failure(
+                "mcp_adapter.stdio",
+                "MCP server returns valid JSON-RPC.",
+                f"the MCP server's answer is larger than {MAX_MCP_REPLY_CHARS} characters",
+            )
         try:
             response = json.loads(proc.stdout.strip().splitlines()[-1])
-        except (json.JSONDecodeError, IndexError) as exc:
-            return Rooted(
-                value=None,
-                assumption="MCP server returns valid JSON-RPC.",
-                confidence=0.0,
-                provenance=["mcp_adapter.stdio"],
-                error=f"Failed to parse MCP response: {exc}",
+        except (ValueError, RecursionError, IndexError) as exc:
+            return _rpc_failure(
+                "mcp_adapter.stdio",
+                "MCP server returns valid JSON-RPC.",
+                f"Failed to parse MCP response: {type(exc).__name__}",
             )
-        if "error" in response:
-            return Rooted(
-                value=None,
-                assumption="MCP method succeeds.",
-                confidence=0.0,
-                provenance=["mcp_adapter.stdio"],
-                error=response["error"].get("message", "unknown MCP error"),
-            )
-        return Rooted(
-            value=response.get("result", {}),
-            assumption="MCP method succeeds.",
-            confidence=1.0,
-            provenance=["mcp_adapter.stdio"],
-        )
+        return _checked_reply(response, "mcp_adapter.stdio")
 
     def list_tools(self) -> Rooted[list[dict[str, Any]]]:
         result = self._rpc("tools/list")
@@ -207,25 +277,8 @@ class StdioMcpClient(McpAdapter):
         )
 
     def call_tool(self, name: str, arguments: dict[str, Any]) -> Rooted[McpToolResult]:
-        result = self._rpc("tools/call", {"name": name, "arguments": arguments})
-        if not result.is_ok():
-            return Rooted(
-                value=None,
-                assumption=result.assumption,
-                confidence=result.confidence,
-                provenance=result.provenance,
-                error=result.error,
-            )
-        data = result.unwrap()
-        return Rooted(
-            value=McpToolResult(
-                tool=name,
-                content=data.get("content", []),
-                is_error=bool(data.get("isError")),
-            ),
-            assumption="MCP tool call returns content.",
-            confidence=1.0,
-            provenance=[*result.provenance, "mcp_adapter.call_tool"],
+        return _tool_result(
+            name, self._rpc("tools/call", {"name": name, "arguments": arguments})
         )
 
 
@@ -285,7 +338,16 @@ class SseMcpClient(McpAdapter):
             ) as response:
                 response.raise_for_status()
                 last_result: dict[str, Any] | None = None
+                received = 0
                 for line in response.iter_lines():
+                    received += len(line)
+                    if received > MAX_MCP_REPLY_CHARS:
+                        return _rpc_failure(
+                            "mcp_adapter.sse",
+                            "MCP SSE stream returned a result.",
+                            "the MCP server's answer is larger than "
+                            f"{MAX_MCP_REPLY_CHARS} characters",
+                        )
                     line = line.strip()
                     if not line or line.startswith(":"):
                         continue
@@ -293,20 +355,15 @@ class SseMcpClient(McpAdapter):
                         data_str = line[len("data: ") :]
                         try:
                             message = json.loads(data_str)
-                        except json.JSONDecodeError:
+                        except (ValueError, RecursionError):
                             continue
-                        if "error" in message:
-                            return Rooted(
-                                value=None,
-                                assumption="MCP method succeeds.",
-                                confidence=0.0,
-                                provenance=["mcp_adapter.sse"],
-                                error=message["error"].get(
-                                    "message", "unknown MCP error"
-                                ),
-                            )
-                        if "result" in message:
-                            last_result = message.get("result", {})
+                        if not isinstance(message, dict):
+                            continue
+                        if "error" in message or "result" in message:
+                            checked = _checked_reply(message, "mcp_adapter.sse")
+                            if not checked.is_ok():
+                                return checked
+                            last_result = checked.unwrap()
                 return Rooted(
                     value=last_result or {},
                     assumption="MCP SSE stream returned a result.",
@@ -342,25 +399,8 @@ class SseMcpClient(McpAdapter):
         )
 
     def call_tool(self, name: str, arguments: dict[str, Any]) -> Rooted[McpToolResult]:
-        result = self._rpc("tools/call", {"name": name, "arguments": arguments})
-        if not result.is_ok():
-            return Rooted(
-                value=None,
-                assumption=result.assumption,
-                confidence=result.confidence,
-                provenance=result.provenance,
-                error=result.error,
-            )
-        data = result.unwrap()
-        return Rooted(
-            value=McpToolResult(
-                tool=name,
-                content=data.get("content", []),
-                is_error=bool(data.get("isError")),
-            ),
-            assumption="MCP tool call returns content.",
-            confidence=1.0,
-            provenance=[*result.provenance, "mcp_adapter.call_tool"],
+        return _tool_result(
+            name, self._rpc("tools/call", {"name": name, "arguments": arguments})
         )
 
 
@@ -506,7 +546,46 @@ class McpToolRegistry:
                 provenance=["mcp_tool_registry.call_tool"],
                 error=f"No MCP server registered as '{server_name}'",
             )
-        return adapter.call_tool(tool_name, arguments)
+        # V7-R02: a server that crashes, times out, cannot be reached or gives
+        # a malformed or oversized answer denies the call, and the denial is
+        # recorded. A tool that answers with isError is not a failure of the
+        # server: the model sees that answer.
+        try:
+            result: Any = adapter.call_tool(tool_name, arguments)
+        except Exception as exc:  # noqa: BLE001 -- an adapter that raises is a failure
+            result = _rpc_failure(
+                "mcp_tool_registry.call_tool",
+                f"MCP server '{server_name}' answers the call.",
+                f"the MCP server's client failed ({type(exc).__name__})",
+            )
+        if not isinstance(result, Rooted):
+            result = _rpc_failure(
+                "mcp_tool_registry.call_tool",
+                f"MCP server '{server_name}' answers the call.",
+                "the MCP server's client gave no result",
+            )
+        elif result.is_ok() and not isinstance(result.value, McpToolResult):
+            result = _rpc_failure(
+                "mcp_tool_registry.call_tool",
+                f"MCP server '{server_name}' answers the call.",
+                "the MCP server's client gave a result that is not a tool result",
+            )
+        if not result.is_ok():
+            from ract.extension_failure import MCP_SERVER, record_denied  # noqa: PLC0415
+
+            failure = str(result.error or "the MCP server failed")
+            record_denied(MCP_SERVER, server_name, failure, f"tool call {tool_name}")
+            return Rooted(
+                value=None,
+                assumption=result.assumption,
+                confidence=0.0,
+                provenance=list(result.provenance),
+                error=(
+                    f"MCP server '{server_name}' failed, so the call to "
+                    f"{tool_name} was denied: {failure}"
+                ),
+            )
+        return result
 
 
 def health_check(adapter: McpAdapter) -> dict[str, Any]:

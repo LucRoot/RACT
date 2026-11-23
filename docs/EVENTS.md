@@ -1181,6 +1181,52 @@ that tripped it), `text` (string, what the operator was told), `action`
 `tools_withdrawn` when the read-only answer loop was given one turn without
 tools). The harness writes it; nothing a model says can.
 
+### `extension.denied`
+
+Added in schema_version 12 (V7-R02). Emitted when an extension failed and
+so denied the action it guarded: a policy hook before a step or a
+before-request model hook (`src/ract/extension_failure.py`), or an MCP
+server on a tool call (`src/ract/mcp_adapter.py`,
+`McpToolRegistry.call_tool`). A failure is a crash or any other non-zero
+exit, a timeout, a command that could not start, output past the cap, an
+answer that is not one JSON object or has no known decision, an MCP server
+that cannot be reached, and an MCP answer that is malformed or larger than
+4 MiB. A clean deny from a hook is a verdict, not a failure, and is not
+recorded here. Fields: `extension_kind` (string: `policy_hook`,
+`model_hook` or `mcp_server`), `extension` (string, at most 64 characters:
+the hook or server name), `failure` (string, at most 300 characters,
+redacted), `action` (string, at most 200 characters: `step <n>`,
+`model request <id> (attempt <n>)` or `tool call <tool>`).
+
+### `extension.allowed_once`
+
+Added in schema_version 12 (V7-R02). Emitted when an operator at a real
+terminal answered yes to "allow it this once" after a policy hook or a
+before-request hook failed. The question is never put in a headless run
+or a run that reports to a caller, `--yolo` never answers it, and the
+answer covers that one action only. A failed MCP server is never offered:
+it gave no usable answer to allow. Fields: as `extension.denied`, plus
+`by` (string, always `operator`).
+
+### `model.hook`
+
+Added in schema_version 12 (V7-R22). One per hook that ran (or was refused)
+before or after a model request (`src/ract/model_hooks.py`); nothing is
+emitted when no such hook exists. The hook's output is never recorded.
+Fields: `phase` (`before-request` or `after-request`), `hook` (string, its
+name), `request_id` (string, 16 hex characters, made by the harness for
+the request; the after-request event carries the id of the request it
+answers), `attempt` (int), `request_digest` (hex, as in `model.request`),
+`response_digest` (hex, or null before the request), `verdict` (`allow`,
+`deny` or `ask` for a before-request policy hook; `observed` for any other
+hook that ran, whose output and exit are ignored; `refused` for a hook that
+was not run), `reason` (string, at most 300 characters), `failure`
+(string, at most 300 characters; empty unless the policy hook failed, which
+is a denial), `body_given` (bool; true only when the hook declared
+`model_body: true` and was given the request or reply text). A denied
+request writes no `model.request` (nothing was sent); its `model.hook`
+carries the digest it would have had.
+
 ### `tool.invocation.pre`: `repairs` (schema_version 12)
 
 When the agent loop made deterministic repairs to a tier-0 read tool's
