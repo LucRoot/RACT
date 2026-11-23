@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 from collections import deque
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 from ract.canonical import dumps_jcs
@@ -25,7 +26,7 @@ HISTORY = 32
 
 _ASK = {
     "identical_repeat": (
-        "The same tool call returned the same result {n} times in a row. "
+        "The same tool call returned the same result {n} times. "
         "RACT stopped the step; it goes on only if you ask again."
     ),
     "alternation": (
@@ -86,6 +87,9 @@ class LoopDetector:
         default_factory=lambda: deque(maxlen=HISTORY)
     )
     _edits: dict[str, int] = field(default_factory=dict)
+    # Every (call, result) pair of the run, back to back or not: the same call
+    # with the same result three times anywhere is a loop (A, B, A, C, A).
+    _pairs: dict[tuple[Call, Observation], int] = field(default_factory=dict)
     _stopped: LoopVerdict | None = None
 
     def observe(
@@ -94,14 +98,22 @@ class LoopDetector:
         observation: Observation,
         *,
         edit_path: str | None = None,
+        edit_paths: Iterable[str] = (),
     ) -> LoopVerdict:
-        """Record one call and its result; return the verdict for the run so far."""
+        """Record one call and its result; return the verdict for the run so far.
+
+        *edit_path* (or *edit_paths*, for a call that writes several files)
+        names the files the call changed; each counts toward the edit limit.
+        """
         if self._stopped is not None:
             return self._stopped
         self._history.append((call, observation))
-        if edit_path is not None:
-            self._edits[edit_path] = self._edits.get(edit_path, 0) + 1
-        reason = self._reason(edit_path)
+        pair = (call, observation)
+        self._pairs[pair] = self._pairs.get(pair, 0) + 1
+        paths = [*edit_paths, *([edit_path] if edit_path is not None else [])]
+        for path in dict.fromkeys(paths):
+            self._edits[path] = self._edits.get(path, 0) + 1
+        reason = self._reason(paths, pair)
         if reason is None:
             return _GO_ON
         text = _ASK[reason].format(n=self._count_for(reason))
@@ -115,11 +127,9 @@ class LoopDetector:
             return self.edit_limit
         return 0
 
-    def _reason(self, edit_path: str | None) -> str | None:
+    def _reason(self, paths: list[str], pair: tuple[Call, Observation]) -> str | None:
         history = list(self._history)
-        if len(history) >= self.repeats and all(
-            entry == history[-1] for entry in history[-self.repeats :]
-        ):
+        if self._pairs[pair] >= self.repeats:
             return "identical_repeat"
         if len(history) >= 4 and _alternates(history[-4:]):
             return "alternation"
@@ -129,7 +139,7 @@ class LoopDetector:
             distinct_calls = len({call for call, _ in window}) > 1
             if same_output and distinct_calls:
                 return "stagnation"
-        if edit_path is not None and self._edits[edit_path] > self.edit_limit:
+        if any(self._edits[path] > self.edit_limit for path in paths):
             return "file_edits"
         return None
 

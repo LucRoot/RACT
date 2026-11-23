@@ -181,3 +181,122 @@ def test_a_hostile_number_text_is_never_coerced(text: str) -> None:
         outcome = repair_call(schema, args, risky=False)
         assert outcome.ok is False
         assert outcome.args == args
+
+
+# ---------------------------------------------------------------------------
+# Round two: the paths a fresh reader found open
+# ---------------------------------------------------------------------------
+
+
+def test_the_same_call_and_result_three_times_apart_stops_the_step(ws: Path) -> None:
+    """A, B, A, C, A: the repeat need not be back to back."""
+    (ws / "src" / "b.py").write_bytes(b"b\n")
+    (ws / "src" / "c.py").write_bytes(b"c\n")
+    a = _call("read_file", path="src/calc.py")
+    model = Model(
+        a,
+        _call("read_file", path="src/b.py"),
+        a,
+        _call("read_file", path="src/c.py"),
+        a,
+    )
+    result, _ = _work(ws, model)
+    assert not result.is_ok()
+    assert "same result 3 times" in (result.error or "")
+    assert len(model.requests) == 5
+
+
+def test_a_null_argument_is_the_same_call(ws: Path) -> None:
+    """``{"path": p}`` and ``{"path": p, "limit": null}`` run the same read."""
+    plain = _call("read_file", path="src/calc.py")
+    nulled = _call("read_file", path="src/calc.py", limit=None)
+    model = Model(plain, nulled, plain)
+    result, _ = _work(ws, model)
+    assert not result.is_ok()
+    assert "same result 3 times" in (result.error or "")
+
+
+def test_two_calls_alternating_with_unchanged_results_stop_the_step(ws: Path) -> None:
+    (ws / "src" / "b.py").write_bytes(b"b\n")
+    a, b = _call("read_file", path="src/calc.py"), _call("read_file", path="src/b.py")
+    model = Model(a, b, a, b, a)
+    result, events = _work(ws, model)
+    assert not result.is_ok()
+    reasons = [d.get("reason") for k, d in events if k == "notice"]
+    assert reasons and reasons[-1] in {"alternation", "identical_repeat"}
+    assert len(model.requests) == 4
+
+
+def _patch(n: int, old: str, new: str, path: str = "src/calc.py") -> str:
+    return _call(
+        "apply_patch",
+        patch=f"--- a/{path}\n+++ b/{path}\n@@ -1 +1 @@\n-{old}\n+{new}\n",
+    )
+
+
+def test_patches_and_path_spellings_count_toward_one_files_edit_limit(ws: Path) -> None:
+    calc = ws / "src" / "calc.py"
+    calc.write_bytes(b"v0\n")
+    spellings = ["src/calc.py", "./src/calc.py"]
+    replies = [_patch(n, f"v{n}", f"v{n + 1}", spellings[n % 2]) for n in range(10)]
+    model = Model(*replies)
+    result, _ = _work(ws, model)
+    assert not result.is_ok()
+    assert "edited more than 8 times" in (result.error or ""), result.error
+    assert calc.read_bytes() == b"v9\n"
+
+
+def test_an_unknown_key_on_a_read_tool_is_refused_strictly(ws: Path) -> None:
+    """The schemas are strict: a key the tool does not take is refused in words
+    before anything runs (the model hears why), never silently dropped."""
+    model = Model(
+        _call("read_file", path="src/calc.py", colour="blue"),
+        json.dumps({"final": "ok"}),
+    )
+    result, events = _work(ws, model)
+    assert not [d for k, d in events if k == "tool.call.finished" and d.get("ok")]
+    assert "colour" in model.requests[1][-1]["content"]
+
+
+def test_an_unknown_key_on_a_writing_tool_is_refused_not_stripped(ws: Path) -> None:
+    model = Model(
+        _call(
+            "edit_file",
+            path="src/calc.py",
+            old="a - b",
+            new="a + b",
+            expected_digest=hashlib.sha256(CALC).hexdigest(),
+            colour="blue",
+        ),
+        json.dumps({"final": "tried"}),
+    )
+    _work(ws, model)
+    assert (ws / "src" / "calc.py").read_bytes() == CALC
+
+
+def test_the_answer_loop_tells_the_operator_and_labels_the_stop_as_its_own(
+    ws: Path,
+) -> None:
+    same = _call("read_file", path="src/calc.py")
+    model = Model(same, same, same, json.dumps({"final": "answered"}))
+    events: list[tuple[str, dict]] = []
+    turn_context.bind(None, lambda kind, data: events.append((kind, data)))
+    try:
+        answer_with_tools(model, "Is add() right?", ws, budgets=LoopBudgets())
+    finally:
+        turn_context.bind(None)
+    assert any(
+        k == "notice" and d.get("reason") == "identical_repeat" for k, d in events
+    )
+    last = model.requests[-1][-1]["content"]
+    assert "[RACT's own message]\nTool use has stopped:" in last
+    assert "ask again" not in last.split("[RACT's own message]")[-1]
+
+
+def test_every_tool_list_ends_with_the_option_to_call_no_tool() -> None:
+    from ract.tools.loop import answer_tools, tool_lines, work_tools
+
+    for tools in (answer_tools(), work_tools()):
+        lines = tool_lines(tools).splitlines()
+        assert lines[-1].startswith("- no tool, I am finished")
+        assert sum("I am finished" in line for line in lines) == 1
