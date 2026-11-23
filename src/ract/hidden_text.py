@@ -23,9 +23,14 @@ each rule needs a visible character that takes the sequence:
   that follows one, or after U+FE0F that follows one, and before an emoji;
 - a zero-width joiner or non-joiner right after a virama (a mark of
   combining class 9, as in Devanagari, Bengali, Tamil, Malayalam and
-  Sinhala), and a joiner between a letter and a virama (Bengali ya-phala);
-- a zero-width joiner after an Arabic-script letter (Urdu and Persian
-  joining forms);
+  Sinhala), and a joiner between a letter and a virama of the same block
+  (Bengali ya-phala);
+- a zero-width joiner after an Arabic-script letter that is not followed
+  by another Arabic-script letter (Urdu and Persian joining forms);
+- a script mark that draws as nothing alone (the Duployan thick letter
+  selector, the Tifinagh consonant joiner, the Brahmi number joiner, the
+  Zanabazar Square and Soyombo subjoiners, the Kawi conjoiner) once,
+  right after a character of its own script;
 - a zero-width non-joiner between two letters of the Arabic script (as in
   Persian), a combining mark after the first letter allowed;
 - tag characters only as one of the recommended subdivision flags
@@ -53,18 +58,35 @@ FILLERS = frozenset({0x115F, 0x1160, 0x3164, 0xFFA0})
 INVISIBLE = frozenset({*FILLERS, 0x034F, 0x17B4, 0x17B5, 0x2800, 0x16FE4})
 # Mongolian free variation selectors: legitimate once, after a Mongolian letter.
 MONGOLIAN_SELECTORS = frozenset({0x180B, 0x180C, 0x180D, 0x180F})
+# Marks of one script that draw as nothing alone: each is kept once, right
+# after a character of the range it belongs to (Duployan letters, Tifinagh
+# letters, Brahmi numbers, Zanabazar Square, Soyombo and Kawi letters).
+DUPLOYAN_SELECTOR = 0x1BC9D
+SCRIPT_MARKS: dict[int, tuple[int, int]] = {
+    DUPLOYAN_SELECTOR: (0x1BC00, 0x1BC9C),
+    0x2D7F: (0x2D30, 0x2D6F),
+    0x1107F: (0x11052, 0x11065),
+    0x11A47: (0x11A00, 0x11A3F),
+    0x11A99: (0x11A50, 0x11A97),
+    0x11F42: (0x11F04, 0x11F33),
+}
 _MONGOLIAN_LETTERS = range(0x1820, 0x18AB)
 # Ideographic variation selectors used after a CJK ideograph: the first sixteen.
 _IDEOGRAPHIC_SELECTORS = range(0xE0100, 0xE0110)
 # Variation selectors: legitimate only after a character that takes one.
 SELECTORS = frozenset(
-    {*range(0xFE00, 0xFE10), *range(0xE0100, 0xE01F0), *MONGOLIAN_SELECTORS}
+    {
+        *range(0xFE00, 0xFE10),
+        *range(0xE0100, 0xE01F0),
+        *MONGOLIAN_SELECTORS,
+        DUPLOYAN_SELECTOR,
+    }
 )
 _EMOJI_SELECTORS = frozenset({0xFE0E, 0xFE0F})
 ZWNJ = 0x200C
 ZWJ = 0x200D
 # Joiners and selectors: legitimate inside an emoji or a script sequence.
-JOINERS = frozenset({ZWNJ, ZWJ, *SELECTORS})
+JOINERS = frozenset({ZWNJ, ZWJ, *SELECTORS, *SCRIPT_MARKS})
 # The tag block: invisible copies of ASCII.
 TAGS = frozenset(range(0xE0000, 0xE0080))
 TAG_BASE = 0x1F3F4
@@ -178,6 +200,13 @@ def base(ch: str) -> bool:
     return unicodedata.category(ch)[0] in "LNSP"
 
 
+def _same_block_letter(letter: str, mark: str) -> bool:
+    # A letter of the same 128-character block as the virama after the joiner.
+    if not letter or not mark or not unicodedata.category(letter).startswith("L"):
+        return False
+    return ord(letter) >> 7 == ord(mark) >> 7
+
+
 def _selector_allowed(code: int, previous: str, following: str) -> bool:
     if not previous:
         return False
@@ -199,11 +228,12 @@ def _joiner_allowed(code: int, previous: str, before: str, following: str) -> bo
         return False
     if _virama(previous):
         return True
-    if code == ZWJ and _virama(following) and base(previous):
+    if code == ZWJ and _virama(following) and _same_block_letter(previous, following):
         # A joiner before a virama (Bengali ya-phala and other Indic forms).
         return True
-    if code == ZWJ and _arabic_letter(previous):
-        # A joiner after an Arabic-script letter (Urdu and Persian joining forms).
+    if code == ZWJ and _arabic_letter(previous) and not _arabic_letter(following):
+        # A joiner after an Arabic-script letter at the end of a word or before a
+        # character that does not join (Urdu and Persian joining forms).
         return True
     if code == ZWJ:
         emoji_before = (
@@ -245,6 +275,10 @@ def scan(
         elif code in TAGS:
             if index > tag_end:
                 kind = FORMAT_KIND
+        elif code in SCRIPT_MARKS:
+            start, end = SCRIPT_MARKS[code]
+            if not (previous and start <= ord(previous) <= end):
+                kind = JOINER_KIND
         elif code in SELECTORS:
             if not _selector_allowed(code, previous, following):
                 kind = JOINER_KIND

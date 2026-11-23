@@ -162,8 +162,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   and blank characters, private-use and unassigned code points, lone surrogates, and a variation
   selector or joiner that no visible character takes show as `\xHH`, `\uXXXX` or `\UXXXXXXXX`
   escapes. A selector is kept only after an emoji, in a keycap, after a CJK ideograph (U+E0100 to
-  U+E010F) or after a Mongolian letter; a joiner only between emoji, after a virama or before one,
-  or after an Arabic-script letter, and a non-joiner after a virama or between Arabic-script letters;
+  U+E010F; a selector above that, used in some Japanese text, is shown escaped, a known false
+  positive) or after a Mongolian letter; a joiner only between emoji, after a virama or between a
+  letter and a virama of its block, or after an Arabic-script letter at the end of a word, and a
+  non-joiner after a virama or between Arabic-script letters; a script mark that draws as nothing
+  (the Duployan selector, the Tifinagh, Brahmi, Zanabazar, Soyombo and Kawi joiners) once after its
+  own script;
   tags only as the England, Scotland and Wales flags. A character newer than the interpreter's
   Unicode data (15.0 for Python 3.12) is shown escaped. A trust item, a prompt file from `prompts_dir`, a project
   skill file, or an MCP server name, tool name, description or `inputSchema` string that holds a

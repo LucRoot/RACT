@@ -195,8 +195,10 @@ LEGITIMATE = {
     "gender sign with skin tone": "\U0001f3c3\U0001f3fd\u200d\u2640\ufe0f",
     "accents": "cafe\u0301 na\u00efve",
     "bengali ya-phala": "\u09b0\u200d\u09cd\u09af",
-    "urdu and persian joiner forms": "\u06c1\u200d \u0647\u200d\u0627",
+    "urdu and persian joiner forms": "\u06c1\u200d \u0647\u200d. \u0628\u200d",
     "mongolian with a variation selector": "\u1820\u180b\u1821",
+    "duployan with a selector": "\U0001bc00\U0001bc9d",
+    "tifinagh with a consonant joiner": "\u2d4f\u2d7f\u2d5c",
 }
 
 
@@ -266,7 +268,41 @@ HIDDEN = {
     "khitan filler": ("a\U00016fe4b", "a\\U00016fe4b"),
     "a high ideographic selector": ("\u845b\U000e0110", "\u845b\\U000e0110"),
     "a standardized selector after an ideograph": ("\u845b\ufe00", "\u845b\\ufe00"),
+    "duployan selectors after a latin letter": (
+        "a\U0001bc9d\U0001bc9db",
+        "a\\U0001bc9d\\U0001bc9db",
+    ),
+    "joiners between joining arabic letters": (
+        "\u0628\u200d\u0628\u200d\u0628",
+        "\u0628\\u200d\u0628\\u200d\u0628",
+    ),
+    "joiner before a virama after a latin letter": ("a\u200d\u09cd", "a\\u200d\u09cd"),
+    "two joiners before a virama": (
+        "\u09b0\u200d\u200d\u09cd",
+        "\u09b0\\u200d\\u200d\u09cd",
+    ),
 }
+
+
+_NAME_WORDS = ("SELECTOR", "FILLER", "JOINER", "INVISIBLE", "BLANK")
+
+
+def test_every_invisible_mark_named_so_is_hidden_after_a_letter() -> None:
+    # Every combining, enclosing or format code point whose name says it is a
+    # selector, filler, joiner or blank is flagged after a Latin letter.
+    import unicodedata
+
+    missed = []
+    for code in range(0x110000):
+        ch = chr(code)
+        if unicodedata.category(ch) not in ("Mn", "Me", "Cf"):
+            continue
+        name = unicodedata.name(ch, "")
+        if any(word in name for word in _NAME_WORDS):
+            if hidden_text.first_hidden("a" + ch + "b") is None:
+                missed.append(f"U+{code:04X} {name}")
+    assert missed == []
+
 
 # Default_Ignorable_Code_Point (Unicode DerivedCoreProperties), and the Khitan filler.
 DEFAULT_IGNORABLE = (

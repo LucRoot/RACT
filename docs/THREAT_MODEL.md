@@ -504,17 +504,28 @@ visible character that takes the sequence:
   or U+FE0F that follows one, and before an emoji).
 - A zero-width joiner or non-joiner after a virama (Devanagari, Bengali,
   Tamil, Malayalam, Sinhala and the other scripts whose virama has
-  combining class 9), a joiner between a letter and a virama (the Bengali
-  ya-phala), a joiner after an Arabic-script letter (Urdu and Persian
-  joining forms), and a non-joiner between two Arabic-script letters. A
-  joiner between letters anywhere else is hidden.
+  combining class 9), a joiner between a letter and a virama of the same
+  block (the Bengali ya-phala), a joiner after an Arabic-script letter at
+  the end of a word or before a character that does not join (Urdu and
+  Persian joining forms), and a non-joiner between two Arabic-script
+  letters. A joiner between letters anywhere else is hidden, a joiner
+  between two Arabic letters included.
+- A script mark that draws as nothing alone (the Duployan thick letter
+  selector, the Tifinagh consonant joiner, the Brahmi number joiner, the
+  Zanabazar Square and Soyombo subjoiners, the Kawi conjoiner) once, right
+  after a character of its own script.
 - Tag characters only as one of the recommended subdivision flags
   (England, Scotland, Wales); any other run of tags is hidden.
 
 What remains: one ideographic selector after an ideograph can carry one
-of sixteen values the screen does not draw, and one joiner or selector in
-an allowed place carries one choice. Each needs a visible character that
+of sixteen values the screen does not draw, one Mongolian selector after a
+Mongolian letter one of four, and one joiner, selector or script mark in
+any other allowed place one choice. Each needs a visible character that
 takes it, and none of them repeats.
+
+A known false positive: an ideographic variation sequence with a selector
+above U+E010F, which some Japanese text uses, is shown escaped (never
+hidden), and the hidden-text gate fails the line.
 
 The rules read the Unicode data of the Python that runs RACT (Unicode 15.0
 for Python 3.12). A character assigned in a later version, a newer emoji
