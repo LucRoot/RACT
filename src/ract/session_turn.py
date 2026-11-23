@@ -623,6 +623,13 @@ def run_turn(
             },
             turn=turn,
         )
+    # V7-R11: a file changed that RACT did not write is a change after every
+    # run of the turn, so no run is a receipt for it (caches left out).
+    from ract.tools.command import not_content
+
+    outside = [p for p in others if not not_content(p)]
+    if outside and not cancel.is_set():
+        turn_changes += 1
 
     if cancel.is_set():
         # The session has already reported the interrupt; say nothing more.
@@ -784,6 +791,7 @@ def run_turn(
         unsigned = list(getattr(value, "unsigned_artifacts", []))
         n = len(value.step_results)
         verdict = f"Done: {n} step{'s' if n != 1 else ''} ran; no tests were run."
+        no_tests_verdict = verdict
         if turn_summary.names_a_test(request.intent):
             # J4 (B-112): the named test runs, under the grant, asked first.
             from ract.approval_callback import console_tier_3_prompt
@@ -809,22 +817,25 @@ def run_turn(
                 )
         # B-023 (ADR-0049 D4): what the steps ran counts too; a failed real
         # run keeps the turn from done, and the verdict names it.
-        after_steps = turn_changes
         kinds = [(kind, result) for kind, result, _seen in step_runs]
         seen = [changes for _kind, _result, changes in step_runs]
-        kinds += [("tests", r) for r in runs]
-        seen += [after_steps] * len(runs)
+        for r in runs:
+            kinds.append(("tests", r))
+            seen.append(turn_changes)
+            if getattr(r, "changed_files", None):
+                # V7-R11: the run changed files itself, a change after it.
+                turn_changes += 1
         # V7-R11: the answer's claims, then the harness's own run of each
         # claimed check that no receipt backs, asked first like any run.
         answer = _answer_text(value)
-        claim_checks = _turn_claims(
+        claim_checks, turn_changes = _turn_claims(
             request,
             project,
             answer,
             step_claims,
             kinds,
             seen,
-            after_steps,
+            turn_changes,
         )
         runs = [result for _kind, result in kinds]
         failed = [
@@ -839,6 +850,26 @@ def run_turn(
                 f"Not done: {n} step{'s' if n != 1 else ''} ran; the {kind} run "
                 f"`{' '.join(first.argv)}` failed (exit {first.exit_code}){more}."
             )
+        elif verdict == no_tests_verdict:
+            # V7-R11: a test run of the harness's (the model's own, or the
+            # harness's run of a claimed check) is named, and when it ran.
+            tests = [
+                (result, saw)
+                for (kind, result), saw in zip(kinds, seen, strict=False)
+                if kind == "tests" and result.runner != "fake"
+            ]
+            if tests and tests[-1][1] == turn_changes and tests[-1][0].passed:
+                verdict = (
+                    f"Done: {n} step{'s' if n != 1 else ''} ran; "
+                    "the tests passed after the last change."
+                )
+            elif tests:
+                verdict = (
+                    f"Done: {n} step{'s' if n != 1 else ''} ran; "
+                    "the tests ran before the last change."
+                )
+        if outside:
+            verdict = verdict.rstrip(".") + "; files changed that RACT did not write."
     if unsigned:
         stream.emit(
             "notice",
@@ -885,7 +916,7 @@ def _turn_claims(
     kinds: list[tuple[str, Any]],
     seen: list[int],
     changes: int,
-) -> list[Any]:
+) -> tuple[list[Any], int]:
     """The turn's claim checks, with the harness's own run where one is possible (V7-R11).
 
     LR:: A step's claim was checked when the step ended; it is checked
@@ -894,7 +925,9 @@ def _turn_claims(
     are checked now. For each claimed kind still unbacked the grant's rule
     runs through ``rerun_claimed_check``: asked like any tier-3 run, never
     without the grant, never with nobody to ask. New runs are appended to
-    *kinds* and *seen*, so they count in the verdict like any other run.
+    *kinds* and *seen*, so they count in the verdict like any other run;
+    a run that changed files is a change after it. Returns the checks and
+    the turn's count of changes.
     """
     from ract import claim_check
     from ract.approval_callback import console_tier_3_prompt
@@ -923,11 +956,13 @@ def _turn_claims(
         dict.fromkeys(
             c.kind
             for c in answered
-            if not c.backed and c.kind in claim_check.RERUN_KINDS
+            if not c.backed
+            and c.reason != "failed"
+            and c.kind in claim_check.RERUN_KINDS
         )
     )
     if not wanted:
-        return steps_now() + answered
+        return steps_now() + answered, changes
     asks = request.auto or request.terminal
     notes: dict[str, str] = {}
     for kind in wanted:
@@ -943,11 +978,14 @@ def _turn_claims(
         except Exception as exc:  # noqa: BLE001 - a check that cannot run is not a pass
             print(f"[session_turn] the {kind} check did not run: {exc}", flush=True)
             new, why = [], f"the run could not start ({type(exc).__name__})"
-        kinds.extend((kind, r) for r in new)
-        seen.extend([changes] * len(new))
+        for r in new:
+            kinds.append((kind, r))
+            seen.append(changes)
+            if getattr(r, "changed_files", None):
+                changes += 1
         notes[kind] = why
     answered = claim_check.check(found, receipts(), changes, "answer")
-    return steps_now() + claim_check.with_note(answered, notes)
+    return steps_now() + claim_check.with_note(answered, notes), changes
 
 
 def verification_record(

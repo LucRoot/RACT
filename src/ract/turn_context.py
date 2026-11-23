@@ -303,6 +303,37 @@ def note_changed(rel: str, data: bytes | None) -> None:
     counter[0] += 1
 
 
+# A file a command changed that is larger than this is counted by size and
+# time, not read.
+_COMMAND_READ_CAP = 16 * 1_048_576
+
+
+def note_command_changes(root: Path | str, paths: Iterable[str]) -> None:
+    """Count the files a harness command changed in *root* (V7-R11).
+
+    ``"?"`` (what the command changed is not known) always counts. A file
+    that is gone counts with no content; a large one by its size and time.
+    """
+    base = Path(root)
+    for rel in paths:
+        if rel == "?":
+            note_changed(f"?{os.urandom(8).hex()}", b"")
+            continue
+        full = base / rel
+        try:
+            if not full.is_file():
+                data: bytes | None = None
+            elif full.stat().st_size > _COMMAND_READ_CAP:
+                st = full.stat()
+                data = f"{st.st_size}|{st.st_mtime_ns}".encode()
+            else:
+                data = full.read_bytes()
+        except OSError as exc:
+            print(f"[turn_context] {rel} could not be read back: {exc}", flush=True)
+            data = os.urandom(16)  # unreadable is counted as a change
+        note_changed(rel, data)
+
+
 def changes_made() -> int:
     """How many writes the turn has made so far (B-192)."""
     counter = _changes.get()
