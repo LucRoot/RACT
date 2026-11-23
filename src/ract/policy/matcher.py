@@ -330,21 +330,52 @@ def deny_matches(rule: list[str] | tuple[str, ...], argv: list[str]) -> bool:
     if not rule or not argv or _name(str(rule[0])) != _name(str(argv[0])):
         return False
     need = [str(word) for word in rule[1:]]
-    found = 0
+    words = [str(word) for word in argv[1:]]
+    if _name(str(argv[0])) in {"python", "pypy"}:
+        words = _split_interpreter_options(words)
+    if not need:
+        return True
+    # The first rule word: only options and option values may come before it.
     after_option = False
-    for word in argv[1:]:
-        if found == len(need):
+    start = None
+    for index, word in enumerate(words):
+        if word == need[0]:
+            start = index
             break
-        if word == need[found]:
-            found += 1
-            after_option = False
-        elif word.startswith("-") and len(word) > 1:
+        if word.startswith("-") and len(word) > 1:
             after_option = "=" not in word
         elif after_option:
             after_option = False
         else:
             return False
-    return found == len(need)
+    if start is None:
+        return False
+    # The rest, in order, anywhere after it: [git, push, --force] covers
+    # ``git push origin main --force``.
+    rest = iter(words[start + 1 :])
+    return all(word in rest for word in need[1:])
+
+
+def _split_interpreter_options(words: list[str]) -> list[str]:
+    """``-Im`` as ``-I -m`` and ``-mpip`` as ``-m pip``, as the interpreter reads them.
+
+    Only the leading options (before the first operand) are split; ``-m`` and
+    ``-c`` end the cluster, and the rest of the word is their value.
+    """
+    out: list[str] = []
+    for index, word in enumerate(words):
+        if not (word.startswith("-") and not word.startswith("--") and len(word) > 2):
+            out.extend(words[index:])
+            return out
+        letters = word[1:]
+        for position, letter in enumerate(letters):
+            out.append(f"-{letter}")
+            if letter in "mcWX":
+                tail = letters[position + 1 :]
+                if tail:
+                    out.append(tail)
+                break
+    return out
 
 
 def classify(

@@ -67,9 +67,14 @@ what a higher one set: a project allow never lifts a user deny, and a session
 approval counts only after the project's rule has matched. A rule names the
 program by its plain name (`git`, not a path); the program is compared by
 that name however the command spells it (`bin/git.exe` is `git`), and a deny
-rule's other words must appear in order, with only options and their values
-between them, so `[git, push]` also covers `git -C . push`. Rules never
-match the raw command text.
+rule's next word must come after only options and their values, and its
+remaining words in order anywhere after that, so `[git, push]` also covers
+`git -C . push` and `[git, push, --force]` covers `git push origin --force`.
+An interpreter's clustered options are read as it reads them (`python -mpip`
+is `python -m pip`). Option aliases are not folded (`-f` is not `--force`),
+and a program name is matched as written apart from case, `.exe` and a
+python version (`pip3` is not `pip`): deny each spelling you mean. Rules
+never match the raw command text.
 
 The user file may hold:
 
