@@ -1189,6 +1189,26 @@ into its value), the pre-event carries `repairs` (list of strings, at most
 16, each at most 200 characters), and `args_repr` shows the repaired
 arguments. A call with no repair has no `repairs` key.
 
+### `mcp.tool_definitions.decided`
+
+Added in schema_version 12. Emitted by `src/ract/mcp_tool_pins.py` when a
+listing of a trusted MCP server's tools holds tools whose definition (name,
+description, input schema and annotations, in canonical JSON) the operator has
+not approved: the first listing of a server, a changed tool, or a new tool. The
+operator approves or refuses them at a terminal, or they are refused because
+nobody can be asked or the review is too long to show. An unapproved tool is
+neither offered to the model nor callable. Outside a run (`ract mcp list`)
+nothing is written. Fields: `server` (string, at most 128 characters, the
+server's name in the config), `decision` (string: `approved` or `refused`),
+`by` (string: `operator` for an answer at a terminal, `no_terminal` when nobody
+could be asked, or `too_long` when the review was past its line limit), `count`
+(integer, the number of tools the decision covers), `tools` (list of at most 64
+objects, each with `name` (string, at most 128 characters), `change` (string:
+`first`, `changed` or `new`), `digest` (string, SHA-256 of the definition's
+canonical JSON) and `previous_digest` (string, SHA-256 of the approved
+definition, empty when there was none)). The definitions themselves are not in
+the event.
+
 ## Audit round 2 documentation closure (schema_version 11, no new kind)
 
 The round-2 audit (seam 1, events and schemas) found eight kinds that were

@@ -565,7 +565,10 @@ def test_executor_runs_tool_call_step():
         ]
     )
 
-    result = executor.execute(intent="inspect project", plan=plan)
+    # The operator approves the step, as a terminal or --yolo would.
+    result = executor.execute(
+        intent="inspect project", plan=plan, approval_callback=lambda _step: True
+    )
 
     assert result.is_ok()
     report = result.unwrap()
@@ -587,7 +590,10 @@ def test_executor_fails_tool_call_without_registry():
         ]
     )
 
-    result = executor.execute(intent="inspect project", plan=plan)
+    # The operator approves the step, as a terminal or --yolo would.
+    result = executor.execute(
+        intent="inspect project", plan=plan, approval_callback=lambda _step: True
+    )
 
     assert not result.is_ok()
     assert "configured MCP server" in result.error
@@ -737,7 +743,10 @@ def test_executor_tool_call_missing_name_returns_error():
         ]
     )
 
-    result = executor.execute(intent="inspect project", plan=plan)
+    # The operator approves the step, as a terminal or --yolo would.
+    result = executor.execute(
+        intent="inspect project", plan=plan, approval_callback=lambda _step: True
+    )
 
     assert not result.is_ok()
     assert "missing 'name'" in result.error
@@ -1071,7 +1080,10 @@ def test_executor_surfaces_mcp_tool_call_failure():
         ]
     )
 
-    result = executor.execute(intent="inspect project", plan=plan)
+    # The operator approves the step, as a terminal or --yolo would.
+    result = executor.execute(
+        intent="inspect project", plan=plan, approval_callback=lambda _step: True
+    )
 
     assert not result.is_ok()
     assert "tool refused" in (result.error or "")

@@ -742,7 +742,8 @@ def test_harness_from_config_populates_tools_desc_with_mcp_tools(
         provenance=["test"],
     )
 
-    def fake_from_config(_config):
+    def fake_from_config(_config, *, pins=None):
+        assert pins is not None  # every run checks tool definitions
         return fake_registry
 
     monkeypatch.setattr("ract.harness.McpToolRegistry.from_config", fake_from_config)

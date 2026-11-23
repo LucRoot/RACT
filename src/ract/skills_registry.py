@@ -73,15 +73,20 @@ def copy_legacy_skills(project_dir: Union[str, Path]) -> list[str] | None:
     return copied
 
 
-def project_registry(project_dir: Union[str, Path]) -> "SkillRegistry":
+def project_registry(
+    project_dir: Union[str, Path], *, copy_legacy: bool = True
+) -> "SkillRegistry":
     """The registry a project's runs read: ``<project>/.ract/skills``.
 
-    Skills an older release installed at ``<project>/skills/`` are copied
+    With *copy_legacy* (the ``ract skills`` commands and ``ract init``),
+    skills an older release installed at ``<project>/skills/`` are copied
     into the new location once, with a one-line notice on stderr (B-079
-    precedent), so an installed skill is never invisible to the harness.
+    precedent). A run passes False: a ``skills/`` folder a cloned repository
+    ships is never copied into the place a run reads before trust is decided;
+    the copy happens only in a command the operator typed.
     """
     project_dir = Path(project_dir)
-    copied = copy_legacy_skills(project_dir)
+    copied = copy_legacy_skills(project_dir) if copy_legacy else None
     if copied is not None:
         print(
             f"ract: skills are now kept in "
