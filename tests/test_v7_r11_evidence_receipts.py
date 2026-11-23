@@ -16,7 +16,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import subprocess
 import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -28,6 +31,7 @@ from ract.policy import tier3
 from ract.session_events import KINDS, EventStream, SessionEvent
 from ract.session_render import PlainRenderer
 from ract.session_turn import TurnRequest, run_turn
+from ract.tools import command
 from ract.tools.command import ScriptedRunner, parse_test_counts
 from tests.fixtures.fake_model_server import Scenario
 from tests.test_j4_named_test_runs import _grant
@@ -399,7 +403,11 @@ def test_a_known_failure_after_the_last_change_asks_no_second_run(
         ("The code compiles cleanly.", "build works"),
         ("Fixed the failing test; all tests pass now.", "tests pass"),
         ("The previous run failed, but now tests pass.", "tests pass"),
-        ("Once fixed, tests pass.", "tests pass"),
+        ("I didn't run them. All tests pass.", "tests pass"),
+        ("Tests pass (12 passed).", "tests pass"),
+        ("The tests pass in CI and locally.", "tests pass"),
+        ("The tests pass with -x.", "tests pass"),
+        ("The tests pass only on Linux.", "tests pass"),
         ("Tests are passing.", "tests pass"),
         ("The test suite passes.", "tests pass"),
         ("Tests: all passing", "tests pass"),
@@ -423,6 +431,9 @@ def test_claims_are_found(text: str, claim: str) -> None:
         "This passes 3 tests to the runner.",
         "None of the tests pass.",
         "Tests pass?",
+        "If you rerun, tests pass.",
+        "Once fixed, tests pass.",
+        "When it is merged, the build works.",
         "The tests do not pass yet: add() still subtracts.",
         "You should make sure tests pass before merging.",
     ],
@@ -534,3 +545,125 @@ def test_claim_lines_fit_the_screen(width: int) -> None:
     assert "backed by" in text
     assert all(len(line) <= width for line in text.splitlines())
     assert "\x1b" not in text
+
+
+# ------------------------------------------------- bounded reading of text
+
+
+@pytest.mark.parametrize("unit", ["tests pass ", "not tests pass, "])
+def test_a_long_reply_is_read_in_bounded_time(unit: str) -> None:
+    text = unit * 30000  # about 330 KB, every match rejected or repeated
+    started = time.monotonic()
+    turn_summary.claim_sentences(text)
+    assert time.monotonic() - started < 2.0
+
+
+# ------------------------------------------- what a run changed in the tree
+
+
+def _git(root: Path, *args: str) -> None:
+    subprocess.run(
+        ["git", "-c", "user.name=d", "-c", "user.email=d@example.invalid", *args],
+        cwd=root,
+        check=True,
+        capture_output=True,
+    )
+
+
+def _project(root: Path, *, git: bool) -> Path:
+    (root / "src").mkdir(parents=True)
+    (root / "src" / "calc.py").write_text("A = 1\n", encoding="utf-8")
+    if git:
+        _git(root, "init", "-q")
+        _git(root, "add", "-A")
+        _git(root, "commit", "-q", "-m", "c")
+    return root
+
+
+def _changes(root: Path, act: Any, watch: tuple[str, ...] = ()) -> Any:
+    before = command.tree_snapshot(root, watch)
+    act()
+    return command.tree_changes(before, command.tree_snapshot(root, watch))
+
+
+@pytest.mark.parametrize("git", [True, False])
+def test_run_artifacts_are_not_changes(tmp_path: Path, git: bool) -> None:
+    root = _project(tmp_path / "p", git=git)
+
+    def artifacts() -> None:
+        (root / ".coverage").write_bytes(b"sqlite")
+        (root / "coverage.xml").write_text("<x/>", encoding="utf-8")
+        (root / "build").mkdir()
+        (root / "build" / "out.o").write_bytes(b"o")
+        (root / "src" / "__pycache__").mkdir()
+        (root / "src" / "__pycache__" / "calc.cpython-312.pyc").write_bytes(b"c")
+
+    assert _changes(root, artifacts) == ([], "")
+
+
+@pytest.mark.parametrize("git", [True, False])
+def test_a_changed_source_file_is_a_change(tmp_path: Path, git: bool) -> None:
+    root = _project(tmp_path / "p", git=git)
+
+    def rewrite() -> None:
+        (root / "src" / "calc.py").write_text("A = 22\n", encoding="utf-8")
+
+    assert _changes(root, rewrite) == (["src/calc.py"], "")
+
+
+def test_a_same_size_rewrite_with_the_old_time_is_a_change(tmp_path: Path) -> None:
+    # A file the turn wrote (so git lists it as modified) is rewritten with
+    # the same size and its old time put back: only its content tells.
+    root = _project(tmp_path / "p", git=True)
+    calc = root / "src" / "calc.py"
+    calc.write_text("A = 2\n", encoding="utf-8")
+    st = calc.stat()
+
+    def sneak() -> None:
+        calc.write_text("A = 3\n", encoding="utf-8")
+        os.utime(calc, ns=(st.st_atime_ns, st.st_mtime_ns))
+
+    assert _changes(root, sneak, ("src/calc.py",)) == (["src/calc.py"], "")
+
+
+def test_a_new_source_file_in_git_is_a_change(tmp_path: Path) -> None:
+    root = _project(tmp_path / "p", git=True)
+
+    def plant() -> None:
+        (root / "src" / "extra.py").write_text("X = 1\n", encoding="utf-8")
+
+    assert _changes(root, plant) == (["src/extra.py"], "")
+
+
+def test_a_large_virtual_environment_outside_git_is_left_out(tmp_path: Path) -> None:
+    root = _project(tmp_path / "p", git=False)
+    for folder in (".venv", "node_modules", ".tox", "target", "venv"):
+        (root / folder).mkdir()
+    lib = root / ".venv" / "lib"
+    lib.mkdir()
+    for i in range(3000):
+        (lib / f"m{i}.py").write_bytes(b"")
+    started = time.monotonic()
+    snap = command.tree_snapshot(root)
+    assert time.monotonic() - started < 2.0
+    assert snap.known and list(snap.files) == ["src/calc.py"]
+
+
+def test_an_unknown_tree_is_no_receipt_and_no_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _project(tmp_path / "p", git=False)
+    monkeypatch.setattr(command, "SNAPSHOT_FILES", 0)
+    paths, why = _changes(root, lambda: None)
+    assert paths == [] and why
+    # Such a run counts no change, and backs no claim, and says why.
+    turn_context.bind(threading.Event(), None, runs=[])
+    try:
+        turn_context.note_command_changes(root, paths)
+        assert turn_context.changes_made() == 0
+    finally:
+        turn_context.bind(None)
+    run = _Run(argv=["pytest"], runner="process", passed=True, changes_unknown=why)
+    check = claim_check.evaluate("tests pass", "x", [("tests", run, 0)], 0, "answer")
+    assert not check.backed and check.reason == "no_receipt"
+    assert "could not tell" in check.why

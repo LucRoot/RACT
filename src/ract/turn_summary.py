@@ -102,13 +102,21 @@ _NEAR_NOT_A_CLAIM = re.compile(
 # What may follow the matched verb before its clause ends: an adverb, or a
 # short place ("on this machine"). "passes --release to cargo", "passes over
 # each file" and "passes 3 tests to the runner" do not end the clause.
+_TRAILER = (
+    r"(?:now|again|too|locally|cleanly|successfully|fine|as\s+well|here"
+    r"|in\s+CI|only\s+on\s+\w+|with\s+-{1,2}[\w=-]+|\([^()\n]{0,80}\)"
+    r"|(?:on|in|under|with|for)\s+(?:this|the|my|your|all|both|every|each)\s+\w+)"
+)
 _CLAUSE_END = re.compile(
-    r"\s*(?:(?:now|again|too|locally|cleanly|successfully|fine|as\s+well|here)\b\s*)*"
-    r"(?:(?:on|in|under|with|for)\s+(?:this|the|my|your|all|both|every|each)\s+"
-    r"\w+\s*)?"
+    rf"\s*(?:{_TRAILER}\s*(?:and\s+(?={_TRAILER}))?)*"
     r"(?:$|[.,;:!)\n]|(?:and|but|so)\b)",
     re.I,
 )
+# A sentence whose first clause starts with one of these is a condition:
+# "If you rerun, tests pass." "Once fixed, tests pass."
+_CONDITION_LEAD = frozenset({"if", "when", "whenever", "once", "unless", "until"})
+# The most claims of one kind read from one reply, matches rejected included.
+_MATCHES_PER_PATTERN = 50
 
 
 # A request that names a test (a test file, a test function, a node id) or
@@ -148,16 +156,22 @@ CLAIM_TEXT_CAP = 160
 _SENTENCE_CAP = 4000
 
 
-def _is_claim(name: str, text: str, start: int, end: int, sentence: str) -> bool:
-    """False for an instruction, a condition, a negation or a question."""
+def _is_claim(name: str, text: str, head: str, end: int, sentence: str) -> bool:
+    """False for an instruction, a condition, a negation or a question.
+
+    *head* is the sentence up to the match.
+    """
     lead = sentence.strip().lower()
     if lead.startswith("none of") or sentence.rstrip().endswith("?"):
         return False
-    before = text[:start]
-    clause = re.split(r"[,;:(]", before[-400:])[-1]
+    if "," in head:
+        first = head.split(",", 1)[0].split()
+        if first and first[0].lower() in _CONDITION_LEAD:
+            return False
+    clause = re.split(r"[.!?\n,;:(]", head[-400:])[-1]
     if any(_NEAR_NOT_A_CLAIM.match(word) for word in clause.split()[-3:]):
         return False
-    return name in _ANY_ENDING or bool(_CLAUSE_END.match(text, end))
+    return name in _ANY_ENDING or bool(_CLAUSE_END.match(text, end, end + 400))
 
 
 def claim_sentences(text: str) -> list[tuple[str, str]]:
@@ -172,17 +186,24 @@ def claim_sentences(text: str) -> list[tuple[str, str]]:
     for name, pattern in CLAIM_PATTERNS:
         if any(name == seen for seen, _ in found):
             continue
-        for match in pattern.finditer(text):
+        for seen, match in enumerate(pattern.finditer(text)):
+            if seen >= _MATCHES_PER_PATTERN:
+                break
+            # Each search stays inside one sentence's reach, so a long reply
+            # costs time in proportion to its length.
+            low = max(0, match.start() - _SENTENCE_CAP)
             sentence_start = max(
-                text.rfind(".", 0, match.start()),
-                text.rfind("\n", 0, match.start()),
-                text.rfind("!", 0, match.start()),
-                text.rfind("?", 0, match.start()),
+                low - 1,
+                *(text.rfind(c, low, match.start()) for c in ".\n!?"),
             )
-            ends = [i for i in (text.find(c, match.end()) for c in ".\n!?") if i >= 0]
-            end = min(ends) + 1 if ends else len(text)
+            high = match.end() + _SENTENCE_CAP
+            ends = [
+                i for i in (text.find(c, match.end(), high) for c in ".\n!?") if i >= 0
+            ]
+            end = min(ends) + 1 if ends else min(len(text), high)
             raw = text[sentence_start + 1 : end]
-            if not _is_claim(name, text, match.start(), match.end(), raw):
+            head = text[sentence_start + 1 : match.start()]
+            if not _is_claim(name, text, head, match.end(), raw):
                 continue
             sentence = " ".join(raw.split())[:_SENTENCE_CAP]
             found.append((name, sentence))
