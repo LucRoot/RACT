@@ -41,6 +41,8 @@ class ClaimCheck:
     reason: Reason | None = None
     why: str = ""
     receipt: str | None = None
+    # True when no run of the harness's could change the answer here.
+    final: bool = False
 
     def to_event(self) -> dict[str, Any]:
         """The ``claim.unverified`` data, or an item of ``claim_checks``."""
@@ -102,6 +104,15 @@ def evaluate(
         and (run_kind == kind or (kind == "any" and run_kind in RERUN_KINDS))
     ]
     current = [result for seen, result in real if seen == changes_now]
+    unknown = str(getattr(current[-1], "changes_unknown", "") or "") if current else ""
+    if current and _passed(current[-1]) and unknown:
+        why = (
+            f"RACT could not tell which files the {noun} run changed ({unknown}), "
+            "so no run is a receipt here"
+        )
+        return ClaimCheck(
+            claim, kind, text, source, False, "no_receipt", why, final=True
+        )
     if current and _passed(current[-1]):
         return ClaimCheck(
             claim, kind, text, source, True, receipt=_command(current[-1])
@@ -213,7 +224,10 @@ def check_step(root: Path | None, text: str, source: str) -> list[ClaimCheck]:
         for kind in dict.fromkeys(
             item.kind
             for item in checks
-            if not item.backed and item.reason != "failed" and item.kind in RERUN_KINDS
+            if not item.backed
+            and not item.final
+            and item.reason != "failed"
+            and item.kind in RERUN_KINDS
         ):
             notes[kind] = rerun(root, kind) if root is not None else "no folder"
         if notes:

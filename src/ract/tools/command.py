@@ -350,9 +350,12 @@ class CommandResult:
     # can print such a line, so the verdict reads the exit code instead.
     test_counts: dict[str, int] | None = None
     # V7-R11: files in the worktree the command changed, from a comparison
-    # of the tree before and after it ran ("?" when that was not possible).
-    # Each counts as a change, so this run is no receipt for them.
+    # of the tree before and after it ran (``tree_changes``). Each counts as
+    # a change, so this run is no receipt for them.
     changed_files: list[str] = field(default_factory=list)
+    # V7-R11: why that comparison was not possible ("" when it was). Such a
+    # run backs no claim, and the reason is said.
+    changes_unknown: str = ""
 
     @property
     def passed(self) -> bool:
@@ -474,8 +477,9 @@ def parse_test_counts(stdout: str) -> dict[str, int] | None:
     return None
 
 
-# Folders and files a run writes for itself that are not the project's
-# content: caches, the repository's own folder and RACT's state.
+# Folders a run, a package manager or a build writes for itself: caches,
+# environments, build output, the repository's own folder and RACT's state.
+# Nothing in them is the project's source, so a change there is no change.
 _NOT_CONTENT = {
     "__pycache__",
     ".pytest_cache",
@@ -483,68 +487,184 @@ _NOT_CONTENT = {
     ".ruff_cache",
     ".git",
     ".ract",
+    ".venv",
+    "venv",
+    "node_modules",
+    ".tox",
+    ".nox",
+    "target",
+    "build",
+    "dist",
+    "htmlcov",
+    ".eggs",
 }
-# A tree with more files than this, outside a git repository, is not walked:
-# what the command changed there is not known.
+# Files a run writes as its output (coverage data and reports).
+_RUN_OUTPUT = re.compile(
+    r"^(?:\.coverage(?:\..*)?|coverage\.xml|coverage\.json|junit.*\.xml)$", re.I
+)
+# A tree with more files than this (outside the folders above) is not
+# compared: which files a command changed there is not known.
 SNAPSHOT_FILES = 20_000
+# Files whose content is hashed, and how much of it, before the rest are
+# compared by size and time only.
+_HASH_FILES = 2_000
+_HASH_FILE_BYTES = 8 * 1_048_576
+_HASH_TOTAL_BYTES = 64 * 1_048_576
 _CHANGED_FILES_KEPT = 50
+_GIT_STATUS_TIMEOUT_S = 30
 
 
 def not_content(path: str) -> bool:
-    """True for a cache, the repository folder, RACT's state or a Rootknot record."""
+    """True for a cache, an environment, build or run output, or RACT's own record."""
     parts = path.replace("\\", "/").split("/")
     name = parts[-1]
     return (
         bool(_NOT_CONTENT & set(parts))
+        or any(part.endswith(".egg-info") for part in parts)
         or name.endswith((".pyc", ".pyo"))
+        or bool(_RUN_OUTPUT.match(name))
         or (name.startswith(".") and name.endswith(".rootknot.json"))
     )
 
 
-def tree_snapshot(root: Path) -> dict[str, str] | None:
-    """A signature (status, size, mtime) per file a command could change; None when not known.
+@dataclass(frozen=True)
+class TreeSnapshot:
+    """What a command could change in a tree, by path; ``why`` says when it is not known."""
 
-    In a git repository the changed and untracked files (``git status``, which
-    leaves out ignored files); elsewhere a walk of at most ``SNAPSHOT_FILES``
-    files. Caches and RACT's own files are left out.
+    files: dict[str, str]
+    git: bool
+    why: str = ""
+
+    @property
+    def known(self) -> bool:
+        return not self.why
+
+
+def _git_candidates(root: Path) -> list[str] | None | str:
+    """Paths git lists as changed or untracked (not ignored); None outside git.
+
+    A string is the reason the list is not known (git failed, took too long,
+    or listed more than ``SNAPSHOT_FILES`` paths).
     """
-    from ract.executor.worktree import working_tree_status
+    from ract.git_run import run_git
 
     try:
-        status = working_tree_status(Path(root))
-    except Exception as exc:  # noqa: BLE001 - not known is said, not guessed
-        print(f"[command] the tree was not read: {exc}", flush=True)
-        return None
-    if status is not None:
-        return {p: sig for p, sig in status.items() if not not_content(p)}
-    found: dict[str, str] = {}
-    base = Path(root)
-    for folder, dirs, files in os.walk(base):
-        dirs[:] = [d for d in dirs if d not in _NOT_CONTENT]
+        inside = run_git(
+            "-C", str(root), "rev-parse", "--is-inside-work-tree",
+            text=True, encoding="utf-8", errors="replace",
+            timeout=_GIT_STATUS_TIMEOUT_S,
+        )  # fmt: skip
+        if inside.returncode != 0 or inside.stdout.strip() != "true":
+            return None
+        listing = run_git(
+            "-C", str(root), "status", "--porcelain", "-z", "--untracked-files=all",
+            text=True, encoding="utf-8", errors="replace",
+            timeout=_GIT_STATUS_TIMEOUT_S,
+        )  # fmt: skip
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"[command] git status did not finish: {exc}", flush=True)
+        return "git status did not finish"
+    if listing.returncode != 0:
+        return "git status failed"
+    paths: list[str] = []
+    fields = listing.stdout.split("\0")
+    i = 0
+    while i < len(fields):
+        entry = fields[i]
+        i += 1
+        if len(entry) < 4:
+            continue
+        status, path = entry[:2], entry[3:]
+        if status[0] in {"R", "C"}:
+            i += 1  # the source path of a rename or copy follows
+        if not not_content(path):
+            paths.append(path)
+        if len(paths) > SNAPSHOT_FILES:
+            return f"git lists more than {SNAPSHOT_FILES} changed files"
+    return paths
+
+
+def _signatures(root: Path, paths: list[str], hashed: set[str]) -> dict[str, str]:
+    """Size and time per path; the content's SHA-256 for *hashed* paths, within the caps."""
+    out: dict[str, str] = {}
+    budget = _HASH_TOTAL_BYTES
+    count = 0
+    for rel in paths:
+        full = root / rel
+        try:
+            st = full.lstat()
+        except OSError:
+            out[rel] = "missing"
+            continue
+        sig = f"{st.st_size}|{st.st_mtime_ns}"
+        if (
+            rel in hashed
+            and count < _HASH_FILES
+            and st.st_size <= min(_HASH_FILE_BYTES, budget)
+            and not full.is_symlink()
+            and full.is_file()
+        ):
+            try:
+                sig = hashlib.sha256(full.read_bytes()).hexdigest()
+                count += 1
+                budget -= st.st_size
+            except OSError as exc:
+                print(f"[command] {rel} was not hashed: {exc}", flush=True)
+        out[rel] = sig
+    return out
+
+
+def tree_snapshot(root: Path, watch: tuple[str, ...] | list[str] = ()) -> TreeSnapshot:
+    """The files a command could change in *root*, for ``tree_changes``.
+
+    In a git repository: what ``git status`` lists (tracked files that differ
+    and untracked files git does not ignore), each by the SHA-256 of its
+    content, within caps. Elsewhere: every file outside the folders in
+    ``_NOT_CONTENT``, by size and time, and the files the turn wrote
+    (*watch*) by content. Caches, environments, build and run output are
+    left out. Past ``SNAPSHOT_FILES`` files the snapshot is not known.
+    """
+    root = Path(root)
+    listed = _git_candidates(root)
+    if isinstance(listed, str):
+        return TreeSnapshot({}, True, listed)
+    if listed is not None:
+        names = sorted(set(listed) | {w for w in watch if not not_content(w)})
+        return TreeSnapshot(_signatures(root, names, set(names)), True)
+    found: list[str] = []
+    for folder, dirs, files in os.walk(root):
+        dirs[:] = [
+            d for d in dirs if d not in _NOT_CONTENT and not d.endswith(".egg-info")
+        ]
         for name in files:
-            full = Path(folder) / name
-            rel = full.relative_to(base).as_posix()
+            rel = (Path(folder) / name).relative_to(root).as_posix()
             if not_content(rel):
                 continue
             if len(found) >= SNAPSHOT_FILES:
-                return None
-            try:
-                st = full.lstat()
-            except OSError:
-                found[rel] = "missing"
-                continue
-            found[rel] = f"{st.st_size}|{st.st_mtime_ns}"
-    return found
+                return TreeSnapshot(
+                    {}, False, f"more than {SNAPSHOT_FILES} files outside git"
+                )
+            found.append(rel)
+    names = sorted(set(found) | {w for w in watch if not not_content(w)})
+    return TreeSnapshot(_signatures(root, names, set(watch)), False)
 
 
-def tree_changes(
-    before: dict[str, str] | None, after: dict[str, str] | None
-) -> list[str]:
-    """The paths whose signature differs; ``["?"]`` when either side is not known."""
-    if before is None or after is None:
-        return ["?"]
-    paths = sorted(p for p in set(before) | set(after) if before.get(p) != after.get(p))
-    return paths[:_CHANGED_FILES_KEPT]
+def tree_changes(before: TreeSnapshot, after: TreeSnapshot) -> tuple[list[str], str]:
+    """The paths the command changed, and why that is not known ("" when it is).
+
+    In git a path counts when its signature differs, a new untracked file
+    included. Outside git only files that were there before count: a file a
+    run creates there is its output, not a change to the project.
+    """
+    why = before.why or after.why
+    if why:
+        return [], why
+    if before.git:
+        keys = set(before.files) | set(after.files)
+    else:
+        keys = set(before.files)
+    paths = sorted(p for p in keys if before.files.get(p) != after.files.get(p))
+    return paths[:_CHANGED_FILES_KEPT], ""
 
 
 def _remove_home(step_home: Path | None) -> str:
@@ -668,9 +788,12 @@ def run_command(
                 runner.worktree = worktree
             extra = {"keep_bytes": cap} if getattr(runner, "streams", False) else {}
             started = utc_now()
-            tree_before = tree_snapshot(worktree)
+            watch = turn_context.written_paths()
+            tree_before = tree_snapshot(worktree, watch)
             raw = runner.run(argv, cwd=cwd, env=env, timeout_s=wall, **extra)
-            changed_files = tree_changes(tree_before, tree_snapshot(worktree))
+            changed_files, changes_unknown = tree_changes(
+                tree_before, tree_snapshot(worktree, watch)
+            )
     finally:
         home_state = _remove_home(step_home)
     if refused is not None:
@@ -744,6 +867,7 @@ def run_command(
         started=started,
         test_counts=parse_test_counts(stdout) if count_tests else None,
         changed_files=changed_files,
+        changes_unknown=changes_unknown,
     )
     _record(Path(project) if project is not None else worktree, result)
     return Rooted(
@@ -839,6 +963,7 @@ __all__ = [
     "run_command",
     "not_content",
     "parse_test_counts",
+    "TreeSnapshot",
     "tree_changes",
     "tree_snapshot",
     "utc_now",

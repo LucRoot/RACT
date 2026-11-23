@@ -957,6 +957,7 @@ def _turn_claims(
             c.kind
             for c in answered
             if not c.backed
+            and not c.final
             and c.reason != "failed"
             and c.kind in claim_check.RERUN_KINDS
         )
