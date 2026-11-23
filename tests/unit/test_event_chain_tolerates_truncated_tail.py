@@ -59,7 +59,8 @@ def test_truncated_tail_is_warned_and_dropped(
     # Truncate line4 to the first 30 bytes -- an incomplete JSON
     # object that json.loads will refuse.
     lines[-2] = lines[-2][:30]
-    events_path.write_bytes(b"\n".join(lines))
+    # A crash mid-write leaves the last line cut with no newline after it.
+    events_path.write_bytes(b"\n".join(lines[:-1]))
 
     caplog.set_level(logging.WARNING, logger="ract.trace.writer")
     chain = EventReader.load(events_path)
@@ -107,7 +108,8 @@ def test_writer_open_refuses_a_torn_tail_and_repair_trims_it(
     # Truncate line 4 to make it unparseable.
     fragment = lines[-2][:20]
     lines[-2] = fragment
-    events_path.write_bytes(b"\n".join(lines))
+    # A crash mid-write leaves the last line cut with no newline after it.
+    events_path.write_bytes(b"\n".join(lines[:-1]))
 
     caplog.set_level(logging.WARNING, logger="ract.trace.writer")
     with pytest.raises(TraceOpenRefused, match="torn tail"):
@@ -126,3 +128,17 @@ def test_writer_open_refuses_a_torn_tail_and_repair_trims_it(
     chain = EventReader.load(events_path)
     assert chain.events[-1].hash == fresh.hash
     _ = hashes
+
+
+def test_a_malformed_last_line_that_ends_in_a_newline_is_refused_not_dropped(
+    tmp_path: Path,
+) -> None:
+    """A newline after the bad line means the write finished: that is not a torn
+    tail but a refused line, which the loader refuses."""
+    events_path = tmp_path / "events.jsonl"
+    _write_five(events_path)
+    lines = events_path.read_bytes().split(b"\n")
+    lines[-2] = lines[-2][:30]
+    events_path.write_bytes(b"\n".join(lines))
+    with pytest.raises((ChainBrokenError, TraceOpenRefused)):
+        EventReader.load(events_path)
