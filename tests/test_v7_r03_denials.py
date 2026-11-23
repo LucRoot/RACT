@@ -295,3 +295,22 @@ def test_a_declined_web_fetch_is_a_denial(
         )
         assert not rooted.is_ok() and "denied" in rooted.provenance
     assert seen == []
+
+
+def test_spellings_of_one_file_count_as_one_action(ws: Path) -> None:
+    read = json.dumps({"tool": "read_file", "arguments": {"path": "src/a.py"}})
+
+    def write(path: str) -> str:
+        return json.dumps(
+            {
+                "tool": "write_file",
+                "arguments": {"path": path, "content": "x: 1\n", "create": True},
+            }
+        )
+
+    model = Model(
+        write("ract.yaml"), read, write("RACT.yaml"), read, write("ract.YAML"), read
+    )
+    result, _, asked = _work(ws, model)
+    assert not result.is_ok()
+    assert "of the same action" in (result.error or "")

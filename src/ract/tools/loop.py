@@ -542,8 +542,16 @@ def _denied_action(call: ToolCall) -> str:
     """The action a denial is counted against: the tool and what it targets."""
     for key in ("path", "url", "remote", "command", "argv"):
         value = call.arguments.get(key)
-        if value:
-            return f"{call.name}:{value}"[:500]
+        if not value:
+            continue
+        text = str(value)
+        if key == "path":
+            # One file, one action: ./a, a and A (where the file system folds
+            # case) are the same target.
+            text = os.path.normcase(os.path.normpath(text)).casefold()
+        elif key == "url":
+            text = text.strip().casefold()
+        return f"{call.name}:{text}"[:500]
     return call.name
 
 
