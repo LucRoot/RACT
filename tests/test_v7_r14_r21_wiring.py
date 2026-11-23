@@ -223,7 +223,7 @@ def test_two_calls_alternating_with_unchanged_results_stop_the_step(ws: Path) ->
     result, events = _work(ws, model)
     assert not result.is_ok()
     reasons = [d.get("reason") for k, d in events if k == "notice"]
-    assert reasons and reasons[-1] in {"alternation", "identical_repeat"}
+    assert reasons == ["alternation"]
     assert len(model.requests) == 4
 
 
@@ -270,8 +270,34 @@ def test_an_unknown_key_on_a_writing_tool_is_refused_not_stripped(ws: Path) -> N
         ),
         json.dumps({"final": "tried"}),
     )
-    _work(ws, model)
+    _, events = _work(ws, model)
     assert (ws / "src" / "calc.py").read_bytes() == CALC
+    assert not [d for k, d in events if k == "tool.call.started"]
+    assert "colour" in model.requests[1][-1]["content"]
+
+
+def test_a_near_miss_key_on_a_writing_tool_is_refused_not_renamed(ws: Path) -> None:
+    """``target_path`` is not renamed to ``path`` for a tool that writes."""
+    model = Model(
+        _call("write_file", target_path="src/new.py", content="x = 1" + chr(10)),
+        json.dumps({"final": "tried"}),
+    )
+    _, events = _work(ws, model)
+    assert not (ws / "src" / "new.py").exists()
+    assert not [d for k, d in events if k == "tool.call.started"]
+    assert "exact names" in model.requests[1][-1]["content"]
+
+
+def test_a_near_miss_key_on_a_read_tool_is_still_repaired_and_recorded(
+    ws: Path,
+) -> None:
+    model = Model(
+        _call("read_file", file_path="src/calc.py"), json.dumps({"final": "ok"})
+    )
+    result, events = _work(ws, model)
+    assert result.is_ok(), result.error
+    started = [d for k, d in events if k == "tool.call.started"]
+    assert started and started[0]["repairs"]
 
 
 def test_the_answer_loop_tells_the_operator_and_labels_the_stop_as_its_own(

@@ -88,6 +88,10 @@ class ToolSignature:
 
     name: str
     arg_keys: frozenset[str] = frozenset()
+    # V7-R21: False for a tool that writes or sits above tier 0. Its arguments
+    # are taken by their exact names only: a near-miss key is refused, never
+    # renamed, so nothing the harness changed reaches a write.
+    repair_keys: bool = True
 
 
 @dataclass(frozen=True)
@@ -428,6 +432,12 @@ def _repair_keys(
     args: dict[str, Any], signature: ToolSignature
 ) -> tuple[dict[str, Any] | None, list[Repair], str]:
     if not signature.arg_keys:
+        if args:
+            return (
+                None,
+                [],
+                f"{signature.name} takes no arguments; got {sorted(args)}",
+            )
         return args, [], ""
     fixed: dict[str, Any] = {}
     repairs: list[Repair] = []
@@ -438,6 +448,16 @@ def _repair_keys(
     for key, value in args.items():
         if key in signature.arg_keys:
             continue
+        if not signature.repair_keys:
+            return (
+                None,
+                [],
+                (
+                    f"argument {key!r} is not an argument of {signature.name}; a tool "
+                    "that changes files takes its arguments by their exact names; "
+                    f"expected keys: {sorted(signature.arg_keys)}"
+                ),
+            )
         # LR:: A repair may not land on an argument already filled, by name or
         # by an earlier repair: "target_path" and "backup_path" both became
         # "path" and the last one won (AUD-005). A key shorter than three

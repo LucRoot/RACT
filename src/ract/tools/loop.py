@@ -184,7 +184,11 @@ def answer_tools() -> dict[str, Any]:
 
 def _signatures(tools: dict[str, Any] | None = None) -> list[ToolSignature]:
     return [
-        ToolSignature(spec.name, frozenset(spec.args_model.model_fields))
+        ToolSignature(
+            spec.name,
+            frozenset(spec.args_model.model_fields),
+            repair_keys=not spec.mutates and spec.tier is CapabilityTier.TIER_0_READ,
+        )
         for spec in (tools if tools is not None else answer_tools()).values()
     ]
 
@@ -513,11 +517,11 @@ def _edit_paths(
     try:
         validated = spec.args_model.model_validate(call.arguments)
         raw_paths = targets(spec.name, validated)
-    except Exception:  # noqa: BLE001 -- an unreadable call edits nothing countable
+    except Exception:  # noqa: BLE001 -- fallback: the gate refused this call, so nothing was written
         return ()
     base = str(root) if root is not None else "."
     names = [
-        os.path.normcase(os.path.normpath(os.path.join(base, str(raw))))
+        os.path.normcase(os.path.realpath(os.path.join(base, str(raw))))
         for raw in raw_paths
     ]
     return tuple(dict.fromkeys(names))
@@ -807,11 +811,13 @@ def _drive(
                 loop_call = _loop_call(call)
                 spec = _spec_of(call, tools)
                 writes = bool(spec is not None and spec.mutates)
-                # A write (or a refusal) replies with the same short text
-                # whatever it was asked, so its observation is the reply plus
-                # the call: different writes differ, an identical repeat does not.
+                # A write replies with the same short text whatever it wrote,
+                # so its observation is the reply plus the call: different
+                # writes differ, an identical repeat does not. A refusal keeps
+                # its plain text, so five different calls refused alike (a spent
+                # budget, say) are stagnation.
                 seen = (
-                    text if ok and not writes else f"{text} | {loop_call.args_digest}"
+                    text if not (ok and writes) else f"{text} | {loop_call.args_digest}"
                 )
                 verdict = detector.observe(
                     loop_call,
@@ -830,7 +836,7 @@ def _drive(
                     blocks.append(_result_block(call, ok, text))
                     blocks.append(
                         "[RACT's own message]\nTool use has stopped: "
-                        + verdict.ask_text.split(" RACT stopped")[0]
+                        + verdict.model_text
                     )
                     summarize = True
                     break

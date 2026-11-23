@@ -71,6 +71,8 @@ class LoopVerdict:
     stop: bool
     reason: str | None = None
     ask_text: str = ""
+    # The same finding worded for the model (no instruction to the operator).
+    model_text: str = ""
 
 
 _GO_ON = LoopVerdict(stop=False)
@@ -117,7 +119,10 @@ class LoopDetector:
         if reason is None:
             return _GO_ON
         text = _ASK[reason].format(n=self._count_for(reason))
-        self._stopped = LoopVerdict(stop=True, reason=reason, ask_text=text)
+        finding = text.split(" RACT stopped the step")[0]
+        self._stopped = LoopVerdict(
+            stop=True, reason=reason, ask_text=text, model_text=finding
+        )
         return self._stopped
 
     def _count_for(self, reason: str) -> int:
