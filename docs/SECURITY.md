@@ -93,6 +93,39 @@ and says why. Each tier-3 decision is recorded in
 the run's trace as `policy.decided`, naming the layer and the rule. There is
 no organisation layer above the user in this release.
 
+## Commands that delete or overwrite
+
+A command the model proposes runs as a list of words, never through a shell,
+so nothing expands `$HOME`, `~` or `%USERPROFILE%`, and a `*` or `[id]` is a
+literal file name. For these programs every word that can name a place (each
+operand, each option's value such as `-o ../x` or `--target=/etc`, and the
+path part of an option cluster such as `-t/etc`) must be a plain path inside
+the workspace. RACT does not try to tell which word a program writes to: it
+judges them all, so copying from outside the workspace with one of these
+programs is refused too (copy such files in yourself). The programs:
+
+- delete or wipe: `rm`, `rmdir`, `del`, `erase`, `rd`, `unlink`, `shred`,
+  `srm`, `trash`, `trash-put`, `gio trash`, `rimraf`, `wipefs`, `mkfs`,
+  `format`, `cipher /w`, `find -delete` (and `find -exec rm`),
+  `git clean -f`, `git worktree remove`;
+- move or overwrite: `mv`, `move`, `ren`, `cp`, `copy`, `install`, `ln`,
+  `robocopy`, `xcopy`, `rsync`, `dd`, `truncate`, `tee`, `sort -o`;
+- download or extract into: `curl -o`, `wget -O`, `tar -C`, `unzip -d`,
+  `7z -o`, `python -m zipfile -e`, `find -fprint`;
+- change permissions or owner: `chmod`, `chown`, `chgrp`, `chattr`,
+  `takeown`, `icacls`.
+
+The same programs run through `busybox`, `toybox`, `npx` and the like are
+covered. A word with `$`, a backtick, a leading `~` or `%NAME%`, an empty
+word, a remote target (`host:path`), the filesystem root, a whole drive,
+your home folder, the workspace root for a delete, and any path outside the
+workspace are refused, whatever rule allows the program, and so is `tar -P`.
+`GIT_DIR` and `GIT_WORK_TREE` set for a `git clean` are judged too. Other
+programs are not guarded by this check. It reads the command's words only: a script the
+model writes and then runs does whatever its code says, and no check of
+command text sees inside it. The sandbox, where one enforces, is the real
+boundary; on a platform without one nothing confines it.
+
 ## Commands on Windows
 
 On Windows no backend confines a command yet. A tier-3 command (`run_tests`,
