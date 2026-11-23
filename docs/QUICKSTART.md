@@ -377,9 +377,9 @@ ract ship verify
 - `ract ship check` runs the gates and prints one line per gate. It ends with `result: pass (exit 0)` or `result: fail (exit 1)`. An invalid, missing or untrusted manifest exits 2. A gate that could not run says `not_run`, and that is never a pass.
 - The manifest must be trusted first: run `ract trust`, or pass `--trust-project` for one run. Changing `ract.ship.yaml` makes the repository untrusted again until you run `ract trust`.
 - A gate that runs a command from the manifest needs `--allow-commands`. Without it that gate says `not_run`.
-- `ract ship report` writes a report with the commit, the gate results and a digest, into the state folder, or to the path you give with `--out`. The report is unsigned.
+- `ract ship report` writes a report with the commit, the gate results and a digest, into the state folder, and also to the path you give with `--out`. The report is unsigned.
 - `ract ship approve` records your approval at a terminal, and it is refused when there is no terminal. With the operator's key set up, the approval is signed. Without the key it is a note, and a note is not proof.
-- `ract ship verify` checks the report against its commit. With `--require-approval` it exits 3 unless a signed approval of the report exists and verifies.
+- `ract ship verify` checks the report against its commit. With `--require-approval` it exits 3 unless a signed approval of the report exists and verifies. A stale report, a dirty tree or a blocking failure exits 1 before that check is made.
 - Each `ract ship` command takes `--json` and prints one JSON document.
 
 Nothing in `ract ship` deploys, publishes, pushes, tags or merges.
