@@ -161,9 +161,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   and the trace printer. Direction controls, tag characters (U+E0000 to U+E007F), zero-width, format
   and blank characters, private-use and unassigned code points, lone surrogates, and a variation
   selector or joiner that no visible character takes show as `\xHH`, `\uXXXX` or `\UXXXXXXXX`
-  escapes. A selector is kept only after an emoji, in a keycap or after a CJK ideograph; a joiner
-  only between emoji, after a virama, or (a non-joiner) between Arabic-script letters; tags only as
-  the England, Scotland and Wales flags. A trust item, a prompt file from `prompts_dir`, a project
+  escapes. A selector is kept only after an emoji, in a keycap, after a CJK ideograph (U+E0100 to
+  U+E010F) or after a Mongolian letter; a joiner only between emoji, after a virama or before one,
+  or after an Arabic-script letter, and a non-joiner after a virama or between Arabic-script letters;
+  tags only as the England, Scotland and Wales flags. A character newer than the interpreter's
+  Unicode data (15.0 for Python 3.12) is shown escaped. A trust item, a prompt file from `prompts_dir`, a project
   skill file, or an MCP server name, tool name, description or `inputSchema` string that holds a
   direction control or a stray tag character is refused as untrusted, with the escaped text shown;
   other hidden characters reach the model escaped, controls other than newline and tab included. A

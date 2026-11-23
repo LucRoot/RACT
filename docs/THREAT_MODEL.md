@@ -494,18 +494,32 @@ Emoji and script sequences are allowed by rule, each rule needing a
 visible character that takes the sequence:
 
 - U+FE0E or U+FE0F after an emoji (an Extended_Pictographic character) or
-  in a keycap (a digit, `#` or `*`, the selector, U+20E3); U+FE00 to
-  U+FE0F and U+E0100 to U+E01EF after a CJK ideograph. A selector after
+  in a keycap (a digit, `#` or `*`, the selector, U+20E3); U+E0100 to
+  U+E010F after a CJK ideograph; a Mongolian free variation selector
+  (U+180B to U+180D, U+180F) after a Mongolian letter. A selector after
   any other character, a Latin or Cyrillic letter or a space among them,
-  is hidden, and so is a second selector.
+  is hidden, and so is a second selector. No U+FE00 to U+FE0F selector is
+  kept after an ideograph.
 - A zero-width joiner between two emoji (after an emoji, after a skin tone
   or U+FE0F that follows one, and before an emoji).
 - A zero-width joiner or non-joiner after a virama (Devanagari, Bengali,
   Tamil, Malayalam, Sinhala and the other scripts whose virama has
-  combining class 9), and a non-joiner between two Arabic-script letters.
-  A joiner between letters anywhere else is hidden.
+  combining class 9), a joiner between a letter and a virama (the Bengali
+  ya-phala), a joiner after an Arabic-script letter (Urdu and Persian
+  joining forms), and a non-joiner between two Arabic-script letters. A
+  joiner between letters anywhere else is hidden.
 - Tag characters only as one of the recommended subdivision flags
   (England, Scotland, Wales); any other run of tags is hidden.
+
+What remains: one ideographic selector after an ideograph can carry one
+of sixteen values the screen does not draw, and one joiner or selector in
+an allowed place carries one choice. Each needs a visible character that
+takes it, and none of them repeats.
+
+The rules read the Unicode data of the Python that runs RACT (Unicode 15.0
+for Python 3.12). A character assigned in a later version, a newer emoji
+among them, counts as unassigned and is shown escaped, never hidden; a
+joiner next to it is escaped too.
 
 Combining marks that draw, skin tones and country flags are ordinary
 visible characters.
@@ -539,7 +553,9 @@ Where the rules apply:
   text the model wrote), the per-hunk diff review and the session renderer
   show text through `safe_text`. Screens whose text is escaped more than
   once keep typed backslashes as they are, so there a typed escape and a
-  real one can read alike.
+  real one can read alike. Where typed escapes are doubled, a Windows path
+  whose folder name reads like an escape (a backslash, then x and two hex
+  digits) shows that backslash doubled too.
 - Streamed model text: each piece of a streamed reply is cleaned through
   `safe_text` when its event is made. The writer holds back the last
   character cluster until the next piece arrives, and a long text is split

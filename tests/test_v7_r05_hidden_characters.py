@@ -194,6 +194,9 @@ LEGITIMATE = {
     "profession with skin tone": "\U0001f469\U0001f3fd\u200d\u2695\ufe0f",
     "gender sign with skin tone": "\U0001f3c3\U0001f3fd\u200d\u2640\ufe0f",
     "accents": "cafe\u0301 na\u00efve",
+    "bengali ya-phala": "\u09b0\u200d\u09cd\u09af",
+    "urdu and persian joiner forms": "\u06c1\u200d \u0647\u200d\u0627",
+    "mongolian with a variation selector": "\u1820\u180b\u1821",
 }
 
 
@@ -255,7 +258,34 @@ HIDDEN = {
     ),
     "noncharacters": ("a\ufffe\ufdd0\U0001fffeb", "a\\ufffe\\ufdd0\\U0001fffeb"),
     "unassigned after the tag block": ("a\U000e0080b", "a\\U000e0080b"),
+    "mongolian selectors after a latin letter": (
+        "a\u180b\u180c\u180d\u180fb",
+        "a\\u180b\\u180c\\u180d\\u180fb",
+    ),
+    "two mongolian selectors": ("\u1820\u180b\u180c", "\u1820\u180b\\u180c"),
+    "khitan filler": ("a\U00016fe4b", "a\\U00016fe4b"),
+    "a high ideographic selector": ("\u845b\U000e0110", "\u845b\\U000e0110"),
+    "a standardized selector after an ideograph": ("\u845b\ufe00", "\u845b\\ufe00"),
 }
+
+# Default_Ignorable_Code_Point (Unicode DerivedCoreProperties), and the Khitan filler.
+DEFAULT_IGNORABLE = (
+    (0x00AD, 0x00AD), (0x034F, 0x034F), (0x061C, 0x061C), (0x115F, 0x1160),
+    (0x17B4, 0x17B5), (0x180B, 0x180F), (0x200B, 0x200F), (0x202A, 0x202E),
+    (0x2060, 0x206F), (0x3164, 0x3164), (0xFE00, 0xFE0F), (0xFEFF, 0xFEFF),
+    (0xFFA0, 0xFFA0), (0xFFF0, 0xFFF8), (0x16FE4, 0x16FE4), (0x1BCA0, 0x1BCA3),
+    (0x1D173, 0x1D17A), (0xE0000, 0xE0FFF),
+)  # fmt: skip
+
+
+def test_every_default_ignorable_code_point_after_a_letter_is_hidden() -> None:
+    missed = [
+        f"U+{code:04X}"
+        for start, end in DEFAULT_IGNORABLE
+        for code in range(start, end + 1)
+        if hidden_text.first_hidden("a" + chr(code) + "b") is None
+    ]
+    assert missed == []
 
 
 @pytest.mark.parametrize("name", sorted(HIDDEN))

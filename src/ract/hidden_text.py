@@ -14,14 +14,18 @@ Legitimate sequences are allowed by rule, not by a list of exemptions, and
 each rule needs a visible character that takes the sequence:
 
 - a variation selector U+FE0E or U+FE0F right after an emoji (an
-  Extended_Pictographic character), U+FE00 to U+FE0F or U+E0100 to U+E01EF
-  right after a CJK ideograph, and U+FE0E or U+FE0F in a keycap (a digit,
-  ``#`` or ``*``, the selector, then U+20E3); one selector, never two;
+  Extended_Pictographic character), U+E0100 to U+E010F right after a CJK
+  ideograph, a Mongolian free variation selector (U+180B to U+180D,
+  U+180F) right after a Mongolian letter, and U+FE0E or U+FE0F in a keycap
+  (a digit, ``#`` or ``*``, the selector, then U+20E3); one selector,
+  never two;
 - a zero-width joiner between two emoji: after an emoji, after a skin tone
   that follows one, or after U+FE0F that follows one, and before an emoji;
 - a zero-width joiner or non-joiner right after a virama (a mark of
   combining class 9, as in Devanagari, Bengali, Tamil, Malayalam and
-  Sinhala);
+  Sinhala), and a joiner between a letter and a virama (Bengali ya-phala);
+- a zero-width joiner after an Arabic-script letter (Urdu and Persian
+  joining forms);
 - a zero-width non-joiner between two letters of the Arabic script (as in
   Persian), a combining mark after the first letter allowed;
 - tag characters only as one of the recommended subdivision flags
@@ -46,9 +50,16 @@ BIDI = frozenset(
 # or a symbol: Hangul fillers, the combining grapheme joiner, the Khmer
 # inherent vowels and the blank braille pattern.
 FILLERS = frozenset({0x115F, 0x1160, 0x3164, 0xFFA0})
-INVISIBLE = frozenset({*FILLERS, 0x034F, 0x17B4, 0x17B5, 0x2800})
+INVISIBLE = frozenset({*FILLERS, 0x034F, 0x17B4, 0x17B5, 0x2800, 0x16FE4})
+# Mongolian free variation selectors: legitimate once, after a Mongolian letter.
+MONGOLIAN_SELECTORS = frozenset({0x180B, 0x180C, 0x180D, 0x180F})
+_MONGOLIAN_LETTERS = range(0x1820, 0x18AB)
+# Ideographic variation selectors used after a CJK ideograph: the first sixteen.
+_IDEOGRAPHIC_SELECTORS = range(0xE0100, 0xE0110)
 # Variation selectors: legitimate only after a character that takes one.
-SELECTORS = frozenset({*range(0xFE00, 0xFE10), *range(0xE0100, 0xE01F0)})
+SELECTORS = frozenset(
+    {*range(0xFE00, 0xFE10), *range(0xE0100, 0xE01F0), *MONGOLIAN_SELECTORS}
+)
 _EMOJI_SELECTORS = frozenset({0xFE0E, 0xFE0F})
 ZWNJ = 0x200C
 ZWJ = 0x200D
@@ -175,15 +186,24 @@ def _selector_allowed(code: int, previous: str, following: str) -> bool:
             return True
         if previous in _KEYCAP_BASES and following == _KEYCAP:
             return True
-    if cjk(previous):
-        return True
-    return False
+    if code in MONGOLIAN_SELECTORS:
+        return ord(previous) in _MONGOLIAN_LETTERS
+    # After an ideograph only U+E0100 to U+E010F: up to sixteen values per
+    # ideograph, the range real ideographic variation sequences use. No
+    # standardized variant with U+FE00 to U+FE0F after an ideograph is kept.
+    return code in _IDEOGRAPHIC_SELECTORS and cjk(previous)
 
 
 def _joiner_allowed(code: int, previous: str, before: str, following: str) -> bool:
     if not previous:
         return False
     if _virama(previous):
+        return True
+    if code == ZWJ and _virama(following) and base(previous):
+        # A joiner before a virama (Bengali ya-phala and other Indic forms).
+        return True
+    if code == ZWJ and _arabic_letter(previous):
+        # A joiner after an Arabic-script letter (Urdu and Persian joining forms).
         return True
     if code == ZWJ:
         emoji_before = (
