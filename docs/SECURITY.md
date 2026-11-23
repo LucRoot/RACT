@@ -91,16 +91,32 @@ no organisation layer above the user in this release.
 ## Commands that delete or overwrite
 
 A command the model proposes runs as a list of words, never through a shell,
-so nothing expands `$HOME`, `~`, a glob or a command substitution. For a
-program that deletes, overwrites, forces or recurses (`rm`, `rmdir`, `del`,
-`find -delete`, `git clean -f`, `mv`, `cp`, `dd of=`, `rsync`, `chmod -R` and
-the like), every target must be a plain path inside the workspace: a word a
-shell would expand, an empty word, the filesystem root, your home folder,
-the workspace root itself and any path outside the workspace are refused,
-whatever rule allows the program. This reads the command's words only. A
-script the model writes and then runs does whatever its code says, and no
-check of command text sees inside it: the sandbox, where one enforces, is
-the real boundary, and on a platform without one nothing confines it.
+so nothing expands `$HOME`, `~` or `%USERPROFILE%`, and a `*` or `[id]` is a
+literal file name. For these programs RACT finds the words the program
+deletes, moves, overwrites or changes (an operand, only the destination, or
+the value of an output option such as `-o`, `-C`, `-d` or `-t`), and every
+one must be a plain path inside the workspace:
+
+- delete or wipe: `rm`, `rmdir`, `del`, `erase`, `rd`, `unlink`, `shred`,
+  `srm`, `trash`, `trash-put`, `gio trash`, `rimraf`, `wipefs`, `mkfs`,
+  `format`, `cipher /w`, `find -delete` (and `find -exec rm`),
+  `git clean -f`, `git worktree remove`;
+- move or overwrite: `mv`, `move`, `ren`, `cp`, `copy`, `install`, `ln`,
+  `robocopy`, `xcopy`, `rsync`, `dd`, `truncate`, `tee`, `sort -o`;
+- download or extract into: `curl -o`, `wget -O`, `tar -C`, `unzip -d`,
+  `7z -o`, `python -m zipfile -e`, `find -fprint`;
+- change permissions or owner: `chmod`, `chown`, `chgrp`, `chattr`,
+  `takeown`, `icacls`.
+
+The same programs run through `busybox`, `toybox`, `npx` and the like are
+covered. A word with `$`, a backtick, a leading `~` or `%NAME%`, an empty
+word, a remote target (`host:path`), the filesystem root, a whole drive,
+your home folder, the workspace root for a delete, and any path outside the
+workspace are refused, whatever rule allows the program. Other programs are
+not guarded by this check. It reads the command's words only: a script the
+model writes and then runs does whatever its code says, and no check of
+command text sees inside it. The sandbox, where one enforces, is the real
+boundary; on a platform without one nothing confines it.
 
 ## Commands on Windows
 

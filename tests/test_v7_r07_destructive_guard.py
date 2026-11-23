@@ -40,11 +40,6 @@ REFUSED = [
     ["rm", "-rf", "${HOME}/x"],
     ["rm", "-rf", "$(pwd)/.."],
     ["rm", "-rf", "`pwd`"],
-    ["rm", "-rf", "*"],
-    ["rm", "-rf", "src/*"],
-    ["rm", "-rf", "build?"],
-    ["rm", "-rf", "[ab]"],
-    ["rm", "-rf", "{a,b}"],
     ["rm", "-rf", "%USERPROFILE%"],
     ["rm", "src/ok.py", "/etc/passwd"],
     ["rm.exe", "-rf", ".."],
@@ -62,7 +57,6 @@ REFUSED = [
     ["find", HOME, "-delete"],
     ["find", "..", "-exec", "rm", "-rf", "{}", ";"],
     ["find", ".", "..", "-delete"],
-    ["find", "-delete"],
     ["git", "clean", "-fdx", ".."],
     ["git", "clean", "--force", "/"],
     ["mv", "src", ".."],
@@ -81,6 +75,40 @@ REFUSED = [
     ["chmod", "-R", "777", ".."],
     ["chown", "-R", "me", HOME],
     ["install", "src/a", "/usr/local/bin/a"],
+    ["robocopy", "src", "C:/Users", "/MIR"],
+    ["xcopy", "src", "C:/x", "/y"],
+    ["takeown", "/f", "C:/x", "/r"],
+    ["icacls", "C:/x", "/reset", "/t"],
+    ["cipher", "/w:C:/"],
+    ["format", "D:"],
+    ["tar", "-xf", "a.tar", "-C", ".."],
+    ["tar", "-xf", "a.tar", "--directory=.."],
+    ["unzip", "a.zip", "-d", ".."],
+    ["7z", "x", "a.7z", "-o.."],
+    ["curl", "-o", "../x", "https://example.com"],
+    ["wget", "-O", "../x", "https://example.com"],
+    ["python", "-m", "zipfile", "-e", "a.zip", ".."],
+    ["sort", "-o", "/etc/x", "a"],
+    ["busybox", "rm", "-rf", "/etc"],
+    ["toybox", "rm", "-rf", "/etc"],
+    ["npx", "rimraf", "/"],
+    ["npx", "-y", "rimraf", ".."],
+    ["rimraf", "/"],
+    ["trash-put", "/etc"],
+    ["gio", "trash", "/etc"],
+    ["mkfs.ext4", "/dev/sda"],
+    ["wipefs", "-a", "/dev/sda"],
+    ["find", "/", "-fprint", "../x"],
+    ["git", "worktree", "remove", "--force", "../wt"],
+    ["cp", "-t/etc", "src/a"],
+    ["cp", "--target=/etc", "src/a"],
+    ["chmod", "-R", "--reference=build", "/"],
+    ["rsync", "-a", "--remove-source-files", "/etc/", "build/"],
+    ["rsync", "-a", "--backup-dir=/etc", "src/", "build/"],
+    ["rsync", "-a", "src/", "host:/"],
+    ["git", "-C", "..", "clean", "-fdx"],
+    ["git", "--git-dir=../.git", "--work-tree=..", "clean", "-fdx"],
+    ["find", "-L", "..", "-delete"],
 ]
 
 ALLOWED = [
@@ -107,13 +135,26 @@ ALLOWED = [
     ["cat", HOME],
     ["echo", "$HOME"],
     ["grep", "-r", "x", ".."],
+    ["rm", "-rf", "*"],
+    ["rm", "-rf", "src/*"],
+    ["rm", "-rf", "[ab]"],
+    ["mv", "src/a[1].py", "src/b.py"],
+    ["mv", "app/[id]/page.tsx", "app/[slug]/page.tsx"],
+    ["cp", "/opt/data", "build/"],
+    ["ln", "-s", "/etc", "build/etc"],
+    ["install", "-D", "/usr/bin/x", "build/x"],
+    ["git", "clean", "-fdx", "-e", "..", "build"],
+    ["tar", "-xf", "a.tar", "-C", "build"],
+    ["curl", "-o", "build/x", "https://example.com"],
+    ["rsync", "-a", "/opt/data/", "build/"],
+    ["chmod", "-R", "--reference=build", "src"],
 ]
 
 
 @pytest.fixture
 def workspace(tmp_path: Path) -> Path:
     root = tmp_path / "ws"
-    for part in ("src", "build", "tests", "scripts", "empty"):
+    for part in ("src", "build", "tests", "scripts", "empty", "app"):
         (root / part).mkdir(parents=True)
     return root
 
@@ -201,3 +242,24 @@ def test_the_guard_is_a_floor_no_project_rule_lifts(workspace: Path) -> None:
     assert match.outcome == "refused"
     if "not found on PATH" not in match.reason:
         assert "outside the workspace" in match.reason
+
+
+def test_find_delete_is_refused_by_the_matcher_before_the_guard(
+    workspace: Path,
+) -> None:
+    """``find -delete`` never reaches a rule: the matcher refuses it outright."""
+    from ract.policy.layers import UserRules
+    from ract.policy.matcher import classify
+
+    match = classify(["find", ".", "-delete"], None, workspace, user=UserRules())
+    assert match.outcome == "refused"
+
+
+def test_the_covered_list_names_what_the_docs_name() -> None:
+    from ract.policy.shell_guard import COVERED
+
+    text = (Path(__file__).resolve().parents[1] / "docs" / "SECURITY.md").read_text(
+        encoding="utf-8"
+    )
+    for name in ("rm", "robocopy", "tar", "curl", "rsync", "git clean", "dd"):
+        assert name in COVERED and f"`{name}" in text, name
