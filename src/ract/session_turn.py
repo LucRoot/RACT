@@ -357,6 +357,25 @@ def _changed(
     return sorted(p for p in paths if not p.startswith(".ract/"))
 
 
+def _outside_changes(
+    others: list[str],
+    before: dict[str, str] | None,
+    after: dict[str, str] | None,
+) -> list[str]:
+    """The files in *others* that are source (V7-R11).
+
+    A tracked file is source wherever it is. An untracked one (``??`` in the
+    status signature) in an output folder, or a run's output file, is not.
+    """
+    from ract.tools.command import not_content
+
+    def untracked(path: str) -> bool:
+        sigs = [(before or {}).get(path, ""), (after or {}).get(path, "")]
+        return all(sig.startswith("??") for sig in sigs if sig)
+
+    return [p for p in others if not (untracked(p) and not_content(p))]
+
+
 def _tests_without_project_code(project: Path, changed: list[str]) -> list[str]:
     """The changed test files that import no project module and start no process (B-120)."""
     from ract.import_check import is_test_file, uses_project_code
@@ -594,7 +613,8 @@ def run_turn(
     # What RACT wrote is the answer; the before/after comparison is only a
     # cross-check, reported when it disagrees (G-026).
     before_thread.join()
-    observed = _changed(before_box.get("state"), working_tree_status(project))
+    after_state = working_tree_status(project)
+    observed = _changed(before_box.get("state"), after_state)
     # S-015b: a Rootknot sidecar (.name.rootknot.json) is RACT's record of a
     # file, not a file the turn changed for the user.
     changed: list[str] | None = sorted(
@@ -624,10 +644,8 @@ def run_turn(
             turn=turn,
         )
     # V7-R11: a file changed that RACT did not write is a change after every
-    # run of the turn, so no run is a receipt for it (caches left out).
-    from ract.tools.command import not_content
-
-    outside = [p for p in others if not not_content(p)]
+    # run of the turn, so no run is a receipt for it (a run's output left out).
+    outside = _outside_changes(others, before_box.get("state"), after_state)
     if outside and not cancel.is_set():
         turn_changes += 1
 

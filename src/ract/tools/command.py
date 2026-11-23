@@ -541,7 +541,7 @@ class TreeSnapshot:
 
 
 def _git_candidates(root: Path) -> list[str] | None | str:
-    """Paths git lists as changed or untracked (not ignored); None outside git.
+    """Paths git lists as changed (tracked) or untracked and not ignored; None outside git.
 
     A string is the reason the list is not known (git failed, took too long,
     or listed more than ``SNAPSHOT_FILES`` paths).
@@ -577,7 +577,9 @@ def _git_candidates(root: Path) -> list[str] | None | str:
         status, path = entry[:2], entry[3:]
         if status[0] in {"R", "C"}:
             i += 1  # the source path of a rename or copy follows
-        if not not_content(path):
+        # A tracked file is source wherever it is; only an untracked one in
+        # an output folder, or a run's output file, is left out.
+        if status != "??" or not not_content(path):
             paths.append(path)
         if len(paths) > SNAPSHOT_FILES:
             return f"git lists more than {SNAPSHOT_FILES} changed files"
@@ -617,19 +619,20 @@ def _signatures(root: Path, paths: list[str], hashed: set[str]) -> dict[str, str
 def tree_snapshot(root: Path, watch: tuple[str, ...] | list[str] = ()) -> TreeSnapshot:
     """The files a command could change in *root*, for ``tree_changes``.
 
-    In a git repository: what ``git status`` lists (tracked files that differ
-    and untracked files git does not ignore), each by the SHA-256 of its
-    content, within caps. Elsewhere: every file outside the folders in
-    ``_NOT_CONTENT``, by size and time, and the files the turn wrote
-    (*watch*) by content. Caches, environments, build and run output are
-    left out. Past ``SNAPSHOT_FILES`` files the snapshot is not known.
+    In a git repository: what ``git status`` lists (tracked files that differ,
+    wherever they are, and untracked files git does not ignore, outside the
+    folders in ``_NOT_CONTENT`` and other than a run's output files).
+    Elsewhere: every file outside those folders and other than those output
+    files. The files the turn wrote (*watch*) are always in. Each is
+    compared by the SHA-256 of its content within the hash caps, by size and
+    time past them. Past ``SNAPSHOT_FILES`` files the snapshot is not known.
     """
     root = Path(root)
     listed = _git_candidates(root)
     if isinstance(listed, str):
         return TreeSnapshot({}, True, listed)
     if listed is not None:
-        names = sorted(set(listed) | {w for w in watch if not not_content(w)})
+        names = sorted(set(listed) | set(watch))
         return TreeSnapshot(_signatures(root, names, set(names)), True)
     found: list[str] = []
     for folder, dirs, files in os.walk(root):
@@ -645,24 +648,20 @@ def tree_snapshot(root: Path, watch: tuple[str, ...] | list[str] = ()) -> TreeSn
                     {}, False, f"more than {SNAPSHOT_FILES} files outside git"
                 )
             found.append(rel)
-    names = sorted(set(found) | {w for w in watch if not not_content(w)})
-    return TreeSnapshot(_signatures(root, names, set(watch)), False)
+    names = sorted(set(found) | set(watch))
+    return TreeSnapshot(_signatures(root, names, set(names)), False)
 
 
 def tree_changes(before: TreeSnapshot, after: TreeSnapshot) -> tuple[list[str], str]:
     """The paths the command changed, and why that is not known ("" when it is).
 
-    In git a path counts when its signature differs, a new untracked file
-    included. Outside git only files that were there before count: a file a
-    run creates there is its output, not a change to the project.
+    A path counts when its signature differs: a changed or removed file, or
+    a new one (the snapshot already left out a run's output).
     """
     why = before.why or after.why
     if why:
         return [], why
-    if before.git:
-        keys = set(before.files) | set(after.files)
-    else:
-        keys = set(before.files)
+    keys = set(before.files) | set(after.files)
     paths = sorted(p for p in keys if before.files.get(p) != after.files.get(p))
     return paths[:_CHANGED_FILES_KEPT], ""
 
