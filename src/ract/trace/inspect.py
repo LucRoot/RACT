@@ -565,6 +565,7 @@ def render_model_view(
     width: int,
     *,
     changed: list[str] | None = None,
+    not_compared: int = 0,
 ) -> list[str]:
     """The model view of request *position* of *step*, as lines."""
     rows = view.step_requests(step)
@@ -657,6 +658,12 @@ def render_model_view(
             for name in changed[:MAX_SCREEN_ROWS]:
                 out += _wrap(_shown(name), width, "  ", "    ")
             out += _left_out(len(changed) - MAX_SCREEN_ROWS, "changed items", width)
+        if not_compared:
+            out += _wrap(
+                f"{not_compared:,} more workspace items were not compared (at most "
+                f"{MAX_WORKSPACE_ITEMS} files are read).",
+                width,
+            )
     return out
 
 
@@ -680,6 +687,11 @@ def _chain_problem(events_path: Path) -> str:
 
 
 def changed_sources(events_path: Path, workspace: Path) -> list[str]:
+    """The changed manifest items (see :func:`workspace_changes`), names only."""
+    return workspace_changes(events_path, workspace)[0]
+
+
+def workspace_changes(events_path: Path, workspace: Path) -> tuple[list[str], int]:
     """Manifest items that name a workspace file which changed since the run.
 
     Only items whose pointer is a relative path inside *workspace* are
@@ -715,11 +727,12 @@ def changed_sources(events_path: Path, workspace: Path) -> list[str]:
             seen.add(pointer)
             # One file is read once however it is spelled, and at most
             # MAX_WORKSPACE_ITEMS files are read; the rest are counted.
+            if examined >= MAX_WORKSPACE_ITEMS:
+                # Past the cap nothing touches the disk; the rest are counted.
+                skipped += 1
+                continue
             real = os.path.normcase(os.path.realpath(workspace / pointer))
             if real in resolved:
-                continue
-            if examined >= MAX_WORKSPACE_ITEMS:
-                skipped += 1
                 continue
             resolved.add(real)
             examined += 1
@@ -732,12 +745,7 @@ def changed_sources(events_path: Path, workspace: Path) -> list[str]:
                 changed.append(f"{pointer}: missing")
             elif hashlib.sha256(raw).hexdigest() != digest:
                 changed.append(pointer)
-    if skipped:
-        changed.append(
-            f"({skipped:,} more workspace items were not compared; at most "
-            f"{MAX_WORKSPACE_ITEMS} files are read)"
-        )
-    return changed
+    return changed, skipped
 
 
 def _parse_view(spec: str) -> tuple[int, int]:
@@ -813,6 +821,7 @@ def run_inspect(
         return 2
     check: BodyCheck | None = None
     changed: list[str] | None = None
+    not_compared = 0
     if selected is not None:
         step, position = selected
         rows = view.step_requests(step)
@@ -827,7 +836,9 @@ def run_inspect(
                 check = BodyCheck(RESULT_MISMATCH, check.size, "", problem)
         if against_workspace:
             try:
-                changed = changed_sources(events_path, workspace or Path.cwd())
+                changed, not_compared = workspace_changes(
+                    events_path, workspace or Path.cwd()
+                )
             except Exception as exc:  # noqa: BLE001 -- information only; say why
                 changed = [
                     f"the workspace could not be compared ({type(exc).__name__})"
@@ -887,6 +898,7 @@ def run_inspect(
                 "chain": check.chain
                 or ("verified" if check.result == RESULT_OK else "not_checked"),
                 "changed_in_workspace": changed,
+                "not_compared_in_workspace": not_compared,
             }
         try:
             print(machine_json(document), file=stream)
@@ -905,6 +917,7 @@ def run_inspect(
             check,
             width,
             changed=changed,
+            not_compared=not_compared,
         )
     for line in lines:
         print(line, file=stream)

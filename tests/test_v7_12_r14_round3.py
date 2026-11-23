@@ -101,10 +101,14 @@ def test_against_workspace_reads_each_file_once_and_at_most_the_cap(
         {"items": [{"pointer": p, "sha256": old} for p in spellings]},
     )
     writer.close()
-    changed = changed_sources(events, workspace)
+    from ract.trace.inspect import workspace_changes
+
+    changed, not_compared = workspace_changes(events, workspace)
     assert changed.count("f") + changed.count("./f") + changed.count("./././f") == 1
-    assert "more workspace items were not compared" in changed[-1]
-    assert len(changed) == MAX_WORKSPACE_ITEMS + 1
+    assert len(changed) == MAX_WORKSPACE_ITEMS
+    # f is read once (its other spellings are the same file), then 199 of the g files: 51 left.
+    assert not_compared == 51
+    assert changed_sources(events, workspace) == changed
 
 
 def _sample(tmp_path: Path, *, tamper: bool) -> Path:
@@ -176,26 +180,31 @@ def test_the_broken_chain_screen_names_the_chain_and_exit_2(tmp_path: Path) -> N
 
 
 def test_a_failed_write_is_not_counted_as_an_edit(ws: Path) -> None:
-    """Writes the gate refuses (a stale digest) never reach the edit limit."""
+    """Refused writes to one file, alternating two different refusals (so the
+    stagnation rule cannot stop the step first), never reach the edit limit."""
     stale = "0" * 64
-    replies = [
-        json.dumps(
-            {
-                "tool": "write_file",
-                "arguments": {
-                    "path": "src/calc.py",
-                    "content": f"x = {n}\n",
-                    "expected_digest": stale,
-                },
-            }
-        )
-        for n in range(12)
-    ]
-    events: list[tuple[str, dict]] = []
-    turn_context.bind(None, lambda kind, data: events.append((kind, data)))
+    stale_write = json.dumps(
+        {
+            "tool": "write_file",
+            "arguments": {
+                "path": "src/calc.py",
+                "content": "x\n",
+                "expected_digest": stale,
+            },
+        }
+    )
+    create_existing = json.dumps(
+        {
+            "tool": "write_file",
+            "arguments": {"path": "src/calc.py", "content": "y\n", "create": True},
+        }
+    )
+    replies = [stale_write if n % 2 else create_existing for n in range(30)]
+    model = Model(*replies)
+    turn_context.bind(None, lambda kind, data: None)
     try:
         result = work_with_tools(
-            Model(*replies), "edit", ws, budgets=LoopBudgets(), work=StepWork()
+            model, "edit", ws, budgets=LoopBudgets(), work=StepWork()
         )
     finally:
         turn_context.bind(None)
@@ -211,7 +220,15 @@ def test_a_body_name_that_would_leave_the_store_is_refused_even_when_the_target_
 
     store = prompts_root()
     store.mkdir(parents=True, exist_ok=True)
-    (store.parent / "x.json").write_text('{"schema": "x"}', encoding="utf-8")
+    from ract.trace.model_record import BODY_SCHEMA
+
+    record = {
+        "schema": BODY_SCHEMA,
+        "request_digest": "a" * 64,
+        "redacted": False,
+        "body": "x",
+    }
+    (store.parent / "x.json").write_text(json.dumps(record), encoding="utf-8")
     with pytest.raises(ValueError):
         load_body(RUN_ID, "../x.json")
     with pytest.raises(ValueError):
@@ -230,3 +247,40 @@ def test_a_run_with_steps_but_no_model_events_is_viewable(tmp_path: Path) -> Non
     out = io.StringIO()
     assert run_inspect(events, model_view="1", out=out, err=io.StringIO()) == 0
     assert "no request was recorded for this step" in out.getvalue()
+
+
+def test_the_screen_says_how_many_items_were_not_compared(tmp_path: Path) -> None:
+    from ract.trace.inspect import (
+        MAX_WORKSPACE_ITEMS,
+        BodyCheck,
+        RESULT_UNAVAILABLE,
+        render_model_view,
+        view_from_events,
+    )
+    from types import SimpleNamespace
+
+    view = view_from_events(
+        [
+            SimpleNamespace(
+                kind="model.request",
+                payload={"purpose": "edit"},
+                run_id=bytes(16),
+                step_id=None,
+            )
+        ]
+    )
+    view.label = "r"
+    names = [f"f{n}" for n in range(MAX_WORKSPACE_ITEMS)]
+    text = "\n".join(
+        render_model_view(
+            view,
+            1,
+            1,
+            BodyCheck(RESULT_UNAVAILABLE),
+            80,
+            changed=names,
+            not_compared=50,
+        )
+    )
+    assert "50 more workspace items were not compared" in text
+    assert "more changed items" not in text
