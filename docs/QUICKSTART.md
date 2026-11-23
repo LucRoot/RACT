@@ -364,6 +364,22 @@ A trace keeps digests, not the text of the prompts. To keep each request body as
 
 `ract doctor` reports how many runs and kept prompts there are, how large they are, and where the folders are.
 
+## Inspect a run
+
+`ract trace inspect` reads a run's trace and prints its timeline: each step, the model requests by purpose with their token counts, the gate decisions, and why the run stopped. Give it the run id, as for `ract verify --run`:
+
+```bash
+ract trace inspect <run_id>
+```
+
+A run that has no end event says so: the halt cause is shown as not recorded. To see what the model was sent for one request, add `--model-view`, which takes a step number and, optionally, a request number (the first request by default):
+
+```bash
+ract trace inspect <run_id> --model-view 1
+```
+
+The model view prints the request's digest, and whether a body was kept (a body is kept only when `--keep-prompts` was used). It checks the kept body against the digest and prints one result word: `MODEL_VIEW_OK` when they match, `MODEL_VIEW_MISMATCH` when they do not, and `MODEL_VIEW_UNAVAILABLE` when no body was kept. Unavailable is not a failure. Add `--json` to either form to print one JSON document instead.
+
 ## Check your project before you ship
 
 `ract ship` runs the gates listed in `ract.ship.yaml` at the project root.
