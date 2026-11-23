@@ -107,12 +107,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   that cannot be read or does not fit its keys refuses tier 3 until it is fixed. Each decision is
   recorded in the trace as `policy.decided`, naming the layer and the rule.
 - A destructive-command floor (V7-R07): for the programs `docs/SECURITY.md` lists (delete, wipe,
-  move, overwrite, download, extract and permission programs, also through `busybox` or `npx`), every
-  word the program writes to, deletes or changes must be a plain path inside the workspace. A word a
-  shell would expand (`$`, a backtick, a leading `~`, `%NAME%`), an empty word, a remote target, the
-  filesystem root, a whole drive, the home folder, the workspace root for a delete and any path
-  outside the workspace are refused, whatever rule allows the program. Other programs are not
-  covered, and a script the model writes and runs is not covered either; the security notes say so.
+  move, overwrite, download, extract and permission programs, also through `busybox` or `npx`),
+  every word that can name a place, sources and option values included, must be a plain path inside
+  the workspace, so copying in from outside with one of them is refused too. A word a shell would
+  expand (`$`, a backtick, a leading `~`, `%NAME%`), an empty word, a remote target, the filesystem
+  root, a whole drive, the home folder, the workspace root for a delete and any path outside the
+  workspace are refused, whatever rule allows the program. Other programs are not covered, and a
+  script the model writes and runs is not covered either; the security notes say so.
 - `ract trace inspect <run>` (v0.7 WP1, V7-12) prints one run's timeline at 80, 60 or 40 columns: the
   steps, the requests by purpose with token counts, the gate decisions and the halt cause; `--json`
   gives the same facts as one document. `--model-view STEP[.N]` shows one request of a step: its

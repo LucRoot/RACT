@@ -465,7 +465,7 @@ def classify(
     # ---- the destructive-command floor (V7-R07): no rule lifts it
     from ract.policy.shell_guard import judge as destructive  # noqa: PLC0415
 
-    floor = destructive(inner, project)
+    floor = destructive(inner, project, original[: len(original) - len(inner)])
     if floor is not None:
         return Match("refused", floor, original, executable)
 

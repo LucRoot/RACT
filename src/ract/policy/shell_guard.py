@@ -5,20 +5,24 @@ A command the model proposes runs as an argument list, never through a shell
 ``~`` or ``%USERPROFILE%``: such a word reaches the program as written, and
 the operator reading the command, the model writing it and a later shell can
 disagree about what it names. Glob characters are not expanded either; a
-``*`` or ``[id]`` is a literal file name, judged like any other.
+``*`` or ``[id]`` is a literal file name.
 
-For each program in :data:`COVERED`, the guard picks out the words the
-program writes to, deletes, moves or changes (its *targets*: an operand, the
-destination only, or the value of an output option such as ``-o``, ``-C``,
-``-d`` or ``-t``). Every target must be plain and inside the workspace:
+For each program in :data:`COVERED` (programs that delete, wipe, move,
+overwrite, download, extract or change permissions), **every word that can
+name a place** must be a plain path inside the workspace: each operand, each
+option's value (``-o ../x``, ``--target=/etc``) and the path part of an option
+cluster (``-t/etc``, ``-o..``). The guard does not try to know which word a
+program writes to; it judges all of them. So copying *from* outside the
+workspace with one of these programs is refused too: copy such files in
+yourself. Skipped: plain options without a path, URLs (``scheme://``) and, on
+Windows, the program's own ``/x`` switches.
 
-- a word with ``$``, a backtick, a leading ``~`` or ``%NAME%`` is refused
-  (it cannot be judged as a shell would judge it, so it is not guessed);
-- an empty word is refused;
-- the filesystem root (``/``, ``C:\\``, a bare drive), the user's home
-  folder and, for a delete, the workspace root itself are refused;
-- a remote target (``host:path``) is refused;
-- any other path that resolves outside the workspace is refused.
+A judged word is refused when it has ``$``, a backtick, a leading ``~`` or
+``%NAME%`` (it cannot be judged as a shell would, so it is not guessed), when
+it is empty, when it is a remote target (``host:path``), when it is the
+filesystem root, a whole drive or the user's home folder, when it is the
+workspace root itself for a program that deletes, and when it resolves
+outside the workspace. ``tar -P`` (absolute member names) is refused.
 
 Programs not in :data:`COVERED` are not guarded. This guard reads command
 words only; a script the model writes and then runs does whatever its code
@@ -34,117 +38,67 @@ from pathlib import Path
 
 _EXPANDS = re.compile(r"[$`]|^~|%[A-Za-z_][A-Za-z0-9_]*%")
 _REMOTE = re.compile(r"^[^/\\:]{2,}:")
-_WINDOWS_SWITCHES = {"/s", "/q", "/f", "/p", "/a"}
+_WINDOWS_SWITCH = re.compile(r"^/[A-Za-z?][A-Za-z0-9-]*(:.*)?$")
+# Programs that take /x switches (Windows-native); others never do, so /etc is a path.
+_SWITCH_PROGRAMS = {
+    "del",
+    "erase",
+    "rd",
+    "rmdir",
+    "format",
+    "cipher",
+    "move",
+    "copy",
+    "ren",
+    "robocopy",
+    "xcopy",
+    "takeown",
+    "icacls",
+}
+_ENV_WORD = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
 
-# How each covered program names its targets.
-#   "all": every operand; "dest": only the last operand (or the -t value);
-#   "second": the second operand; "after_first": every operand but the first.
-#   options: option -> "target" (its value is a target) or "skip" (a value
-#   that is not a target).
-_TARGET = "target"
-_SKIP = "skip"
-_PROGRAMS: dict[str, tuple[str, dict[str, str], str]] = {
-    # name: (operands, options, verb)
-    "rm": ("all", {}, "delete"),
-    "rmdir": ("all", {}, "delete"),
-    "del": ("all", {}, "delete"),
-    "erase": ("all", {}, "delete"),
-    "rd": ("all", {}, "delete"),
-    "unlink": ("all", {}, "delete"),
-    "shred": (
-        "all",
-        {"-n": _SKIP, "--iterations": _SKIP, "-s": _SKIP, "--size": _SKIP},
-        "delete",
-    ),
-    "srm": ("all", {}, "delete"),
-    "trash": ("all", {}, "delete"),
-    "trash-put": ("all", {}, "delete"),
-    "rimraf": ("all", {}, "delete"),
-    "wipefs": ("all", {}, "wipe"),
-    "mkfs": ("all", {"-t": _SKIP}, "format"),
-    "format": ("all", {}, "format"),
-    "takeown": ("all", {"/f": _TARGET, "/d": _SKIP}, "take ownership of"),
-    "icacls": ("first", {}, "change the permissions of"),
-    "cipher": ("all", {}, "wipe"),
-    "mv": (
-        "all",
-        {"-t": _TARGET, "--target-directory": _TARGET, "-S": _SKIP, "--suffix": _SKIP},
-        "move or overwrite",
-    ),
-    "move": ("all", {}, "move or overwrite"),
-    "ren": ("all", {}, "rename"),
-    "cp": (
-        "dest",
-        {"-t": _TARGET, "--target-directory": _TARGET, "-S": _SKIP, "--suffix": _SKIP},
-        "write to",
-    ),
-    "copy": ("dest", {}, "write to"),
-    "install": (
-        "dest",
-        {
-            "-t": _TARGET,
-            "--target-directory": _TARGET,
-            "-m": _SKIP,
-            "--mode": _SKIP,
-            "-o": _SKIP,
-            "--owner": _SKIP,
-            "-g": _SKIP,
-            "--group": _SKIP,
-        },
-        "write to",
-    ),
-    "ln": ("dest", {"-t": _TARGET, "--target-directory": _TARGET}, "write to"),
-    "robocopy": ("second", {}, "write to"),
-    "xcopy": ("second", {}, "write to"),
-    "truncate": (
-        "all",
-        {"-s": _SKIP, "--size": _SKIP, "-r": _SKIP, "--reference": _SKIP},
-        "truncate",
-    ),
-    "tee": ("all", {}, "write to"),
-    "sort": (
-        "none",
-        {"-o": _TARGET, "--output": _TARGET, "-k": _SKIP, "-t": _SKIP, "-T": _TARGET},
-        "write to",
-    ),
-    "curl": (
-        "none",
-        {
-            "-o": _TARGET,
-            "--output": _TARGET,
-            "--output-dir": _TARGET,
-            "-H": _SKIP,
-            "-d": _SKIP,
-            "-X": _SKIP,
-            "-u": _SKIP,
-            "-A": _SKIP,
-            "-e": _SKIP,
-        },
-        "write to",
-    ),
-    "wget": (
-        "none",
-        {
-            "-O": _TARGET,
-            "--output-document": _TARGET,
-            "-P": _TARGET,
-            "--directory-prefix": _TARGET,
-            "-o": _TARGET,
-            "--output-file": _TARGET,
-        },
-        "write to",
-    ),
-    "tar": (
-        "none",
-        {"-C": _TARGET, "--directory": _TARGET, "-f": _SKIP, "--file": _SKIP},
-        "extract into",
-    ),
-    "unzip": ("none", {"-d": _TARGET}, "extract into"),
-    "7z": ("none", {}, "extract into"),
-    "chmod": ("after_first", {"--reference": _SKIP}, "change"),
-    "chown": ("after_first", {"--reference": _SKIP}, "change"),
-    "chgrp": ("after_first", {"--reference": _SKIP}, "change"),
-    "chattr": ("after_first", {}, "change"),
+_DELETE = {
+    "rm",
+    "rmdir",
+    "del",
+    "erase",
+    "rd",
+    "unlink",
+    "shred",
+    "srm",
+    "trash",
+    "trash-put",
+    "rimraf",
+    "wipefs",
+    "mkfs",
+    "format",
+    "cipher",
+}
+_OTHER = {
+    "mv",
+    "move",
+    "ren",
+    "cp",
+    "copy",
+    "install",
+    "ln",
+    "robocopy",
+    "xcopy",
+    "truncate",
+    "tee",
+    "sort",
+    "curl",
+    "wget",
+    "tar",
+    "unzip",
+    "7z",
+    "rsync",
+    "chmod",
+    "chown",
+    "chgrp",
+    "chattr",
+    "takeown",
+    "icacls",
 }
 _WRAPPER_APPLETS = {"busybox", "toybox"}
 _RUNNERS = {"npx", "pnpx", "bunx", "pnpm", "yarn"}
@@ -156,16 +110,19 @@ _GIT_GLOBAL_VALUE = {
     "--namespace",
     "--exec-path",
 }
+_PYTHONS = {"python", "python3", "py", "pypy", "pypy3"}
 
 #: The programs this guard covers, for the docs and for tests.
 COVERED = frozenset(
     {
-        *_PROGRAMS,
-        "find",
+        *_DELETE,
+        *_OTHER,
+        "find -delete",
+        "find -fprint",
         "git clean",
         "git worktree remove",
         "dd",
-        "rsync",
+        "gio trash",
         "python -m zipfile",
     }
 )
@@ -179,78 +136,43 @@ def _name(word: str) -> str:
             break
     if base.startswith("mkfs."):
         return "mkfs"
+    if re.fullmatch(r"(python|pypy)[0-9.]*w?", base):
+        return re.sub(r"[0-9.]*w?$", "", base)
     return base
 
 
-def _option_kind(word: str, options: dict[str, str]) -> tuple[str | None, str, bool]:
-    """(kind, value, value_attached) for an option word, kind None when not listed.
-
-    Handles ``--opt=value``, ``-tVALUE`` (a listed short option with its value
-    attached) and any unambiguous prefix of a listed long option (``--targ``).
-    """
-    name, eq, value = word.partition("=")
-    if name in options:
-        return options[name], value, bool(eq)
-    if name.startswith("--") and len(name) > 3:
-        matches = [o for o in options if o.startswith("--") and o.startswith(name)]
-        if len(matches) == 1:
-            return options[matches[0]], value, bool(eq)
-    if not name.startswith("--") and len(word) > 2:
-        short = word[:2]
-        if short in options:
-            return options[short], word[2:], True
-    return None, "", False
-
-
-def _split(
-    name: str, args: list[str], options: dict[str, str]
-) -> tuple[list[str], list[str], set[str]]:
-    """(operands, option targets, flags) of a command's words."""
-    operands: list[str] = []
-    targets: list[str] = []
-    flags: set[str] = set()
-    pending: str | None = None
-    after_dashes = False
+def _place_words(
+    args: list[str], *, symbolic_modes: bool = False, switches: bool = False
+) -> list[str]:
+    """Every word of *args* that can name a place (see the module docstring)."""
     windows = sys.platform == "win32"
+    out: list[str] = []
+    after_dashes = False
     for word in args:
-        if pending is not None:
-            if pending == _TARGET:
-                targets.append(word)
-            pending = None
-            continue
         if not after_dashes and word == "--":
             after_dashes = True
             continue
-        if windows and not after_dashes and word.startswith("/") and len(word) >= 2:
-            lowered = word.lower()
-            parts = ["/" + p for p in lowered.split("/") if p]
-            if (
-                all(p in _WINDOWS_SWITCHES or p.startswith("/w:") for p in parts)
-                or lowered in options
-            ):
-                for part in parts:
-                    flags.add(part)
-                    if part.startswith("/w:"):
-                        targets.append(word[3:])
-                if lowered in options and options[lowered] == _TARGET:
-                    pending = _TARGET
-                elif lowered in options:
-                    pending = _SKIP
-                continue
-        if not after_dashes and word.startswith("-") and len(word) > 1:
-            kind, value, attached = _option_kind(word, options)
-            flags.add(word.split("=", 1)[0].lower() if word.startswith("--") else word)
-            if kind is not None:
-                if attached:
-                    if kind == _TARGET:
-                        targets.append(value)
-                else:
-                    pending = kind
-            elif name == "7z" and word.startswith("-o") and len(word) > 2:
-                targets.append(word[2:])
+        if "://" in word:
             continue
-        operands.append(word)
-    return operands, targets, flags
+        if not after_dashes and switches and windows and _WINDOWS_SWITCH.match(word):
+            _switch, _sep, value = word.partition(":")
+            if value:
+                out.append(value)
+            continue
+        if not after_dashes and word.startswith("-") and len(word) > 1:
+            if symbolic_modes and re.fullmatch(r"-[rwxXst]+", word):
+                continue
+            _option, eq, value = word.partition("=")
+            if eq:
+                out.append(value)
+                continue
+            # A path attached to an option cluster: -t/etc, -o.., -C..\x
+            cut = min((i for i, c in enumerate(word) if c in "/\\."), default=None)
+            if cut is not None and cut > 1:
+                out.append(word[cut:])
+            continue
+        out.append(word)
+    return out
 
 
 def _judge_target(
@@ -265,38 +187,40 @@ def _judge_target(
         )
     if _REMOTE.match(word) and not re.match(r"^[A-Za-z]:", word):
         return f"it would {verb} {word!r}, a remote target that cannot be checked"
+    if re.fullmatch(r"[A-Za-z]:[\\/]?", word):
+        return f"it would {verb} a whole drive"
     root = Path(os.path.realpath(workspace))
     target = Path(os.path.realpath(root / word))
     if target.anchor and target == Path(target.anchor):
         return f"it would {verb} the filesystem root"
-    if re.fullmatch(r"[A-Za-z]:[\\/]?", word):
-        return f"it would {verb} a whole drive"
     if target == Path(os.path.realpath(Path.home())):
         return f"it would {verb} your home folder"
     if target == root:
-        if deleting:
-            return f"it would {verb} the whole workspace"
-        return None
+        return f"it would {verb} the whole workspace" if deleting else None
     try:
         target.relative_to(root)
     except ValueError:
-        return f"it would {verb} {word!r}, which is outside the workspace"
+        return (
+            f"it would {verb} {word!r}, which is outside the workspace (a program "
+            "that deletes, moves, writes or changes files may name only places "
+            "inside the workspace, sources included)"
+        )
     return None
-
-
-def _first(reasons: list[str | None]) -> str | None:
-    return next((r for r in reasons if r), None)
 
 
 def _judge_all(
     words: list[str], workspace: Path, verb: str, *, deleting: bool = False
 ) -> str | None:
-    return _first([_judge_target(w, workspace, verb, deleting=deleting) for w in words])
+    for word in words:
+        why = _judge_target(word, workspace, verb, deleting=deleting)
+        if why:
+            return why
+    return None
 
 
-def _git(args: list[str], workspace: Path) -> str | None:
-    """git clean and git worktree remove, after any global options."""
-    targets: list[str] = []
+def _git(args: list[str], env: dict[str, str], workspace: Path) -> str | None:
+    """git clean and git worktree remove: every place word, global options included."""
+    places = [env[k] for k in ("GIT_DIR", "GIT_WORK_TREE") if k in env]
     i = 0
     while i < len(args) and args[i].startswith("-"):
         name, eq, value = args[i].partition("=")
@@ -304,85 +228,45 @@ def _git(args: list[str], workspace: Path) -> str | None:
             if not eq:
                 i += 1
                 value = args[i] if i < len(args) else ""
-            if name in {"-C", "--work-tree", "--git-dir"}:
-                targets.append(value)
+            if name != "-c":
+                places.append(value)
         i += 1
     rest = args[i:]
-    if not rest:
-        return None
-    if rest[0] == "clean":
-        operands, _t, flags = _split("git", rest[1:], {"-e": _SKIP, "--exclude": _SKIP})
-        forced = "--force" in flags or any(
-            f.startswith("-") and not f.startswith("--") and "f" in f[1:] for f in flags
-        )
-        if not forced:
-            return None
-        why = _judge_all(targets, workspace, "clean", deleting=False)
-        return why or _judge_all(operands, workspace, "clean", deleting=False)
+    if rest[:1] == ["clean"]:
+        return _judge_all(places + _place_words(rest[1:]), workspace, "clean")
     if rest[:2] == ["worktree", "remove"]:
-        operands, _t, _f = _split("git", rest[2:], {})
-        return _judge_all(targets + operands, workspace, "remove", deleting=True)
+        return _judge_all(
+            places + _place_words(rest[2:]), workspace, "remove", deleting=True
+        )
     return None
 
 
 def _find(args: list[str], workspace: Path) -> str | None:
-    starts: list[str] = []
-    i = 0
-    while i < len(args) and (args[i] in {"-H", "-L", "-P"} or args[i].startswith("-O")):
-        i += 1
-    for word in args[i:]:
-        if word.startswith(("-", "(", "!")):
-            break
-        starts.append(word)
-    starts = starts or ["."]
-    targets = [
-        args[k + 1]
-        for k in range(len(args) - 1)
-        if args[k] in {"-fprint", "-fprint0", "-fprintf", "-fls"}
-    ]
     deletes = "-delete" in args or any(
         args[k] in {"-exec", "-execdir", "-ok", "-okdir"}
         and k + 1 < len(args)
         and _name(args[k + 1]) in {"rm", "rmdir", "unlink", "shred"}
         for k in range(len(args))
     )
-    why = _judge_all(targets, workspace, "write to")
-    if why or not deletes:
-        return why
-    return _judge_all(starts, workspace, "delete under", deleting=False)
-
-
-def _rsync(args: list[str], workspace: Path) -> str | None:
-    options = {
-        "--backup-dir": _TARGET,
-        "--temp-dir": _TARGET,
-        "-T": _TARGET,
-        "--partial-dir": _TARGET,
-        "--log-file": _TARGET,
-        "-e": _SKIP,
-        "--rsh": _SKIP,
-        "--exclude": _SKIP,
-        "--include": _SKIP,
-        "--filter": _SKIP,
-        "-f": _SKIP,
-    }
-    operands, targets, flags = _split("rsync", args, options)
-    if not operands:
+    prints = any(a in {"-fprint", "-fprint0", "-fprintf", "-fls"} for a in args)
+    if not (deletes or prints):
         return None
-    words = targets + operands[-1:]
-    if "--remove-source-files" in flags:
-        words += operands[:-1]
-    return _judge_all(words, workspace, "write to")
+    return _judge_all(
+        _place_words(args), workspace, "delete under" if deletes else "write to"
+    )
 
 
-def judge(argv: list[str], workspace: Path | str) -> str | None:
+def judge(
+    argv: list[str], workspace: Path | str, env_words: list[str] | tuple[str, ...] = ()
+) -> str | None:
     """Why *argv* is refused as a destructive command, or None when it is not refused.
 
-    *argv* has its wrappers (``env``, ``nice`` and the like) already removed.
+    *argv* has its wrappers (``env``, ``nice`` and the like) already removed;
+    *env_words* are the ``NAME=value`` words those wrappers set.
     """
     words = [str(a) for a in argv]
+    env = {m.group(1): m.group(2) for w in env_words if (m := _ENV_WORD.match(str(w)))}
     workspace = Path(workspace)
-    # busybox rm, toybox rm, npx rimraf: the applet or package is the program.
     while words and _name(words[0]) in _WRAPPER_APPLETS | _RUNNERS:
         runner = _name(words[0]) in _RUNNERS
         words = words[1:]
@@ -396,48 +280,44 @@ def judge(argv: list[str], workspace: Path | str) -> str | None:
     name = _name(words[0])
     args = words[1:]
     if name == "git":
-        return _git(args, workspace)
+        return _git(args, env, workspace)
     if name == "find":
         return _find(args, workspace)
-    if name == "rsync":
-        return _rsync(args, workspace)
     if name == "gio" and args[:1] == ["trash"]:
-        return _judge_all(args[1:], workspace, "delete", deleting=True)
+        return _judge_all(_place_words(args[1:]), workspace, "delete", deleting=True)
     if name == "dd":
-        targets = [a.split("=", 1)[1] for a in args if a.startswith("of=")]
-        return _judge_all(targets, workspace, "overwrite")
-    if (
-        name in {"python", "python3", "py"}
-        and args[:2] == ["-m", "zipfile"]
-        and "-e" in args
+        return _judge_all(
+            [a.split("=", 1)[1] for a in args if a.startswith("of=")],
+            workspace,
+            "overwrite",
+        )
+    if name in _PYTHONS:
+        if "zipfile" in args and "-m" in args[: args.index("zipfile")]:
+            rest = args[args.index("zipfile") + 1 :]
+            return _judge_all(_place_words(rest), workspace, "write to")
+        return None
+    if name == "tar" and any(
+        w == "--absolute-names"
+        or (w.startswith("-") and not w.startswith("--") and "P" in w[1:])
+        or (not w.startswith("-") and i == 0 and "P" in w)
+        for i, w in enumerate(args)
     ):
-        return _judge_all(args[-1:], workspace, "extract into")
-    if name not in _PROGRAMS:
+        return "tar -P would write members at absolute paths, anywhere on the machine"
+    if name == "cipher" and not any(w.lower().startswith("/w") for w in args):
         return None
-    shape, options, verb = _PROGRAMS[name]
-    operands, targets, flags = _split(name, args, options)
-    deleting = verb in {"delete", "wipe", "format"}
-    if name in {"chmod", "chown", "chgrp"} and any(
-        f.startswith("--reference") for f in flags
-    ):
-        shape = "all"
-    if name == "cipher" and not any(f.startswith("/w:") for f in flags):
-        return None
-    if shape == "all":
-        chosen = operands
-    elif shape == "dest":
-        chosen = [] if targets else operands[-1:]
-    elif shape == "second":
-        chosen = operands[1:2]
-    elif shape == "first":
-        chosen = operands[:1]
-    elif shape == "after_first":
-        chosen = operands[1:]
-    else:
-        chosen = []
-    if name == "7z" and not targets:
-        return None
-    return _judge_all(targets + chosen, workspace, verb, deleting=deleting)
+    switches = name in _SWITCH_PROGRAMS
+    if name in _DELETE:
+        return _judge_all(
+            _place_words(args, switches=switches), workspace, "delete", deleting=True
+        )
+    if name in _OTHER:
+        modes = name in {"chmod", "chown", "chgrp", "chattr"}
+        return _judge_all(
+            _place_words(args, symbolic_modes=modes, switches=switches),
+            workspace,
+            "write to or change",
+        )
+    return None
 
 
 __all__ = ["COVERED", "judge"]

@@ -75,6 +75,33 @@ REFUSED = [
     ["chmod", "-R", "777", ".."],
     ["chown", "-R", "me", HOME],
     ["install", "src/a", "/usr/local/bin/a"],
+    ["cp", "/opt/data", "build/"],
+    ["ln", "-s", "/etc", "build/etc"],
+    ["install", "-D", "/usr/bin/x", "build/x"],
+    ["rsync", "-a", "/opt/data/", "build/"],
+    ["git", "clean", "-fdx", "-e", "..", "build"],
+    ["rsync", "-a", "/opt/data/", "build/data"],
+    ["cp", "-at", "/etc", "src/a"],
+    ["cp", "-rt/etc", "src/a"],
+    ["install", "-Dt", "/etc", "src/a"],
+    ["curl", "-fsSLo", "../x", "https://example.com"],
+    ["wget", "-qO", "../x", "https://example.com"],
+    ["sort", "-uo", "/etc/x", "a"],
+    ["tar", "-xvC", "..", "-f", "a.tar"],
+    ["rsync", "-aT", "../x", "src/", "build/"],
+    ["chmod", "-R", "-w", "/"],
+    ["chmod", "-x", "../x"],
+    ["git", "-c", "clean.requireForce=false", "-C", "..", "clean", "-dx"],
+    ["tar", "-cf", "../out.tar", "src"],
+    ["tar", "-xPf", "a.tar"],
+    ["tar", "xfC", "a.tar", ".."],
+    ["7z", "a", "../out.7z", "src"],
+    ["python", "-m", "zipfile", "-c", "../o.zip", "src"],
+    ["py", "-3", "-m", "zipfile", "-e", "a.zip", ".."],
+    ["curl", "-D", "../x", "https://example.com"],
+    ["curl", "--trace", "../x", "https://example.com"],
+    ["wget", "-a", "../x", "https://example.com"],
+    ["robocopy", "../x", "build", "/MOV"],
     ["robocopy", "src", "C:/Users", "/MIR"],
     ["xcopy", "src", "C:/x", "/y"],
     ["takeown", "/f", "C:/x", "/r"],
@@ -129,24 +156,23 @@ ALLOWED = [
     ["cp", "src/a.py", "tests/a.py"],
     ["dd", "if=/dev/zero", "of=build/blank", "count=1"],
     ["chmod", "+x", "scripts/run.sh"],
-    ["rsync", "-a", "/opt/data/", "build/data"],
     ["python", "-m", "pytest"],
     ["ls", "-la", "/"],
     ["cat", HOME],
     ["echo", "$HOME"],
     ["grep", "-r", "x", ".."],
+    ["curl", "-fsSLo", "build/x", "https://example.com"],
+    ["chmod", "-R", "u+w", "src"],
+    ["cp", "-r", "src/.", "build"],
+    ["tar", "-xf", "build/a.tar", "-C", "build"],
+    ["7z", "x", "build/a.7z", "-obuild"],
     ["rm", "-rf", "*"],
     ["rm", "-rf", "src/*"],
     ["rm", "-rf", "[ab]"],
     ["mv", "src/a[1].py", "src/b.py"],
     ["mv", "app/[id]/page.tsx", "app/[slug]/page.tsx"],
-    ["cp", "/opt/data", "build/"],
-    ["ln", "-s", "/etc", "build/etc"],
-    ["install", "-D", "/usr/bin/x", "build/x"],
-    ["git", "clean", "-fdx", "-e", "..", "build"],
     ["tar", "-xf", "a.tar", "-C", "build"],
     ["curl", "-o", "build/x", "https://example.com"],
-    ["rsync", "-a", "/opt/data/", "build/"],
     ["chmod", "-R", "--reference=build", "src"],
 ]
 
@@ -263,3 +289,9 @@ def test_the_covered_list_names_what_the_docs_name() -> None:
     )
     for name in ("rm", "robocopy", "tar", "curl", "rsync", "git clean", "dd"):
         assert name in COVERED and f"`{name}" in text, name
+
+
+def test_a_git_work_tree_set_in_the_environment_is_judged(workspace: Path) -> None:
+    assert judge(["git", "clean", "-fdx"], workspace, ["GIT_WORK_TREE=.."])
+    assert judge(["git", "clean", "-fdx"], workspace, ["GIT_DIR=../.git"])
+    assert judge(["git", "clean", "-fdx"], workspace, ["OTHER=.."]) is None
