@@ -477,7 +477,7 @@ def parse_test_counts(stdout: str) -> dict[str, int] | None:
     return None
 
 
-# Folders a run, a package manager or a build writes for itself: caches,
+# Folders a run, a package installer or a build writes for itself: caches,
 # environments, build output, the repository's own folder and RACT's state.
 # Nothing in them is the project's source, so a change there is no change.
 _NOT_CONTENT = {
