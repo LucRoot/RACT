@@ -29,3 +29,19 @@ A `fixed` status needs evidence. Name a commit or a card that has a test for
 the defect. Do not mark a row fixed without a test.
 
 The gate reads files only. Pass `--root <path>` to check another tree.
+
+## Ship and trace checks
+
+Run these from the repository root before a release is cut. Each one shows
+what the release claims about ship checks and run traces.
+
+- `ract ship check --trust-project`: the built-in gates run and the result
+  line says `result: pass (exit 0)`. Record any gate that says `not_run` and why.
+- `ract ship report --trust-project`, then `ract ship verify`: the report
+  holds and the exit code is 0.
+- `ract ship verify --require-approval`: exits 3 when no signed approval
+  exists. This is the expected result for an unsigned release.
+- `ract verify --run <run_id>` on a run made against a local model: prints
+  `trace: valid`, and exits 0.
+- `ract doctor --extensions`: lists each repository extension, or says that
+  there are none.
