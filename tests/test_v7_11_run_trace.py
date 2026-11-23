@@ -451,7 +451,12 @@ def test_a_bypassing_mcp_call_does_not_run_when_its_event_cannot_be_written(
         run_trace.run_trace(tmp_path, RUN),
         pytest.raises(run_trace.TraceUnavailable),
     ):
-        executor.execute(intent="inspect project", plan=_make_plan([step]))
+        # The operator approves the step, so only the trace stops the call.
+        executor.execute(
+            intent="inspect project",
+            plan=_make_plan([step]),
+            approval_callback=lambda _step: True,
+        )
     assert calls == []
 
 
