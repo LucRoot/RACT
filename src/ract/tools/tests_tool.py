@@ -191,7 +191,8 @@ def run_under_rule(
     """Classify, ask and run *argv* under *rule*: the one path every tier-3 tool takes.
 
     The result is structured (B-023): the kind, the command id, the exit
-    code, the time, the output digest and the capped output. The run is kept
+    code, the time (how long, and when it started, UTC), the test counts
+    for a test run, the output digest and the capped output. The run is kept
     on the step's context and on the turn, where the verifier counts it.
     """
     from ract import turn_context
@@ -334,6 +335,7 @@ def run_under_rule(
         runner=ctx.runner,
         network=bool(rule.network),
         project=ctx.project,
+        count_tests=kind == "tests",
     )
     if not rooted.is_ok():
         raise ToolRefused(rooted.error or "the command did not run", rooted.hint or "")
@@ -372,6 +374,9 @@ def run_under_rule(
             "killed_by": result.killed_by,
             "runner": result.runner,
             "rule_id": result.rule_id,
+            # V7-R11: the receipt's wall-clock start and, for tests, its counts.
+            "started": result.started,
+            "test_counts": result.test_counts,
         },
         truncated=result.stdout_truncated or result.stderr_truncated,
     )

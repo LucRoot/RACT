@@ -341,6 +341,13 @@ class CommandResult:
     notes: list[str] = field(default_factory=list)
     # G-215 C4: "removed", "not removed: <why>" or "none (home: real)".
     step_home: str = "none (home: real)"
+    # V7-R11: when the command started, ISO 8601 UTC from the wall clock
+    # ("" in a record written before this field existed).
+    started: str = ""
+    # V7-R11: for a test run, the counts from the runner's own summary line
+    # ({"passed", "failed", "skipped"}); None when not a test run or no
+    # summary line was found.
+    test_counts: dict[str, int] | None = None
 
     @property
     def passed(self) -> bool:
@@ -423,6 +430,36 @@ def _sha256_file(path: str) -> str | None:
     return file_digest(path)
 
 
+def utc_now() -> str:
+    """The wall clock now, ISO 8601 UTC to the millisecond."""
+    from datetime import datetime, timezone
+
+    now = datetime.now(timezone.utc)
+    return now.strftime("%Y-%m-%dT%H:%M:%S.") + f"{now.microsecond // 1000:03d}Z"
+
+
+_SUMMARY = re.compile(r"=+ (.*?) in [0-9.]+s(?: \([^)]*\))? =+\s*$")
+_COUNT = re.compile(r"(\d+) (passed|failed|skipped|errors?|xfailed|xpassed)")
+
+
+def parse_test_counts(stdout: str) -> dict[str, int] | None:
+    """Passed, failed and skipped from pytest's last summary line; None without one.
+
+    An error counts as failed. Only the runner's own line is read: a count
+    the model writes is never a count.
+    """
+    for line in reversed(stdout.splitlines()):
+        found = _SUMMARY.search(line.strip())
+        if found:
+            counts = {"passed": 0, "failed": 0, "skipped": 0}
+            for n, word in _COUNT.findall(found.group(1)):
+                key = "failed" if word.startswith("error") else word
+                if key in counts:
+                    counts[key] += int(n)
+            return counts
+    return None
+
+
 def _remove_home(step_home: Path | None) -> str:
     """Remove the per-step home (G-215 C4) and say whether it went."""
     if step_home is None:
@@ -454,12 +491,14 @@ def run_command(
     max_output_bytes: int | None = None,
     process_env: dict[str, str] | None = None,
     project: Path | None = None,
+    count_tests: bool = False,
 ) -> Rooted[CommandResult]:
     """Run the command *match* resolved, under *rule*, in *worktree* (D5).
 
     The caller has already decided: the matcher did not refuse, the grant
     holds, and the operator approved where approval is needed. Limits from
     the rule are ceilings; *timeout_s* and *max_output_bytes* only lower them.
+    With *count_tests* the record keeps the test counts from the output.
     """
     runner = runner or default_runner(rule)
     worktree = Path(worktree)
@@ -541,6 +580,7 @@ def run_command(
                 # The sandbox mounts the step worktree, not the rule's sub-folder.
                 runner.worktree = worktree
             extra = {"keep_bytes": cap} if getattr(runner, "streams", False) else {}
+            started = utc_now()
             raw = runner.run(argv, cwd=cwd, env=env, timeout_s=wall, **extra)
     finally:
         home_state = _remove_home(step_home)
@@ -612,6 +652,8 @@ def run_command(
         stderr_truncated=err_cut,
         notes=notes,
         step_home=home_state,
+        started=started,
+        test_counts=parse_test_counts(stdout) if count_tests else None,
     )
     _record(Path(project) if project is not None else worktree, result)
     return Rooted(
@@ -705,4 +747,6 @@ __all__ = [
     "commands_file",
     "record_shell_escape",
     "run_command",
+    "parse_test_counts",
+    "utc_now",
 ]
