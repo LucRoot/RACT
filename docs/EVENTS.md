@@ -1172,21 +1172,22 @@ itself is in the command record, not here).
 ### `mcp.tool_definitions.decided`
 
 Added in schema_version 12. Emitted by `src/ract/mcp_tool_pins.py` when a
-trusted MCP server's tool definitions (name, description, input schema and
-annotations, in canonical JSON) are recorded at their first listing after the
-operator approved the server, and when a later listing shows a changed or new
-tool and the operator approves it, refuses it, or cannot be asked. A changed or
-new tool is neither offered to the model nor callable until it is approved.
-Outside a run (`ract mcp list`) nothing is written. Fields: `server` (string,
-at most 128 characters, the server's name in the config), `decision` (string:
-`recorded`, `approved` or `refused`), `by` (string: `first_listing`,
-`operator` for an answer at a terminal, or `no_terminal` when nobody could be
-asked), `count` (integer, the number of tools the decision covers), `tools`
-(list of at most 64 objects, each with `name` (string, at most 128
-characters), `change` (string: `first`, `changed` or `new`), `digest` (string,
-SHA-256 of the definition's canonical JSON) and `previous_digest` (string,
-SHA-256 of the approved definition, empty when there was none)). The
-definitions themselves are not in the event.
+listing of a trusted MCP server's tools holds tools whose definition (name,
+description, input schema and annotations, in canonical JSON) the operator has
+not approved: the first listing of a server, a changed tool, or a new tool. The
+operator approves or refuses them at a terminal, or they are refused because
+nobody can be asked or the review is too long to show. An unapproved tool is
+neither offered to the model nor callable. Outside a run (`ract mcp list`)
+nothing is written. Fields: `server` (string, at most 128 characters, the
+server's name in the config), `decision` (string: `approved` or `refused`),
+`by` (string: `operator` for an answer at a terminal, `no_terminal` when nobody
+could be asked, or `too_long` when the review was past its line limit), `count`
+(integer, the number of tools the decision covers), `tools` (list of at most 64
+objects, each with `name` (string, at most 128 characters), `change` (string:
+`first`, `changed` or `new`), `digest` (string, SHA-256 of the definition's
+canonical JSON) and `previous_digest` (string, SHA-256 of the approved
+definition, empty when there was none)). The definitions themselves are not in
+the event.
 
 ## Audit round 2 documentation closure (schema_version 11, no new kind)
 

@@ -37,9 +37,9 @@ git tag, with the fake model server; nothing is installed.
   the skill `ract.yaml` names, are now trust items: until the repository is
   trusted, RACT's own prompt is used and no skill is added, and a change to
   either asks again. A copy of RACT's own prompt needs nothing.
-- An MCP tool whose definition changed since its first listing after trust,
-  or a new tool, is not offered or callable until approved at a terminal
-  (`ract mcp list`). An MCP tool call in a run with no step approval at all
+- An MCP tool is offered and callable only once its definition is approved
+  at a terminal (`ract mcp list` shows the first listing in full and later
+  changes as a diff); a headless run refuses unapproved tools. An MCP tool call in a run with no step approval at all
   (`ract -p --accept-edits`, a session that accepts edits) is asked about at
   a terminal and refused where nobody can be asked; `--yolo` still approves.
 - A turn that changes files says `signed` only when each changed file's

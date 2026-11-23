@@ -58,6 +58,8 @@ _CREDENTIAL_NAME = (
     "passwd",
     "auth",
     "credential",
+    "cookie",
+    "session",
 )
 
 

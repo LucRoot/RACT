@@ -55,20 +55,24 @@ elicitation, and the security best practices page. `PROTOCOL_VERSION` in
   a 401 challenge ends the call and no metadata address the server names is
   fetched. Icons and resource links in a reply are never fetched.
 - **Token passthrough.** RACT never forwards a credential it received. The
-  headers configured for one server go only to that server; a credential
-  configured for any server is masked by value in every outgoing tool
-  argument, so the model cannot copy it to another server; a cookie a server
-  sets is dropped after each reply and never sent back.
+  headers configured for one server go only to that server. A configured
+  header or env value whose name says it holds a credential (key, token,
+  secret, password, auth, credential, cookie or session, so `Cookie`,
+  `Set-Cookie` and `X-...-Session` or `X-...-Token` headers too) is masked by
+  value in every outgoing tool argument and wherever text is redacted, so the
+  model cannot copy it to another server. A cookie a server sets is dropped
+  after each reply and never sent back.
 - **Tool calls nobody approved.** Every MCP tool call needs a person's yes:
   the step approval at a terminal, `--yolo` (the operator's approval of
   every step), or, in a run with no step approval at all, a question at a
-  real terminal that shows the tool's name and arguments. Where nobody can be
+  real terminal. Both questions show the qualified tool name and the call's
+  whole arguments, escaped and wrapped, never cut. Where nobody can be
   asked, the call is refused. Tool annotations are never read and never
   passed to the model; they cannot skip an approval, and a trusted server's
   annotations do not either. The model never approves.
-- **Changed tool definitions.** A tool whose definition changed since the
-  operator approved it, or a new tool, is not offered to the model and not
-  callable until approved at a terminal; see `docs/SECURITY.md`.
+- **Unapproved tool definitions.** A tool is offered to the model and
+  callable only while its definition is one the operator approved at a
+  terminal, the first listing included; see `docs/SECURITY.md`.
 
 ## What is not implemented
 

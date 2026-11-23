@@ -2307,21 +2307,19 @@ class Executor:
         annotations) is read here or anywhere else; ``--yolo`` is the
         operator's own approval of every step.
         """
+        import shutil  # noqa: PLC0415
+
         from ract import hook_system  # noqa: PLC0415
-        from ract.session_events import safe_text  # noqa: PLC0415
+        from ract.approval_callback import tool_call_lines  # noqa: PLC0415
+        from ract.session_events import screen_text  # noqa: PLC0415
 
         call = step.tool_call or {}
-        name = safe_text(str(call.get("name", "")))[:200]
-        try:
-            shown_args = json.dumps(call.get("arguments", {}), sort_keys=True)
-        except (TypeError, ValueError):
-            shown_args = repr(call.get("arguments", {}))
-        if len(shown_args) > 400:
-            shown_args = shown_args[:400] + " (cut)"
+        name = screen_text(str(call.get("name", "")))
+        width = max(shutil.get_terminal_size((80, 24)).columns - 1, 20)
+        # The whole call is in the question, wrapped and never cut.
+        shown = "\n".join(tool_call_lines(call, width))
         ask = self.policy_question or hook_system.ask_operator
-        answer = ask(
-            f"Run MCP tool {name} with arguments {safe_text(shown_args)}? [y/N] "
-        )
+        answer = ask(f"{shown}\nRun this MCP tool call? [y/N] ")
         if answer is True:
             return None
         return Rooted(

@@ -3,37 +3,46 @@
 LR:: Trusting a repository approves each MCP server entry byte for byte, but
 not what the server says about its tools. A server could change a tool's
 description or input schema after approval (a "rug pull") and the new words
-reached the model on the next run with no question. Now the first listing
-of a trusted server's tools after approval records each tool's definition
-(name, description, input schema and annotations, in canonical JSON) with
-that server's approval. On a later listing, a tool whose definition changed,
-or a tool that is new, is neither offered to the model nor callable until
-the operator approves it at a terminal; the question shows the approved and
-the new definition as a diff, every character escaped. With nobody to ask,
-the tool is refused and one line says how to review it. Each decision is
-recorded in the run's trace as ``mcp.tool_definitions.decided``.
+reached the model on the next run with no question. Now a tool is offered
+and callable only while its definition (name, description, input schema and
+annotations, in canonical JSON) is one the operator approved at a terminal.
+The first listing of a server's tools is shown in full; a later change, or a
+new tool, is shown as a diff against the approved definition; every
+character is escaped either way. With nobody to ask, the tools are refused
+and one line says how to review them. Each decision is recorded in the
+run's trace as ``mcp.tool_definitions.decided``.
 
 The approved definitions live in the user state folder next to the trust
-store, keyed by the trust record, so a repository cannot approve its own.
-A store RACT cannot read approves nothing: every tool is then shown as new.
+store, keyed by the trust record and the server entry, so a repository
+cannot approve its own. A "run once" answer to the trust question keeps an
+approval for this process only, and still starts from the stored ones. A
+store RACT cannot read approves nothing, and it is set aside, never written
+over.
 """
 
 from __future__ import annotations
 
+import contextlib
 import difflib
 import hashlib
 import json
+import os
 import shutil
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
 from ract.atomic_write import write_atomic
 from ract.canonical import CanonicalJSONError, dumps_jcs
-from ract.session_events import visible_text
+from ract.session_events import screen_text
+
+visible_text = screen_text
 
 STORE_NAME = "approved_mcp_tools.json"
+MAX_STORE_BYTES = 16 * 1024 * 1024
+# The most lines one review may show; past it the tools are refused, not cut.
+MAX_REVIEW_LINES = 4000
 
 # What a definition is made of; any other field a server sends is not pinned
 # and is not offered to the model either (the registry passes these on).
@@ -92,16 +101,28 @@ def store_path() -> Path:
 
 
 def _read_store() -> tuple[dict[str, Any], bool]:
-    """The store and whether it was read; an unreadable store approves nothing."""
+    """The store and whether it was read; an unreadable store approves nothing.
+
+    A link, a file over the cap, bytes that are not JSON or a top level that
+    is not a mapping are not read, and one line says so.
+    """
+    from ract.untrusted_file import UntrustedFileRefused, read_untrusted  # noqa: PLC0415
+
     path = store_path()
-    if not path.exists():
-        return {}, True
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError, RecursionError) as exc:
+        raw = read_untrusted(path, max_bytes=MAX_STORE_BYTES)
+        if raw is None:
+            return {}, True
+        data = json.loads(raw.decode("utf-8"))
+    except (
+        UntrustedFileRefused,
+        UnicodeDecodeError,
+        ValueError,
+        RecursionError,
+    ) as exc:
         print(
-            f"[mcp] approved tool definitions not read ({visible_text(str(exc))}); "
-            "every tool is treated as new until approved again",
+            f"[mcp] approved tool definitions not read ({screen_text(str(exc))}); "
+            "every tool is treated as unapproved until approved again",
             file=sys.stderr,
             flush=True,
         )
@@ -118,6 +139,84 @@ def _write_store(store: dict[str, Any]) -> None:
     )
 
 
+class StoreBusy(Exception):
+    """Another process holds the approval store's lock."""
+
+
+@contextlib.contextmanager
+def _store_lock() -> Iterator[None]:
+    """The approval store's lock, held for one read-modify-write."""
+    from ract import file_lock  # noqa: PLC0415
+
+    lock_path = store_path().with_name(STORE_NAME + ".lock")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        if os.fstat(fd).st_size == 0:
+            os.write(fd, b"\0")
+        file_lock.lock_exclusive(
+            fd, contended=lambda _n: StoreBusy(), retries=100, backoff_s=0.05
+        )
+        try:
+            yield
+        finally:
+            file_lock.unlock(fd, what=STORE_NAME)
+    finally:
+        os.close(fd)
+
+
+def _set_aside() -> str:
+    """Move an unreadable store out of the way, never over it; the new name, or empty."""
+    import time  # noqa: PLC0415
+
+    path = store_path()
+    target = path.with_name(f"{STORE_NAME}.unreadable-{time.time_ns()}")
+    try:
+        os.replace(path, target)
+    except OSError as exc:
+        print(
+            f"[mcp] the unreadable approval store could not be set aside "
+            f"({screen_text(str(exc))}); nothing is written to it",
+            file=sys.stderr,
+            flush=True,
+        )
+        return ""
+    print(
+        f"[mcp] the approval store could not be read; it was set aside as "
+        f"{screen_text(target.name)} and a new one started",
+        file=sys.stderr,
+        flush=True,
+    )
+    return target.name
+
+
+def _update_store(change: Callable[[dict[str, Any]], None]) -> bool:
+    """Apply *change* to the stored approvals under the lock; False when nothing was written.
+
+    An unreadable store is set aside first, never overwritten in place, so
+    other repositories' approvals are kept for the operator to recover.
+    """
+    try:
+        with _store_lock():
+            store, readable = _read_store()
+            if not readable and store_path().exists():
+                if not _set_aside():
+                    return False
+                store = {}
+            change(store)
+            _write_store(store)
+            return True
+    except (StoreBusy, OSError) as exc:
+        print(
+            f"[mcp] approved tool definitions not stored "
+            f"({screen_text(str(exc)) or 'the store is busy'}); the approval "
+            "holds for this process only",
+            file=sys.stderr,
+            flush=True,
+        )
+        return False
+
+
 def _server_record(store: dict[str, Any], key: str, server: str) -> Any:
     repo = store.get(key)
     return repo.get(server) if isinstance(repo, dict) else None
@@ -129,8 +228,7 @@ def forget(key: str) -> None:
         _SESSION.pop(memo_key, None)
     store, readable = _read_store()
     if readable and key in store:
-        store.pop(key, None)
-        _write_store(store)
+        _update_store(lambda s: s.pop(key, None))
 
 
 # Approved definitions for a run-once approval: this process only.
@@ -178,7 +276,7 @@ def _width() -> int:
     return max(shutil.get_terminal_size((80, 24)).columns - 1, 39)
 
 
-def _wrapped(line: str, width: int) -> list[str]:
+def hard_wrap(line: str, width: int) -> list[str]:
     """*line* cut into pieces of at most *width* columns; spaces and every character kept."""
     from ract.cell_wrap import cell_len  # noqa: PLC0415
 
@@ -267,38 +365,45 @@ class ToolPins:
 
     # -- the record ---------------------------------------------------------
 
-    def approved(self, server: str) -> dict[str, str] | None:
-        """The approved definitions of *server*, or None before its first listing.
+    def approved(self, server: str) -> tuple[dict[str, str], bool]:
+        """The approved definitions of *server*, and whether any approval exists for it.
 
-        A record made for another server entry (the entry changed and was
-        trusted again) is no record: the next listing is the first.
+        The stored approval counts for a trusted repository and for a "run
+        once" answer alike; an approval given in this process is added on
+        top. A record made for another server entry (the entry changed and
+        was trusted again) is no approval: its tools are shown in full again.
         """
         entry = self.entries.get(server, "")
-        if not self.persist:
-            return _SESSION.get((self.key, server, entry))
+        stored: dict[str, str] | None = None
         store, readable = _read_store()
-        if not readable:
-            return {}
-        record = _server_record(store, self.key, server)
-        if not isinstance(record, dict) or record.get("entry") != entry:
-            return None
-        tools = record.get("tools")
-        if not isinstance(tools, dict):
-            return {}
-        return {str(k): str(v) for k, v in tools.items() if isinstance(v, str)}
+        record = _server_record(store, self.key, server) if readable else None
+        if isinstance(record, dict) and record.get("entry") == entry:
+            tools = record.get("tools")
+            stored = (
+                {str(k): v for k, v in tools.items() if isinstance(v, str)}
+                if isinstance(tools, dict)
+                else {}
+            )
+        session = _SESSION.get((self.key, server, entry))
+        merged = dict(stored or {})
+        merged.update(session or {})
+        return merged, stored is not None or session is not None
 
     def _record(self, server: str, tools: dict[str, str]) -> None:
+        """Keep an approval: for this process always, in the store when trusted."""
         entry = self.entries.get(server, "")
+        _SESSION[(self.key, server, entry)] = dict(tools)
         if not self.persist:
-            _SESSION[(self.key, server, entry)] = dict(tools)
             return
-        store, _readable = _read_store()
-        repo = store.get(self.key)
-        if not isinstance(repo, dict):
-            repo = {}
-        repo[server] = {"entry": entry, "tools": dict(sorted(tools.items()))}
-        store[self.key] = repo
-        _write_store(store)
+
+        def change(store: dict[str, Any]) -> None:
+            repo = store.get(self.key)
+            if not isinstance(repo, dict):
+                repo = {}
+            repo[server] = {"entry": entry, "tools": dict(sorted(tools.items()))}
+            store[self.key] = repo
+
+        _update_store(change)
 
     # -- the check ------------------------------------------------------------
 
@@ -334,28 +439,11 @@ class ToolPins:
                 flush=True,
             )
         listed = {n: v for n, v in listed.items() if v[1]}
-        approved = self.approved(server)
-        if approved is None:
-            self._record(server, {n: text for n, (_d, text) in listed.items()})
-            _emit(
-                server,
-                "recorded",
-                "first_listing",
-                [
-                    {
-                        "name": n[:MAX_NAME_CHARS],
-                        "change": "first",
-                        "digest": text_digest(text),
-                        "previous_digest": "",
-                    }
-                    for n, (_d, text) in sorted(listed.items())
-                ],
-            )
-            return [defn for defn, _text in listed.values()]
+        approved, known = self.approved(server)
         pending = {
             n: text for n, (_d, text) in listed.items() if approved.get(n) != text
         }
-        if pending and self._review(server, approved, pending):
+        if pending and self._review(server, approved, pending, first=not known):
             merged = dict(approved)
             merged.update(pending)
             self._record(server, merged)
@@ -363,13 +451,24 @@ class ToolPins:
         return [defn for n, (defn, text) in listed.items() if approved.get(n) == text]
 
     def _review(
-        self, server: str, approved: dict[str, str], pending: dict[str, str]
+        self,
+        server: str,
+        approved: dict[str, str],
+        pending: dict[str, str],
+        *,
+        first: bool,
     ) -> bool:
-        """Ask the operator about changed and new tools; True approves exactly what was shown."""
+        """Ask the operator about unapproved tools; True approves exactly what was shown."""
+
+        def change(name: str) -> str:
+            if first:
+                return "first"
+            return "changed" if name in approved else "new"
+
         tools = [
             {
                 "name": n[:MAX_NAME_CHARS],
-                "change": "changed" if n in approved else "new",
+                "change": change(n),
                 "digest": text_digest(text),
                 "previous_digest": text_digest(approved[n]) if n in approved else "",
             }
@@ -381,12 +480,32 @@ class ToolPins:
             return _ANSWERS[memo]
         shown = visible_text(server)
         names = ", ".join(visible_text(n) for n in sorted(pending))
-        answer = None if self.ask is None else self._question(server, approved, pending)
+        what = (
+            "lists tools you have not approved yet"
+            if first
+            else "changed or added tools since they were approved"
+        )
+        lines = self._review_lines(server, approved, pending, first=first)
+        if len(lines) > MAX_REVIEW_LINES:
+            print(
+                f"note: MCP server {shown} {what}, and the definitions are too "
+                f"long to review here ({len(lines)} lines, at most "
+                f"{MAX_REVIEW_LINES}); they are not offered or callable: {names}",
+                file=sys.stderr,
+                flush=True,
+            )
+            _emit(server, "refused", "too_long", tools)
+            _ANSWERS[memo] = False
+            return False
+        answer = None
+        if self.ask is not None and _can_ask(self.ask):
+            print("\n".join(lines), file=sys.stderr, flush=True)
+            answer = self.ask("[a]pprove these definitions, [s]kip (default s): ")
         if answer is None:
             print(
-                f"note: MCP server {shown} changed or added tools since they were "
-                f"approved, so they are not offered or callable this run: {names}. "
-                f"To review them, run `{self.review_hint}` at a terminal.",
+                f"note: MCP server {shown} {what}, so they are not offered or "
+                f"callable this run: {names}. To review them, run "
+                f"`{self.review_hint}` at a terminal.",
                 file=sys.stderr,
                 flush=True,
             )
@@ -405,25 +524,48 @@ class ToolPins:
         _ANSWERS[memo] = allowed
         return allowed
 
-    def _question(
-        self, server: str, approved: dict[str, str], pending: dict[str, str]
-    ) -> str | None:
-        assert self.ask is not None
+    def _review_lines(
+        self,
+        server: str,
+        approved: dict[str, str],
+        pending: dict[str, str],
+        *,
+        first: bool,
+    ) -> list[str]:
+        """The review as screen lines: every definition in full or as a diff, escaped."""
         width = _width()
         out: list[str] = []
+        intro = (
+            f"MCP server {visible_text(server)} lists these tools. You have not "
+            "approved them yet"
+            if first
+            else f"MCP server {visible_text(server)} changed what it says about "
+            "its tools since you approved them"
+        )
         out.extend(
             _paragraph(
-                f"MCP server {visible_text(server)} changed what it says about "
-                "its tools since you approved them. Until you approve, these "
-                "tools are not offered to the model and cannot be called. The "
-                "text below comes from the server, not from you.",
+                f"{intro}. Until you approve, these tools are not offered to the "
+                "model and cannot be called. The text below comes from the "
+                "server, not from you.",
                 width,
             )
         )
         for name, text in sorted(pending.items()):
-            change = "changed" if name in approved else "new"
-            out.append(f"tool {visible_text(name)} ({change}):")
+            label = (
+                "first listing" if first else ("changed" if name in approved else "new")
+            )
+            out.append(f"tool {visible_text(name)} ({label}):")
             for line in diff_lines(approved.get(name, ""), text):
-                out.extend(_wrapped(f"  {line}", width))
-        print("\n".join(out), file=sys.stderr, flush=True)
-        return self.ask("[a]pprove the new definitions, [s]kip (default s): ")
+                out.extend(hard_wrap(f"  {line}", width))
+        return out
+
+
+def _can_ask(ask: Ask) -> bool:
+    """False for the terminal question when nobody is at a terminal."""
+    if ask is not terminal_ask:
+        return True
+    from ract import turn_context  # noqa: PLC0415
+
+    return (
+        not turn_context.has_reporter() and sys.stdin.isatty() and sys.stderr.isatty()
+    )

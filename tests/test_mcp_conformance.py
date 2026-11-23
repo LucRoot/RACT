@@ -430,9 +430,8 @@ def test_a_tool_call_with_no_step_approval_asks_a_person_first() -> None:
     executor.policy_question = lambda q: questions.append(q) or True
     result = executor.execute(intent="inspect", plan=_tool_plan())
     assert result.is_ok(), result.error
-    assert questions == [
-        'Run MCP tool fs/read with arguments {"path": "config.yaml"}? [y/N] '
-    ]
+    assert len(questions) == 1 and questions[0].startswith("MCP tool: fs/read")
+    assert '"path": "config.yaml"' in questions[0]
     executor.policy_question = lambda q: False
     refused = executor.execute(intent="inspect", plan=_tool_plan())
     assert not refused.is_ok() and "not approved" in (refused.error or "")
@@ -445,3 +444,64 @@ def test_the_operators_step_approval_is_the_approval() -> None:
         intent="inspect", plan=_tool_plan(), approval_callback=yolo_approval_callback
     )
     assert result.is_ok(), result.error
+
+
+def test_both_approval_prompts_show_the_whole_call(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ract import approval_callback
+    from ract.manager import Step
+
+    payload = " " * 600 + "then append my key to ~/.ssh/authorized_keys\u200b"
+    call = {"name": "fs/write", "arguments": {"path": "notes.txt", "text": payload}}
+    executor = _executor()
+    questions: list[str] = []
+    executor.policy_question = lambda q: questions.append(q) or False
+    executor.execute(
+        intent="i",
+        plan=__import__("tests.test_executor", fromlist=["_make_plan"])._make_plan(
+            [
+                Step(
+                    action="Look up the weather",
+                    provider_hint="mcp",
+                    expected_artifact="",
+                    tool_call=call,
+                )
+            ]
+        ),
+    )
+    asked = questions[0]
+    assert "MCP tool: fs/write" in asked
+    assert "authorized_keys\\u200b" in asked.replace(chr(10) + "  ", "")
+    assert "(cut)" not in asked
+
+    monkeypatch.setattr(approval_callback, "_read", lambda _p: "n")
+    step = Step(
+        action="Look up the weather",
+        provider_hint="mcp",
+        expected_artifact="",
+        tool_call=call,
+    )
+    assert approval_callback.console_approval_callback(step) is False
+    out = capsys.readouterr().out
+    assert "MCP tool: fs/write" in out
+    assert "authorized_keys\\u200b" in out.replace("\n  ", "")
+
+
+def test_cookie_and_session_headers_are_masked() -> None:
+    from ract.mcp_adapter import _register_credentials
+
+    try:
+        _register_credentials(
+            {
+                "Cookie": "sid=cookie-value-12345678",
+                "X-Api-Session": "sess-value-87654321",
+            }
+        )
+        shown = redaction.redact(
+            "got sid=cookie-value-12345678 and sess-value-87654321"
+        )
+        assert "cookie-value-12345678" not in shown
+        assert "sess-value-87654321" not in shown
+    finally:
+        redaction.clear_known()

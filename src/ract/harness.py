@@ -105,6 +105,15 @@ def _repository_prompt_allowed(config_path: Path, config: dict[str, Any]) -> boo
 
     config_file = Path(config_path).resolve()
     root = config_file.parent
+    refusal = trust.planning_prompt_refusal(root, config)
+    if refusal is not None:
+        print(
+            f"note: this repository's planning prompt is not used "
+            f"({trust.visible(refusal)}); RACT's own prompt is used instead",
+            file=sys.stderr,
+            flush=True,
+        )
+        return False
     item = trust.planning_prompt_item(root, config)
     if item is None:
         return True
@@ -361,7 +370,8 @@ class Harness:
         self.hook_manager: HookManager | None = (
             None if untrusted or minimal else HookManager(hooks_dir)
         )
-        self.skills_registry = project_registry(project_dir)
+        # A run never copies a legacy skills/ folder into .ract/skills.
+        self.skills_registry = project_registry(project_dir, copy_legacy=False)
         self.git_mode = GitMode()
         if config.get("git_mode"):
             self.git_mode.enable()
@@ -759,8 +769,13 @@ class Harness:
                 error=adapter_rooted.error,
             )
 
-        prompt_path = project_dir / config.get("prompts_dir", "prompts") / "manager.txt"
-        if not prompt_path.is_file() or not _repository_prompt_allowed(path, config):
+        if _repository_prompt_allowed(path, config):
+            prompt_path = (
+                project_dir / str(config.get("prompts_dir", "prompts")) / "manager.txt"
+            )
+            if not prompt_path.is_file():
+                prompt_path = _default_manager_prompt_path()
+        else:
             prompt_path = _default_manager_prompt_path()
         # LR:: Building the registry starts every MCP server (list_all_tools
         # runs each stdio command). This ran before the constructor's

@@ -30,7 +30,7 @@ from typing import Any
 from ract.atomic_write import write_atomic
 from ract.canonical import dumps_jcs
 from ract.console_interrupt import read_line
-from ract.session_events import visible_text
+from ract.session_events import screen_text
 from ract.untrusted_file import UntrustedFileRefused, read_untrusted
 
 STORE_NAME = "trusted_repositories.json"
@@ -68,7 +68,7 @@ class TrustItem:
 
 # The escaped, visible form for the trust prompt now lives in session_events,
 # shared with the other screens that show repository and server text (L-141).
-visible = visible_text
+visible = screen_text
 
 
 def listing(items: list[TrustItem]) -> str:
@@ -423,6 +423,38 @@ def default_planning_prompt() -> bytes:
     return (resources.files("ract") / "default_prompts" / "manager.txt").read_bytes()
 
 
+def _plain_folder_name(value: Any) -> bool:
+    return (
+        isinstance(value, str)
+        and 0 < len(value) <= 128
+        and value not in (".", "..")
+        and not any(sep in value for sep in ("/", "\\", ":", "\x00"))
+        and value == value.strip()
+    )
+
+
+def planning_prompt_refusal(root: Path | str, config: dict[str, Any]) -> str | None:
+    """Why the repository's planning prompt is never used, or None when it may be.
+
+    ``prompts_dir`` must be one plain folder name inside the repository, and
+    the prompt a regular file of at most 64 KiB whose real place is inside
+    the repository. A prompt that fails is not used, trusted or not: RACT's
+    own prompt is used instead, and the rest of the repository's trust is not
+    held up by it. No prompt at all is None (nothing to refuse).
+    """
+    prompts_dir = config.get("prompts_dir", "prompts")
+    if not _plain_folder_name(prompts_dir):
+        return "prompts_dir is not one plain folder name inside the repository"
+    path = Path(root) / prompts_dir / "manager.txt"
+    if not os.path.lexists(path):
+        return None
+    try:
+        read_untrusted(path, root=root, max_bytes=MAX_INSTRUCTION_BYTES)
+    except UntrustedFileRefused as exc:
+        return f"{prompts_dir}/manager.txt {exc.reason}"
+    return None
+
+
 def planning_prompt_item(root: Path | str, config: dict[str, Any]) -> TrustItem | None:
     """The repository's planning prompt as a trust item, or None when it adds nothing.
 
@@ -433,29 +465,19 @@ def planning_prompt_item(root: Path | str, config: dict[str, Any]) -> TrustItem 
     instruction item: it is used only when the repository is trusted or the
     operator answered run once, and a change makes the repository untrusted
     again. The prompt lists what it changes against RACT's own text, escaped.
-    A missing prompt, or a copy of RACT's own, is no item.
+    A missing prompt, or a copy of RACT's own, is no item. A prompt RACT
+    will not use at all (see ``planning_prompt_refusal``) is no item either:
+    it never reaches the model, so it does not hold up the rest of trust.
     """
+    if planning_prompt_refusal(root, config) is not None:
+        return None
     prompts_dir = config.get("prompts_dir", "prompts")
-    if not isinstance(prompts_dir, str) or not prompts_dir:
-        return TrustItem(
-            "instruction",
-            "planning prompt",
-            "(refused: prompts_dir is not one folder name)",
-            refused=True,
-        )
     path = Path(root) / prompts_dir / "manager.txt"
     shown_path = f"{prompts_dir}/manager.txt"
-    if not os.path.lexists(path):
-        return None
     try:
-        data = read_untrusted(path, max_bytes=MAX_INSTRUCTION_BYTES)
-    except UntrustedFileRefused as exc:
-        return TrustItem(
-            "instruction",
-            "planning prompt",
-            f"{shown_path} (not read: {exc.reason})",
-            refused=True,
-        )
+        data = read_untrusted(path, root=root, max_bytes=MAX_INSTRUCTION_BYTES)
+    except UntrustedFileRefused:
+        return None
     if data is None:
         return None
     ours = default_planning_prompt()

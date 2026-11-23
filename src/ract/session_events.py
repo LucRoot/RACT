@@ -150,7 +150,21 @@ def screen_text(text: str) -> str:
     character as an escape, so it cannot look different from what runs.
     """
     return "".join(
-        f"\\u{ord(ch):04x}" if ch in _HIDDEN_FORMAT else ch for ch in visible_text(text)
+        (f"\\u{ord(ch):04x}" if ord(ch) <= 0xFFFF else f"\\U{ord(ch):08x}")
+        if _hidden(ch)
+        else ch
+        for ch in visible_text(text)
+    )
+
+
+def _hidden(ch: str) -> bool:
+    """A character that draws nothing: the zero-width set, any format (Cf) character, a tag."""
+    import unicodedata  # noqa: PLC0415
+
+    return (
+        ch in _HIDDEN_FORMAT
+        or 0xE0000 <= ord(ch) <= 0xE007F
+        or unicodedata.category(ch) == "Cf"
     )
 
 

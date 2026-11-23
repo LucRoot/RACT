@@ -45,6 +45,35 @@ def _terminal_width() -> int:
     return max(40, min(80, shutil.get_terminal_size((80, 24)).columns))
 
 
+def tool_call_lines(tool_call: dict, width: int) -> list[str]:
+    """An MCP tool call as an approval screen shows it: the qualified name and every argument.
+
+    The arguments are the call's whole JSON, escaped (control, direction,
+    zero-width, format and tag characters shown as escapes) and wrapped to
+    *width*; nothing is cut, so text after padding is on screen too.
+    """
+    import json as _json
+
+    from ract.mcp_tool_pins import hard_wrap
+    from ract.session_events import screen_text
+
+    name = screen_text(str(tool_call.get("name", "")))
+    try:
+        args = _json.dumps(
+            tool_call.get("arguments", {}),
+            indent=2,
+            sort_keys=True,
+            ensure_ascii=False,
+        )
+    except (TypeError, ValueError):
+        args = repr(tool_call.get("arguments", {}))
+    lines = hard_wrap(f"MCP tool: {name}", width)
+    lines.append("arguments:")
+    for line in args.split("\n"):
+        lines.extend(hard_wrap(f"  {screen_text(line)}", width))
+    return lines
+
+
 def console_approval_callback(step: Step) -> bool:
     """Prompt the operator for approval before executing *step*.
 
@@ -58,6 +87,10 @@ def console_approval_callback(step: Step) -> bool:
     """
     if not step.expected_artifact and step.tool_call is None:
         return True
+    if step.tool_call is not None:
+        # The call itself is shown, not only the model's words for it.
+        for line in tool_call_lines(step.tool_call, max(_terminal_width() - 1, 20)):
+            print(line)
     question = (
         f"Approve step: [{step.provider_hint}] {step.action} "
         f"-> {step.expected_artifact or 'answer, no file written'}? [y/N]:"

@@ -66,28 +66,38 @@ makes it inert until the operator approves it again.
   and the skill the config names (`.ract/skills/<name>.json`). A planning
   prompt that differs from RACT's own, and a named skill, are trust items
   covering the file's bytes, and the prompt shows what they change against
-  RACT's own text as an escaped diff. Untrusted, RACT's own planning prompt is
-  used and no skill is added; one line says so. RACT does not read files such
-  as `RACT.md` or `AGENTS.md` as instructions. Like any project file, such a
-  file can be sent to the model as project content, inside the context block,
-  in a trusted or untrusted run.
-- **MCP tool definitions.** The first time a trusted server's tools are
-  listed after approval, each tool's name, description, input schema and
-  annotations are recorded (canonical JSON) with that approval, in the user
-  state folder. On a later listing, a tool whose definition changed, or a new
-  tool, is neither offered to the model nor callable until the operator
-  approves it at a terminal, where the approved and the new definition are
-  shown as a diff with every character escaped. With nobody to ask (a
-  headless run, a session's event stream) it is refused, and one line names
-  it and says to run `ract mcp list` at a terminal. Each decision is recorded
-  as `mcp.tool_definitions.decided` in the run's trace. `ract trust --remove`
-  drops the approved definitions with the trust. A repository trusted before
-  this release has its tool definitions recorded at their first listing.
+  RACT's own text as a diff, with control, direction, zero-width, format and
+  tag characters shown as escapes. Untrusted, RACT's own planning prompt is
+  used and no skill is added; one line says so. `prompts_dir` must be one
+  plain folder name inside the repository, and a prompt that is a link, is
+  over 64 KiB or lies outside the repository is never used, trusted or not:
+  RACT's own prompt is used and one line says so, and the rest of the trust
+  decision is not held up by it. A run never copies a skill from a legacy
+  `skills/` folder into `.ract/skills`; only `ract skills` commands and
+  `ract init` do. RACT does not read files such as `RACT.md` or `AGENTS.md`
+  as instructions. Like any project file, such a file (and a legacy skill
+  file) can be sent to the model as project content, inside the context
+  block, in a trusted or untrusted run.
+- **MCP tool definitions.** A tool is offered to the model and callable only
+  while its definition (name, description, input schema and annotations, in
+  canonical JSON) is one the operator approved at a terminal. The first
+  listing of a server's tools is shown in full; a later change, or a new
+  tool, is shown as a diff against the approved definition; every hidden
+  character is shown as an escape. A review longer than 4000 lines is not
+  shown and its tools are refused. With nobody to ask (a headless run, a
+  session's event stream) the tools are refused, and one line names them and
+  says to run `ract mcp list` at a terminal. Approvals of a trusted
+  repository are stored in the user state folder by trust record and server
+  entry, under a file lock; after a "run once" answer an approval lasts for
+  the process, and the stored approvals still apply. A store RACT cannot read
+  approves nothing and is set aside, never written over. Each decision is
+  recorded as `mcp.tool_definitions.decided` in the run's trace.
+  `ract trust --remove` drops the approved definitions with the trust.
 - **Before trust.** In an untrusted repository no command it names is run,
   and no endpoint only it chose is contacted (a loopback address, or a host
-  the operator chose, is not an item). Its instruction files are hashed for the trust decision and
-  shown to the operator, escaped, in the trust prompt; none reaches the
-  model as instructions.
+  the operator chose, is not an item). Its instruction files are hashed for
+  the trust decision and shown to the operator, escaped, in the trust prompt;
+  none reaches the model as instructions.
 
 ## Declared, not enforced
 
