@@ -73,14 +73,31 @@ MAX_CONFIG_BYTES = 64 * 1024
 MAX_HOOK_BYTES = 16 * 1024
 
 
-def load_repository_config(root: Path) -> tuple[dict[str, Any], str | None]:
-    """The repository's ract.yaml, or ``({}, reason)`` when it is not read.
+# The start of a refusal whose cause is the parse, not the read.
+PARSE_REFUSAL = "it could not be parsed: "
 
-    No file is ``({}, None)``. A link, a file over the cap, a parse that
-    fails or runs past its limit, a file that uses YAML aliases, or a
-    top level that is not a mapping is refused with a plain reason.
+
+def config_file(root: Path | str, config_path: Path | str | None = None) -> Path:
+    """The config a run loads: *config_path* when given, else the root's ract.yaml."""
+    return Path(config_path) if config_path is not None else Path(root) / "ract.yaml"
+
+
+def load_repository_config(
+    root: Path | str, config_path: Path | str | None = None
+) -> tuple[dict[str, Any], str | None]:
+    """The run's config file, or ``({}, reason)`` when it is not read.
+
+    The file is *config_path* when given (``--config``), else the root's
+    ract.yaml. No file is ``({}, None)``. A link, a file over the cap, a
+    parse that fails or runs past its limit, a file that uses YAML
+    aliases, or a top level that is not a mapping is refused with a plain
+    reason.
     """
-    path = root / "ract.yaml"
+    return load_config_file(config_file(root, config_path))
+
+
+def load_config_file(path: Path) -> tuple[dict[str, Any], str | None]:
+    """*path* read capped and parsed bounded; see load_repository_config."""
     if not os.path.lexists(path):
         return {}, None
     from ract import untrusted_file  # noqa: PLC0415
@@ -92,7 +109,7 @@ def load_repository_config(root: Path) -> tuple[dict[str, Any], str | None]:
             return {}, None
         data = parse("yaml-config", raw.decode("utf-8", "replace"))
     except Unparsed as exc:
-        return {}, f"it could not be parsed: {exc.reason}"
+        return {}, f"{PARSE_REFUSAL}{exc.reason}"
     except UntrustedFileRefused as exc:
         return {}, exc.reason
     if data is None:
@@ -155,9 +172,12 @@ def repository_named_host(url: str) -> str | None:
     return None if host in known_hosts() else host
 
 
-def trust_items(root: Path | str) -> list[TrustItem]:
+def trust_items(
+    root: Path | str, *, config_path: Path | str | None = None
+) -> list[TrustItem]:
     """Everything in this repository that RACT would run or contact for it.
 
+    The config read is *config_path* when given, else the root's ract.yaml.
     An entry RACT cannot read or check is listed with ``refused`` set and
     a plain reason, never skipped and never a crash.
     """
@@ -167,10 +187,15 @@ def trust_items(root: Path | str) -> list[TrustItem]:
     if hooks.is_dir():
         for path in sorted(hooks.glob("*.json")):
             items.append(_hook_item(path))
-    config, refusal = load_repository_config(root)
+    config, refusal = load_repository_config(root, config_path)
     if refusal:
         items.append(
-            TrustItem("config", "ract.yaml", f"(not read: {refusal})", refused=True)
+            TrustItem(
+                "config",
+                config_file(root, config_path).name,
+                f"(not read: {refusal})",
+                refused=True,
+            )
         )
     items.extend(_mcp_items(config))
     providers = config.get("providers")
@@ -230,14 +255,22 @@ def trust_items(root: Path | str) -> list[TrustItem]:
 
             names = ", ".join(load_allowlist_file(allowlist)) or "(no names)"
         except Exception as exc:  # noqa: BLE001 -- shown to the operator as the detail
-            names = f"(unreadable allowlist: {exc})"
-        items.append(
-            TrustItem(
-                "env",
-                "sandbox allowlist",
-                f"passes these host variables into sandboxed steps: {names}",
+            items.append(
+                TrustItem(
+                    "env",
+                    "sandbox allowlist",
+                    f"(unreadable allowlist: {exc})",
+                    refused=True,
+                )
             )
-        )
+        else:
+            items.append(
+                TrustItem(
+                    "env",
+                    "sandbox allowlist",
+                    f"passes these host variables into sandboxed steps: {names}",
+                )
+            )
     retrieval = _section(config, "retrieval", items)
     if retrieval.get("adapter") == "web":
         items.append(
@@ -282,16 +315,33 @@ def _hook_item(path: Path) -> TrustItem:
     try:
         hook = json.loads(raw.decode("utf-8", "replace"))
     except (ValueError, RecursionError):
-        return TrustItem("hook", path.stem, "(unreadable hook file)")
+        return TrustItem("hook", path.stem, "(unreadable hook file)", refused=True)
     if not isinstance(hook, dict):
-        return TrustItem("hook", path.stem, "(unreadable hook file)")
-    detail = _command_text(hook.get("command", ""))
+        return TrustItem("hook", path.stem, "(unreadable hook file)", refused=True)
+    command = hook.get("command", "")
+    detail = _command_text(command)
+    if (
+        not isinstance(command, list)
+        or not command
+        or not all(isinstance(part, str) and part for part in command)
+    ):
+        # The runner refuses it too; shown, never trusted.
+        return TrustItem(
+            "hook",
+            path.stem,
+            f"{detail} (refused: the command is not a list of words)",
+            refused=True,
+        )
     if "permissions" in hook:
         declared, _refusal = parse_permissions(hook.get("permissions"), kind="hook")
-        if declared is not None:
-            detail = f"{detail} ({declared.summary()})"
-        else:
-            detail = f"{detail} (unreadable permissions)"
+        if declared is None:
+            return TrustItem(
+                "hook",
+                path.stem,
+                f"{detail} (unreadable permissions: {_refusal})",
+                refused=True,
+            )
+        detail = f"{detail} ({declared.summary()})"
     else:
         detail = f"{detail} (no permissions declared)"
     return TrustItem("hook", path.stem, detail)
@@ -352,11 +402,24 @@ def ship_item(manifest_sha256: str) -> TrustItem:
     )
 
 
-def digest(root: Path | str, items: list[TrustItem] | None = None) -> str:
-    """A digest over the trust items and the bytes of every hook file."""
+def digest(
+    root: Path | str,
+    items: list[TrustItem] | None = None,
+    *,
+    config_path: Path | str | None = None,
+) -> str:
+    """A digest over the trust items and the bytes of every hook file.
+
+    A run that reads another config than the root's ract.yaml has that
+    file's name in the digest, so trusting one config never trusts another.
+    """
     root = Path(root)
-    items = trust_items(root) if items is None else items
+    items = trust_items(root, config_path=config_path) if items is None else items
     h = hashlib.sha256()
+    cfg = config_file(root, config_path)
+    where = os.path.normcase(os.path.realpath(cfg))
+    if where != os.path.normcase(os.path.realpath(root / "ract.yaml")):
+        h.update(b"config:" + where.encode("utf-8", "replace"))
     h.update(
         dumps_jcs(
             [
@@ -426,39 +489,52 @@ def refused_items(items: list[TrustItem]) -> list[TrustItem]:
     return [item for item in items if item.refused]
 
 
-def is_trusted(root: Path | str) -> bool:
+def is_trusted(root: Path | str, *, config_path: Path | str | None = None) -> bool:
     """True when there is nothing to trust, or the operator trusted exactly this.
 
     Never True while an item is refused: RACT cannot show what it would trust.
     """
-    items = trust_items(root)
+    items = trust_items(root, config_path=config_path)
     if not items:
         return True
     if refused_items(items):
         return False
-    return _read_store().get(repository_key(root)) == digest(root, items)
+    return _read_store().get(repository_key(root)) == digest(
+        root, items, config_path=config_path
+    )
 
 
-def allowed_now(root: Path | str) -> bool:
+def allowed_now(root: Path | str, *, config_path: Path | str | None = None) -> bool:
     """True when this process may use the repository's current items.
 
     Trusted, nothing to trust, or the operator answered "run once" for
     exactly these items in this process.
     """
-    if is_trusted(root):
+    if is_trusted(root, config_path=config_path):
         return True
-    items = trust_items(root)
+    items = trust_items(root, config_path=config_path)
     if refused_items(items):
         return False
-    return _DECIDED.get((repository_key(root), digest(root, items))) is True
+    key = (repository_key(root), digest(root, items, config_path=config_path))
+    return _DECIDED.get(key) is True
 
 
-def has_trust_record(root: Path | str) -> bool:
+def has_trust_record(
+    root: Path | str, *, config_path: Path | str | None = None
+) -> bool:
     """True when the operator ran `ract trust` here and nothing changed since."""
-    return _read_store().get(repository_key(root)) == digest(root)
+    return _read_store().get(repository_key(root)) == digest(
+        root, config_path=config_path
+    )
 
 
-def confirm_loop(root: Path | str, *, interactive: bool, ask: Any = read_line) -> bool:
+def confirm_loop(
+    root: Path | str,
+    *,
+    interactive: bool,
+    ask: Any = read_line,
+    config_path: Path | str | None = None,
+) -> bool:
     """Whether `--loop` may run this project's tests here.
 
     LR:: `--loop` runs the project's test suite every iteration, and pytest
@@ -468,10 +544,10 @@ def confirm_loop(root: Path | str, *, interactive: bool, ask: Any = read_line) -
     Without a terminal the `--loop` flag the operator typed is the consent,
     and one line says what runs.
     """
-    if has_trust_record(root):
+    if has_trust_record(root, config_path=config_path):
         return True
-    items = trust_items(root)
-    shown = digest(root, items)
+    items = trust_items(root, config_path=config_path)
+    shown = digest(root, items, config_path=config_path)
     what = (
         "--loop runs this project's tests every iteration; pytest imports "
         "conftest.py and the test modules, which runs the project's own code."
@@ -497,7 +573,7 @@ def confirm_loop(root: Path | str, *, interactive: bool, ask: Any = read_line) -
         answer = "n"
     if answer in {"t", "trust"}:
         try:
-            trust(root, shown_digest=shown)
+            trust(root, shown_digest=shown, config_path=config_path)
         except TrustRefused as exc:
             print(f"not trusted: {exc}", file=sys.stderr, flush=True)
             return False
@@ -505,7 +581,12 @@ def confirm_loop(root: Path | str, *, interactive: bool, ask: Any = read_line) -
     return answer in {"y", "yes"}
 
 
-def trust(root: Path | str, *, shown_digest: str | None = None) -> str:
+def trust(
+    root: Path | str,
+    *,
+    shown_digest: str | None = None,
+    config_path: Path | str | None = None,
+) -> str:
     """Record the operator's trust in this repository's current items.
 
     With *shown_digest* (the digest of the items the operator was shown),
@@ -513,7 +594,7 @@ def trust(root: Path | str, *, shown_digest: str | None = None) -> str:
     between showing and answering is never trusted unseen. A repository
     with a refused item is never trusted. Both raise TrustRefused.
     """
-    items = trust_items(root)
+    items = trust_items(root, config_path=config_path)
     refused = refused_items(items)
     if refused:
         raise TrustRefused(
@@ -521,7 +602,7 @@ def trust(root: Path | str, *, shown_digest: str | None = None) -> str:
             + ", ".join(visible(f"{i.kind} {i.name}") for i in refused)
             + "; fix or remove it first"
         )
-    value = digest(root, items)
+    value = digest(root, items, config_path=config_path)
     if shown_digest is not None and value != shown_digest:
         raise TrustRefused(
             "the repository changed after its list was shown; run ract trust again"
@@ -544,14 +625,20 @@ def trusted_repositories() -> list[str]:
     return sorted(_read_store())
 
 
-def decide(root: Path | str, *, interactive: bool, ask: Any = read_line) -> bool:
+def decide(
+    root: Path | str,
+    *,
+    interactive: bool,
+    ask: Any = read_line,
+    config_path: Path | str | None = None,
+) -> bool:
     """Whether this run may use the repository's items. Asks only on a terminal.
 
     Returns True to run them, False to skip them. Without a terminal, an
     untrusted repository's items are skipped with one line on stderr.
     """
-    items = trust_items(root)
-    if not items or is_trusted(root):
+    items = trust_items(root, config_path=config_path)
+    if not items or is_trusted(root, config_path=config_path):
         return True
     if refused_items(items):
         listing = "\n".join(f"  {item.line()}" for item in items)
@@ -564,15 +651,22 @@ def decide(root: Path | str, *, interactive: bool, ask: Any = read_line) -> bool
         return False
     # One answer per process and per set of items: a session or a --loop
     # run asks once, not on every turn or iteration.
-    memo_key = (repository_key(root), digest(root, items))
+    memo_key = (repository_key(root), digest(root, items, config_path=config_path))
     if memo_key in _DECIDED:
         return _DECIDED[memo_key]
-    allowed = _ask(items, interactive=interactive, ask=ask, root=root)
+    allowed = _ask(
+        items, interactive=interactive, ask=ask, root=root, config_path=config_path
+    )
     _DECIDED[memo_key] = allowed
     return allowed
 
 
-def allowed_with(root: Path | str, items: list[TrustItem]) -> bool:
+def allowed_with(
+    root: Path | str,
+    items: list[TrustItem],
+    *,
+    config_path: Path | str | None = None,
+) -> bool:
     """Whether these exact items are trusted or allowed in this process.
 
     For a caller that already read one of the items itself (the ship manifest):
@@ -583,7 +677,7 @@ def allowed_with(root: Path | str, items: list[TrustItem]) -> bool:
     if refused_items(items):
         return False
     key = repository_key(root)
-    expected = digest(root, items)
+    expected = digest(root, items, config_path=config_path)
     return _read_store().get(key) == expected or _DECIDED.get((key, expected)) is True
 
 
@@ -591,19 +685,26 @@ def allowed_with(root: Path | str, items: list[TrustItem]) -> bool:
 _DECIDED: dict[tuple[str, str], bool] = {}
 
 
-def allow_for_this_process(root: Path | str) -> None:
+def allow_for_this_process(
+    root: Path | str, *, config_path: Path | str | None = None
+) -> None:
     """Treat the repository's current items as allowed until this process ends.
 
     For an operator's explicit command-line grant (`ract -p --trust-project`):
     nothing is stored, and a later run asks or skips as usual.
     """
-    _DECIDED[(repository_key(root), digest(root))] = True
+    _DECIDED[(repository_key(root), digest(root, config_path=config_path))] = True
 
 
 def _ask(
-    items: list[TrustItem], *, interactive: bool, ask: Any, root: Path | str
+    items: list[TrustItem],
+    *,
+    interactive: bool,
+    ask: Any,
+    root: Path | str,
+    config_path: Path | str | None = None,
 ) -> bool:
-    shown = digest(root, items)
+    shown = digest(root, items, config_path=config_path)
     listing = "\n".join(f"  {item.line()}" for item in items)
     if not interactive:
         print(
@@ -631,14 +732,14 @@ def _ask(
         answer = "s"
     if answer in {"t", "trust"}:
         try:
-            trust(root, shown_digest=shown)
+            trust(root, shown_digest=shown, config_path=config_path)
         except TrustRefused as exc:
             print(f"not trusted, skipped: {exc}", file=sys.stderr, flush=True)
             return False
         print("trusted; `ract trust --remove` undoes it", file=sys.stderr, flush=True)
         return True
     if answer in {"r", "run", "run once"}:
-        if digest(root) != shown:
+        if digest(root, config_path=config_path) != shown:
             print(
                 "skipped: the repository changed after its list was shown",
                 file=sys.stderr,

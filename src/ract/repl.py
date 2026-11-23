@@ -1346,7 +1346,7 @@ class ReplSession:
                 isinstance(url, str)
                 and url
                 and trust.repository_named_host(url) is not None
-                and not trust.is_trusted(root)
+                and not trust.is_trusted(root, config_path=self.state.config.resolve())
             ):
                 self._console.error(
                     f"provider '{name}' uses a host that this repository's ract.yaml named. "
@@ -1726,7 +1726,11 @@ class ReplSession:
         # before any turn; the answer holds for the session (S-025).
         from ract import trust
 
-        trust.decide(self.state.config.resolve().parent, interactive=True)
+        trust.decide(
+            self.state.config.resolve().parent,
+            interactive=True,
+            config_path=self.state.config.resolve(),
+        )
 
     def _tier3_facts(self, preloaded: Any = None) -> dict[str, str]:
         """``tier3`` and its status-line words from the project's grant (B-111, ADR-0048 D3).

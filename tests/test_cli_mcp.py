@@ -57,7 +57,12 @@ def test_mcp_list_shows_tools(tmp_path: Path, capsys):
     ]
     mock_registry.list_all_tools.return_value = mock_tools
 
-    with patch("ract.cli.McpToolRegistry.from_config", return_value=mock_registry):
+    # The repository is treated as trusted here; the trust gate itself is
+    # tested in tests/security/test_extension_seam_config_path.py.
+    with (
+        patch("ract.cli.McpToolRegistry.from_config", return_value=mock_registry),
+        patch("ract.trust.decide", return_value=True),
+    ):
         exit_code = _mcp_command(["list", "--config", str(config_path)])
 
     assert exit_code == 0

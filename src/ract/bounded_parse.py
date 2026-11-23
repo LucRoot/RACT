@@ -158,7 +158,17 @@ def _child(kind: str, text: str) -> dict[str, Any]:
 
             return {"data": yaml.safe_load(text)}
         if kind == "yaml-config":
-            return {"data": _yaml_config(text)}
+            import yaml
+
+            try:
+                return {"data": _yaml_config(text)}
+            except yaml.MarkedYAMLError as exc:
+                # The line, column and the parser's own words, never the text.
+                mark = exc.problem_mark
+                if mark is not None and exc.problem:
+                    where = f"line {mark.line + 1}, column {mark.column + 1}"
+                    return {"error": f"{where}: {exc.problem}"}
+                return {"error": f"not readable: {type(exc).__name__}"}
         if kind == "workflow-uses":
             return {"data": _workflow_uses(text)}
         return {"error": f"unknown parse kind: {kind}"}

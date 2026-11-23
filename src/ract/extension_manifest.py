@@ -112,6 +112,17 @@ REFUSED_ENV_NAMES: frozenset[str] = frozenset(
         "GIT_PROXY_COMMAND",
         "GIT_EXTERNAL_DIFF",
         "GIT_EXEC_PATH",
+        "GIT_PAGER",
+        "GIT_EDITOR",
+        "GIT_SEQUENCE_EDITOR",
+        "GIT_TEMPLATE_DIR",
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "PYTHONPYCACHEPREFIX",
+        "GCONV_PATH",
+        "XDG_CONFIG_HOME",
+        "NPM_CONFIG_NODE_OPTIONS",
+        "ELECTRON_RUN_AS_NODE",
     }
 )
 REFUSED_ENV_PREFIXES: tuple[str, ...] = (
@@ -135,6 +146,9 @@ def env_name_refusal(name: str) -> str | None:
         return f"{name} is a RACT name; RACT sets its own names itself"
     if upper in REFUSED_ENV_NAMES or upper.startswith(REFUSED_ENV_PREFIXES):
         return f"{name} can load code into the process"
+    if upper in {n.upper() for n in MINIMAL_CHILD_ENV}:
+        # On Windows "path" and "PATH" are one variable.
+        return f"{name} is in the minimal base, which comes from the operator"
     return None
 
 
@@ -281,7 +295,7 @@ class McpServerSpec:
     def command_line(self) -> str:
         """The command or address, as the trust prompt and the report show it."""
         if self.transport == "sse":
-            return self.url
+            return shown_url(self.url)
         return " ".join([self.command, *self.args])
 
     def trust_detail(self) -> str:
@@ -293,7 +307,9 @@ class McpServerSpec:
         )
         parts = [f"{self.command_line()} ({declared})"]
         if self.env:
-            parts.append(f"sets env {', '.join(name for name, _ in self.env)}")
+            parts.append(
+                "sets env " + ", ".join(f"{name}={value}" for name, value in self.env)
+            )
         if self.cwd is not None:
             parts.append(f"runs in {self.cwd}")
         if self.headers:
@@ -301,6 +317,27 @@ class McpServerSpec:
         if self.timeout is not None:
             parts.append(f"timeout {self.timeout:g} s")
         return "; ".join(parts)
+
+
+def shown_url(url: str) -> str:
+    """*url* as the trust prompt and the report show it.
+
+    A user name, password, query string or fragment can carry a token, so
+    each is replaced by ``<hidden>``; the trust digest still covers the
+    whole address.
+    """
+    from urllib.parse import urlsplit, urlunsplit  # noqa: PLC0415
+
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return "<an address that cannot be read>"
+    netloc = parts.netloc
+    if "@" in netloc:
+        netloc = "<hidden>@" + netloc.rpartition("@")[2]
+    query = "<hidden>" if parts.query else ""
+    fragment = "<hidden>" if parts.fragment else ""
+    return urlunsplit((parts.scheme, netloc, parts.path, query, fragment))
 
 
 def _string_map(raw: Any, what: str) -> tuple[tuple[tuple[str, str], ...], str | None]:
@@ -360,6 +397,9 @@ def check_mcp_server(raw: Any) -> tuple[McpServerSpec | None, str | None]:
             ),
             None,
         )
+    for key in ("url", "headers"):
+        if key in raw:
+            return None, f"a stdio server takes no {key}"
     command = raw.get("command")
     if not isinstance(command, str) or not command or len(command) > _MAX_ARG_CHARS:
         return None, "its command is not one program name"
@@ -373,13 +413,10 @@ def check_mcp_server(raw: Any) -> tuple[McpServerSpec | None, str | None]:
     env, why = _string_map(raw.get("env"), "env")
     if why:
         return None, why
-    minimal = {n.upper() for n in MINIMAL_CHILD_ENV}
     for name, _value in env:
         refused = env_name_refusal(name)
         if refused:
             return None, f"its env is refused: {refused}"
-        if name.upper() in minimal:
-            return None, f"its env is refused: {name} comes from the operator"
     cwd = raw.get("cwd")
     if cwd is not None and (
         not isinstance(cwd, str) or not cwd or len(cwd) > _MAX_ARG_CHARS
@@ -392,7 +429,6 @@ def check_mcp_server(raw: Any) -> tuple[McpServerSpec | None, str | None]:
             args=tuple(args),
             env=env,
             cwd=cwd,
-            headers=headers,
             timeout=timeout,
             permissions=permissions,
         ),

@@ -197,10 +197,11 @@ def _trust_command(args: list[str]) -> int:
         else:
             print(f"was not trusted: {root}")
         return 0
-    items = trust.trust_items(root)
-    shown = trust.digest(root, items)
+    config_path = parsed.config.resolve()
+    items = trust.trust_items(root, config_path=config_path)
+    shown = trust.digest(root, items, config_path=config_path)
     if not items:
-        trust.trust(root, shown_digest=shown)
+        trust.trust(root, shown_digest=shown, config_path=config_path)
         print(
             f"Trusted {root}. It asks RACT to run no command of its own; trust "
             "also lets --loop run its tests without asking. Undo with: "
@@ -211,7 +212,7 @@ def _trust_command(args: list[str]) -> int:
     for item in items:
         print(f"  {item.line()}")
     try:
-        trust.trust(root, shown_digest=shown)
+        trust.trust(root, shown_digest=shown, config_path=config_path)
     except trust.TrustRefused as exc:
         print(f"[ract] not trusted: {exc}", file=sys.stderr)
         return 1
@@ -594,13 +595,25 @@ def _mcp_command(args: list[str]) -> int:
         _config_not_found(parsed.config)
         return 1
 
-    import yaml
+    from ract import trust
 
-    try:
-        config = yaml.safe_load(parsed.config.read_text(encoding="utf-8")) or {}
-    except yaml.YAMLError as exc:
+    # The servers are the repository's own commands: they start only for a
+    # trusted repository, as on a run, and the config is read capped and
+    # parsed bounded.
+    root = parsed.config.resolve().parent
+    config, refusal = trust.load_repository_config(root, parsed.config)
+    if refusal:
         print(
-            f"[ract] failed to parse config: {config_errors.yaml_problem(exc)}",
+            f"[ract] {trust.visible(parsed.config.name)} is not read: "
+            f"{trust.visible(refusal)}",
+            file=sys.stderr,
+        )
+        return 1
+    interactive = sys.stdin.isatty() and sys.stderr.isatty()
+    if not trust.decide(root, interactive=interactive, config_path=parsed.config):
+        print(
+            "[ract] not started: this repository is not trusted, so RACT does "
+            "not start its MCP servers. Run `ract trust` to allow them.",
             file=sys.stderr,
         )
         return 1
@@ -5660,6 +5673,7 @@ def main(argv: list[str] | None = None) -> int:
         if not _trust.confirm_loop(
             args.config.resolve().parent,
             interactive=sys.stdin.isatty() and sys.stderr.isatty(),
+            config_path=args.config.resolve(),
         ):
             console.error(
                 "not run: --loop runs this project's tests. hint: run `ract trust` "

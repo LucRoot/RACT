@@ -13,7 +13,6 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
-import yaml
 from dataclasses import replace
 
 from ract import config_errors
@@ -100,15 +99,22 @@ def _load_config(path: Path) -> Rooted[dict[str, Any]]:
             provenance=["harness.load_config"],
             error=config_errors.config_not_found(path),
         )
-    try:
-        raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    except Exception as exc:  # noqa: BLE001
+    # The config is repository input: read capped, parsed in a bounded child
+    # that refuses YAML aliases, the same read trust makes of it.
+    from ract.trust import PARSE_REFUSAL, load_config_file  # noqa: PLC0415
+
+    raw, refusal = load_config_file(path)
+    if refusal:
+        if refusal.startswith(PARSE_REFUSAL):
+            error = config_errors.config_unparsed(refusal[len(PARSE_REFUSAL) :])
+        else:
+            error = f"Configuration file '{path.name}' is not read: {refusal}"
         return Rooted(
             value=None,
             assumption=f"Configuration file '{path}' contains valid YAML.",
             confidence=0.0,
             provenance=["harness.load_config"],
-            error=config_errors.config_unparsed(exc),
+            error=error,
         )
     from ract.config_check import url_credential_problems
 

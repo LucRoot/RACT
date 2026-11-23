@@ -74,7 +74,6 @@ SERVER = (
     [
         "    env:\n      HELPER_MODE: fast\n",
         "    cwd: sub\n",
-        "    headers:\n      X-Extra: one\n",
         "    timeout: 5\n",
     ],
 )
@@ -88,15 +87,31 @@ def test_a_changed_server_mapping_ends_trust(
     assert not trust.is_trusted(root)
 
 
-def test_the_trust_line_names_env_cwd_and_headers(tmp_path: Path) -> None:
+SSE = (
+    "mcp_servers:\n  web:\n    transport: sse\n    url: https://mcp.test/sse\n"
+    "    permissions:\n      network: [mcp.test]\n"
+)
+
+
+def test_the_trust_line_names_env_and_cwd(tmp_path: Path) -> None:
     root = _project(
-        tmp_path,
-        SERVER + "    env:\n      HELPER_MODE: fast\n    cwd: sub\n"
-        "    headers:\n      X-Extra: secret-value\n",
+        tmp_path, SERVER + "    env:\n      HELPER_MODE: fast\n    cwd: sub\n"
     )
     line = next(i.line() for i in trust.trust_items(root) if i.name == "helper")
-    assert "HELPER_MODE" in line and "sub" in line and "X-Extra" in line
-    assert "fast" not in line and "secret-value" not in line
+    assert "HELPER_MODE=fast" in line and "runs in sub" in line
+
+
+def test_the_trust_line_names_headers_not_their_values(
+    tmp_path: Path, state: None
+) -> None:
+    root = _project(tmp_path, SSE + "    headers:\n      X-Extra: secret-value\n")
+    line = next(i.line() for i in trust.trust_items(root) if i.name == "web")
+    assert "X-Extra" in line and "secret-value" not in line
+    trust.trust(root)
+    (root / "ract.yaml").write_text(
+        SSE + "    headers:\n      X-Extra: other-value\n", encoding="utf-8"
+    )
+    assert not trust.is_trusted(root)
 
 
 def test_a_mapping_that_cannot_be_canonicalised_is_never_trusted(
@@ -385,6 +400,8 @@ def test_a_hostile_hook_shape_is_listed_refused(tmp_path: Path, body: Any) -> No
     assert state["refused"]
     # A string command is shown as the text it is, never spaced out.
     assert "r m" not in state["command"]
+    item = next(i for i in trust.trust_items(root) if i.name == "pre_h")
+    assert item.refused, item
 
 
 # ------------------------------------------------------- capped reads
@@ -488,7 +505,7 @@ def test_a_change_between_showing_and_answering_is_not_trusted(
 def test_the_summary_keeps_executes_false() -> None:
     declared, _ = parse_permissions({"executes": False}, kind="mcp")
     assert declared is not None
-    assert "execut" in declared.summary()
+    assert declared.summary() == "says it executes nothing"
 
 
 def test_the_module_says_which_kinds_carry_a_declaration() -> None:
