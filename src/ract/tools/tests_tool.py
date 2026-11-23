@@ -177,6 +177,39 @@ def run_tests(root: Path, args: RunTestsArgs) -> ToolResult:
     )
 
 
+PROJECT_LAYER = "project"
+SESSION_LAYER = "session"
+
+
+def _record_decision(
+    verdict: str, layer: str, rule: str, reason: str, argv: tuple[str, ...]
+) -> None:
+    """Record one tier-3 decision in the run's trace (``policy.decided``, V7-R01).
+
+    It names the verdict, the layer and the rule that decided; the command
+    is recorded by digest, never as text (the command record holds the argv).
+    """
+    import hashlib
+
+    from ract.canonical import dumps_jcs
+    from ract.trace.sink import emit
+
+    try:
+        argv_digest = hashlib.sha256(dumps_jcs(list(argv))).hexdigest()
+    except (TypeError, ValueError):
+        argv_digest = ""
+    emit(
+        "policy.decided",
+        {
+            "verdict": verdict,
+            "layer": layer or "none",
+            "rule": rule[:200],
+            "reason": reason[:300],
+            "argv_digest": argv_digest,
+        },
+    )
+
+
 def run_under_rule(
     root: Path,
     ctx: Any,
@@ -209,6 +242,9 @@ def run_under_rule(
         also_outside=(ctx.project,),
     )
     if match.outcome == "refused":
+        _record_decision(
+            "deny", match.layer, match.rule_id or "", match.reason, match.argv
+        )
         raise ToolRefused(f"refused: {match.reason}", refused_hint)
     # B-028 (D-142): a rule that names another backend never runs on this host.
     for named in (
@@ -306,6 +342,9 @@ def run_under_rule(
         )
         answer = ctx.approve(facts)
         if not answer:
+            _record_decision(
+                "deny", "operator", "", "declined at the terminal", match.argv
+            )
             raise ToolRefused(
                 "you declined the command; nothing ran",
                 "the model can ask again or stop",
@@ -317,6 +356,15 @@ def run_under_rule(
             approved_by = "operator-tty, for this session"
         else:
             approved_by = "operator-tty"
+    _record_decision(
+        "allow",
+        {"allow-rule": PROJECT_LAYER, "session": SESSION_LAYER}.get(
+            approved_by, "operator"
+        ),
+        match.rule_id or "",
+        approved_by,
+        match.argv,
+    )
     # The question can be open for minutes: the grant is checked again before the run.
     ctx.check_pin()
     if ctx.grant.status == "suspended":

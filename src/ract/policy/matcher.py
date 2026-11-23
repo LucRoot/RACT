@@ -121,6 +121,7 @@ _DANGEROUS_FLAGS = {
 }
 _FIND_EXEC = {"-exec", "-execdir", "-ok", "-okdir", "-delete"}
 _PLAIN_ARG = re.compile(r"^[A-Za-z0-9_./:=@+-]+$")
+from ract.policy.layers import PROJECT, USER, UserRules, load_user_rules, user_deny
 
 
 @dataclass(frozen=True)
@@ -137,6 +138,9 @@ class Match:
     # G-215 C3: the executable's SHA-256 when it was resolved, so the run can
     # refuse a file that changed between the classification and the spawn.
     executable_sha256: str | None = None
+    # V7-R01: the layer whose rule decided (user, project, session), empty
+    # when no rule decided (the command asks, or a built-in check refused it).
+    layer: str = ""
 
 
 def file_digest(path: str) -> str | None:
@@ -320,10 +324,22 @@ def classify(
     model_written: frozenset[str] = frozenset(),
     path_env: str | None = None,
     also_outside: tuple[Path, ...] = (),
+    user: UserRules | None = None,
 ) -> Match:
-    """Refuse, ask or match *argv* under *policy* for the project at *project* (D4)."""
+    """Refuse, ask or match *argv* under *policy* for the project at *project* (D4).
+
+    V7-R01: the user layer (*user*, read from the user config folder when not
+    given) is consulted before the project's rules: its tier-3 switch and its
+    deny rules win over any project allow, and a deny beats an allow in every
+    layer whatever order the rules are written in.
+    """
     project = Path(project)
     original = tuple(str(a) for a in argv)
+    if user is None:
+        user = load_user_rules()
+    off = user.allows_tier3()
+    if off:
+        return Match("refused", off, original, layer=USER)
     if not original or not original[0]:
         return Match("refused", "the command is empty", original)
     if any("\x00" in a for a in original):
@@ -415,12 +431,27 @@ def classify(
             executable,
         )
 
-    # ---- deny rules win
+    # ---- deny rules win, the user layer's first (V7-R01)
+    denied = user_deny(user, inner)
+    if denied is not None:
+        return Match(
+            "refused",
+            f"denied by your user rule {list(denied)} (user layer)",
+            original,
+            executable,
+            " ".join(denied),
+            layer=USER,
+        )
     if policy is not None:
         for rule in policy.commands.deny:
             if _prefix(rule.argv, inner):
                 return Match(
-                    "refused", f"denied by the rule {rule.argv}", original, executable
+                    "refused",
+                    f"denied by the rule {rule.argv} (project layer)",
+                    original,
+                    executable,
+                    " ".join(rule.argv),
+                    layer=PROJECT,
                 )
 
     notes: list[str] = []
@@ -472,6 +503,7 @@ def classify(
                 in_repo,
                 tuple(notes),
                 file_digest(executable),
+                layer=PROJECT,
             )
     return Match(
         "asks",

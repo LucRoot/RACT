@@ -100,6 +100,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   arguments repaired (a namespaced or differently written tool name is still resolved, and
   recorded). A key a tool does not take is refused in words, never dropped. The tool list offered to
   the model always ends with the option to call no tool.
+- Deny-wins layered precedence for tier-3 commands (V7-R01): your user configuration
+  (`config.yaml` in the user config folder) may hold deny rules for every project, `tier3: disabled`
+  and a `max_mode` ceiling; it is consulted before the project's signed policy, a deny beats an
+  allow in every layer whatever the order, and a project allow never lifts a user deny. A user file
+  that cannot be read or does not fit its keys refuses tier 3 until it is fixed. Each decision is
+  recorded in the trace as `policy.decided`, naming the layer and the rule.
 - `ract trace inspect <run>` (v0.7 WP1, V7-12) prints one run's timeline at 80, 60 or 40 columns: the
   steps, the requests by purpose with token counts, the gate decisions and the halt cause; `--json`
   gives the same facts as one document. `--model-view STEP[.N]` shows one request of a step: its
