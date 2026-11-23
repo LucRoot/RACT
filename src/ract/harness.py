@@ -15,7 +15,7 @@ from typing import Any
 
 from dataclasses import replace
 
-from ract import config_errors
+from ract import config_errors, hidden_text
 from ract.codebase_historian import CodebaseHistorian
 from ract.config_check import resolve_manager_provider
 from ract.contracts.whisperer import WhispererContract
@@ -946,6 +946,11 @@ class Harness:
                     },
                 )
                 intent_parts.append(skill_prompt)
+            except hidden_text.HiddenTextRefused as exc:
+                # V7-R05: refused, never used, and said once on stderr.
+                import sys  # noqa: PLC0415
+
+                print(f"[skill] not used: {exc}", file=sys.stderr, flush=True)
             except Exception:  # noqa: BLE001
                 # A missing or broken skill must not block execution.
                 pass

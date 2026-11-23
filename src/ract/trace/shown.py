@@ -5,9 +5,9 @@ a person through :func:`shown_line`, and the same module writes the
 machine form through :func:`machine_json`. One printer, one place:
 
 - control characters (C0 and the C1 range 0x7F to 0x9F), direction marks
-  and zero-width characters (U+200B, U+200C, U+200D, U+FEFF, U+2060,
-  U+00AD) are escaped, so a line cannot move the cursor, reorder itself
-  or disappear;
+  and zero-width characters (U+200B, U+FEFF, U+2060, U+00AD, and the
+  joiners U+200C and U+200D outside an emoji or script sequence) are
+  escaped, so a line cannot move the cursor, reorder itself or disappear;
 - newlines, carriage returns and the Unicode line and paragraph
   separators (U+2028, U+2029) fold to spaces, so one event stays one
   line and cannot forge a status line of its own;
@@ -16,8 +16,15 @@ machine form through :func:`machine_json`. One printer, one place:
 - the length is capped and the cut is counted;
 - the number of escaped characters is shown when anything was escaped.
 
-The checks run at C speed (one compiled scan and one ``str.translate``),
-so a hostile value costs no Python-level per-character loop.
+- the other hidden characters of ``ract.hidden_text`` (the tag block,
+  private use, U+2061 to U+2064, U+180E and the other format characters,
+  and a variation selector with nothing to select) are escaped by the
+  same rules the trust prompt and the hidden-text gate use (V7-R05).
+
+The checks above run at C speed (one compiled scan and one
+``str.translate``). The shared rules then read only the part that is
+shown, at most the cap plus one character, and only when that part is
+not plain ASCII, so a hostile value of any length costs a bounded loop.
 """
 
 from __future__ import annotations
@@ -26,6 +33,8 @@ import json
 import math
 import re
 from typing import Any
+
+from ract.hidden_text import escape_counted
 
 # The cap on one shown line. A longer value is cut and the cut is counted.
 SHOWN_LIMIT = 300
@@ -41,7 +50,9 @@ MACHINE_STRING_LIMIT = 2000
 MACHINE_MAX_DEPTH = 200
 
 # Zero-width and invisible formatting characters: shown as escapes.
-_ZERO_WIDTH = (0x200B, 0x200C, 0x200D, 0xFEFF, 0x2060, 0x00AD)
+# The joiners U+200C and U+200D are not here: the shared rules escape them
+# outside an emoji or script sequence and keep them inside one (V7-R05).
+_ZERO_WIDTH = (0x200B, 0xFEFF, 0x2060, 0x00AD)
 # Direction marks and overrides (see ``ract.session_events`` L-141).
 _DIRECTION = (0x061C, 0x200E, 0x200F, *range(0x202A, 0x202F), *range(0x2066, 0x206A))
 # Line structure folds to a space instead of an escape: one event is one line.
@@ -67,7 +78,7 @@ _SHOW_MAP = _build_map()
 
 # Every character the printer changes, for the count (C-speed scan).
 _CHANGED = re.compile(
-    "[\x00-\x1f\x7f-\x9f\u00ad\u061c\u200b-\u200f\u2028\u2029\u202a-\u202e"
+    "[\x00-\x1f\x7f-\x9f\u00ad\u061c\u200b\u200e\u200f\u2028\u2029\u202a-\u202e"
     "\u2060\u2066-\u2069\ufeff\ud800-\udfff]"
 )
 _SURROGATE = re.compile("[\ud800-\udfff]")
@@ -78,6 +89,11 @@ def shown_line(text: object, limit: int = SHOWN_LIMIT) -> str:
     value = _SURROGATE.sub("\ufffd", str(text))
     changed = len(_CHANGED.findall(value))
     value = value.translate(_SHOW_MAP)
+    head = value[: limit + 1]
+    if not head.isascii():
+        head, more = escape_counted(head, controls=False)
+        changed += more
+        value = head + value[limit + 1 :]
     cut = 0
     if len(value) > limit:
         cut = len(value) - limit

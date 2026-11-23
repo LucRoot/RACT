@@ -364,6 +364,46 @@ class SseMcpClient(McpAdapter):
         )
 
 
+def _offered_tool(server_name: str, tool: Any) -> dict[str, Any] | None:
+    """One listed tool as a model is offered it, or None when it is refused.
+
+    V7-R05: a tool's name and description are server text that reaches a
+    model and the ``ract mcp`` list. A name with any hidden character, or a
+    description with a direction or tag character, refuses the tool (said
+    once on stderr, escaped); other hidden characters in the description
+    are escaped, so the model reads what a screen shows.
+    """
+    from ract import hidden_text  # noqa: PLC0415
+
+    where = f"MCP tool {hidden_text.escape(server_name)}"
+    if not isinstance(tool, dict):
+        print(
+            f"[mcp] {where}: a listed tool is not a mapping; not offered",
+            file=sys.stderr,
+        )
+        return None
+    tool = dict(tool)
+    tool_name = str(tool.get("name", ""))
+    why = None
+    if hidden_text.first_hidden(tool_name) is not None:
+        why = f"its name {hidden_text.escape(tool_name)} holds a hidden character"
+    description = tool.get("description")
+    if why is None and isinstance(description, str):
+        try:
+            tool["description"] = hidden_text.for_model(description, "its description")
+        except hidden_text.HiddenTextRefused as exc:
+            why = str(exc)
+    if why is not None:
+        print(
+            f"[mcp] {where}/{hidden_text.escape(tool_name)} is not offered: {why}",
+            file=sys.stderr,
+            flush=True,
+        )
+        return None
+    tool["name"] = f"{server_name}/{tool_name}"
+    return tool
+
+
 class McpToolRegistry:
     """Collect and dispatch calls across configured MCP servers.
 
@@ -462,10 +502,9 @@ class McpToolRegistry:
             if not tools_rooted.is_ok():
                 continue
             for tool in tools_rooted.unwrap():
-                tool = dict(tool)
-                tool_name = tool.get("name", "")
-                tool["name"] = f"{server_name}/{tool_name}"
-                unified.append(tool)
+                offered = _offered_tool(server_name, tool)
+                if offered is not None:
+                    unified.append(offered)
         return Rooted(
             value=unified,
             assumption="At least one configured MCP server is reachable.",

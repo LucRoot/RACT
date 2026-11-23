@@ -27,6 +27,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
+from ract.hidden_text import escape as escape_hidden
 from ract.redaction import StreamingRedactor, redact
 
 SCHEMA_VERSION = 2
@@ -110,7 +111,12 @@ def safe_text(text: str) -> str:
     Direction marks are replaced like control characters, for every screen
     and for streamed replies (L-141).
     """
-    return _UNSAFE.sub("\ufffd", text.replace("\r", "")).translate(_REPLACE_DIRECTION)
+    # V7-R05: every other hidden character (zero-width outside a sequence, the tag
+    # block, private use, a selector with nothing to select) is escaped by the
+    # shared rules of ract.hidden_text, before the replacements, so a joiner after
+    # a replaced character is still seen as stray.
+    escaped = escape_hidden(text.replace("\r", ""), controls=False, bidi=False)
+    return _UNSAFE.sub("\ufffd", escaped).translate(_REPLACE_DIRECTION)
 
 
 def visible_text(text: str) -> str:
@@ -121,20 +127,11 @@ def visible_text(text: str) -> str:
     that such characters were there, not hide them (S-034). Newlines and tabs
     are escaped too, so one item stays one line. Nothing is removed or cut.
     Backslashes stay as they are, so Windows paths read normally. Streamed
-    model replies use ``safe_text``.
+    model replies use ``safe_text``. V7-R05: the characters escaped are those
+    of ``ract.hidden_text`` (format, tag, zero-width, private-use and stray
+    selector characters too); emoji and script sequences stay as they are.
     """
-    out: list[str] = []
-    for ch in str(text):
-        code = ord(ch)
-        if ch in "\r\n\t":
-            out.append({"\r": "\\r", "\n": "\\n", "\t": "\\t"}[ch])
-        elif code < 0x20 or 0x7F <= code <= 0x9F:
-            out.append(f"\\x{code:02x}")
-        elif ch in _DIRECTION_MARKS:
-            out.append(f"\\u{code:04x}")
-        else:
-            out.append(ch)
-    return "".join(out)
+    return escape_hidden(str(text))
 
 
 # B-204: invisible format characters that can make a command read differently.
