@@ -131,6 +131,12 @@ def provenance_notice(unsigned: list[str]) -> str:
 # next action or the exact command.
 _HINTS: tuple[tuple[re.Pattern[str], str], ...] = (
     (
+        # V7-R03: the denial breaker stopped the loop; nothing was allowed.
+        re.compile(r"denials in a row|denials in this run", re.I),
+        "the model kept asking for what was denied; look at what was denied, then "
+        "ask again, or allow it yourself if you mean to",
+    ),
+    (
         # B-110 D5: the step agent loop ended without writing the step's file.
         re.compile(r"ended without changing", re.I),
         "the model ended the step without writing its file; ask again naming the "
@@ -299,6 +305,8 @@ _DEFAULT_HINT = "run `ract doctor --check-providers` to check the setup, then tr
 # codes"), checked in order: a connection refused is "provider unavailable",
 # not "refused by policy".
 _EXIT_CODES: tuple[tuple[re.Pattern[str], int], ...] = (
+    # V7-R03: stopped by the denial breaker, the refused-by-policy exit.
+    (re.compile(r"denials in a row|denials in this run", re.I), 3),
     # A run that used its token_budget (B-065): exit 4, a budget was exhausted.
     (re.compile(r"stopped: this run used", re.I), 4),
     # A run past its wall-clock limit (D-115, V7-07): the same exit, outcome budget.

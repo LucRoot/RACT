@@ -538,6 +538,15 @@ def _edit_paths(
 _RUN_DENIALS: weakref.WeakKeyDictionary[Any, int] = weakref.WeakKeyDictionary()
 
 
+def _denied_action(call: ToolCall) -> str:
+    """The action a denial is counted against: the tool and what it targets."""
+    for key in ("path", "url", "remote", "command", "argv"):
+        value = call.arguments.get(key)
+        if value:
+            return f"{call.name}:{value}"[:500]
+    return call.name
+
+
 def _count_run_denial() -> int | None:
     """Count one denial for the run whose trace is open; None when no trace is open.
 
@@ -724,6 +733,7 @@ def _drive(
     detector = LoopDetector()
     denials_in_a_row = 0
     denials_here = 0
+    per_action: dict[str, int] = {}
     ids = itertools.count(1)
     deadline = time.monotonic() + budgets.max_wall_seconds
     reformat_tried = False
@@ -832,20 +842,30 @@ def _drive(
                 )
                 if denied:
                     # V7-R03: a denial goes back as a denial, with the reason and
-                    # the instruction not to work around it; it is counted.
+                    # the instruction not to work around it; it is counted, in a
+                    # row and per action (the same tool on the same target), so a
+                    # cheap call in between does not reset the second count.
                     denials_in_a_row += 1
+                    action = _denied_action(call)
+                    per_action[action] = per_action.get(action, 0) + 1
                     denials_here += 1
                     run_total = _count_run_denial()
                     total = run_total if run_total is not None else denials_here
                     text = (
-                        f"DENIED: {text}" + chr(10) + "This action was denied by the "
-                        "operator's rules or answer. Do not try to work around it "
-                        "(another tool, another spelling, a script): continue "
-                        "without it, or stop and explain what you need."
+                        "DENIED by RACT. This action was denied by the operator's "
+                        "rules or answer. Do not try to work around it (another "
+                        "tool, another spelling, a script): continue without it, "
+                        "or stop and explain what you need." + chr(10) + "The "
+                        f"refusal, as recorded: {text}"
                     )
                     limit = None
                     if denials_in_a_row >= budgets.max_consecutive_denials:
                         limit = f"{denials_in_a_row} denials in a row"
+                    elif per_action[action] >= budgets.max_consecutive_denials:
+                        limit = (
+                            f"{per_action[action]} denials in a row of the same "
+                            f"action ({call.name})"
+                        )
                     elif total >= budgets.max_denials:
                         limit = f"{total} denials in this run"
                     if limit is not None:

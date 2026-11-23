@@ -82,7 +82,7 @@ def test_a_denial_is_returned_with_the_reason(ws: Path) -> None:
     result, events, _ = _work(ws, model)
     assert result.is_ok(), result.error
     told = model.requests[1][-1]["content"]
-    assert "DENIED:" in told
+    assert "DENIED by RACT" in told
     assert "needs the operator's approval" in told
     assert "Do not try to work around it" in told
     finished = [d for k, d in events if k == "tool.call.finished"]
@@ -110,14 +110,22 @@ def test_the_breaker_never_allows(ws: Path) -> None:
     assert len(asked) == 3
 
 
-def test_a_success_between_denials_resets_the_run_of_denials(ws: Path) -> None:
+def test_a_success_between_denials_of_different_actions_resets_the_run(
+    ws: Path,
+) -> None:
     read = json.dumps({"tool": "read_file", "arguments": {"path": "src/a.py"}})
+    guide = json.dumps(
+        {
+            "tool": "write_file",
+            "arguments": {"path": "AGENTS.md", "content": "x", "create": True},
+        }
+    )
     model = Model(
         _write_config(1),
         _write_config(2),
         read,
-        _write_config(3),
-        _write_config(4),
+        guide,
+        guide,
         json.dumps({"final": "stopped trying"}),
     )
     result, _, asked = _work(ws, model)
@@ -180,3 +188,110 @@ def test_the_run_total_spans_the_steps_of_one_traced_run(ws: Path) -> None:
     )
     with run_trace(ws.parent, "ab" * 16):
         assert one_step().is_ok()
+
+
+# ---------------------------------------------------------------------------
+# Round two: every denial path is marked, and interleaving does not reset it
+# ---------------------------------------------------------------------------
+
+
+def test_a_cheap_success_between_denials_does_not_reset_the_count_for_one_action(
+    ws: Path,
+) -> None:
+    read = json.dumps({"tool": "read_file", "arguments": {"path": "src/a.py"}})
+    other = json.dumps({"tool": "list_dir", "arguments": {"path": "src"}})
+    model = Model(
+        _write_config(1), read, _write_config(2), other, _write_config(3), read
+    )
+    result, _, asked = _work(ws, model)
+    assert not result.is_ok()
+    assert "denials in a row of the same action (write_file)" in (result.error or "")
+    assert len(asked) == 3
+
+
+def test_the_session_hint_and_exit_code_name_the_denial_stop() -> None:
+    from ract.session_turn import exit_code_for, hint_for
+
+    error = "Step 2: RACT stopped: 3 denials in a row. Nothing was allowed."
+    assert exit_code_for(error) == 3
+    assert "denied" in hint_for(error)
+
+
+def test_a_declined_tier3_command_is_a_denial(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ract.tools import ToolDenied
+    from ract.tools import tests_tool
+
+    class Allow:
+        id = "py"
+        argv = ["python"]
+        env_extra: list[str] = []
+        network = False
+        timeout_s = 5
+        backend = "host"
+
+    class Ctx:
+        grant = type(
+            "G",
+            (),
+            {
+                "policy": type(
+                    "P",
+                    (),
+                    {"commands": type("C", (), {"allow": [Allow()], "deny": []})()},
+                )(),
+                "digest": "d",
+            },
+        )()
+        model_written: frozenset[str] = frozenset()
+        project = tmp_path
+        runner = None
+        mode = "ask"
+        session_approvals = None
+
+        @staticmethod
+        def approve(facts):
+            return False
+
+    import os
+    import sys
+
+    monkeypatch.setenv("PATH", os.path.dirname(sys.executable))
+    with pytest.raises(ToolDenied):
+        tests_tool.run_under_rule(
+            tmp_path,
+            Ctx(),
+            Allow(),
+            ["python", "--version"],
+            "check",
+            kind="test",
+            refused_hint="",
+            notes=[],
+        )
+
+
+def test_a_declined_web_fetch_is_a_denial(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.security.redteam._world import call
+    from tests.security.redteam.test_web_fetch import (
+        _grant_with_domains,
+        _html,
+        _serve,
+        ADDRESSES,
+    )
+    from tests.security.redteam._world import build
+    from ract.tools import web_tools
+
+    world = build(tmp_path, monkeypatch)
+    _grant_with_domains(world)
+    monkeypatch.setattr(web_tools, "_resolve", lambda host: ADDRESSES.get(host, []))
+    monkeypatch.delenv("RACT_NO_NETWORK", raising=False)
+    seen = _serve(monkeypatch, lambda r: _html("x"))
+    for answer in (False, None):
+        rooted, _asked, _r = call(
+            world, "web_fetch", {"url": "https://docs.example.com/a"}, answer=answer
+        )
+        assert not rooted.is_ok() and "denied" in rooted.provenance
+    assert seen == []

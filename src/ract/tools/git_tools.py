@@ -54,7 +54,7 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator
 
 from ract import programs
 from ract.core.threat_model import CapabilityTier
-from ract.tools import ToolRefused, ToolResult, ToolSpec
+from ract.tools import ToolDenied, ToolRefused, ToolResult, ToolSpec
 
 _CAP = 64 * 1024
 _TIMEOUT_S = 60
@@ -1161,7 +1161,7 @@ def git_push(root: Path, args: PushArgs) -> ToolResult:
     url, head = push_target(root, args.remote, args.branch)
     handshake = push_handshake_id(url, args.branch, head)
     if not HandshakeRegistry(ctx.project).is_approved(handshake):
-        raise ToolRefused(
+        raise ToolDenied(
             f"not run, because the handshake {handshake} is not approved with your signature",
             f"`ract handshakes approve {handshake}` at a terminal, then ask again",
         )

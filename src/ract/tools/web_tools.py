@@ -42,7 +42,7 @@ from urllib.parse import urljoin, urlsplit
 from pydantic import BaseModel, ConfigDict, Field
 
 from ract.core.threat_model import CapabilityTier
-from ract.tools import ToolRefused, ToolResult, ToolSpec
+from ract.tools import ToolDenied, ToolRefused, ToolResult, ToolSpec
 
 _RESULT_CAP = 64 * 1024
 BODY_CAP = 2 * 1024 * 1024
@@ -167,7 +167,7 @@ def check_target(url: str, domains: list[str]) -> str:
     if port not in (None, 443):
         raise ToolRefused(f"port {port} is refused", "web_fetch uses port 443")
     if not domain_allowed(host, domains):
-        raise ToolRefused(
+        raise ToolDenied(
             f"{_shown(host)} is not on the grant's allow_domains",
             "add the domain to network_tools.web_fetch.allow_domains and sign the grant",
         )
@@ -354,12 +354,12 @@ def _still_granted(ctx: Any) -> None:
 
     ctx.check_pin()
     if ctx.grant.status == "suspended":
-        raise ToolRefused(
+        raise ToolDenied(
             f"tier 3 is off: {ctx.grant.reason}; nothing was fetched",
             tier3.RESUME_HINT,
         )
     if not ctx.grant.holds:
-        raise ToolRefused(
+        raise ToolDenied(
             f"tier 3 is off: {ctx.grant.reason}; nothing was fetched",
             tier3.NO_GRANT_HINT,
         )
@@ -480,7 +480,7 @@ def web_fetch(root: Any, args: FetchArgs) -> ToolResult:
     ctx = tier3_context()
     rule = getattr(ctx.grant.policy.network_tools, "web_fetch", None)
     if rule is None or not rule.allow_domains:
-        raise ToolRefused(
+        raise ToolDenied(
             "not run, because the grant names no web_fetch domains",
             "add network_tools.web_fetch.allow_domains to .ract/policy.yaml and sign it",
         )
@@ -505,7 +505,7 @@ def web_fetch(root: Any, args: FetchArgs) -> ToolResult:
             rule=str(getattr(rule, "id", "") or ""),
             reason=str(getattr(args, "reason", "") or ""),
         )
-        raise ToolRefused(
+        raise ToolDenied(
             "tier 3 asks you before a fetch, and nobody can answer here",
             "run it in a session at a terminal; headless runs and --yolo never fetch",
         )
@@ -542,7 +542,7 @@ def web_fetch(root: Any, args: FetchArgs) -> ToolResult:
             facts["notes"].append("for this session covers this exact URL only")
         answer = ctx.approve(facts)
         if not answer:
-            raise ToolRefused(
+            raise ToolDenied(
                 "you declined the fetch; nothing was sent", "the model can stop"
             )
         if facts["follows"]:
