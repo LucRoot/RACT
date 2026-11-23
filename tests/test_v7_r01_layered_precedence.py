@@ -66,7 +66,7 @@ def test_an_allow_alone_matches_in_the_project_layer(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("deny_first", [True, False])
 @pytest.mark.parametrize(
-    "deny_argv", [["python"], ["python", "--version"], ["python", "--version"]]
+    "deny_argv", [["python"], ["python", "--version"], ["PYTHON.EXE", "--version"]]
 )
 def test_deny_beats_allow_in_every_order(
     tmp_path: Path, deny_first: bool, deny_argv: list[str]
@@ -201,3 +201,107 @@ def test_the_decision_event_names_the_rule_and_tier_that_decided(
     assert decided[0]["rule"] == "python --version"
     assert len(decided[0]["argv_digest"]) == 64
     assert "argv" not in decided[0]
+
+
+# ---------------------------------------------------------------------------
+# Round two: what a fresh reader showed getting past a user deny
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("rule", "argv", "covered"),
+    [
+        (
+            ["git", "push"],
+            ["git", "-c", "core.hooksPath=/dev/null", "push", "origin"],
+            True,
+        ),
+        (["git", "push"], ["git", "-C", ".", "push"], True),
+        (["git", "push"], ["git", "--no-pager", "push"], True),
+        (["git", "push"], ["bin/git.exe", "push"], True),
+        (["git", "push"], [r"C:\tools\GIT.EXE", "push"], True),
+        (["python", "-m", "pip"], ["python", "-I", "-m", "pip", "install"], True),
+        (["rm"], ["bin/rm.exe", "-rf", "x"], True),
+        (["git", "push"], ["git", "log", "push"], False),
+        (["git", "push"], ["git", "status"], False),
+        (["python", "-m", "pip"], ["python", "-m", "pytest"], False),
+    ],
+)
+def test_a_deny_covers_options_before_the_subcommand_and_any_path_spelling(
+    rule: list[str], argv: list[str], covered: bool
+) -> None:
+    from ract.policy.matcher import deny_matches
+
+    assert deny_matches(rule, argv) is covered
+
+
+def test_the_built_in_push_tools_command_is_denied_by_a_user_push_rule() -> None:
+    from ract.policy.layers import user_deny
+
+    user = parse_user_rules({"commands": {"deny": [["git", "push"]]}})
+    hardening = ["-c", "core.hooksPath=", "-c", "credential.helper="]
+    assert user_deny(user, ["git", *hardening, "push", "origin", "main"]) == (
+        "git",
+        "push",
+    )
+
+
+def test_a_project_allow_on_a_path_spelling_cannot_lift_a_user_deny(
+    tmp_path: Path,
+) -> None:
+    """A program copied into the repository and named by its path is still that program."""
+    import shutil
+
+    (tmp_path / "bin").mkdir()
+    shutil.copyfile(sys.executable, tmp_path / "bin" / "python.exe")
+    user = parse_user_rules({"commands": {"deny": [["python"]]}})
+    policy = Policy(Commands(allow=[Allow("py", ["bin/python.exe"])]))
+    match = classify(
+        ["bin/python.exe", "--version"], policy, tmp_path, path_env=PATH, user=user
+    )
+    assert match.outcome == "refused" and match.layer == "user", match
+
+
+@pytest.mark.parametrize("value", [{}, 0, "", "python"])
+def test_a_deny_list_of_the_wrong_type_is_refused(value: Any) -> None:
+    assert parse_user_rules({"commands": {"deny": value}}).refusal
+
+
+def test_tier3_disabled_stops_every_tier3_tool_at_its_entry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Commands and web fetch both enter through tier3_context."""
+    from ract.policy import tier3
+    from ract.tools import ToolRefused
+    from ract.tools import tests_tool
+
+    monkeypatch.setattr(tier3, "current", lambda: object())
+    monkeypatch.setattr(
+        "ract.policy.layers.load_user_rules",
+        lambda config=None: parse_user_rules({"tier3": "disabled"}),
+    )
+    with pytest.raises(ToolRefused, match="tier3: disabled"):
+        tests_tool.tier3_context()
+
+
+def test_the_user_ceiling_caps_the_mode_a_session_gets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ract.policy import tier3
+
+    class Grant:
+        pin = "p"
+        policy = type("P", (), {"max_mode": "allowlist"})()
+
+    monkeypatch.setattr("ract.policy.grant.load_grant", lambda project: Grant())
+    monkeypatch.setattr(
+        "ract.policy.layers.load_user_rules",
+        lambda config=None: parse_user_rules({"max_mode": "ask"}),
+    )
+    assert tier3.for_project(tmp_path, approve=None, mode="allowlist").mode == "ask"
+    monkeypatch.setattr(
+        "ract.policy.layers.load_user_rules", lambda config=None: parse_user_rules({})
+    )
+    assert (
+        tier3.for_project(tmp_path, approve=None, mode="allowlist").mode == "allowlist"
+    )

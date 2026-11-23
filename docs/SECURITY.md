@@ -64,8 +64,12 @@ Rules come from three layers, highest first: your user configuration
 the approvals you gave in this session. A deny beats an allow in every layer,
 whatever order the rules are written in, and a lower layer can only narrow
 what a higher one set: a project allow never lifts a user deny, and a session
-approval counts only after the project's rule has matched. Rules match the
-command's words after the program name is normalised, never the raw text.
+approval counts only after the project's rule has matched. A rule names the
+program by its plain name (`git`, not a path); the program is compared by
+that name however the command spells it (`bin/git.exe` is `git`), and a deny
+rule's other words must appear in order, with only options and their values
+between them, so `[git, push]` also covers `git -C . push`. Rules never
+match the raw command text.
 
 The user file may hold:
 
@@ -78,8 +82,9 @@ max_mode: ask          # or allowlist (the default): a ceiling on the session mo
 ```
 
 It is read with a size cap and parsed in a bounded child process. A user
-file that cannot be read or holds anything else refuses tier 3 for every
-project until it is fixed, and says why. Each tier-3 decision is recorded in
+file that cannot be read, is reached through a link, or holds anything else
+refuses tier 3 (commands and web fetch) for every project until it is fixed,
+and says why. Each tier-3 decision is recorded in
 the run's trace as `policy.decided`, naming the layer and the rule. There is
 no organisation layer above the user in this release.
 

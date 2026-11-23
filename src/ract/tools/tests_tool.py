@@ -102,6 +102,14 @@ def tier3_context() -> Any:
     ctx = tier3.current()
     if ctx is None:
         raise ToolRefused("tier 3 is off for this step", tier3.NO_GRANT_HINT)
+    # V7-R01: the user layer can turn tier 3 off for every tool (commands,
+    # web fetch); a user file that cannot be read turns it off too.
+    from ract.policy.layers import load_user_rules
+
+    off = load_user_rules().allows_tier3()
+    if off:
+        _record_decision("deny", "user", "", off, ())
+        raise ToolRefused(off, "change or fix your user configuration to run tier 3")
     # G-216 W1: the pin is checked at each command, not only at the step's start.
     ctx.check_pin()
     if not ctx.grant.holds or ctx.grant.policy is None:
@@ -242,8 +250,13 @@ def run_under_rule(
         also_outside=(ctx.project,),
     )
     if match.outcome == "refused":
+        # A built-in check's reason can quote the command; only a rule's reason is kept.
         _record_decision(
-            "deny", match.layer, match.rule_id or "", match.reason, match.argv
+            "deny",
+            match.layer,
+            match.rule_id or "",
+            match.reason if match.layer else "a built-in check refused the command",
+            match.argv,
         )
         raise ToolRefused(f"refused: {match.reason}", refused_hint)
     # B-028 (D-142): a rule that names another backend never runs on this host.
@@ -266,6 +279,7 @@ def run_under_rule(
                 "use a rule without a backend, or wait for the backend (B-028)",
             )
     if ctx.approve is None:
+        _record_decision("deny", "none", "", "nobody can answer here", match.argv)
         # B-193: the approval nobody can answer is recorded as denied.
         turn_context.record_denial(
             "T3", " ".join(match.argv), rule=match.rule_id or "", reason=reason
@@ -356,6 +370,12 @@ def run_under_rule(
             approved_by = "operator-tty, for this session"
         else:
             approved_by = "operator-tty"
+    # The question can be open for minutes: the grant is checked again before the run.
+    ctx.check_pin()
+    if ctx.grant.status == "suspended":
+        raise ToolRefused(
+            f"tier 3 is off: {ctx.grant.reason}; nothing ran", tier3.RESUME_HINT
+        )
     _record_decision(
         "allow",
         {"allow-rule": PROJECT_LAYER, "session": SESSION_LAYER}.get(
@@ -365,12 +385,6 @@ def run_under_rule(
         approved_by,
         match.argv,
     )
-    # The question can be open for minutes: the grant is checked again before the run.
-    ctx.check_pin()
-    if ctx.grant.status == "suspended":
-        raise ToolRefused(
-            f"tier 3 is off: {ctx.grant.reason}; nothing ran", tier3.RESUME_HINT
-        )
     command_id = f"a-{uuid.uuid4().hex[:12]}"
     rooted = run_command(
         match,

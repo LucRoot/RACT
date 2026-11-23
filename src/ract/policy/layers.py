@@ -113,7 +113,9 @@ def parse_user_rules(data: Any, source: str = "") -> UserRules:
     if commands is not None:
         if not isinstance(commands, dict) or set(commands) - {"deny"}:
             return refused("has a commands entry other than a deny list")
-        rules = commands.get("deny") or []
+        rules = commands.get("deny", [])
+        if rules is None:
+            rules = []
         if not isinstance(rules, list) or len(rules) > MAX_USER_DENY_RULES:
             return refused(
                 "has a commands.deny that is not a list of at most 256 rules"
@@ -166,11 +168,11 @@ def load_user_rules(config: Path | None = None) -> UserRules:
 
 
 def user_deny(user: UserRules, inner: list[str]) -> tuple[str, ...] | None:
-    """The first user deny rule that matches the normalised argv, if any."""
-    from ract.policy.matcher import _prefix  # noqa: PLC0415
+    """The first user deny rule that covers the command, if any (see ``deny_matches``)."""
+    from ract.policy.matcher import deny_matches  # noqa: PLC0415
 
     for rule in user.deny:
-        if _prefix(list(rule), inner):
+        if deny_matches(rule, inner):
             return rule
     return None
 

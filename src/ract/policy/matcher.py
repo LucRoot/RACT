@@ -316,6 +316,37 @@ def _prefix(rule: list[str], argv: list[str]) -> bool:
     return all(a == b for a, b in zip(rule[1:], argv[1 : len(rule)]))
 
 
+def deny_matches(rule: list[str] | tuple[str, ...], argv: list[str]) -> bool:
+    """True when a deny rule covers *argv* (V7-R01): it leans toward matching.
+
+    The program is compared by its normalised name whether either side is
+    written as a path (``bin/git.exe`` is ``git``). The rule's other words
+    must then appear in *argv* in order; the only words skipped between them
+    are options (``-c``, ``--no-pager``, ``-I``) and the value right after an
+    option that takes one (``-c k=v``, ``-C dir``). So ``[git, push]`` covers
+    ``git -c k=v push origin`` and ``git -C . push``, and ``[python, -m, pip]``
+    covers ``python -I -m pip``, but ``git log push`` is not a push.
+    """
+    if not rule or not argv or _name(str(rule[0])) != _name(str(argv[0])):
+        return False
+    need = [str(word) for word in rule[1:]]
+    found = 0
+    after_option = False
+    for word in argv[1:]:
+        if found == len(need):
+            break
+        if word == need[found]:
+            found += 1
+            after_option = False
+        elif word.startswith("-") and len(word) > 1:
+            after_option = "=" not in word
+        elif after_option:
+            after_option = False
+        else:
+            return False
+    return found == len(need)
+
+
 def classify(
     argv: list[str] | tuple[str, ...],
     policy: Policy | None,
@@ -444,7 +475,7 @@ def classify(
         )
     if policy is not None:
         for rule in policy.commands.deny:
-            if _prefix(rule.argv, inner):
+            if deny_matches(rule.argv, inner):
                 return Match(
                     "refused",
                     f"denied by the rule {rule.argv} (project layer)",
