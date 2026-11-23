@@ -64,6 +64,7 @@ KINDS: frozenset[str] = frozenset(
         "cost.updated",
         "error.surfaced",
         "notice",
+        "claim.unverified",
     }
 )
 

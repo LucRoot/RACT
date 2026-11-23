@@ -6,8 +6,9 @@ RACT's intent is that the model never decides it is done. The summary is
 assembled from what RACT observed: the files it changed and by how many
 lines, whether it ran a verifier, and the model's own claims that nothing
 verified. The claim check is a short pattern list, deliberately
-conservative: it flags a reply that says tests pass in a turn where RACT
-ran none, and nothing else.
+conservative: it finds a reply that says tests pass, lint is clean or a
+build works, and nothing else. Whether a receipt backs the claim is
+``claim_check``'s question (V7-R11).
 """
 
 from __future__ import annotations
@@ -36,7 +37,37 @@ CLAIM_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         re.compile(r"\b(?:I\s+(?:have\s+)?)?verified\s+(?:that|it|the)\b", re.I),
     ),
     ("tested", re.compile(r"\b(?:fixed|done)\s+and\s+tested\b", re.I)),
+    # V7-R11: lint and build claims, kept as conservative as the test ones.
+    (
+        "lint clean",
+        re.compile(
+            r"\b(?:the\s+)?lint(?:er|ing)?\s+(?:now\s+|is\s+|are\s+)*"
+            r"(?:clean|pass(?:es|ed)?|green)\b"
+            r"|\bno\s+(?:more\s+)?lint(?:er)?\s+(?:errors?|warnings?|issues?)\b"
+            r"|\blint[- ]clean\b",
+            re.I,
+        ),
+    ),
+    (
+        "build works",
+        re.compile(
+            r"\b(?:the\s+)?build\s+(?:now\s+|is\s+)*"
+            r"(?:works|succeeds|succeeded|pass(?:es|ed)?|green|clean)\b"
+            r"|\bbuilds\s+(?:cleanly|successfully|fine)\b",
+            re.I,
+        ),
+    ),
 )
+
+# V7-R11: the kind of harness run that can back each claim. "verified" names
+# no check, so any passing run after the last change backs it.
+CLAIM_KINDS: dict[str, str] = {
+    "tests pass": "tests",
+    "tested": "tests",
+    "lint clean": "lint",
+    "build works": "build",
+    "verified": "any",
+}
 
 
 # Words before a match, in the same sentence, that make it an instruction,
@@ -76,9 +107,24 @@ def names_a_test(intent: str) -> bool:
 
 def unverified_claims(text: str) -> list[str]:
     """Distinct claims in ``text`` that a verifier run would have to back."""
-    found: list[str] = []
+    return [name for name, _sentence in claim_sentences(text)]
+
+
+# The sentence kept with a claim is cut to this many characters.
+CLAIM_TEXT_CAP = 160
+
+
+def claim_sentences(text: str) -> list[tuple[str, str]]:
+    """Each distinct claim in ``text`` with the sentence that makes it (V7-R11).
+
+    The sentence is cut to ``CLAIM_TEXT_CAP`` characters, and runs of white
+    space are one space. Anything that is not a string has no claims.
+    """
+    if not isinstance(text, str):
+        return []
+    found: list[tuple[str, str]] = []
     for name, pattern in CLAIM_PATTERNS:
-        if name in found:
+        if any(name == seen for seen, _ in found):
             continue
         for match in pattern.finditer(text):
             sentence_start = max(
@@ -88,9 +134,15 @@ def unverified_claims(text: str) -> list[str]:
                 text.rfind("?", 0, match.start()),
             )
             before = text[sentence_start + 1 : match.start()]
-            if not _NOT_A_CLAIM.search(before):
-                found.append(name)
-                break
+            if _NOT_A_CLAIM.search(before):
+                continue
+            ends = [i for i in (text.find(c, match.end()) for c in ".\n!?") if i >= 0]
+            end = min(ends) + 1 if ends else len(text)
+            sentence = " ".join(text[sentence_start + 1 : end].split())
+            if len(sentence) > CLAIM_TEXT_CAP:
+                sentence = sentence[: CLAIM_TEXT_CAP - 3].rstrip() + "..."
+            found.append((name, sentence))
+            break
     return found
 
 
@@ -165,4 +217,12 @@ def describe_change(path: str, stat: dict[str, Any] | None) -> str:
     return f"{path} (+{stat.get('added', 0)} -{stat.get('removed', 0)})"
 
 
-__all__ = ["CLAIM_PATTERNS", "describe_change", "diffstat", "unverified_claims"]
+__all__ = [
+    "CLAIM_KINDS",
+    "CLAIM_PATTERNS",
+    "CLAIM_TEXT_CAP",
+    "claim_sentences",
+    "describe_change",
+    "diffstat",
+    "unverified_claims",
+]

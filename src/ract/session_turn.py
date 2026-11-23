@@ -585,6 +585,8 @@ def run_turn(
         reporter.close()
         # B-192: unbinding resets the count, so it is read first.
         turn_changes = turn_context.changes_made()
+        # V7-R11: the claims checked in step summaries, kept on the turn.
+        step_claims = turn_context.claims_noted()
         # Same for the formatting the write gate stripped from step replies.
         formatting_removed = turn_context.formatting_removed_total()
         turn_context.bind(None)
@@ -656,6 +658,7 @@ def run_turn(
         runs: list[Any] | None = None,
         not_run_reason: str = "",
         seen: list[int] | None = None,
+        claim_checks: list[Any] | None = None,
     ) -> None:
         # The VERIFIER is harness code (ADR-0049 D4): only the runs the
         # harness made count, and a run by the scripted runner never does.
@@ -666,6 +669,11 @@ def run_turn(
         verification = record.result(claims or []).to_event()
         if fake:
             verification["fake_runs"] = len(fake)
+        if claim_checks:
+            # V7-R11: a claim is backed only by a receipt of its own kind,
+            # so a passing run of another kind no longer clears it.
+            verification["claims"] = list(claims or [])
+            verification["claim_checks"] = [c.to_event() for c in claim_checks]
         if verification.get("status") == "not-run" and turn_summary.names_a_test(
             request.intent
         ):
@@ -756,6 +764,8 @@ def run_turn(
     seen: list[int] = []
     failed: list[Any] = []
     not_run_reason = ""
+    answer: str | None = None
+    claim_checks: list[Any] = []
     if request.dry_run or not hasattr(value, "step_results"):
         if not reporter.plan_reported:
             stream.emit("plan.proposed", plan_event_data(value), turn=turn)
@@ -804,6 +814,18 @@ def run_turn(
         seen = [changes for _kind, _result, changes in step_runs]
         kinds += [("tests", r) for r in runs]
         seen += [after_steps] * len(runs)
+        # V7-R11: the answer's claims, then the harness's own run of each
+        # claimed check that no receipt backs, asked first like any run.
+        answer = _answer_text(value)
+        claim_checks = _turn_claims(
+            request,
+            project,
+            answer,
+            step_claims,
+            kinds,
+            seen,
+            after_steps,
+        )
         runs = [result for _kind, result in kinds]
         failed = [
             (kind, result)
@@ -824,22 +846,108 @@ def run_turn(
             turn=turn,
         )
     # A reply that says tests pass, in a turn where RACT ran none (R-113).
-    answer = "\n".join(
-        sr.content
-        for sr in getattr(value, "step_results", [])
-        if not sr.step.expected_artifact and sr.step.tool_call is None
-    )
+    # V7-R11: each claim is held against a receipt of its own kind recorded
+    # after the last change; one without is "not verified" and an event.
+    if answer is None:
+        answer = _answer_text(value)
+        claim_checks = list(step_claims)
+    for item in claim_checks:
+        if not item.backed:
+            stream.emit("claim.unverified", item.to_event(), turn=turn)
     finished(
         "failed" if failed else "done",
         verdict,
         unsigned,
-        turn_summary.unverified_claims(answer),
+        list(dict.fromkeys(c.claim for c in claim_checks if not c.backed)),
         answer,
         runs=runs,
         not_run_reason=not_run_reason,
         seen=seen,
+        claim_checks=claim_checks,
     )
     return 1 if failed else 0
+
+
+def _answer_text(value: Any) -> str:
+    """The turn's answer: the content of steps that write no file and call no tool."""
+    return "\n".join(
+        sr.content
+        for sr in getattr(value, "step_results", [])
+        if not sr.step.expected_artifact and sr.step.tool_call is None
+    )
+
+
+def _turn_claims(
+    request: Any,
+    project: Path,
+    answer: str,
+    step_claims: list[Any],
+    kinds: list[tuple[str, Any]],
+    seen: list[int],
+    changes: int,
+) -> list[Any]:
+    """The turn's claim checks, with the harness's own run where one is possible (V7-R11).
+
+    LR:: A step's claim was checked when the step ended; it is checked
+    again here, so a harness run after it and after the last change backs
+    it. The answer's claims (a step summary already checked counts once)
+    are checked now. For each claimed kind still unbacked the grant's rule
+    runs through ``rerun_claimed_check``: asked like any tier-3 run, never
+    without the grant, never with nobody to ask. New runs are appended to
+    *kinds* and *seen*, so they count in the verdict like any other run.
+    """
+    from ract import claim_check
+    from ract.approval_callback import console_tier_3_prompt
+    from ract.policy.verify import rerun_claimed_check
+
+    done = {(c.claim, c.text) for c in step_claims}
+    found = [f for f in turn_summary.claim_sentences(answer) if f not in done]
+
+    def receipts() -> list[tuple[str, Any, int]]:
+        return [(k, r, s) for (k, r), s in zip(kinds, seen, strict=False)]
+
+    def steps_now() -> list[Any]:
+        kept = receipts()
+        again: list[Any] = []
+        for item in step_claims:
+            if not item.backed:
+                now = claim_check.evaluate(
+                    item.claim, item.text, kept, changes, item.source
+                )
+                item = now if now.backed else item
+            again.append(item)
+        return again
+
+    answered = claim_check.check(found, receipts(), changes, "answer")
+    wanted = list(
+        dict.fromkeys(
+            c.kind
+            for c in answered
+            if not c.backed and c.kind in claim_check.RERUN_KINDS
+        )
+    )
+    if not wanted:
+        return steps_now() + answered
+    asks = request.auto or request.terminal
+    notes: dict[str, str] = {}
+    for kind in wanted:
+        try:
+            new, why = rerun_claimed_check(
+                project,
+                kind,
+                cast(Any, console_tier_3_prompt) if asks else None,
+                expected_pin=request.grant_pin,
+                mode=request.tier3_mode,
+                session_approvals=request.tier3_session_approvals,
+            )
+        except Exception as exc:  # noqa: BLE001 - a check that cannot run is not a pass
+            print(f"[session_turn] the {kind} check did not run: {exc}", flush=True)
+            new, why = [], f"the run could not start ({type(exc).__name__})"
+        kinds.extend((kind, r) for r in new)
+        seen.extend([changes] * len(new))
+        notes[kind] = why
+    answered = claim_check.check(found, receipts(), changes, "answer")
+    return steps_now() + claim_check.with_note(answered, notes)
 
 
 def verification_record(
@@ -864,7 +972,11 @@ def verification_record(
         elif run.runner != "fake":
             code = run.exit_code if run.exit_code is not None else -1
             record.record(
-                run.argv, code if run.killed_by is None else -1, run.duration_ms
+                run.argv,
+                code if run.killed_by is None else -1,
+                run.duration_ms,
+                started=getattr(run, "started", ""),
+                test_counts=getattr(run, "test_counts", None),
             )
     while record.changes < total:
         record.note_change()

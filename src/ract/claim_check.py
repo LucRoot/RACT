@@ -1,0 +1,230 @@
+"""Claims of passing checks, held against the harness's own receipts (V7-R11).
+
+LR:: A model's "the tests pass" is a sentence, not a run. The harness keeps
+a receipt for every command it runs (kind, command, exit code, start time,
+test counts, and how many changes the turn had made when it ran). A claim
+that tests pass, lint is clean or a build works is backed only by a passing
+receipt of the same kind recorded after the last change; anything else is
+"not verified", with the reason in plain words, and the session records it
+as a ``claim.unverified`` event. A claim in a step summary sends the harness
+to run the check itself, through the same tier-3 path as any command: the
+grant must hold, the operator is asked in ``ask`` mode, and with nobody to
+ask nothing runs. The run is the receipt; the model's sentence never is.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Any
+
+from ract import turn_context, turn_summary
+
+# Kinds the harness can run again itself; "any" names no check to run.
+RERUN_KINDS = ("tests", "lint", "build")
+
+_NOUN = {"tests": "test", "lint": "lint", "build": "build", "any": "check"}
+
+Reason = str  # "no_receipt", "stale" or "failed"
+
+
+@dataclass(frozen=True)
+class ClaimCheck:
+    """One claim, where it was made, and what the harness's receipts say of it."""
+
+    claim: str
+    kind: str
+    text: str
+    source: str
+    backed: bool
+    reason: Reason | None = None
+    why: str = ""
+    receipt: str | None = None
+
+    def to_event(self) -> dict[str, Any]:
+        """The ``claim.unverified`` data, or an item of ``claim_checks``."""
+        from ract.redaction import redact
+        from ract.session_events import safe_text
+
+        return {
+            "claim": self.claim,
+            "kind": self.kind,
+            "text": safe_text(redact(self.text))[: turn_summary.CLAIM_TEXT_CAP],
+            "source": self.source,
+            "backed": self.backed,
+            "reason": self.reason,
+            "why": safe_text(self.why),
+            "receipt": None if self.receipt is None else safe_text(self.receipt),
+        }
+
+
+def _command(result: Any) -> str:
+    return " ".join(str(part) for part in getattr(result, "argv", []) or [])
+
+
+def _real(result: Any) -> bool:
+    return getattr(result, "runner", "fake") != "fake"
+
+
+def _passed(result: Any) -> bool:
+    return bool(getattr(result, "passed", False))
+
+
+def evaluate(
+    claim: str,
+    text: str,
+    receipts: Iterable[tuple[str, Any, int]],
+    changes_now: int,
+    source: str,
+) -> ClaimCheck:
+    """The claim against *receipts*, as (kind, result, changes seen), now.
+
+    Backed only when the last real run of the claim's kind that saw every
+    change (``changes seen == changes_now``) passed. A run by the scripted
+    runner is never a receipt.
+    """
+    kind = turn_summary.CLAIM_KINDS.get(claim, "any")
+    noun = _NOUN.get(kind, "check")
+    real = [
+        (seen, result)
+        for run_kind, result, seen in receipts
+        if _real(result) and (kind == "any" or run_kind == kind)
+    ]
+    current = [result for seen, result in real if seen == changes_now]
+    if current and _passed(current[-1]):
+        return ClaimCheck(
+            claim, kind, text, source, True, receipt=_command(current[-1])
+        )
+    if current:
+        why = f"the {noun} run after the last change failed"
+        return ClaimCheck(claim, kind, text, source, False, "failed", why)
+    if any(_passed(result) for _seen, result in real):
+        why = f"the last passing {noun} run came before a later change"
+        return ClaimCheck(claim, kind, text, source, False, "stale", why)
+    why = "nothing in this turn checked that"
+    return ClaimCheck(claim, kind, text, source, False, "no_receipt", why)
+
+
+def check(
+    found: Iterable[tuple[str, str]],
+    receipts: Iterable[tuple[str, Any, int]],
+    changes_now: int,
+    source: str,
+) -> list[ClaimCheck]:
+    """Each (claim, sentence) in *found*, evaluated against *receipts*."""
+    kept = list(receipts)
+    return [evaluate(claim, text, kept, changes_now, source) for claim, text in found]
+
+
+def with_note(checks: list[ClaimCheck], notes: dict[str, str]) -> list[ClaimCheck]:
+    """Unbacked checks with why the harness could not run their kind."""
+    out: list[ClaimCheck] = []
+    for item in checks:
+        note = notes.get(item.kind, "")
+        if item.backed or not note:
+            out.append(item)
+            continue
+        noun = _NOUN.get(item.kind, "check")
+        out.append(
+            replace(item, why=f"{item.why}; the harness did not run the {noun}: {note}")
+        )
+    return out
+
+
+def rerun(root: Path, kind: str) -> str:
+    """Run the *kind* check under the step's tier-3 context; "" when it ran.
+
+    The same path as the model's own ``run_tests`` or ``run_lint`` call
+    (``tests_tool.run_under_rule``): the grant must hold, the matcher
+    decides, the operator is asked in ``ask`` mode, and the grant is checked
+    again before the run. Otherwise nothing runs and the plain reason is
+    returned. It never raises.
+    """
+    from ract.policy import tier3
+    from ract.tools import ToolRefused
+    from ract.tools.tests_tool import _test_rule, run_under_rule
+    from ract.tools.verifier_tools import rule_for
+
+    if turn_context.cancelled() or turn_context.stop_requested():
+        return "the turn was stopped"
+    ctx = tier3.current()
+    if ctx is None:
+        return "tier 3 is off for this step"
+    try:
+        ctx.check_pin()
+        if not ctx.grant.holds or ctx.grant.policy is None:
+            return f"tier 3 is off: {ctx.grant.reason}"
+        policy = ctx.grant.policy
+        rule = _test_rule(policy) if kind == "tests" else rule_for(policy, kind)
+        if rule is None:
+            return f"the grant has no {_NOUN.get(kind, kind)} rule"
+        if ctx.approve is None:
+            return "nobody can answer the tier-3 question here"
+        run_under_rule(
+            Path(root),
+            ctx,
+            rule,
+            list(rule.argv),
+            "the model's summary claims this passes; RACT runs it to check",
+            kind=kind,
+            refused_hint="the harness runs the grant's rule as written",
+            notes=["RACT runs this itself to check a claim in the model's summary"],
+        )
+    except ToolRefused as exc:
+        return str(exc)
+    except Exception as exc:  # noqa: BLE001 - a check that cannot run is not a pass
+        print(f"[claim_check] the {kind} check did not run: {exc}", flush=True)
+        return f"the {_NOUN.get(kind, kind)} run could not start ({type(exc).__name__})"
+    return ""
+
+
+def check_step(root: Path | None, text: str, source: str) -> list[ClaimCheck]:
+    """Check the claims in a step's summary, running the check where it can.
+
+    Called by the executor when a step's tool loop ends, with the step's
+    tier-3 context bound, for every step (the summary of a step that writes
+    one file is not shown, and is checked all the same). The checks are kept
+    on the turn for its summary. Without a turn that keeps runs nothing is
+    checked. It never raises.
+    """
+    try:
+        if not turn_context.recording_runs():
+            return []
+        found = turn_summary.claim_sentences(text)
+        if not found:
+            return []
+        checks = check(
+            found, turn_context.runs_so_far(), turn_context.changes_made(), source
+        )
+        notes: dict[str, str] = {}
+        for kind in dict.fromkeys(
+            item.kind for item in checks if not item.backed and item.kind in RERUN_KINDS
+        ):
+            notes[kind] = rerun(root, kind) if root is not None else "no folder"
+        if notes:
+            checks = with_note(
+                check(
+                    found,
+                    turn_context.runs_so_far(),
+                    turn_context.changes_made(),
+                    source,
+                ),
+                notes,
+            )
+        turn_context.note_claims(checks)
+        return checks
+    except Exception as exc:  # noqa: BLE001 - a claim check never stops the step
+        print(f"[claim_check] the step's claims were not checked: {exc}", flush=True)
+        return []
+
+
+__all__ = [
+    "RERUN_KINDS",
+    "ClaimCheck",
+    "check",
+    "check_step",
+    "evaluate",
+    "rerun",
+    "with_note",
+]

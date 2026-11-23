@@ -631,11 +631,18 @@ class PlainRenderer:
             # B-120: a warning, never a verdict.
             self._line(f"  {safe_text(str(name))} does not use project code")
         for run in verification.get("runs") or []:
-            self._line(
-                f"  ran: {safe_text(str(run.get('command', '')))}, exit {run.get('exit_code')}"
+            counts = run.get("test_counts")
+            tally = (
+                f", {counts.get('passed', 0)} passed, {counts.get('failed', 0)} failed"
+                if isinstance(counts, dict)
+                else ""
             )
-        for claim in verification.get("claims") or []:
-            self._line(f'  the reply says "{claim}"; nothing in this turn checked that')
+            self._line(
+                f"  ran: {safe_text(str(run.get('command', '')))}, "
+                f"exit {run.get('exit_code')}{tally}"
+            )
+        for line in _claim_lines(verification):
+            self._line(line)
         self._citation_lines(d.get("citations") or {})
         if self._plan.get("assumption") and changed:
             confidence = self._plan.get("confidence")
@@ -727,6 +734,38 @@ class PlainRenderer:
                 else f"{tin or 0} tokens in / {tout or 0} out"
             )
         return ", ".join(parts)
+
+
+def _claim_lines(verification: dict[str, Any]) -> list[str]:
+    """One line per claim of a passing check (V7-R11).
+
+    A claim no receipt backs starts with "not verified:" and says why; a
+    backed one names the run that backs it. A turn from before the check had
+    kinds has only ``claims``, each of which nothing checked.
+    """
+    checks = verification.get("claim_checks")
+    if not isinstance(checks, list):
+        return [
+            f'  not verified: the reply says "{safe_text(str(claim))}"; '
+            "nothing in this turn checked that"
+            for claim in verification.get("claims") or []
+        ]
+    lines: list[str] = []
+    for item in checks:
+        if not isinstance(item, dict):
+            continue
+        source = str(item.get("source") or "answer")
+        who = "the reply" if source == "answer" else safe_text(source)
+        claim = safe_text(str(item.get("claim", "")))
+        if item.get("backed"):
+            lines.append(
+                f'  {who} says "{claim}"; backed by '
+                f"{safe_text(str(item.get('receipt') or 'a run'))} after the last change"
+            )
+        else:
+            why = safe_text(str(item.get("why") or "nothing in this turn checked that"))
+            lines.append(f'  not verified: {who} says "{claim}"; {why}')
+    return lines
 
 
 def _readable_error(message: str) -> str:
