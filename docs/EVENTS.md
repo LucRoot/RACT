@@ -1169,6 +1169,25 @@ rule that decided, or empty), `reason` (string, at most 300 characters),
 `argv_digest` (string, SHA-256 of the command's canonical JSON; the command
 itself is in the command record, not here).
 
+### `mcp.tool_definitions.decided`
+
+Added in schema_version 12. Emitted by `src/ract/mcp_tool_pins.py` when a
+trusted MCP server's tool definitions (name, description, input schema and
+annotations, in canonical JSON) are recorded at their first listing after the
+operator approved the server, and when a later listing shows a changed or new
+tool and the operator approves it, refuses it, or cannot be asked. A changed or
+new tool is neither offered to the model nor callable until it is approved.
+Outside a run (`ract mcp list`) nothing is written. Fields: `server` (string,
+at most 128 characters, the server's name in the config), `decision` (string:
+`recorded`, `approved` or `refused`), `by` (string: `first_listing`,
+`operator` for an answer at a terminal, or `no_terminal` when nobody could be
+asked), `count` (integer, the number of tools the decision covers), `tools`
+(list of at most 64 objects, each with `name` (string, at most 128
+characters), `change` (string: `first`, `changed` or `new`), `digest` (string,
+SHA-256 of the definition's canonical JSON) and `previous_digest` (string,
+SHA-256 of the approved definition, empty when there was none)). The
+definitions themselves are not in the event.
+
 ## Audit round 2 documentation closure (schema_version 11, no new kind)
 
 The round-2 audit (seam 1, events and schemas) found eight kinds that were

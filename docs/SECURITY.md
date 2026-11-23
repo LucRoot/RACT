@@ -37,7 +37,10 @@ The audit records are kept in the project's coordination folder, which is not pa
 | A file a step writes | the write gate (`src/ract/write_gate.py`): parse of new Python, the diff against the old file, the byte-order rule |
 | A path in a plan or a reply | the workspace path jail (`src/ract/workspace_path.py`): a path that leaves the workspace, a Windows device name, an alternate stream, or (for a write) a hard link is refused |
 | A file the operator did not write | the untrusted file reader (`src/ract/untrusted_file.py`): a link is refused, the size is capped, the real path must stay under the root |
-| An extension, playbook or role from a repository | the trust store (`src/ract/trust.py`): untrusted until the user runs `ract trust` |
+| An extension or an instruction file from a repository | the trust store (`src/ract/trust.py`): untrusted until the user runs `ract trust`; see "Pinned definitions" below |
+| A playbook or role | read only from RACT's own package (`src/ract/roles/loader.py`, `src/ract/playbooks/loader.py`); none is read from a repository |
+| An MCP server's tool definitions | the approved definitions (`src/ract/mcp_tool_pins.py`): a changed or new tool is not offered or callable until approved |
+| An MCP server's reply | the MCP client (`src/ract/mcp_adapter.py`): capped, matched to the request, requests for input refused; see [MCP_CONFORMANCE.md](MCP_CONFORMANCE.md) |
 | Text printed to a terminal | `safe_text` (`src/ract/session_events.py`): control and bidirectional characters are shown escaped |
 | Text sent to a provider | the egress scan (`src/ract/egress_scan.py`) and the egress ledger (`src/ract/egress_ledger.py`); credentials are redacted (`src/ract/redaction.py`) |
 | A sandboxed command | the sandbox backend. Where the backend does not enforce, the run records `sandbox.unenforced` and the page says "declared, not enforced". |
@@ -46,6 +49,45 @@ A key or token RACT resolves (a provider key, a search key, the GitHub release t
 by its exact value wherever text is redacted, including the body a server sends back in an
 error: a server that echoes the key in a 401 shows it masked (B-165). Masking by value needs at
 least eight characters; a shorter secret is not masked by value, only by the secret patterns.
+
+## Pinned definitions
+
+What a repository names is hashed when the operator approves it, and a change
+makes it inert until the operator approves it again.
+
+- **Commands and endpoints.** Hook files (their bytes), every MCP server
+  entry (byte for byte, in canonical form), an internal provider command, the
+  coverage and mutation gate commands, a model or search endpoint the
+  repository chose, and the sandbox allowlist are trust items. A change to any
+  of them makes the repository untrusted until `ract trust` or a "run once"
+  answer at a terminal; the prompt lists every item, escaped.
+- **Instruction files.** RACT puts two kinds of repository file in front of
+  the model as instructions: the planning prompt (`<prompts_dir>/manager.txt`)
+  and the skill the config names (`.ract/skills/<name>.json`). A planning
+  prompt that differs from RACT's own, and a named skill, are trust items
+  covering the file's bytes, and the prompt shows what they change against
+  RACT's own text as an escaped diff. Untrusted, RACT's own planning prompt is
+  used and no skill is added; one line says so. RACT does not read files such
+  as `RACT.md` or `AGENTS.md` as instructions. Like any project file, such a
+  file can be sent to the model as project content, inside the context block,
+  in a trusted or untrusted run.
+- **MCP tool definitions.** The first time a trusted server's tools are
+  listed after approval, each tool's name, description, input schema and
+  annotations are recorded (canonical JSON) with that approval, in the user
+  state folder. On a later listing, a tool whose definition changed, or a new
+  tool, is neither offered to the model nor callable until the operator
+  approves it at a terminal, where the approved and the new definition are
+  shown as a diff with every character escaped. With nobody to ask (a
+  headless run, a session's event stream) it is refused, and one line names
+  it and says to run `ract mcp list` at a terminal. Each decision is recorded
+  as `mcp.tool_definitions.decided` in the run's trace. `ract trust --remove`
+  drops the approved definitions with the trust. A repository trusted before
+  this release has its tool definitions recorded at their first listing.
+- **Before trust.** In an untrusted repository no command it names is run,
+  and no endpoint only it chose is contacted (a loopback address, or a host
+  the operator chose, is not an item). Its instruction files are hashed for the trust decision and
+  shown to the operator, escaped, in the trust prompt; none reaches the
+  model as instructions.
 
 ## Declared, not enforced
 

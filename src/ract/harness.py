@@ -40,6 +40,7 @@ from ract.legacy_whisperer import LegacyWhisperer
 from ract.manager import Manager, Plan, Step
 from ract.memory_arena import MemoryArena
 from ract.mcp_adapter import McpToolRegistry
+from ract.mcp_tool_pins import ToolPins
 from ract.compression_novelty_detector import CompressionNoveltyDetector
 from ract.novelty_budget import NoveltyBudget
 from ract.retrieval_adapter import (
@@ -87,6 +88,39 @@ def _default_manager_prompt_path() -> Path:
     the prompt by creating their own.
     """
     return Path(str(resources.files("ract") / "default_prompts" / "manager.txt"))
+
+
+def _repository_prompt_allowed(config_path: Path, config: dict[str, Any]) -> bool:
+    """Whether the repository's own planning prompt may become the model's instructions.
+
+    A prompt that is RACT's own, or no prompt, needs nothing. Any other is
+    an instruction item (``trust.planning_prompt_item``): it is used only when
+    the repository's items are trusted or allowed in this process, and never
+    in a run that turned the repository's extensions off. Otherwise RACT's
+    own prompt is used, and one line says so.
+    """
+    import sys  # noqa: PLC0415
+
+    from ract import trust  # noqa: PLC0415
+
+    config_file = Path(config_path).resolve()
+    root = config_file.parent
+    item = trust.planning_prompt_item(root, config)
+    if item is None:
+        return True
+    if (
+        not item.refused
+        and not turn_context.extensions_off()
+        and trust.allowed_now(root, config_path=config_file)
+    ):
+        return True
+    print(
+        "note: this repository's planning prompt is not used, because the "
+        "repository is not trusted; RACT's own prompt is used instead",
+        file=sys.stderr,
+        flush=True,
+    )
+    return False
 
 
 def _load_config(path: Path) -> Rooted[dict[str, Any]]:
@@ -335,7 +369,10 @@ class Harness:
             McpToolRegistry.from_config({})
             if minimal
             else mcp_registry
-            or McpToolRegistry.from_config({} if untrusted else config)
+            or McpToolRegistry.from_config(
+                {} if untrusted else config,
+                pins=ToolPins.for_config(project_dir, None, config),
+            )
         )
         # Web retrieval sends the operator's intent to an endpoint the
         # repository's ract.yaml names; an untrusted run does not (S-025).
@@ -723,7 +760,7 @@ class Harness:
             )
 
         prompt_path = project_dir / config.get("prompts_dir", "prompts") / "manager.txt"
-        if not prompt_path.is_file():
+        if not prompt_path.is_file() or not _repository_prompt_allowed(path, config):
             prompt_path = _default_manager_prompt_path()
         # LR:: Building the registry starts every MCP server (list_all_tools
         # runs each stdio command). This ran before the constructor's
@@ -731,8 +768,11 @@ class Harness:
         # servers after all (S-025; the check below was added for it).
         # V7-40: a minimal run builds no MCP registry, so no server is started and the
         # manager is offered no MCP tool.
+        # A tool is offered to the planner only while its definition
+        # is the one the operator approved (mcp_tool_pins).
         mcp_registry = McpToolRegistry.from_config(
-            {} if turn_context.extensions_off() or profile == MINIMAL else config
+            {} if turn_context.extensions_off() or profile == MINIMAL else config,
+            pins=ToolPins.for_config(path.resolve().parent, path.resolve(), config),
         )
         tools_desc = ""
         tools_rooted = mcp_registry.list_all_tools()

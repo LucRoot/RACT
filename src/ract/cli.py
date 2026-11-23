@@ -209,8 +209,7 @@ def _trust_command(args: list[str]) -> int:
         )
         return 0
     print(f"Trusting {root} to have RACT run or contact:")
-    for item in items:
-        print(f"  {item.line()}")
+    print(trust.listing(items))
     try:
         trust.trust(root, shown_digest=shown, config_path=config_path)
     except trust.TrustRefused as exc:
@@ -619,7 +618,13 @@ def _mcp_command(args: list[str]) -> int:
         )
         return 1
 
-    registry = McpToolRegistry.from_config(config)
+    from ract.mcp_tool_pins import ToolPins
+
+    # A tool is offered and callable only while its definition is the one
+    # the operator approved; at a terminal a changed one is asked about here.
+    registry = McpToolRegistry.from_config(
+        config, pins=ToolPins.for_config(root, parsed.config, config)
+    )
 
     if parsed.action == "invoke":
         return _mcp_invoke(registry, parsed.tool, parsed.input_json)
