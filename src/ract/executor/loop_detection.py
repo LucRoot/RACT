@@ -1,6 +1,6 @@
 """Loop detection over tool calls (V7-R14).
 
-The detector watches the tool calls of one run. It stops the run and asks the
+The detector watches the tool calls of one agent loop (a step, or an answer). It stops the run and asks the
 operator when a call repeats with an unchanged result three times, when two
 calls alternate (A, B, A, B) with unchanged results, when many calls return the
 same output, or when one file is edited more often than the limit.
@@ -80,7 +80,7 @@ _GO_ON = LoopVerdict(stop=False)
 
 @dataclass
 class LoopDetector:
-    """The state of one run's tool calls. Create one per run."""
+    """The state of one agent loop's tool calls (one step, or one answer)."""
 
     repeats: int = REPEATS
     stagnation_limit: int = STAGNATION_LIMIT

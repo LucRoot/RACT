@@ -67,7 +67,8 @@ makes it inert until the operator approves it again.
   prompt that differs from RACT's own, and a named skill, are trust items
   covering the file's bytes, and the prompt shows what they change against
   RACT's own text as a diff, with control, direction, zero-width, format and
-  tag characters shown as escapes. Untrusted, RACT's own planning prompt is
+  tag characters shown as escapes; a direction or tag character in the
+  file refuses the item. Untrusted, RACT's own planning prompt is
   used and no skill is added; one line says so. `prompts_dir` must be one
   plain folder name inside the repository, and a prompt that is a link, is
   over 64 KiB or lies outside the repository is never used, trusted or not:
@@ -83,14 +84,18 @@ makes it inert until the operator approves it again.
   canonical JSON) is one the operator approved at a terminal. The first
   listing of a server's tools is shown in full; a later change, or a new
   tool, is shown as a diff against the approved definition; every hidden
-  character is shown as an escape. A review longer than 4000 lines is not
-  shown and its tools are refused. With nobody to ask (a headless run, a
+  character is shown as an escape, and a definition with a direction or tag
+  character is refused, never put up for approval. A long review is shown in
+  pages of at most 4000 lines, each approved or skipped on its own; a single
+  definition longer than a page is refused. With nobody to ask (a headless run, a
   session's event stream) the tools are refused, and one line names them and
   says to run `ract mcp list` at a terminal. Approvals of a trusted
   repository are stored in the user state folder by trust record and server
   entry, under a file lock; after a "run once" answer an approval lasts for
   the process, and the stored approvals still apply. A store RACT cannot read
-  approves nothing and is set aside, never written over. Each decision is
+  approves nothing and is set aside, never written over; every later review
+  names the set-aside file. An approval given under "run once" is never
+  written to the store. Each decision is
   recorded as `mcp.tool_definitions.decided` in the run's trace.
   `ract trust --remove` drops the approved definitions with the trust.
 - **Before trust.** In an untrusted repository no command it names is run,
@@ -105,7 +110,7 @@ On Windows without WSL2, the sandbox backend does not enforce confinement. The s
 
 ## Commands under a grant
 
-A command runs only under a signed tier-3 grant and, in `ask` mode, only after you answer its prompt (ADR-0048 D5, D6). It never runs through a shell; its environment is the scrubbed allowlist plus the rule's `env_extra`, with no `RACT_*` name except `RACT_RUN_ID`; its home folders are a temporary folder of the step. No backend confines commands yet on any platform, so the process, memory and CPU limits and "network off" are not enforced; the wall-clock timeout is. Each run is recorded in the project's `commands.jsonl` in the user state folder: command records are in the trace; they are not part of the signed Rootknot.
+A command runs only under a signed tier-3 grant and, in `ask` mode, only after you answer its prompt (ADR-0048 D5, D6). It never runs through a shell; its environment is the scrubbed allowlist plus the rule's `env_extra`, with no `RACT_*` name except `RACT_RUN_ID`; its home folders are a temporary folder of the step. No backend confines commands yet on any platform, so the process, memory and CPU limits and "network off" are not enforced; the wall-clock timeout is. Each run is recorded in the project's `commands.jsonl` in the user state folder: command records are in the trace; they are not part of the signed Rootknot. Each record also keeps `started`, when the command started (ISO 8601 UTC, from the wall clock), `test_counts`, the passed, failed and skipped counts of a test run read from the last summary line of its output (null otherwise), `changed_files`, the files in the worktree the command changed, from a comparison of the tree before and after it (a tracked file always counts; untracked caches, environments, build and coverage output are left out), and `changes_unknown`, why that comparison was not possible (empty when it was; such a run backs no claim). The counts are for display only, because code the run executes can print such a line; the verdict reads the exit code. A changed file counts as a change after the run, so the run is no receipt for it. A record written before these fields existed has none of them, and reads the same.
 
 `RACT_FAKE_RUNNER` names a JSON script of results that answers each command instead of running it. It exists for RACT's own tests and walkthroughs, which never run a command; every result it gives says `runner: fake`, and a fake run never makes a turn verified.
 

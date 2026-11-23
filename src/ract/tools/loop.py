@@ -375,7 +375,9 @@ def _run_call(
     truncated = False
     denied = False
     try:
-        rooted: Rooted[ToolResult] = gate.invoke(call.name, arguments)
+        rooted: Rooted[ToolResult] = gate.invoke(
+            call.name, arguments, repairs=tuple(repairs)
+        )
         if rooted.is_ok():
             result = rooted.unwrap()
             ok, text, hint, truncated = True, result.text, None, result.truncated
@@ -475,8 +477,9 @@ def _contract(
 ) -> tuple[ToolCall, tuple[str, ...]]:
     """V7-R21: a read tool's call after the deterministic repairs, and the repairs.
 
-    Only a tool that does not write and is declared tier 0 is repaired (an
-    unknown key stripped, short exact text coerced), and only when the result
+    Only a tool that does not write and is declared tier 0 is repaired (short
+    exact text coerced; an unknown key never gets here, the reply reader
+    refuses it in words), and only when the result
     then validates; any other call is returned as the model sent it, so the
     tier gate and every approval see exactly the model's arguments.
     """
@@ -504,6 +507,21 @@ def _loop_call(call: ToolCall) -> Call:
     return Call(tool_id=call.name, args_digest=args_digest)
 
 
+def _record_loop_stop(call: ToolCall, verdict: Any, *, stopped_step: bool) -> None:
+    """Record a loop stop in the run's trace (``loop.stopped``): the harness's act."""
+    from ract.trace.sink import emit  # noqa: PLC0415
+
+    emit(
+        "loop.stopped",
+        {
+            "reason": str(verdict.reason),
+            "tool_id": call.name,
+            "text": verdict.ask_text,
+            "action": "step_stopped" if stopped_step else "tools_withdrawn",
+        },
+    )
+
+
 def _text_digest(text: str) -> str:
     return hashlib.sha256(str(text).encode("utf-8", "surrogatepass")).hexdigest()
 
@@ -522,8 +540,11 @@ def _edit_paths(
         return ()
     from ract.tools.write import targets  # noqa: PLC0415
 
+    # The arguments as they run: a null is dropped before the gate, so it is
+    # dropped here too (a null in an optional argument must not hide a write).
+    arguments = {k: v for k, v in call.arguments.items() if v is not None}
     try:
-        validated = spec.args_model.model_validate(call.arguments)
+        validated = spec.args_model.model_validate(arguments)
         raw_paths = targets(spec.name, validated)
     except Exception:  # noqa: BLE001 -- fallback: the gate refused this call, so nothing was written
         return ()
@@ -747,6 +768,7 @@ def _drive(
     reformat_tried = False
     plan_nudged = False
     summarize = False
+    summary_asked = False
     tokens = 0
     for _turn in range(budgets.max_turns):
         if turn_context.cancelled():
@@ -919,6 +941,7 @@ def _drive(
                         "notice",
                         {"text": verdict.ask_text, "reason": verdict.reason},
                     )
+                    _record_loop_stop(call, verdict, stopped_step=work is not None)
                 if verdict.stop and work is None:
                     # A read-only answer: no more tools; the model answers from
                     # what it has read (one turn, never a retry). The operator
@@ -943,6 +966,7 @@ def _drive(
             follow = "\n\n".join(blocks)
             if summarize:
                 follow += "\n\n" + SUMMARY_REQUEST
+                summary_asked = True
             messages.append({"role": "user", "content": follow})
             continue
         if (
@@ -974,7 +998,15 @@ def _drive(
             grammar_tried=True,
             reformat_tried=reformat_tried,
         )
+        if summarize and summary_asked:
+            # The one turn without tools was given and the reply is still not
+            # an answer: the step ends here, nothing more is asked or run.
+            return _stopped(
+                "The model kept calling tools after tool use stopped; nothing more ran.",
+                "ask again, or use a model that answers when asked to",
+            )
         if summarize or action == "reformat_request":
+            summary_asked = summary_asked or summarize
             reformat_tried = True
             messages += [
                 {"role": "assistant", "content": content},

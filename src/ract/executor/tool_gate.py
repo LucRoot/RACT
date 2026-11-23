@@ -318,10 +318,19 @@ class ToolInvocationGate:
     def budget(self) -> ToolBudget:
         return self._budget
 
-    def invoke(self, tool_id: str, args: Mapping[str, Any]) -> Any:
+    def invoke(
+        self,
+        tool_id: str,
+        args: Mapping[str, Any],
+        *,
+        repairs: tuple[str, ...] = (),
+    ) -> Any:
         """Run ``tool_id`` with ``args`` through the four-gate check.
 
-        A run whose trace has failed runs no tool (ADR-0051 D6).
+        A run whose trace has failed runs no tool (ADR-0051 D6). *repairs*
+        are the deterministic changes the caller made to what the model sent
+        (V7-R21); they are recorded on the call's pre-event, so the trace
+        shows that the arguments that ran are not the model's own.
         """
         from ract.trace.run_trace import require_trace  # noqa: PLC0415
 
@@ -386,15 +395,20 @@ class ToolInvocationGate:
             )
 
         # Pre-execution event.
-        self._emit(
-            "tool.invocation.pre",
-            {
-                "tool_id": tool_id,
-                "args_repr": args_repr,
-                "budget_used": self._budget.used,
-                "budget_max": self._budget.max_invocations,
-            },
-        )
+        pre: dict[str, Any] = {
+            "tool_id": tool_id,
+            "args_repr": args_repr,
+            "budget_used": self._budget.used,
+            "budget_max": self._budget.max_invocations,
+        }
+        if repairs:
+            # A repair names the model's own key or tool name: hostile text.
+            # Shown through the one printer (escaped, a lone surrogate
+            # replaced), so it can never break the hash of the event.
+            from ract.trace.shown import shown_line  # noqa: PLC0415
+
+            pre["repairs"] = [shown_line(str(r), limit=200) for r in repairs[:16]]
+        self._emit("tool.invocation.pre", pre)
         # ADR-0051 D6: the sink error above is suppressed for the step, but a
         # trace that could not take the pre-event has failed; the tool never runs.
         require_trace()

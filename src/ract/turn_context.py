@@ -43,6 +43,8 @@ _report_error: ContextVar[str | None] = ContextVar(
 _written: ContextVar[list[str] | None] = ContextVar("ract_turn_written", default=None)
 # B-023: the commands the harness ran in this turn, as (kind, CommandResult).
 _runs: ContextVar[list[Any] | None] = ContextVar("ract_turn_runs", default=None)
+# V7-R11: the claims the harness checked in the step summaries of this turn.
+_claims: ContextVar[list[Any] | None] = ContextVar("ract_turn_claims", default=None)
 # B-192: how many changes the turn has made so far, so a run knows which it saw.
 # A write is a change when it gives a path content the turn has not recorded
 # for it last: a second edit of one file counts again, and the same content
@@ -139,6 +141,7 @@ def bind(
     _reporter.set(reporter)
     _written.set(written)
     _runs.set(runs)
+    _claims.set([] if runs is not None else None)
     _changes.set([0])
     _contents.set({})
     _formatting_removed.set([])
@@ -300,6 +303,39 @@ def note_changed(rel: str, data: bytes | None) -> None:
     counter[0] += 1
 
 
+# A file a command changed that is larger than this is counted by size and
+# time, not read.
+_COMMAND_READ_CAP = 16 * 1_048_576
+
+
+def note_command_changes(root: Path | str, paths: Iterable[str]) -> None:
+    """Count the files a harness command changed in *root* (V7-R11).
+
+    A file that is gone counts with no content; a large one by its size and
+    time.
+    """
+    base = Path(root)
+    for rel in paths:
+        full = base / rel
+        try:
+            if not full.is_file():
+                data: bytes | None = None
+            elif full.stat().st_size > _COMMAND_READ_CAP:
+                st = full.stat()
+                data = f"{st.st_size}|{st.st_mtime_ns}".encode()
+            else:
+                data = full.read_bytes()
+        except OSError as exc:
+            print(f"[turn_context] {rel} could not be read back: {exc}", flush=True)
+            data = os.urandom(16)  # unreadable is counted as a change
+        note_changed(rel, data)
+
+
+def written_paths() -> list[str]:
+    """The paths the turn has written so far, in any tree (V7-R11)."""
+    return list(_contents.get() or {})
+
+
 def changes_made() -> int:
     """How many writes the turn has made so far (B-192)."""
     counter = _changes.get()
@@ -328,6 +364,28 @@ def record_run(kind: str, result: Any) -> None:
     runs = _runs.get()
     if runs is not None:
         runs.append((kind, result, changes_made()))
+
+
+def recording_runs() -> bool:
+    """True when a turn keeps the commands the harness runs (V7-R11)."""
+    return _runs.get() is not None
+
+
+def runs_so_far() -> list[tuple[str, Any, int]]:
+    """The turn's harness runs so far, as (kind, result, changes seen) (V7-R11)."""
+    return list(_runs.get() or [])
+
+
+def note_claims(checks: Iterable[Any]) -> None:
+    """Keep claims the harness checked in a step summary, for the turn's end."""
+    kept = _claims.get()
+    if kept is not None:
+        kept.extend(checks)
+
+
+def claims_noted() -> list[Any]:
+    """The claims checked in this turn's step summaries so far (V7-R11)."""
+    return list(_claims.get() or [])
 
 
 @contextmanager

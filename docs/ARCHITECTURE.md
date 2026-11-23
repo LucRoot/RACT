@@ -319,7 +319,8 @@ an events file or a run folder is read as given:
   when it was recorded. With `--model-view`, one request of one step
   (request N, the first by default): the request digest, whether a
   body was kept, and the check of a kept body against the digest the
-  trace recorded for it: `MODEL_VIEW_OK`, `MODEL_VIEW_MISMATCH` (exit
+  trace recorded for it: `MODEL_VIEW_OK` (only when the trace's own
+  hash chain verifies too), `MODEL_VIEW_MISMATCH` (exit
   1), or `MODEL_VIEW_UNAVAILABLE` when no body was kept, which is not a
   failure. `--against-workspace` lists manifest items that name a
   workspace file changed since the run, as information; today's

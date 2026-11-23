@@ -10,6 +10,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- A claim that the tests pass, lint is clean or the build works now needs a receipt: a passing
+  run of the same kind that the harness recorded after the last change. Each command record keeps
+  when it started (UTC), the files it changed, and for a test run the passed, failed and skipped
+  counts (for display; the verdict reads the exit code). A file a command changes counts as a
+  change after it. The claims in
+  every step summary (also the unshown summary of a step that writes one file) and in the turn's
+  answer are checked; one without a receipt is shown as "not verified" with the reason and recorded
+  as a `claim.unverified` event, and a passing run of another kind no longer clears it. When a claim
+  has no receipt, the harness runs the grant's rule for that kind itself, asked like any tier-3
+  run and never without the grant; that run, not the model's sentence, is the receipt.
 - `ract ship check` (v0.7 WP6, ADR-0052, V7-22) reads `ract.ship.yaml` at the project root as hostile
   input (64 KiB, one YAML mapping, a closed key set; an unknown or missing key is refused and named),
   refuses it until the project is trusted (`ract trust`, or `--trust-project` for one run), and runs
@@ -90,16 +100,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `ract trace` and `ract verify --run` find a run by its id. `docs/EVENTS.md` is now schema 12.
 - Loop detection in the agent loops (V7-R14): a repeat is judged on the tool call and its result, so
   polling whose output changes goes on. The same call with the same result three times, two calls
-  alternating with unchanged results, five different calls with one output, or one file edited more
+  alternating with unchanged results, five different calls with one output, or one file changed more
   than eight times in a step (a patch or a move counts every file it touches) stops the step and
-  leaves the decision to you; the read-only answer loop instead gets one turn without tools to
-  answer from what it read.
+  leaves the decision to you, and the stop is recorded in the trace as `loop.stopped`. The read-only
+  answer loop instead gets one turn without tools to answer from what it read; a reply that still
+  calls a tool ends it. Under `ract run --loop` a stopped step ends the loop (it counts as a
+  regression); it is not retried.
 - The weak-model tool contract (V7-R21): a read tool's arguments get only deterministic repairs
-  (short, exact text turned into a whole number, a finite decimal, true or false), each recorded on
-  the tool call, and are checked again; a tool that writes, or any tool above tier 0, never has its
-  arguments repaired (a namespaced or differently written tool name is still resolved, and
-  recorded). A key a tool does not take is refused in words, never dropped. The tool list offered to
-  the model always ends with the option to call no tool.
+  (short, exact ASCII text turned into a whole number, a finite decimal, true or false), each
+  recorded on the call's `tool.invocation.pre` event in the trace, and are checked again; a tool
+  that writes, or any tool above tier 0, never has its arguments repaired (a namespaced or
+  differently written tool name is still resolved, and recorded). A key a tool does not take is
+  refused in words, never dropped. The tool list offered to the model always ends with the option to
+  call no tool.
 - Denials go back to the model, with a circuit breaker (V7-R03): a tier-2 write the operator did not
   approve, a tier-3 command or web fetch a rule refused, the operator declined or nobody could answer,
   and a push whose handshake is not approved return to the model as a denial that gives the reason
@@ -122,13 +135,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   root, a whole drive, the home folder, the workspace root for a delete and any path outside the
   workspace are refused, whatever rule allows the program. Other programs are not covered, and a
   script the model writes and runs is not covered either; the security notes say so.
-- `ract trace inspect <run>` (v0.7 WP1, V7-12) prints one run's timeline at 80, 60 or 40 columns: the
-  steps, the requests by purpose with token counts, the gate decisions and the halt cause; `--json`
-  gives the same facts as one document. `--model-view STEP[.N]` shows one request of a step: its
-  digest, whether a body was kept, and the check of a kept body against the digest the trace
-  recorded (`MODEL_VIEW_OK`; `MODEL_VIEW_MISMATCH`, exit 1; `MODEL_VIEW_UNAVAILABLE` when no body was
-  kept, which is not a failure). `ract trace verify` now reports a run whose kept body no longer
-  matches its recorded digest as not verified, with exit 1.
+- `ract trace inspect <run>` (v0.7 WP1, V7-12) prints one run's timeline at 80, 60 or 40 columns:
+  the steps, the requests by purpose with token counts, the gate decisions and the halt cause;
+  `--json` gives the same facts as one document. A section shows at most 200 rows and `--json` at
+  most 2,000 per list; what is left out is counted. `--model-view STEP[.N]` shows one request of a
+  step: its digest, whether a body was kept (and why not), and the check of a kept body against the
+  digest the trace recorded: `MODEL_VIEW_OK` only when the trace's own hash chain also verifies;
+  `MODEL_VIEW_MISMATCH`, exit 1; `MODEL_VIEW_UNAVAILABLE` when no body was kept, which is not a
+  failure. A body store reached through a link is not read. `ract trace verify` now reports a run
+  whose kept body no longer matches its recorded digest as not verified, with exit 1.
 - `--profile minimal` on `ract run` and `ract -p` (v0.7 WP4, V7-40, V7-41): the run loads no hook, no
   MCP server and no retrieval adapter, and the step agent loop offers only the read, search, edit, write,
   patch and run-tests tools. Every safety check stays on (the path jail, the approvals, the budgets). It
@@ -156,6 +171,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Hidden characters are escaped or refused by one set of rules (`src/ract/hidden_text.py`), shared by
+  the `hidden-text` ship gate, the trust prompt, the approval and session screens, streamed replies
+  and the trace printer. Direction controls, tag characters (U+E0000 to U+E007F), zero-width, format
+  and blank characters, private-use and unassigned code points, lone surrogates, and a variation
+  selector or joiner that no visible character takes show as `\xHH`, `\uXXXX` or `\UXXXXXXXX`
+  escapes. A selector is kept only after an emoji, in a keycap, after a CJK ideograph (U+E0100 to
+  U+E010F; a selector above that, used in some Japanese text, is shown escaped, a known false
+  positive) or after a Mongolian letter; a joiner only between emoji, after a virama or between a
+  letter and a virama of its block, or after an Arabic-script letter at the end of a word, and a
+  non-joiner after a virama or between Arabic-script letters; a script mark that draws as nothing
+  (the Duployan selector, the Tifinagh, Brahmi, Zanabazar, Soyombo and Kawi joiners) once after its
+  own script;
+  tags only as the England, Scotland and Wales flags. A character newer than the interpreter's
+  Unicode data (15.0 for Python 3.12) is shown escaped. A trust item, a prompt file from `prompts_dir`, a project
+  skill file, or an MCP server name, tool name, description or `inputSchema` string that holds a
+  direction control or a stray tag character is refused as untrusted, with the escaped text shown;
+  other hidden characters reach the model escaped, controls other than newline and tab included. A
+  skill that cannot be used is now said on stderr. The ship gate passes the three recommended
+  flags, fails an unassigned code point and the newly hidden characters, and still passes a
+  private-use character, which the screens escape.
 - Extension permissions (V7-18) apply to hooks and MCP servers. A hook or MCP server that declares
   no `permissions` is not run, an observer hook too. A declared one is started with a minimal
   environment (the program path, the system, temporary and home folders, and the locale), RACT's own

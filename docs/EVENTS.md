@@ -1168,6 +1168,26 @@ built-in check refused it), `rule` (string, at most 200 characters: the
 rule that decided, or empty), `reason` (string, at most 300 characters),
 `argv_digest` (string, SHA-256 of the command's canonical JSON; the command
 itself is in the command record, not here).
+### `loop.stopped`
+
+Added in schema_version 12 (V7-R14). Emitted by the agent loops
+(`src/ract/tools/loop.py`) when the loop detector stops one: the same tool
+call with the same result three times in the loop, two calls alternating
+with unchanged results, five different calls with one output, or one file
+changed more than eight times. Fields: `reason` (string: `identical_repeat`,
+`alternation`, `stagnation` or `file_edits`), `tool_id` (string, the call
+that tripped it), `text` (string, what the operator was told), `action`
+(string: `step_stopped` when the step agent loop stopped the step,
+`tools_withdrawn` when the read-only answer loop was given one turn without
+tools). The harness writes it; nothing a model says can.
+
+### `tool.invocation.pre`: `repairs` (schema_version 12)
+
+When the agent loop made deterministic repairs to a tier-0 read tool's
+arguments before the call (V7-R21: exact number or true/false text turned
+into its value), the pre-event carries `repairs` (list of strings, at most
+16, each at most 200 characters), and `args_repr` shows the repaired
+arguments. A call with no repair has no `repairs` key.
 
 ### `mcp.tool_definitions.decided`
 

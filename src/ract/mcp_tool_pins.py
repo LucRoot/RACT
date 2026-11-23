@@ -35,9 +35,11 @@ from typing import Any
 
 from ract.atomic_write import write_atomic
 from ract.canonical import CanonicalJSONError, dumps_jcs
-from ract.session_events import screen_text
+from ract import hidden_text
 
-visible_text = screen_text
+# What a person reads: every hidden character escaped, legitimate sequences kept.
+visible_text = hidden_text.escape
+screen_text = hidden_text.escape
 
 STORE_NAME = "approved_mcp_tools.json"
 MAX_STORE_BYTES = 16 * 1024 * 1024
@@ -82,7 +84,34 @@ def definition(tool: Any) -> tuple[str, dict[str, Any] | None, str]:
         return name, None, "its definition cannot be written in canonical form"
     if size > MAX_DEFINITION_BYTES:
         return name, None, f"its definition is over {MAX_DEFINITION_BYTES} bytes"
+    why = _hidden_refusal(defn)
+    if why is not None:
+        return name, None, f"its definition is untrusted text: {why}"
     return name, defn, ""
+
+
+def _hidden_refusal(value: Any, depth: int = 0) -> str | None:
+    """Why a definition is refused for a direction or tag character, or None.
+
+    Every string and every key is checked (``hidden_text.refusal``): such a
+    character can make what the operator approves read differently from what
+    the model reads, so the tool is refused, never put up for approval.
+    """
+    if depth > 64:
+        return "it nests too deeply"
+    if isinstance(value, str):
+        return hidden_text.refusal(value)
+    if isinstance(value, list):
+        for item in value:
+            why = _hidden_refusal(item, depth + 1)
+            if why is not None:
+                return why
+    if isinstance(value, dict):
+        for key, item in value.items():
+            why = hidden_text.refusal(str(key)) or _hidden_refusal(item, depth + 1)
+            if why is not None:
+                return why
+    return None
 
 
 def definition_text(defn: dict[str, Any]) -> str:
@@ -187,7 +216,37 @@ def _set_aside() -> str:
         file=sys.stderr,
         flush=True,
     )
+    try:
+        # Kept, so every later review names where the earlier approvals are.
+        _marker_path().write_text(target.name + "\n", encoding="utf-8")
+    except OSError as exc:
+        print(
+            f"[mcp] the set-aside note was not written ({screen_text(str(exc))})",
+            file=sys.stderr,
+            flush=True,
+        )
     return target.name
+
+
+def _marker_path() -> Path:
+    return store_path().with_name(STORE_NAME + ".set-aside")
+
+
+def set_aside_note() -> str:
+    """One line naming the set-aside store that holds earlier approvals, or empty."""
+    from ract.untrusted_file import UntrustedFileRefused, read_untrusted  # noqa: PLC0415
+
+    try:
+        raw = read_untrusted(_marker_path(), max_bytes=4096)
+    except UntrustedFileRefused:
+        return ""
+    if not raw:
+        return ""
+    name = raw.decode("utf-8", "replace").strip().splitlines()[0]
+    return (
+        f"note: earlier tool approvals are in {screen_text(name)} next to "
+        f"{STORE_NAME}; it was set aside because it could not be read"
+    )
 
 
 def _update_store(change: Callable[[dict[str, Any]], None]) -> bool:
@@ -365,6 +424,18 @@ class ToolPins:
 
     # -- the record ---------------------------------------------------------
 
+    def _stored(self, server: str) -> dict[str, str] | None:
+        """The stored approvals of *server* for its current entry, or None."""
+        entry = self.entries.get(server, "")
+        store, readable = _read_store()
+        record = _server_record(store, self.key, server) if readable else None
+        if not isinstance(record, dict) or record.get("entry") != entry:
+            return None
+        tools = record.get("tools")
+        if not isinstance(tools, dict):
+            return {}
+        return {str(k): v for k, v in tools.items() if isinstance(v, str)}
+
     def approved(self, server: str) -> tuple[dict[str, str], bool]:
         """The approved definitions of *server*, and whether any approval exists for it.
 
@@ -374,25 +445,23 @@ class ToolPins:
         was trusted again) is no approval: its tools are shown in full again.
         """
         entry = self.entries.get(server, "")
-        stored: dict[str, str] | None = None
-        store, readable = _read_store()
-        record = _server_record(store, self.key, server) if readable else None
-        if isinstance(record, dict) and record.get("entry") == entry:
-            tools = record.get("tools")
-            stored = (
-                {str(k): v for k, v in tools.items() if isinstance(v, str)}
-                if isinstance(tools, dict)
-                else {}
-            )
+        stored = self._stored(server)
         session = _SESSION.get((self.key, server, entry))
         merged = dict(stored or {})
         merged.update(session or {})
         return merged, stored is not None or session is not None
 
-    def _record(self, server: str, tools: dict[str, str]) -> None:
-        """Keep an approval: for this process always, in the store when trusted."""
+    def _record(self, server: str, new: dict[str, str]) -> None:
+        """Keep newly approved definitions.
+
+        For this process always. In the store only for a trusted repository,
+        and only the stored approvals plus these: an approval given under a
+        "run once" answer is never written to the store by a later one.
+        """
         entry = self.entries.get(server, "")
-        _SESSION[(self.key, server, entry)] = dict(tools)
+        session = dict(_SESSION.get((self.key, server, entry)) or {})
+        session.update(new)
+        _SESSION[(self.key, server, entry)] = session
         if not self.persist:
             return
 
@@ -400,6 +469,13 @@ class ToolPins:
             repo = store.get(self.key)
             if not isinstance(repo, dict):
                 repo = {}
+            record = repo.get(server)
+            tools: dict[str, str] = {}
+            if isinstance(record, dict) and record.get("entry") == entry:
+                old = record.get("tools")
+                if isinstance(old, dict):
+                    tools = {str(k): v for k, v in old.items() if isinstance(v, str)}
+            tools.update(new)
             repo[server] = {"entry": entry, "tools": dict(sorted(tools.items()))}
             store[self.key] = repo
 
@@ -443,11 +519,11 @@ class ToolPins:
         pending = {
             n: text for n, (_d, text) in listed.items() if approved.get(n) != text
         }
-        if pending and self._review(server, approved, pending, first=not known):
-            merged = dict(approved)
-            merged.update(pending)
-            self._record(server, merged)
-            approved = merged
+        if pending:
+            new = self._review(server, approved, pending, first=not known)
+            if new:
+                self._record(server, new)
+                approved = {**approved, **new}
         return [defn for n, (defn, text) in listed.items() if approved.get(n) == text]
 
     def _review(
@@ -457,49 +533,113 @@ class ToolPins:
         pending: dict[str, str],
         *,
         first: bool,
-    ) -> bool:
-        """Ask the operator about unapproved tools; True approves exactly what was shown."""
+    ) -> dict[str, str]:
+        """Ask about unapproved tools, a page at a time; the definitions approved.
 
+        Each page holds as many tools as fit in ``MAX_REVIEW_LINES`` lines; a
+        single definition longer than that is refused alone. Every page is
+        approved or skipped on its own, and an approval covers exactly the
+        definitions that page showed.
+        """
+        note = set_aside_note()
+        if note:
+            print(note, file=sys.stderr, flush=True)
+        shown = visible_text(server)
+        width = _width()
+        pages: list[list[str]] = [[]]
+        lines_in_page = 0
+        too_long: list[str] = []
+        blocks: dict[str, list[str]] = {}
+        for name, text in sorted(pending.items()):
+            block = self._tool_lines(name, approved, text, first=first, width=width)
+            if len(block) > MAX_REVIEW_LINES:
+                too_long.append(name)
+                continue
+            blocks[name] = block
+            if pages[-1] and lines_in_page + len(block) > MAX_REVIEW_LINES:
+                pages.append([])
+                lines_in_page = 0
+            pages[-1].append(name)
+            lines_in_page += len(block)
+        if too_long:
+            names = ", ".join(visible_text(n) for n in too_long)
+            print(
+                f"note: MCP server {shown}: these definitions are too long to "
+                f"review here (over {MAX_REVIEW_LINES} lines each), so they are "
+                f"not offered or callable: {names}",
+                file=sys.stderr,
+                flush=True,
+            )
+            _emit(
+                server,
+                "refused",
+                "too_long",
+                self._event_tools(too_long, approved, pending, first),
+            )
+        new: dict[str, str] = {}
+        pages = [page for page in pages if page]
+        for number, page in enumerate(pages, start=1):
+            if self._ask_page(
+                server, page, blocks, approved, pending, first, number, len(pages)
+            ):
+                new.update({n: pending[n] for n in page})
+        return new
+
+    def _event_tools(
+        self,
+        names: list[str],
+        approved: dict[str, str],
+        pending: dict[str, str],
+        first: bool,
+    ) -> list[dict[str, str]]:
         def change(name: str) -> str:
             if first:
                 return "first"
             return "changed" if name in approved else "new"
 
-        tools = [
+        return [
             {
                 "name": n[:MAX_NAME_CHARS],
                 "change": change(n),
-                "digest": text_digest(text),
+                "digest": text_digest(pending[n]),
                 "previous_digest": text_digest(approved[n]) if n in approved else "",
             }
-            for n, text in sorted(pending.items())
+            for n in names
         ]
-        shown_digest = text_digest(json.dumps(sorted(pending.items())))
+
+    def _ask_page(
+        self,
+        server: str,
+        page: list[str],
+        blocks: dict[str, list[str]],
+        approved: dict[str, str],
+        pending: dict[str, str],
+        first: bool,
+        number: int,
+        total: int,
+    ) -> bool:
+        """One page of the review: shown, then approved or skipped as a whole."""
+        tools = self._event_tools(page, approved, pending, first)
+        shown_digest = text_digest(json.dumps([(n, pending[n]) for n in page]))
         memo = (self.key, server, shown_digest)
         if memo in _ANSWERS:
             return _ANSWERS[memo]
         shown = visible_text(server)
-        names = ", ".join(visible_text(n) for n in sorted(pending))
+        names = ", ".join(visible_text(n) for n in page)
         what = (
             "lists tools you have not approved yet"
             if first
             else "changed or added tools since they were approved"
         )
-        lines = self._review_lines(server, approved, pending, first=first)
-        if len(lines) > MAX_REVIEW_LINES:
-            print(
-                f"note: MCP server {shown} {what}, and the definitions are too "
-                f"long to review here ({len(lines)} lines, at most "
-                f"{MAX_REVIEW_LINES}); they are not offered or callable: {names}",
-                file=sys.stderr,
-                flush=True,
-            )
-            _emit(server, "refused", "too_long", tools)
-            _ANSWERS[memo] = False
-            return False
         answer = None
         if self.ask is not None and _can_ask(self.ask):
-            print("\n".join(lines), file=sys.stderr, flush=True)
+            width = _width()
+            out = _paragraph(self._intro(server, first), width)
+            if total > 1:
+                out.append(f"page {number} of {total}")
+            for name in page:
+                out.extend(blocks[name])
+            print("\n".join(out), file=sys.stderr, flush=True)
             answer = self.ask("[a]pprove these definitions, [s]kip (default s): ")
         if answer is None:
             print(
@@ -524,17 +664,8 @@ class ToolPins:
         _ANSWERS[memo] = allowed
         return allowed
 
-    def _review_lines(
-        self,
-        server: str,
-        approved: dict[str, str],
-        pending: dict[str, str],
-        *,
-        first: bool,
-    ) -> list[str]:
-        """The review as screen lines: every definition in full or as a diff, escaped."""
-        width = _width()
-        out: list[str] = []
+    @staticmethod
+    def _intro(server: str, first: bool) -> str:
         intro = (
             f"MCP server {visible_text(server)} lists these tools. You have not "
             "approved them yet"
@@ -542,21 +673,21 @@ class ToolPins:
             else f"MCP server {visible_text(server)} changed what it says about "
             "its tools since you approved them"
         )
-        out.extend(
-            _paragraph(
-                f"{intro}. Until you approve, these tools are not offered to the "
-                "model and cannot be called. The text below comes from the "
-                "server, not from you.",
-                width,
-            )
+        return (
+            f"{intro}. Until you approve, these tools are not offered to the "
+            "model and cannot be called. The text below comes from the "
+            "server, not from you."
         )
-        for name, text in sorted(pending.items()):
-            label = (
-                "first listing" if first else ("changed" if name in approved else "new")
-            )
-            out.append(f"tool {visible_text(name)} ({label}):")
-            for line in diff_lines(approved.get(name, ""), text):
-                out.extend(hard_wrap(f"  {line}", width))
+
+    @staticmethod
+    def _tool_lines(
+        name: str, approved: dict[str, str], text: str, *, first: bool, width: int
+    ) -> list[str]:
+        """One tool's part of the review: its full definition or a diff, escaped."""
+        label = "first listing" if first else ("changed" if name in approved else "new")
+        out = [f"tool {visible_text(name)} ({label}):"]
+        for line in diff_lines(approved.get(name, ""), text):
+            out.extend(hard_wrap(f"  {line}", width))
         return out
 
 

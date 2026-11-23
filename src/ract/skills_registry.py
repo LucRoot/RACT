@@ -11,6 +11,7 @@ from pathlib import Path
 from string import Template
 from typing import Any, Dict, List, Optional, Union
 
+from ract import hidden_text
 from ract.manager import Plan, Step
 from ract.workspace_state import check_state_path
 
@@ -218,7 +219,12 @@ class SkillRegistry:
             If the template contains a variable that is not present in ``context``.
         """
         skill = self.load(name)
-        template_str = skill["template"]
+        # V7-R05: a project's skill file is repository text that reaches the plan
+        # prompt. A direction or tag character refuses it (HiddenTextRefused, a
+        # ValueError); other hidden characters reach the model escaped.
+        template_str = hidden_text.for_model(
+            str(skill["template"]), f"skill file {self.skill_file(name)}"
+        )
         tmpl = Template(template_str)
         return tmpl.safe_substitute(context)
 

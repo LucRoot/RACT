@@ -15,7 +15,7 @@ from typing import Any
 
 from dataclasses import replace
 
-from ract import config_errors
+from ract import config_errors, hidden_text
 from ract.codebase_historian import CodebaseHistorian
 from ract.config_check import resolve_manager_provider
 from ract.contracts.whisperer import WhispererContract
@@ -329,6 +329,31 @@ def _plan_with_shown_actions(plan: Plan, shown: list) -> Plan:
         for i, step in enumerate(plan.steps, start=1)
     ]
     return replace(plan, steps=steps)
+
+
+def skill_text(registry: Any, name: str, context: dict[str, Any]) -> str | None:
+    """The project skill *name* rendered for the plan prompt, or None when it is not used.
+
+    A missing or broken skill does not block the run; it is not used, and
+    one line on stderr says why. V7-R05: a skill file that holds a direction
+    or tag character is refused as untrusted, with the reason escaped.
+    """
+    import sys  # noqa: PLC0415
+
+    from ract.session_events import visible_text  # noqa: PLC0415
+
+    try:
+        return str(registry.invoke(name, context))
+    except hidden_text.HiddenTextRefused as exc:
+        print(f"[skill] not used: {exc}", file=sys.stderr, flush=True)
+    except Exception as exc:  # noqa: BLE001 -- said on stderr; the run goes on
+        print(
+            f"[skill] {visible_text(name)} not used: "
+            f"{visible_text(f'{type(exc).__name__}: {exc}')}",
+            file=sys.stderr,
+            flush=True,
+        )
+    return None
 
 
 class Harness:
@@ -991,19 +1016,17 @@ class Harness:
 
         skill_name = None if turn_context.extensions_off() else self.config.get("skill")
         if skill_name:
-            try:
-                skill_prompt = self.skills_registry.invoke(
-                    skill_name,
-                    {
-                        "intent": intent,
-                        "project_name": self.config.get("project", {}).get("name", ""),
-                        "context": context_block or "",
-                    },
-                )
+            skill_prompt = skill_text(
+                self.skills_registry,
+                skill_name,
+                {
+                    "intent": intent,
+                    "project_name": self.config.get("project", {}).get("name", ""),
+                    "context": context_block or "",
+                },
+            )
+            if skill_prompt is not None:
                 intent_parts.append(skill_prompt)
-            except Exception:  # noqa: BLE001
-                # A missing or broken skill must not block execution.
-                pass
 
         intent_parts.append(f"Intent: {intent}")
         augmented_intent = "\n\n".join(intent_parts)

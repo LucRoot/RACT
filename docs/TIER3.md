@@ -95,6 +95,15 @@ the rule it made. `deny` refuses the command.
 The line that starts with `the model says (model text, not checked):` is the model's reason. Read it
 as the model's claim, not as a check.
 
+RACT can ask this question for a run it starts itself. When a step's summary,
+or the turn's answer, says the tests pass, lint is clean or the build works,
+and no run of that kind after the last change backs it, RACT runs the grant's
+rule for that kind to check. The question is the same, and so is the answer:
+no grant, no rule, nobody to ask or a no means nothing runs, and the summary
+says "not verified" with the reason. Each step that makes such a claim can
+ask once per kind, and not at all when a run of that kind after the last
+change already failed.
+
 An allow rule does not answer for every file. A test file, a conftest file or a runner configuration
 file that the model wrote in this session, or that changed since you signed the grant, asks again:
 

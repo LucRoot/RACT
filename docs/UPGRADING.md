@@ -37,6 +37,10 @@ git tag, with the fake model server; nothing is installed.
   the skill `ract.yaml` names, are now trust items: until the repository is
   trusted, RACT's own prompt is used and no skill is added, and a change to
   either asks again. A copy of RACT's own prompt needs nothing.
+- `prompts_dir` in `ract.yaml` must now be one folder name inside the
+  repository. A path such as `config/prompts` or `../prompts` is refused:
+  RACT's own planning prompt is used instead and one line says so. Move the
+  prompt into a folder at the top of the repository, such as `prompts/`.
 - An MCP tool is offered and callable only once its definition is approved
   at a terminal (`ract mcp list` shows the first listing in full and later
   changes as a diff); a headless run refuses unapproved tools. An MCP tool call in a run with no step approval at all

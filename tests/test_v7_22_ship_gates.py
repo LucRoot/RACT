@@ -497,7 +497,7 @@ def test_a_lockfile_blank_through_the_first_chunk_is_unread(tmp_path: Path) -> N
     "body",
     [
         "\U0001f3f3️‍\U0001f308",
-        "❤️‍\U0001f525",
+        "\u2764\ufe0f\u200d\U0001f525",
         "\U0001f469‍❤️‍\U0001f468",
         "\U0001f3f3️‍⚧️",
     ],

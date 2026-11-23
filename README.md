@@ -32,39 +32,6 @@ Migration: [docs/UPGRADING.md](./docs/UPGRADING.md).
 The previous release, v0.5.2 Deep-Audit Hardening, is described in
 [CHANGELOG.md](./CHANGELOG.md#052---2026-08-22--deep-audit-hardening).
 
-## What v0.5.1 changes
-
-v0.5.1 is the External Review Response patch release. It closes the
-trust-chain gap external review (DeepSeek + REVIEW_4_UNKNOWN) surfaced
-against v0.5.0 without touching the sacred spine (Rootknot three-
-signature schema, AL-1, author-name-free tree). The pipeline
-(`_BUILD/ract_v0.5.1_external_review_response/`) delivered nine
-closure modules plus release close:
-
-- **RootknotWAL crash-consistency (G1)**: WAL-durable assumption
-  replay (`src/ract/core/assumptions_wal.py`).
-- **Rootknot canonical-bytes extension (G2 + G3)**: opt-in
-  `workspace_digest` + `prompt_digest` + `run_id`; schema_version
-  3 → 4; v3 sidecars still verify.
-- **RFC 8785 JCS**: `src/ract/canonical.py` `dumps_jcs` +
-  15-file migration; grep-gate at
-  `tests/architecture/test_no_sort_keys_in_canonical_paths.py`.
-- **T8 PROMPT_DRIFT + T9 PROMPT_DIGEST_MISSING + `intent recompile`**, 
-  per-iteration drift hook; HMAC-signed recompile via `.ract/operator.key`
-  OR `RACT_OPERATOR_KEY`.
-- **SubstrateLoop shim closure**: four-gate `ToolInvocationGate`,
-  process-group tree-kill, environ allowlist, git-commit compensator.
-- **Ambient run_id ContextVar**: `src/ract/runtime.py`;
-  `LoopController.run()` binds at entry.
-- **Historical Manifest Ledger**: append-only Merkle-chained JSONL
-  + content-addressable snapshot store.
-- **Polyglot G5/G6 via tree-sitter**: dead-code + test-copy-paste
-  detectors for Python + JS + TS + Rust + Go.
-- **Sycophancy classifier v2**: AST-delta + WhispererContract event;
-  F1 = 1.000.
-
-See `CHANGELOG.md` `[0.5.1]` and `docs/ROADMAP.md` for v0.6 hardening.
-
 ## What v0.5.0 changes
 
 v0.5.0 is the Memory Discipline minor release. It installs a new
@@ -102,24 +69,6 @@ memory-module surface check plus the closed-IP wordlist gate. See
 `docs/ROADMAP.md` for v0.6 hardening backlog (deferred polish).
 
 Earlier releases: see [CHANGELOG.md](CHANGELOG.md).
-
-## What v0.4.0 landed
-
-v0.4.0 was the first release where **the environment decides**, not the
-model. Substrate: every plan step runs in its own git worktree under an
-sandbox described by a `CapabilityManifest` (designed; in this build only
-tier-3 commands on Linux run inside bubblewrap, after a self-test, and
-`ract doctor --sandbox` shows what is enforced on your machine); every model
-action is a member of a closed Pydantic union; every run writes a
-hash-chained trace, `events.jsonl` under `runs/` in the user state folder,
-and optionally OpenTelemetry spans; termination T1 reads: every required
-predicate in the `AcceptanceSuite` evaluates true against the final
-snapshot (the model does not say "done"). Rootknot gained
-`environment_signature` (**Invariant RK-3**). ALM: eight pre-commit
-gates (G1-G8), a sycophancy circuit, an Investigator, and a third
-Rootknot signature (`antilazy_signature`) held by a separate key
-(**Invariant AL-1**). See `CHANGELOG.md` `[0.4.0]` for the exhaustive
-change list; see `docs/ROADMAP.md` for the v0.5 hardening backlog.
 
 ## Install
 

@@ -122,8 +122,6 @@ def tier3_context() -> Any:
     return ctx
 
 
-_SUMMARY = re.compile(r"=+ (.*?) in [0-9.]+s(?: \([^)]*\))? =+\s*$")
-_COUNT = re.compile(r"(\d+) (passed|failed|skipped|errors?|xfailed|xpassed)")
 _FAILED = re.compile(r"^FAILED (\S+)(?: - (.*))?$")
 
 
@@ -131,15 +129,11 @@ def pytest_summary(stdout: str, duration_ms: int, exit_code: int | None) -> Any:
     """the RunSummary from pytest's own last summary line; None counts otherwise."""
     from ract.ui.command_screens import FailingTest, RunSummary
 
-    counts: dict[str, int] | None = None
-    for line in reversed(stdout.splitlines()):
-        found = _SUMMARY.search(line.strip())
-        if found:
-            counts = {}
-            for n, word in _COUNT.findall(found.group(1)):
-                key = "failed" if word.startswith("error") else word
-                counts[key] = counts.get(key, 0) + int(n)
-            break
+    from ract.tools.command import parse_test_counts
+
+    # V7-R11: the same reading as the run's record, which also knows the
+    # border-less line `pytest -q` prints.
+    counts = parse_test_counts(stdout)
     failing = tuple(
         FailingTest(m.group(1), m.group(2) or "")
         for m in (_FAILED.match(line) for line in stdout.splitlines())
@@ -232,7 +226,8 @@ def run_under_rule(
     """Classify, ask and run *argv* under *rule*: the one path every tier-3 tool takes.
 
     The result is structured (B-023): the kind, the command id, the exit
-    code, the time, the output digest and the capped output. The run is kept
+    code, the time (how long, and when it started, UTC), the test counts
+    for a test run, the output digest and the capped output. The run is kept
     on the step's context and on the turn, where the verifier counts it.
     """
     from ract import turn_context
@@ -396,12 +391,16 @@ def run_under_rule(
         runner=ctx.runner,
         network=bool(rule.network),
         project=ctx.project,
+        count_tests=kind == "tests",
     )
     if not rooted.is_ok():
         raise ToolRefused(rooted.error or "the command did not run", rooted.hint or "")
     result = rooted.unwrap()
     ctx.runs.append(result)
     turn_context.record_run(kind, result)
+    # V7-R11: files the command itself changed (a conftest hook, `--fix`)
+    # count as changes after this run, so it is no receipt for them.
+    turn_context.note_command_changes(root, result.changed_files)
     outcome = (
         "passed"
         if result.passed
@@ -434,6 +433,9 @@ def run_under_rule(
             "killed_by": result.killed_by,
             "runner": result.runner,
             "rule_id": result.rule_id,
+            # V7-R11: the receipt's wall-clock start and, for tests, its counts.
+            "started": result.started,
+            "test_counts": result.test_counts,
         },
         truncated=result.stdout_truncated or result.stderr_truncated,
     )

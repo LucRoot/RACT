@@ -128,7 +128,9 @@ def test_the_summary_is_assembled_from_events() -> None:
     assert "  changed: src/calc.py (+1 -1); unstaged, review with git diff\n" in text
     assert "  way back: /undo, or /review per hunk\n" in text
     assert "  verified: RACT ran no tests this turn\n" in text
-    assert '  the reply says "tests pass"; nothing in this turn checked that\n' in text
+    assert (
+        '  not verified: the reply says "tests pass"; nothing in this turn checked that\n'
+    ) in text
     assert "  assumed: add() subtracts (planner confidence 0.85, not checked)\n" in text
     assert "  2 model requests, 3.2 s, 1068 tokens in / 85 out\n" in text
 
@@ -272,7 +274,8 @@ def test_a_real_turn_reports_diffstat_and_an_unverified_claim(
     assert finished["backup_id"] == Path(finished["undo"]).name
     before = previous_version(ws, finished["backup_id"], "src/calc.py")
     assert before is not None and b"return a - b" in before
-    assert '"tests pass"; nothing in this turn checked that' in result.stderr
+    assert 'not verified: the reply says "tests pass"' in result.stderr
+    assert "nothing in this turn checked that" in result.stderr
 
 
 def test_the_old_one_line_summary_is_gone() -> None:

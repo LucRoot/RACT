@@ -18,6 +18,9 @@ meaning.
 - `MODEL_VIEW_OK`: the body was kept and its digest matches the record.
 - `MODEL_VIEW_MISMATCH`: the body was kept and does not match the record. It means the body was changed or
   damaged. `ract trace verify` then reports the run as not verified and exits 1.
+- When the trace's own hash chain does not verify, a body that matches its record is still
+  `MODEL_VIEW_MISMATCH`: the screen says the chain is not verified, so the record cannot vouch for the
+  body, and `ract trace verify` reports the run as tampered (exit 2).
 - `MODEL_VIEW_UNAVAILABLE`: the body was not kept (or the run was written before the record existed). This is
   shown plainly and is not a failure. The screen says so in those words.
 - Replay checklist lines (V7-14): `pass`, `fail`, `unavailable`. `unavailable` is shown, never passed silently.
