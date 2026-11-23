@@ -1,6 +1,6 @@
-# CLI expectations: status of each row on the 0.6.0 tip
+# CLI expectations: status of each row
 
-Checked 2026-11-04 on the tip `06ba7af2` (CI round 7 of 0.6.0). Rows 1, 2 and 14 re-checked 2026-11-22 on `release/0.7.0` at `cfd52fb`. Each row of the 2026-11-03 audit
+Rows were first checked 2026-11-04 on the tip `06ba7af2` (CI round 7 of 0.6.0). Rows 1, 2 and 14 were re-checked 2026-11-22 on `release/0.7.0`. Each row of the 2026-11-03 audit
 (the CLI expectations audit, which is not in this repository) is given a verdict from the code and the docs on this tip, not from
 memory. A row marked landed names the commit by its message, because the 0.6.0 history was rewritten and
 hashes from before 2026-11-04 are stale.
@@ -29,7 +29,7 @@ Verdicts: **landed** (the audit's gap is closed on the tip and the claim was rea
 | 17 | A hanging server reported as a timeout | landed | `did not answer within N s` (`src/ract/providers/openai_provider.py`, `src/ract/providers/capability_probe.py`), not "connection refused" | "Batch: B-audit cheap fixes" (a loopback connect timeout is no longer called a refusal) |
 | 18 | web_fetch gating note | landed | QUICKSTART says fetching is a tier-3 tool that asks before every fetch, and points to `docs/TIER3.md` | "Batch: B-audit cheap fixes" |
 | 19 | Dead endpoint with a configured provider | meets (unchanged) | not re-run in this card | none needed |
-| 20a | Version line | landed | `__version__ = "0.6.0"` (`src/ract/__init__.py`) | the 0.6.0 release commits |
+| 20a | Version line | landed (the line exists; its value is set at release preparation) | `__version__ = "0.6.0"` on this branch (`src/ract/__init__.py`) | the 0.6.0 release commits |
 | 20b | Headless refusal hint names the right flag per entry point | landed | the refusal for `ract run` names `--yolo`; the `ract -p` path names `--accept-edits` (`src/ract/cli.py`, `NO_TERMINAL_REFUSAL`) | the 0.6.0 CLI commits |
 | 20c | "unstaged, review with git diff" in a folder that is not git | landed | in a folder without git the change line reads `review with /diff (no git repository here, so nothing is staged)` (`src/ract/session_render.py`); the git wording stays in a repository | "Batch: B-audit cheap fixes" (the change line stops speaking of staging outside a repository) |
 | 20d | QUICKSTART refers to a guide that is absent | landed | `docs/SESSION_GUIDE.md` exists and QUICKSTART links it | the 0.6.0 documentation commits |
@@ -40,7 +40,6 @@ Verdicts: **landed** (the audit's gap is closed on the tip and the claim was rea
 1. **Row 16, colour on a physical console.** The pseudo-console probe is recorded (`docs/ux/v07/colour_probe.md`); a physical Windows Terminal window was not seen. The one-shot `-p` answer is plain: confirm that is intended.
 2. **Row 2, the output of `!`.** The command and its record are landed (row 2). Whether the output reaches the model is a design question (V7-X1); the operator decides.
 3. **Row 14 is landed** (see the table); the physical-console check is not run here.
-4. **Row 20a, the version line.** `__version__` reads `0.6.0` on this branch. It is set at release preparation (builder owns `VERSION`).
 
 ## Notes for the reader
 
