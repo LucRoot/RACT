@@ -482,43 +482,79 @@ outbound sites, what each carries and the exempt sites is in
 Some characters draw as nothing or reorder a line: direction controls,
 the tag block (U+E0000 to U+E007F, invisible copies of ASCII), zero-width
 and other format characters (U+2060 to U+2064, U+FEFF, U+180E among
-them), private-use code points and a variation selector with nothing to
-select. One module, `src/ract/hidden_text.py`, says which characters are
-hidden. Emoji and script sequences are allowed by rule: a selector right
-after a base character or in a keycap, a joiner or non-joiner after a base
-or after a selector that follows one, and tag characters only as a
-subdivision flag (U+1F3F4, two tag letters, one to four tag letters or
-digits, the cancel tag). Combining marks, skin tones and country flags are
-ordinary visible characters.
+them), characters that draw as nothing although they are letters, marks or
+symbols (U+034F, U+17B4, U+17B5, U+2800 and the Hangul fillers),
+private-use and unassigned code points (noncharacters included), lone
+surrogates, and a variation selector or joiner outside a sequence. One
+module, `src/ract/hidden_text.py`, says which characters are hidden. They
+are shown as a backslash and the hex code (`\xHH`, `\uXXXX` or
+`\UXXXXXXXX`).
+
+Emoji and script sequences are allowed by rule, each rule needing a
+visible character that takes the sequence:
+
+- U+FE0E or U+FE0F after an emoji (an Extended_Pictographic character) or
+  in a keycap (a digit, `#` or `*`, the selector, U+20E3); U+FE00 to
+  U+FE0F and U+E0100 to U+E01EF after a CJK ideograph. A selector after
+  any other character, a Latin or Cyrillic letter or a space among them,
+  is hidden, and so is a second selector.
+- A zero-width joiner between two emoji (after an emoji, after a skin tone
+  or U+FE0F that follows one, and before an emoji).
+- A zero-width joiner or non-joiner after a virama (Devanagari, Bengali,
+  Tamil, Malayalam, Sinhala and the other scripts whose virama has
+  combining class 9), and a non-joiner between two Arabic-script letters.
+  A joiner between letters anywhere else is hidden.
+- Tag characters only as one of the recommended subdivision flags
+  (England, Scotland, Wales); any other run of tags is hidden.
+
+Combining marks that draw, skin tones and country flags are ordinary
+visible characters.
 
 Where the rules apply:
 
 - The trust prompt, the note printed when a repository is not trusted, and
   `ract trust` show every trust item's name and detail with each hidden
-  character escaped (`\u200b`, `\U000e0041`). An item whose name or detail
-  holds a direction control or a tag character outside a subdivision flag
-  is refused: the repository stays untrusted and none of its items are
-  used.
+  character escaped, and a typed backslash that reads like an escape
+  doubled, so typed text cannot pass for an escape. An item whose name or
+  detail holds a direction control or a tag character outside a
+  recommended flag is refused: the repository stays untrusted and none of
+  its items are used.
 - Repository and server text placed in a model prompt: the prompt file
   read from `prompts_dir`, a project skill file in `.ract/skills/` (its
-  template), and the name and description of each tool an MCP server
-  lists. A direction control or a stray tag character refuses the text: a
-  refused prompt file stops the run with the reason, a refused skill is not
-  used and one line on stderr says why, and a refused MCP tool is not
-  offered. Every other hidden character reaches the model escaped, as a
-  screen shows it. A tool name with any hidden character is refused.
+  template), and for each tool an MCP server lists, the server's name from
+  the config, the tool's name and description and every string in its
+  `inputSchema`. A direction control or a stray tag character refuses the
+  text: a refused prompt file stops the run with the reason, a refused or
+  broken skill is not used and one line on stderr says why, and a refused
+  MCP tool is not offered. A server or tool name with any hidden
+  character, a description that is not text, or a schema key with a hidden
+  character refuses the tool too. Every other hidden character reaches the
+  model escaped, as a screen shows it, controls other than newline and tab
+  included.
 - Approval and session screens: the text helpers in
   `src/ract/session_events.py` (`visible_text`, `screen_text`,
-  `safe_text`) escape hidden characters by the same rules, so the tier 2
-  and tier 3 cards, the plan approval screen, the per-hunk diff review and
-  the session renderer show them. The trace printer (`shown_line` in
-  `src/ract/trace/shown.py`) uses the same rules for the part it shows.
+  `safe_text`) escape hidden characters by the same rules. The tier 2
+  card shows the command or change through `screen_text` with typed
+  escapes doubled; the tier 3 card, the plan approval screen (the step
+  text the model wrote), the per-hunk diff review and the session renderer
+  show text through `safe_text`. Screens whose text is escaped more than
+  once keep typed backslashes as they are, so there a typed escape and a
+  real one can read alike.
+- Streamed model text: each piece of a streamed reply is cleaned through
+  `safe_text` when its event is made. The writer holds back the last
+  character cluster until the next piece arrives, and a long text is split
+  outside a sequence where one is near, so an emoji or script sequence is
+  cleaned whole.
+- The trace printer (`shown_line` in `src/ract/trace/shown.py`) uses the
+  same rules for the part it shows and doubles typed escapes.
 - The `hidden-text` ship gate reads the same rules for tracked files. It
   does not fail a private-use character, which is a glyph in the font
   that defines it; the screens and model inputs above still escape one.
 
 The list above is the whole of this check. File contents, retrieved text
-and tool results that a run places in a prompt as data are outside it.
+and tool results that a run places in a prompt as data are outside it, and
+so are MCP resources and prompts: the MCP client in this build sends the
+`tools/list` and `tools/call` methods.
 
 ## Reporting
 
