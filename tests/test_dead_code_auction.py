@@ -238,6 +238,9 @@ def test_ract_auction_reports_zero_dead_modules():
     allowlist.add("config_validation.py")
     # ADR-0049 WP3 (V7-13): ModelReply has no caller until the adapters return it (the V7-13 tests show it).
     allowlist.add("model_reply.py")
+    # V7-R14 (module_31): the loop detector has no caller until the tool gate wiring lands (builder).
+    # The entry is removed when the first caller lands.
+    allowlist.add("loop_detection.py")
     items = DeadCodeAuction(
         project_root,
         config={"min_age_days": 0, "allowlist": allowlist},
