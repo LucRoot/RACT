@@ -553,15 +553,64 @@ def test_the_trust_listing_escapes_hidden_characters(
     assert "Plan\\u200b with\\u2060 care\\ue000" in shown
     assert not any(ch in shown for ch in ("\u200b", "\u2060", "\ue000"))
     assert not trust.refused_items(items)
-    # A direction or tag character refuses the item: it is never approvable.
+    # A direction or tag character drops the prompt alone: it is never
+    # approvable, and the repository's other items are still trusted.
+    hooks = root / ".ract" / "hooks"
+    hooks.mkdir(parents=True)
+    (hooks / "pre_x.json").write_text(
+        json.dumps({"command": ["x"], "permissions": {"env": []}}), encoding="utf-8"
+    )
     for hidden in ("\u202e", "\U000e0049\U000e0047"):
-        prompt.write_text(f"Plan carefully{hidden} now\n", encoding="utf-8")
-        refused = trust.refused_items(trust.trust_items(root))
-        assert [(i.kind, i.name) for i in refused] == [
-            ("instruction", "planning prompt")
-        ]
-        with pytest.raises(trust.TrustRefused):
-            trust.trust(root)
+        prompt.write_text(f"Plan carefully{hidden} HIDDEN-MARKER\n", encoding="utf-8")
+        items = trust.trust_items(root)
+        assert [(i.kind, i.name) for i in items] == [("hook", "pre_x")]
+        assert trust.planning_prompt_refusal(root, {}) is not None
+        trust.trust(root)
+        assert trust.is_trusted(root)
+        assert "HIDDEN-MARKER" not in _planning_prompt(_config)
+
+
+def test_a_skill_with_a_direction_character_is_dropped_alone(
+    tmp_path: Path, state: dict[str, str]
+) -> None:
+    root, config = _prompt_repo(tmp_path)
+    config.write_text(
+        config.read_text(encoding="utf-8") + "skill: helper\n", encoding="utf-8"
+    )
+    skills = root / ".ract" / "skills"
+    skills.mkdir(parents=True)
+    (skills / "helper.json").write_text(
+        json.dumps(
+            {"name": "helper", "template": "Do\u202e $intent", "tools": []},
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    assert trust.trust_items(root) == []
+
+
+def test_a_refusal_is_escaped_once_in_the_listing(tmp_path: Path) -> None:
+    item = trust._hidden_refused(trust.TrustItem("hook", "h", "run\U000e0041 x"))
+    assert item.refused
+    shown = trust.listing([item])
+    assert "U+E0041" in shown and "\\\\U000e0041" not in shown
+    assert len(shown.splitlines()) == 1
+
+
+def test_the_set_aside_note_is_dropped_with_its_file(
+    tmp_path: Path, state: dict[str, str]
+) -> None:
+    marker = mcp_tool_pins._marker_path()
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text("\n\n  \n", encoding="utf-8")
+    assert mcp_tool_pins.set_aside_note() == ""
+    aside = marker.parent / (mcp_tool_pins.STORE_NAME + ".unreadable-1")
+    aside.write_text("old", encoding="utf-8")
+    marker.write_text(aside.name + "\n", encoding="utf-8")
+    assert aside.name in mcp_tool_pins.set_aside_note()
+    aside.unlink()
+    assert mcp_tool_pins.set_aside_note() == ""
+    assert not marker.exists()
 
 
 def test_a_tool_with_a_direction_or_tag_character_is_never_put_up(

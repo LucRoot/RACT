@@ -313,7 +313,7 @@ def _hidden_refused(item: TrustItem) -> TrustItem:
         # An instruction file's own lines: refused, never approvable.
         ("text", "\n".join(item.shown)),
     ):
-        why = hidden_text.refusal(text)
+        why = _refusal_words(text)
         if why is not None:
             return TrustItem(
                 item.kind,
@@ -324,6 +324,26 @@ def _hidden_refused(item: TrustItem) -> TrustItem:
                 shown=item.shown,
             )
     return item
+
+
+def _refusal_words(text: str) -> str | None:
+    """Why *text* is refused for a direction or tag character, in words with no escape.
+
+    ``hidden_text.refusal`` writes the character as an escape; the item's
+    line escapes its text once more, which would show it doubled. Here the
+    character is named as U+XXXX, so the line shows it once.
+    """
+    if hidden_text.refusal(text) is None:
+        return None
+    for index, code, _kind in hidden_text.scan(text, tabs=False):
+        if code in hidden_text.BIDI or code in hidden_text.TAGS:
+            what = (
+                hidden_text.BIDI_KIND
+                if code in hidden_text.BIDI
+                else hidden_text.TAG_KIND
+            )
+            return f"it holds {what} (U+{code:04X}) at character {index + 1}"
+    return "it holds a direction or tag character"
 
 
 def _refused_section(key: str) -> TrustItem:
@@ -480,9 +500,14 @@ def planning_prompt_refusal(root: Path | str, config: dict[str, Any]) -> str | N
     if not os.path.lexists(path):
         return None
     try:
-        read_untrusted(path, root=root, max_bytes=MAX_INSTRUCTION_BYTES)
+        data = read_untrusted(path, root=root, max_bytes=MAX_INSTRUCTION_BYTES)
     except UntrustedFileRefused as exc:
         return f"{prompts_dir}/manager.txt {exc.reason}"
+    # A direction or tag character (legitimate in some scripts) drops only
+    # the prompt, never the trust of the repository's other items.
+    why = hidden_text.refusal((data or b"").decode("utf-8", "replace"))
+    if why is not None:
+        return f"{prompts_dir}/manager.txt is untrusted text: {why}"
     return None
 
 
@@ -555,6 +580,10 @@ def _skill_item(root: Path, config: dict[str, Any]) -> TrustItem | None:
             refused=True,
         )
     if data is None:
+        return None
+    if hidden_text.refusal(data.decode("utf-8", "replace")) is not None:
+        # The skill is refused where it would be used (harness.skill_text):
+        # it is dropped, and the repository's other items are not held up.
         return None
     sha = _short_digest(data)
     return TrustItem(

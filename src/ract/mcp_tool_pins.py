@@ -240,9 +240,22 @@ def set_aside_note() -> str:
         raw = read_untrusted(_marker_path(), max_bytes=4096)
     except UntrustedFileRefused:
         return ""
-    if not raw:
+    lines = (raw or b"").decode("utf-8", "replace").strip().splitlines()
+    if not lines:
         return ""
-    name = raw.decode("utf-8", "replace").strip().splitlines()[0]
+    name = lines[0].strip()
+    if not name or Path(name).name != name or not (store_path().parent / name).exists():
+        # The set-aside file is gone (or the note is not one file name):
+        # nothing to point at, so the note is dropped with its marker.
+        try:
+            _marker_path().unlink()
+        except OSError as exc:
+            print(
+                f"[mcp] the set-aside note was not removed ({screen_text(str(exc))})",
+                file=sys.stderr,
+                flush=True,
+            )
+        return ""
     return (
         f"note: earlier tool approvals are in {screen_text(name)} next to "
         f"{STORE_NAME}; it was set aside because it could not be read"
