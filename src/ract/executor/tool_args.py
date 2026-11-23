@@ -1,9 +1,11 @@
 """The weak-model tool contract (V7-R21).
 
 A model's tool call is checked against its strict schema. Only deterministic
-repairs are applied: a key the schema does not know is stripped, and a simple
-value is coerced when its text says exactly one thing (a whole number, a
-decimal, true or false). Each repair is recorded. The repaired call is then
+repairs are applied: a simple value is coerced when its text says exactly one
+thing (a whole number, a decimal, true or false). ``repair_call`` can also
+strip a key the schema does not know, but in the agent loops such a call is
+refused in words before it gets here (the reply reader checks every key), so
+nothing is ever dropped there. Each repair is recorded. The repaired call is then
 validated again by the same schema check the tool gate uses, read-only.
 
 A call to a risky tool (a write, a delete, anything that changes the world) is
@@ -28,11 +30,11 @@ from ract.executor.tool_gate import ToolArgSchema
 FINISHED = "finished"
 FINISHED_TEXT = "no tool, I am finished"
 
-_INT = re.compile(r"[+-]?\d{1,18}")
+_INT = re.compile(r"[+-]?[0-9]{1,18}")
 # A coercion is only for short, exact text: a longer number stays as given (and
 # the schema check refuses it), so no coercion can raise or become infinite.
 _MAX_NUMBER_TEXT = 40
-_FLOAT = re.compile(r"[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?")
+_FLOAT = re.compile(r"[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?")
 
 
 @dataclass(frozen=True)
@@ -61,6 +63,9 @@ def _coerce(value: Any, want: type) -> tuple[bool, Any]:
         if want is bool and text.lower() in ("true", "false"):
             return True, text.lower() == "true"
     if want is float and isinstance(value, int) and not isinstance(value, bool):
+        if abs(value) > 2**53:
+            # Not exact as a float (and 10**400 would overflow): left as given.
+            return False, value
         return True, float(value)
     return False, value
 

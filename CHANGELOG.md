@@ -100,16 +100,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `ract trace` and `ract verify --run` find a run by its id. `docs/EVENTS.md` is now schema 12.
 - Loop detection in the agent loops (V7-R14): a repeat is judged on the tool call and its result, so
   polling whose output changes goes on. The same call with the same result three times, two calls
-  alternating with unchanged results, five different calls with one output, or one file edited more
+  alternating with unchanged results, five different calls with one output, or one file changed more
   than eight times in a step (a patch or a move counts every file it touches) stops the step and
-  leaves the decision to you; the read-only answer loop instead gets one turn without tools to
-  answer from what it read.
+  leaves the decision to you, and the stop is recorded in the trace as `loop.stopped`. The read-only
+  answer loop instead gets one turn without tools to answer from what it read; a reply that still
+  calls a tool ends it. Under `ract run --loop` a stopped step ends the loop (it counts as a
+  regression); it is not retried.
 - The weak-model tool contract (V7-R21): a read tool's arguments get only deterministic repairs
-  (short, exact text turned into a whole number, a finite decimal, true or false), each recorded on
-  the tool call, and are checked again; a tool that writes, or any tool above tier 0, never has its
-  arguments repaired (a namespaced or differently written tool name is still resolved, and
-  recorded). A key a tool does not take is refused in words, never dropped. The tool list offered to
-  the model always ends with the option to call no tool.
+  (short, exact ASCII text turned into a whole number, a finite decimal, true or false), each
+  recorded on the call's `tool.invocation.pre` event in the trace, and are checked again; a tool
+  that writes, or any tool above tier 0, never has its arguments repaired (a namespaced or
+  differently written tool name is still resolved, and recorded). A key a tool does not take is
+  refused in words, never dropped. The tool list offered to the model always ends with the option to
+  call no tool.
 - Denials go back to the model, with a circuit breaker (V7-R03): a tier-2 write the operator did not
   approve, a tier-3 command or web fetch a rule refused, the operator declined or nobody could answer,
   and a push whose handshake is not approved return to the model as a denial that gives the reason
@@ -132,13 +135,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   root, a whole drive, the home folder, the workspace root for a delete and any path outside the
   workspace are refused, whatever rule allows the program. Other programs are not covered, and a
   script the model writes and runs is not covered either; the security notes say so.
-- `ract trace inspect <run>` (v0.7 WP1, V7-12) prints one run's timeline at 80, 60 or 40 columns: the
-  steps, the requests by purpose with token counts, the gate decisions and the halt cause; `--json`
-  gives the same facts as one document. `--model-view STEP[.N]` shows one request of a step: its
-  digest, whether a body was kept, and the check of a kept body against the digest the trace
-  recorded (`MODEL_VIEW_OK`; `MODEL_VIEW_MISMATCH`, exit 1; `MODEL_VIEW_UNAVAILABLE` when no body was
-  kept, which is not a failure). `ract trace verify` now reports a run whose kept body no longer
-  matches its recorded digest as not verified, with exit 1.
+- `ract trace inspect <run>` (v0.7 WP1, V7-12) prints one run's timeline at 80, 60 or 40 columns:
+  the steps, the requests by purpose with token counts, the gate decisions and the halt cause;
+  `--json` gives the same facts as one document. A section shows at most 200 rows and `--json` at
+  most 2,000 per list; what is left out is counted. `--model-view STEP[.N]` shows one request of a
+  step: its digest, whether a body was kept (and why not), and the check of a kept body against the
+  digest the trace recorded: `MODEL_VIEW_OK` only when the trace's own hash chain also verifies;
+  `MODEL_VIEW_MISMATCH`, exit 1; `MODEL_VIEW_UNAVAILABLE` when no body was kept, which is not a
+  failure. A body store reached through a link is not read. `ract trace verify` now reports a run
+  whose kept body no longer matches its recorded digest as not verified, with exit 1.
 - `--profile minimal` on `ract run` and `ract -p` (v0.7 WP4, V7-40, V7-41): the run loads no hook, no
   MCP server and no retrieval adapter, and the step agent loop offers only the read, search, edit, write,
   patch and run-tests tools. Every safety check stays on (the path jail, the approvals, the budgets). It

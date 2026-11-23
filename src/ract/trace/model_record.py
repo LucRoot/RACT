@@ -250,8 +250,9 @@ def load_body(run_id_hex: str, name: str) -> dict[str, Any]:
         r"[0-9a-f]{64}\.json", name
     ):
         raise ValueError("a kept body is named by a run id and a request digest")
-    path = prompts_root() / run_id_hex / name
-    if _is_link(path.parent) or _is_link(path) or not path.is_file():
+    root = prompts_root()
+    path = root / run_id_hex / name
+    if _is_link(root) or _is_link(path.parent) or _is_link(path) or not path.is_file():
         raise ValueError(f"no kept body {name}")
     if path.stat().st_size > MAX_BODY_FILE_BYTES:
         raise ValueError(f"the kept body {name} is over the size cap")
