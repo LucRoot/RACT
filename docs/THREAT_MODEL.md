@@ -477,6 +477,49 @@ request that carries content is scanned for secret-shaped values first.
 outbound sites, what each carries and the exempt sites is in
 [EGRESS.md](EGRESS.md).
 
+## Hidden characters: the approval view equals the model view
+
+Some characters draw as nothing or reorder a line: direction controls,
+the tag block (U+E0000 to U+E007F, invisible copies of ASCII), zero-width
+and other format characters (U+2060 to U+2064, U+FEFF, U+180E among
+them), private-use code points and a variation selector with nothing to
+select. One module, `src/ract/hidden_text.py`, says which characters are
+hidden. Emoji and script sequences are allowed by rule: a selector right
+after a base character or in a keycap, a joiner or non-joiner after a base
+or after a selector that follows one, and tag characters only as a
+subdivision flag (U+1F3F4, two tag letters, one to four tag letters or
+digits, the cancel tag). Combining marks, skin tones and country flags are
+ordinary visible characters.
+
+Where the rules apply:
+
+- The trust prompt, the note printed when a repository is not trusted, and
+  `ract trust` show every trust item's name and detail with each hidden
+  character escaped (`​`, `\U000e0041`). An item whose name or detail
+  holds a direction control or a tag character outside a subdivision flag
+  is refused: the repository stays untrusted and none of its items are
+  used.
+- Repository and server text placed in a model prompt: the prompt file
+  read from `prompts_dir`, a project skill file in `.ract/skills/` (its
+  template), and the name and description of each tool an MCP server
+  lists. A direction control or a stray tag character refuses the text: a
+  refused prompt file stops the run with the reason, a refused skill is not
+  used and one line on stderr says why, and a refused MCP tool is not
+  offered. Every other hidden character reaches the model escaped, as a
+  screen shows it. A tool name with any hidden character is refused.
+- Approval and session screens: the text helpers in
+  `src/ract/session_events.py` (`visible_text`, `screen_text`,
+  `safe_text`) escape hidden characters by the same rules, so the tier 2
+  and tier 3 cards, the plan approval screen, the per-hunk diff review and
+  the session renderer show them. The trace printer (`shown_line` in
+  `src/ract/trace/shown.py`) uses the same rules for the part it shows.
+- The `hidden-text` ship gate reads the same rules for tracked files. It
+  does not fail a private-use character, which is a glyph in the font
+  that defines it; the screens and model inputs above still escape one.
+
+The list above is the whole of this check. File contents, retrieved text
+and tool results that a run places in a prompt as data are outside it.
+
 ## Reporting
 
 See [SECURITY.md](../SECURITY.md) for the vulnerability reporting

@@ -156,6 +156,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Hidden characters are escaped or refused by one set of rules (`src/ract/hidden_text.py`), shared by
+  the `hidden-text` ship gate, the trust prompt, the approval and session screens and the trace
+  printer. Direction controls, tag characters (U+E0000 to U+E007F), zero-width and other format
+  characters, private-use code points and stray variation selectors show as `\uXXXX` or
+  `\UXXXXXXXX` escapes; emoji (skin tones, joiner sequences, keycaps, subdivision flags) and script
+  sequences (joiners in Persian, Devanagari and other scripts, combining marks) are kept by rule. A
+  trust item, a prompt file from `prompts_dir`, a project skill file or an MCP tool description that
+  holds a direction control or a tag character outside a subdivision flag is refused as untrusted,
+  with the escaped text shown; other hidden characters reach the model escaped. The ship gate now
+  passes a subdivision flag; it still passes a private-use character, which the screens escape.
 - Extension permissions (V7-18) apply to hooks and MCP servers. A hook or MCP server that declares
   no `permissions` is not run, an observer hook too. A declared one is started with a minimal
   environment (the program path, the system, temporary and home folders, and the locale), RACT's own
