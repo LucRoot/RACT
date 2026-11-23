@@ -399,6 +399,9 @@ EventKind = Literal[
     # v0.7 (V7-R01): a tier-3 command was denied or allowed, naming the layer
     # and rule that decided. Producer: ract.tools.tests_tool._record_decision.
     "policy.decided",
+    # v0.7: the harness made (or could not make) the read-only copy its own
+    # check runs in. Producer: :func:`ract.check_copy.snapshot`.
+    "check.copied",
     # v0.7 (V7-R14): the loop detector stopped an agent loop. Producer:
     # :func:`ract.tools.loop._record_loop_stop`.
     "loop.stopped",

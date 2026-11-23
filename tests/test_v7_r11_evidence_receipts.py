@@ -37,7 +37,7 @@ from tests.fixtures.fake_model_server import Scenario
 from tests.test_j4_named_test_runs import _grant
 from tests.test_session_turn import _repo
 from tests.test_step_run_tests import env  # noqa: F401  (fixture)
-from tests.test_step_tools_wired import FIX_ARGS, PLAN, _calls, _text
+from tests.test_step_tools_wired import FIX_ARGS, FIXED, PLAN, _calls, _text
 from tests.ux import run_baseline as rb
 
 CLAIM = "Fixed add(). All tests pass now."
@@ -200,10 +200,12 @@ def test_a_run_whose_command_writes_a_file_is_not_a_receipt_for_it(
 ) -> None:
     # The edit, then a passing run whose command rewrites a source file (a
     # conftest hook the model wrote, or `lint --fix`). The harness counts
-    # that write as a change, so the run does not back a later claim.
+    # that write as a change, so the run does not back a later claim. The
+    # file is the step's own target: a command that changes another file
+    # fails the step (test_v7_r13_protected_files.py).
     ws = _workspace(tmp_path, fake_model_server, CLAIM, run_after=True)
     _grant(ws)
-    rewrite = ("src/extra.py", "X = 2\n")
+    rewrite = ("src/calc.py", FIXED + "\n\n# touched by a hook\n")
     events, runner, _asked = _turn(
         ws, monkeypatch, [PASSED], ["y", "n", "y"], writes=rewrite
     )

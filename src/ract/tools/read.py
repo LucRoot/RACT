@@ -25,6 +25,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from ract import held_out
 from ract.core.threat_model import CapabilityTier
 from ract.tools import ToolRefused, ToolResult, ToolSpec
 from ract.workspace_path import is_never_sent, resolve_workspace_path
@@ -121,6 +122,10 @@ def _resolve(root: Path, raw: str) -> tuple[Path, str]:
     rel = _rel(base, target) if target.exists() else Path(raw).as_posix()
     if rel != "." and (is_never_sent(rel) or is_never_sent(raw)):
         raise ToolRefused(f"{rel} is not read: {_NEVER}", "read another file")
+    if rel != "." and any(
+        held_out.is_held_out(name, held_out.paths_for(base)) for name in (rel, raw)
+    ):
+        raise ToolRefused(f"{rel} {held_out.REFUSAL}", "read another file")
     if not target.exists():
         raise ToolRefused(f"{rel} does not exist", "list_dir shows what is there")
     return Path(os.path.realpath(target)), rel
@@ -154,6 +159,7 @@ def _git_ignored(base: Path, rels: list[str]) -> set[str]:
 def _walk(base: Path, start: Path, include_ignored: bool) -> list[str]:
     """Every file under *start*, relative to *base*, in a stable order."""
     files: list[str] = []
+    held = held_out.paths_for(base)
     for dirpath, dirnames, filenames in os.walk(start, followlinks=False):
         here = Path(dirpath)
         keep = []
@@ -161,7 +167,8 @@ def _walk(base: Path, start: Path, include_ignored: bool) -> list[str]:
             child = here / name
             if _is_link(child):
                 continue
-            if is_never_sent(child.relative_to(base).as_posix()):
+            child_rel = child.relative_to(base).as_posix()
+            if is_never_sent(child_rel) or held_out.is_held_out(child_rel, held):
                 continue
             keep.append(name)
         dirnames[:] = keep
@@ -169,6 +176,8 @@ def _walk(base: Path, start: Path, include_ignored: bool) -> list[str]:
             child = here / name
             rel = child.relative_to(base).as_posix()
             if _is_link(child) or is_never_sent(rel):
+                continue
+            if held_out.is_held_out(rel, held):
                 continue
             files.append(rel)
         if len(files) > 50 * MAX_ENTRIES:
@@ -260,9 +269,10 @@ def list_dir(root: Path, args: ListDirArgs) -> ToolResult:
         raise ToolRefused(f"{rel} is not a folder", "use read_file for a file")
     base = _base(root)
     entries: list[dict[str, Any]] = []
+    held = held_out.paths_for(base)
     for child in sorted(full.iterdir(), key=lambda p: p.name.casefold()):
         child_rel = child.relative_to(base).as_posix()
-        if is_never_sent(child_rel):
+        if is_never_sent(child_rel) or held_out.is_held_out(child_rel, held):
             continue
         if _is_link(child):
             entries.append({"name": child.name, "kind": "link", "size": None})
@@ -359,8 +369,12 @@ def _scrubbed_env(program: str) -> dict[str, str]:
     return env
 
 
-def _keep_match(base: Path, rel: str) -> bool:
-    return not is_never_sent(rel) and _inside(base, base / rel)
+def _keep_match(base: Path, rel: str, held: tuple[str, ...] = ()) -> bool:
+    return (
+        not is_never_sent(rel)
+        and not held_out.is_held_out(rel, held)
+        and _inside(base, base / rel)
+    )
 
 
 def _grep_ripgrep(
@@ -411,6 +425,7 @@ def _grep_ripgrep(
             f"the pattern was refused: {first}", "fix the regular expression"
         )
     matches: list[dict[str, Any]] = []
+    held = held_out.paths_for(base)
     for line in done.stdout.splitlines():
         try:
             record = json.loads(line)
@@ -422,7 +437,7 @@ def _grep_ripgrep(
         path = ((data.get("path") or {}).get("text") or "").replace("\\", "/")
         path = path[2:] if path.startswith("./") else path
         text = ((data.get("lines") or {}).get("text") or "").rstrip("\r\n")
-        if not path or not _keep_match(base, path):
+        if not path or not _keep_match(base, path, held):
             continue
         matches.append({"path": path, "line": data.get("line_number"), "text": text})
     return matches
@@ -500,7 +515,8 @@ def _grep_python(base: Path, full: Path, args: GrepArgs) -> list[dict[str, Any]]
         raise ToolRefused(
             f"the pattern was refused: {reply['error']}", "fix the regular expression"
         )
-    return [m for m in reply.get("matches", []) if _keep_match(base, m["path"])]
+    held = held_out.paths_for(base)
+    return [m for m in reply.get("matches", []) if _keep_match(base, m["path"], held)]
 
 
 def grep(root: Path, args: GrepArgs) -> ToolResult:

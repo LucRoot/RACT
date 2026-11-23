@@ -150,6 +150,17 @@ def pytest_summary(stdout: str, duration_ms: int, exit_code: int | None) -> Any:
 
 
 def run_tests(root: Path, args: RunTestsArgs) -> ToolResult:
+    from ract import check_copy, held_out
+
+    if check_copy.current() is None:
+        # A held-out check is run by the harness only, never named by the model.
+        held = held_out.paths_for(root)
+        for selector in args.selectors:
+            if held_out.is_held_out(selector.split("::", 1)[0], held):
+                raise ToolRefused(
+                    f"{selector.split('::', 1)[0]} {held_out.REFUSAL}",
+                    "name other tests",
+                )
     ctx = tier3_context()
     policy = ctx.grant.policy
     rule = _test_rule(policy)
@@ -230,12 +241,14 @@ def run_under_rule(
     for a test run, the output digest and the capped output. The run is kept
     on the step's context and on the turn, where the verifier counts it.
     """
-    from ract import turn_context
+    from ract import check_copy, turn_context
     from ract.policy import tier3
     from ract.policy.matcher import classify
     from ract.tools.command import run_command
 
     policy = ctx.grant.policy
+    # V7 protected files: the harness's own check runs in a read-only copy.
+    run_in = check_copy.current()
 
     match = classify(
         argv,
@@ -294,7 +307,11 @@ def run_under_rule(
     facts = {
         "argv": list(match.argv),
         "executable": match.executable,
-        "cwd": "the step's worktree",
+        "cwd": (
+            "a read-only copy of the step's worktree"
+            if run_in is not None
+            else "the step's worktree"
+        ),
         "network": "on"
         if rule.network
         else "off"
@@ -383,7 +400,7 @@ def run_under_rule(
     command_id = f"a-{uuid.uuid4().hex[:12]}"
     rooted = run_command(
         match,
-        worktree=root,
+        worktree=run_in if run_in is not None else root,
         rule=rule,
         grant_digest=ctx.grant.digest,
         approval_id=command_id,
@@ -400,7 +417,9 @@ def run_under_rule(
     turn_context.record_run(kind, result)
     # V7-R11: files the command itself changed (a conftest hook, `--fix`)
     # count as changes after this run, so it is no receipt for them.
-    turn_context.note_command_changes(root, result.changed_files)
+    # A run in the check copy changed only the copy, which is then removed.
+    if run_in is None:
+        turn_context.note_command_changes(root, result.changed_files)
     outcome = (
         "passed"
         if result.passed

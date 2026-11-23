@@ -170,6 +170,11 @@ def _safe_label(text: str) -> str:
     return safe_text(text)[:200]
 
 
+# The tools whose calls change project files (the diff scope reads these).
+_FILE_WRITE_TOOLS = frozenset(
+    {"write_file", "edit_file", "delete_file", "move_file", "apply_patch"}
+)
+
 # A novelty handshake was queued; the step writes nothing and the run goes on.
 _QUEUED = object()
 
@@ -1439,8 +1444,13 @@ class Executor:
         novelty_scores: list[dict[str, Any]],
         assumptions: list[str],
         unsigned_artifacts: list[str],
+        gated: bool = False,
     ) -> Rooted[Any] | str | object:
         """Check a file step's reply and write it (the gates every write passes).
+
+        *gated* is true when the reply came from the step's tools, whose
+        tier gate already held a protected file for the operator's answer;
+        otherwise ``_hold_protected_write`` asks here.
 
         LR:: One sequence for the step's first write and for a review retry
         (B-061d), so a retry passes the same gates: the label, the empty
@@ -1666,6 +1676,10 @@ class Executor:
                         hint="novelty",
                     )
 
+        if not gated:
+            held = self._hold_protected_write(index, step, content)
+            if held is not None:
+                return held
         try:
             with turn_context.persisting() as allowed:
                 if allowed and not self._write_artifact(
@@ -1892,6 +1906,7 @@ class Executor:
             novelty_scores=novelty_scores,
             assumptions=assumptions,
             unsigned_artifacts=unsigned_artifacts,
+            gated="step_agent" in (result.provenance or []),
         )
         if not isinstance(written, str):
             why = written.error if isinstance(written, Rooted) else "not written"
@@ -1927,6 +1942,119 @@ class Executor:
             ),
             hint="set agent.step_tools: true in ract.yaml, or ask for a plan",
         )
+
+    def _hold_protected_write(
+        self, index: int, step: Step, content: str
+    ) -> Rooted[Any] | None:
+        """Hold a single-completion write of a tier-2 file for the operator.
+
+        LR:: The same tier as the write tools (``path_tier``): a test file
+        that exists, CI configuration, RACT's own control files. The
+        operator's tier-2 answer decides, in every file-change mode,
+        auto-accept included; where nobody can answer (headless, --yolo) the
+        write is refused and recorded as a denial. None lets the write go on.
+        """
+        if self.project_dir is None or not step.expected_artifact:
+            return None
+        from ract.core.threat_model import CapabilityTier
+        from ract.tools import ToolRefused
+        from ract.tools.write import WriteFileArgs, path_tier
+
+        try:
+            tier = path_tier(self.project_dir, step.expected_artifact)
+        except ToolRefused:
+            return None  # a protected path: the write path refuses it with its reason
+        if tier is not CapabilityTier.TIER_2_ENV:
+            return None
+        exists = (self.project_dir / step.expected_artifact).exists()
+        args = WriteFileArgs.model_construct(
+            path=step.expected_artifact,
+            content=content,
+            expected_digest=None,
+            create=not exists,
+        )
+        approver = self.tier_2_approver
+        if approver is None:
+            turn_context.record_denial(
+                "T2", f"write_file {step.expected_artifact}", rule="tier-2 write"
+            )
+        elif approver("write_file", args):
+            return None
+        return Rooted(
+            value=None,
+            assumption=(
+                f"The operator approves step {self._shown(index)}'s change to "
+                f"{step.expected_artifact}."
+            ),
+            confidence=0.0,
+            provenance=[f"executor.step:{index}", "tier_2"],
+            error=(
+                f"Step {self._shown(index)} would change {step.expected_artifact}, "
+                "a test, CI or control file (tier 2), which needs the operator's "
+                "approval in every mode"
+                + (
+                    "; nobody can answer here"
+                    if approver is None
+                    else "; the operator declined"
+                )
+                + ". Nothing was written."
+            ),
+            hint=(
+                "run it in a session at a terminal to be asked, or change a "
+                "project file instead"
+            ),
+        )
+
+    @staticmethod
+    def _outside_declared_target(
+        step: Step, changes: list[dict[str, Any]], runs: list[Any]
+    ) -> list[str]:
+        """The files a step changed outside its declared target (the diff scope).
+
+        LR:: A step's declared target is its ``expected_artifact``; the plan
+        carries no other list. The files it changed are the targets of its
+        write calls (a move's both ends, a patch's every file) and the files
+        its own commands changed (``changed_files`` of each run). A step
+        whose target is a test file is writing tests, so it may also create
+        new test files; it may not change one that was there. A step with no
+        declared target is not judged by this rule (the caller does not ask).
+        """
+        from ract.tools.write import is_test_path
+
+        def key(path: str) -> str:
+            posix = path.replace("\\", "/").strip()
+            while posix.startswith("./"):
+                posix = posix[2:]
+            return posix.strip("/").casefold()
+
+        own = key(step.expected_artifact)
+        writing_tests = is_test_path(step.expected_artifact)
+        outside: dict[str, str] = {}
+        for change in changes:
+            if change.get("tool") not in _FILE_WRITE_TOOLS:
+                continue  # a test run, a todo or a git call writes no project file
+            paths: list[tuple[str, bool]] = []
+            if change.get("path"):
+                created = "digest_before" in change and change["digest_before"] is None
+                paths.append((str(change["path"]), created))
+            if change.get("destination"):
+                paths.append((str(change["destination"]), True))
+            for item in change.get("files") or []:
+                if isinstance(item, dict) and item.get("path"):
+                    paths.append(
+                        (str(item["path"]), item.get("digest_before", "") is None)
+                    )
+            for path, created in paths:
+                if key(path) == own:
+                    continue
+                if writing_tests and created and is_test_path(path):
+                    continue
+                outside.setdefault(key(path), path)
+        for run in runs:
+            for path in getattr(run, "changed_files", None) or []:
+                if key(str(path)) != own:
+                    outside.setdefault(key(str(path)), str(path))
+        return sorted(outside.values())
 
     def _work_with_step_tools(
         self,
@@ -2015,8 +2143,14 @@ class Executor:
             )
             if self.grant_pin is None:
                 self.grant_pin = context.expected_pin
+            from ract import held_out
+
+            # The operator's verify.held_out is kept from the tools even when
+            # the step's folder has no ract.yaml of its own.
+            held = held_out.from_project(self.grant_root or self.project_dir)
+            runs_by_step = 0
             try:
-                with tier3.bound(context):
+                with tier3.bound(context), held_out.bound(held):
                     done = work_with_tools(
                         complete,
                         instruction,
@@ -2027,6 +2161,9 @@ class Executor:
                         profile=self.profile,
                         work=work,
                     )
+                    # The commands the step's own tools ran; the harness's
+                    # checks below run in a copy and change nothing here.
+                    runs_by_step = len(context.runs)
                     if done.is_ok():
                         # V7-R11: a claim in the summary (kept or dropped
                         # below) is checked against the harness's receipts,
@@ -2070,6 +2207,33 @@ class Executor:
             from ract.todo_list import apply_step_todo_facts
 
             apply_step_todo_facts(self.project_dir, work.todo_facts)
+            if target is not None:
+                outside = self._outside_declared_target(
+                    step, work.changes, context.runs[:runs_by_step]
+                )
+                if outside:
+                    shown = ", ".join(_safe_label(p) for p in outside[:10])
+                    more = len(outside) - 10
+                    if more > 0:
+                        shown += f" and {more} more"
+                    return Rooted(
+                        value=None,
+                        assumption=(
+                            f"Step {self._shown(index)} changes only its declared "
+                            f"target {step.expected_artifact}."
+                        ),
+                        confidence=0.0,
+                        provenance=[f"executor.step:{index}", "step_agent", "scope"],
+                        error=(
+                            f"Step {self._shown(index)} changed files outside its "
+                            f"declared target {step.expected_artifact}: {shown}. "
+                            "Nothing was applied to your files."
+                        ),
+                        hint=(
+                            "ask for those files in a step of their own, or ask "
+                            "again for this file only"
+                        ),
+                    )
             if target is None:
                 # B-137: no single file; every change stays in the worktree and
                 # reaches the operator's files through the substrate's apply.
@@ -2557,6 +2721,8 @@ class Executor:
             raw: Any
             content: str
             metrics: dict[str, Any] = {}
+            # True when the step's tools wrote the reply (their tier gate held it).
+            from_tools = False
             if step.tool_call is not None:
                 from ract.trace.run_trace import require_trace  # noqa: PLC0415
 
@@ -2708,6 +2874,7 @@ class Executor:
                         hint=step_result.hint,
                     )
                 raw, content, metrics = step_result.unwrap()
+                from_tools = "step_agent" in (step_result.provenance or [])
 
             content = strip_reasoning(content)
             if not step.expected_artifact and step.tool_call is None:
@@ -2750,6 +2917,7 @@ class Executor:
                 novelty_scores=novelty_scores,
                 assumptions=assumptions,
                 unsigned_artifacts=unsigned_artifacts,
+                gated=from_tools,
             )
             if written is _QUEUED:
                 continue

@@ -28,6 +28,9 @@ _NOUN = {"tests": "test", "lint": "lint", "build": "build", "any": "check"}
 
 Reason = str  # "no_receipt", "stale" or "failed"
 
+# A check never runs in place: without a copy the tools cannot write, it is not run.
+NO_COPY = "not run: no copy the tools cannot write could be made: "
+
 
 @dataclass(frozen=True)
 class ClaimCheck:
@@ -160,8 +163,10 @@ def rerun(root: Path, kind: str) -> str:
     (``tests_tool.run_under_rule``): the grant must hold, the matcher
     decides, the operator is asked in ``ask`` mode, and the grant is checked
     again before the run. Otherwise nothing runs and the plain reason is
-    returned. It never raises.
+    returned. It never raises. The run is in a read-only copy of *root* that
+    the tools cannot write (``check_copy``); without one nothing runs.
     """
+    from ract import check_copy
     from ract.policy import tier3
     from ract.tools import ToolRefused
     from ract.tools.tests_tool import _test_rule, run_under_rule
@@ -182,16 +187,23 @@ def rerun(root: Path, kind: str) -> str:
             return f"the grant has no {_NOUN.get(kind, kind)} rule"
         if ctx.approve is None:
             return "nobody can answer the tier-3 question here"
-        run_under_rule(
-            Path(root),
-            ctx,
-            rule,
-            list(rule.argv),
-            "the model's summary claims this passes; RACT runs it to check",
-            kind=kind,
-            refused_hint="the harness runs the grant's rule as written",
-            notes=["RACT runs this itself to check a claim in the model's summary"],
-        )
+        with check_copy.snapshot(Path(root), f"claim: {kind}") as copy:
+            if not copy.made:
+                return NO_COPY + copy.reason
+            run_under_rule(
+                Path(root),
+                ctx,
+                rule,
+                list(rule.argv),
+                "the model's summary claims this passes; RACT runs it to check",
+                kind=kind,
+                refused_hint="the harness runs the grant's rule as written",
+                notes=[
+                    "RACT runs this itself to check a claim in the model's summary",
+                    "it runs in a read-only copy of the folder that the model's "
+                    "tools cannot write",
+                ],
+            )
     except ToolRefused as exc:
         return str(exc)
     except Exception as exc:  # noqa: BLE001 - a check that cannot run is not a pass

@@ -30,6 +30,7 @@ TOP_LEVEL_ONLY_KEYS: tuple[str, ...] = (
     "coverage_gate",
     "mutation_gate",
     "mcp_servers",
+    "verify",
 )
 
 # Provider-block spellings that look plausible but are not read.
@@ -99,6 +100,9 @@ def find_config_problems(config: dict[str, Any]) -> list[str]:
     except ReviewConfigError as exc:
         problems.append(str(exc))
 
+    from ract.held_out import problems as held_out_problems
+
+    problems.extend(held_out_problems(config))
     problems.extend(url_credential_problems(config))
     providers = config.get("providers")
     if isinstance(providers, dict):

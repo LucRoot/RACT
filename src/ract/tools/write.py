@@ -13,6 +13,14 @@ of the paths it touches (D3): a control file or a file another program acts
 on by itself is tier 2; ``.git``, ``.ract`` and the agent-configuration
 directories of coding tools are refused for every tool. ``call_tier`` gives
 that tier; the tier gate and the approvals are D6.
+
+Changing or removing a test file that is already there (``is_test_path``:
+a ``tests``, ``test`` or ``__tests__`` folder, ``test_*.py``,
+``*_test.py``, ``conftest.py``, the test runner's own configuration, and
+``*.test.*`` or ``*.spec.*`` files) is tier 2 as well, so a fix cannot
+quietly rewrite the check that judges it; creating a new test file stays
+tier 1, so writing tests first is not slowed. A held-out check
+(``verify.held_out``) is refused for every write tool.
 """
 
 from __future__ import annotations
@@ -56,6 +64,25 @@ EXECUTABLE_CONFIG_GLOBS = (
     ".githooks/*",
     ".venv/*",
     "venv/*",
+    # Continuous integration configuration beyond GitHub's workflows.
+    ".gitlab-ci.yml",
+    "azure-pipelines.yml",
+    ".circleci/*",
+    "jenkinsfile",
+    ".travis.yml",
+    "bitbucket-pipelines.yml",
+)
+# Test folders and files: changing one that exists is tier 2 (``path_tier``).
+TEST_DIRS = frozenset({"tests", "test", "__tests__"})
+TEST_FILE_GLOBS = (
+    "test_*.py",
+    "*_test.py",
+    "conftest.py",
+    "pytest.ini",
+    "tox.ini",
+    "noxfile.py",
+    "*.test.*",
+    "*.spec.*",
 )
 
 
@@ -123,8 +150,21 @@ def _in_venv(root: Path, rel: str) -> bool:
     return False
 
 
+def is_test_path(rel: str) -> bool:
+    """True when *rel* is a test file or sits in a test folder."""
+    parts = [p.casefold() for p in rel.replace("\\", "/").split("/") if p]
+    if not parts:
+        return False
+    if any(p in TEST_DIRS for p in parts[:-1]):
+        return True
+    return any(fnmatch.fnmatchcase(parts[-1], g) for g in TEST_FILE_GLOBS)
+
+
 def path_tier(root: Path, rel: str) -> CapabilityTier:
-    """The tier of writing *rel* (D3). Raises ToolRefused for a protected path."""
+    """The tier of writing *rel* (D3). Raises ToolRefused for a protected path.
+
+    A test file that exists (``is_test_path``) is tier 2; a new one is tier 1.
+    """
     posix = rel.replace("\\", "/").strip("/")
     parts = [p.casefold() for p in posix.split("/") if p]
     if not parts:
@@ -149,6 +189,8 @@ def path_tier(root: Path, rel: str) -> CapabilityTier:
         ):
             return CapabilityTier.TIER_2_ENV
     if _in_venv(root, posix):
+        return CapabilityTier.TIER_2_ENV
+    if is_test_path(posix) and os.path.lexists(root / posix):
         return CapabilityTier.TIER_2_ENV
     return CapabilityTier.TIER_1_WRITE
 
@@ -199,6 +241,11 @@ def _target(root: Path, raw: str) -> tuple[Path, str]:
         raise ToolRefused(str(exc), "use a path inside the project") from exc
     rel = Path(os.path.relpath(full, os.path.realpath(root))).as_posix()
     path_tier(root, rel)  # raises for a protected path
+    from ract import held_out
+
+    held = held_out.paths_for(root)
+    if held_out.is_held_out(rel, held) or held_out.is_held_out(raw, held):
+        raise ToolRefused(f"{rel} {held_out.REFUSAL}", "change a project file instead")
     return full, rel
 
 
