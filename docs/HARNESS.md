@@ -91,7 +91,9 @@ Every harness operation returns a `Rooted` result. Common failure modes:
 - A failure denies (V7-R02). A policy hook that crashes, exits non-zero, times out, cannot start or
   prints a malformed or oversized answer denies the step; an MCP server that crashes, times out,
   cannot be reached or answers with something other than a JSON-RPC object with an object result, a
-  list of content objects and at most 4 MiB denies the tool call. Each such denial says why and is
+  list of content objects and at most 4 MiB, for the id it was sent, denies the tool call. A stdio
+  server is read with that cap and stopped, with every process it started, at the cap, after 60
+  seconds or when the turn is interrupted; an SSE answer is not read past the cap. Each such denial says why and is
   recorded in the run's trace (`extension.denied`). After a hook failed, an operator at a real
   terminal is asked "Allow it this once? [y/N]" for that one step or request; a yes is recorded
   (`extension.allowed_once`) and is not kept for the next one. No one is asked in a headless run or
@@ -108,7 +110,9 @@ Every harness operation returns a `Rooted` result. Common failure modes:
   request is digested before a hook runs and sent as those bytes, and the trace is written by RACT,
   so a hook cannot change the trace, the request or the reply: its output is ignored, except that a
   `before-request` hook with `"can_block": true` is a policy hook and can deny the request (or ask)
-  under the rule above. Each hook's verdict is recorded (`model.hook`). With no such file, nothing
+  under the rule above. A hook that is still running when the turn is interrupted is stopped and
+  the request denied. Any other model-request hook is an observer and is stopped after 5 seconds, so
+  it cannot stall a run. Each hook's verdict is recorded (`model.hook`), never its output. With no such file, nothing
   runs.
 - Wrap `Harness` in a UI, scheduler, or CI step.
 

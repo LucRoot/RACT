@@ -28,6 +28,7 @@ the hooks folder per request, or nothing when no folder is bound.
 
 from __future__ import annotations
 
+import threading
 import uuid
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -37,10 +38,22 @@ from ract.hook_system import AFTER_REQUEST, BEFORE_REQUEST, HookManager
 
 Question = Callable[[str], Optional[bool]]
 
-# The run's hooks and who answers its questions, bound by the harness
-# for the length of a run. Process-wide on purpose, like the trace writer: a
-# model request made on another thread of the run still meets its hooks.
-_bound: Optional[Tuple[HookManager, Optional[Question]]] = None
+_Binding = Tuple[Optional[HookManager], Optional[Question]]
+
+# Each run's hooks and who answers its questions, bound by the harness for the
+# length of the run. A run's own threads (and a worker that copied its context)
+# find their binding here.
+_mine: ContextVar[Optional[_Binding]] = ContextVar(
+    "ract_model_hooks_binding", default=None
+)
+# Every binding still open, newest last. Runs can overlap (a cancelled turn's
+# worker still finishing while the next turn runs); each removes only its own
+# entry when it ends, so one run ending never unbinds another, and nothing is
+# left behind. A request from a thread that carries no binding of its own,
+# made while a run with hooks is open, meets the newest such run's hooks: a
+# request inside a run is never sent past them.
+_active: List[_Binding] = []
+_active_lock = threading.Lock()
 # The request the next reply belongs to, for the after-request hooks.
 _last_request: ContextVar[Optional[Dict[str, Any]]] = ContextVar(
     "ract_model_hooks_last_request", default=None
@@ -52,13 +65,39 @@ def bound(
     hooks: Optional[HookManager], question: Optional[Question] = None
 ) -> Iterator[None]:
     """Run the model-request hooks of *hooks* for the requests made inside the block."""
-    global _bound
-    previous = _bound
-    _bound = (hooks, question) if hooks is not None else None
+    entry: _Binding = (hooks, question)
+    token = _mine.set(entry)
+    with _active_lock:
+        _active.append(entry)
     try:
         yield
     finally:
-        _bound = previous
+        with _active_lock:
+            for index in range(len(_active) - 1, -1, -1):
+                if _active[index] is entry:
+                    del _active[index]
+                    break
+        try:
+            _mine.reset(token)
+        except ValueError:
+            # Left in another context (a generator closed elsewhere): the
+            # entry above is gone, which is what decides; this one is stale.
+            _mine.set(None)
+
+
+def _binding() -> Optional[Tuple[HookManager, Optional[Question]]]:
+    """The hooks a request made here meets: its run's own, else the newest open run's."""
+    mine = _mine.get()
+    if mine is not None:
+        with _active_lock:
+            still_open = any(entry is mine for entry in _active)
+        if still_open:
+            return (mine[0], mine[1]) if mine[0] is not None else None
+    with _active_lock:
+        for hooks, question in reversed(_active):
+            if hooks is not None:
+                return hooks, question
+    return None
 
 
 def _context(event: Dict[str, Any]) -> Dict[str, str]:
@@ -82,13 +121,27 @@ def _verdict(result: Dict[str, Any]) -> str:
     return "observed"
 
 
+# What the trace says for a verdict. A hook's own words (its reason, its
+# output) are never recorded: a hook given the request text could copy it out.
+_HARNESS_REASONS = {
+    "deny": "the hook denied the request",
+    "ask": "the hook asked for approval",
+}
+
+
 def _record(phase: str, event: Dict[str, Any], results: List[Dict[str, Any]]) -> None:
     """One ``model.hook`` event per hook: its verdict, never its output."""
     from ract.trace import sink  # noqa: PLC0415
 
     for result in results:
-        reason = str(result.get("reason") or "")
-        if not reason and result.get("returncode") == -2:
+        verdict = _verdict(result)
+        reason = _HARNESS_REASONS.get(verdict, "")
+        if result.get("failure"):
+            reason = str(result["failure"])
+        elif verdict == "refused" or (
+            verdict == "deny" and result.get("returncode") == -2
+        ):
+            # Written by RACT when it refused the file, never by the hook.
             reason = str(result.get("stderr") or "")
         sink.emit(
             "model.hook",
@@ -99,7 +152,7 @@ def _record(phase: str, event: Dict[str, Any], results: List[Dict[str, Any]]) ->
                 "attempt": int(event.get("attempt") or 0),
                 "request_digest": str(event.get("request_digest", "")),
                 "response_digest": event.get("response_digest"),
-                "verdict": _verdict(result),
+                "verdict": verdict,
                 "reason": reason[:300],
                 "failure": str(result.get("failure") or "")[:300],
                 "body_given": bool(result.get("body_given", False)),
@@ -122,7 +175,7 @@ def before_request(
         "request_digest": request_digest,
     }
     _last_request.set(request)
-    binding = _bound
+    binding = _binding()
     if binding is None or not binding[0].has_hooks(BEFORE_REQUEST):
         return
     from ract import hook_system  # noqa: PLC0415
@@ -161,7 +214,7 @@ def before_request(
 
 def after_request(*, response_digest: str, usage: Dict[str, Any], raw: bytes) -> None:
     """Run the after-request hooks as observers: their output and exit are ignored."""
-    binding = _bound
+    binding = _binding()
     if binding is None:
         return
     hooks, _question = binding

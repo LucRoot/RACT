@@ -142,9 +142,9 @@ def _registry(code: str) -> McpToolRegistry:
         ("raise SystemExit(4)", "exit code 4"),
         ("print('not json')", "Failed to parse"),
         ("print('[1, 2]')", "not a JSON-RPC object"),
-        ("print('{\"result\": 5}')", "result is not an object"),
-        ("print('{\"error\": 5}')", "unknown MCP error"),
-        ('print(\'{"result": {"content": 7}}\')', "content is not a list"),
+        ('print(\'{"id": 1, "result": 5}\')', "result is not an object"),
+        ('print(\'{"id": 1, "error": 5}\')', "unknown MCP error"),
+        ('print(\'{"id": 1, "result": {"content": 7}}\')', "content is not a list"),
         ("print('[' * 100000)", "Failed to parse"),
         ("print('x' * (5 * 1024 * 1024))", "larger than"),
     ],
@@ -196,7 +196,7 @@ def test_an_mcp_client_that_raises_or_returns_garbage_denies(
 def test_a_tool_error_answer_is_not_a_server_failure(
     events: list[tuple[str, dict[str, Any]]],
 ) -> None:
-    reply = json.dumps({"result": {"content": [], "isError": True}})
+    reply = json.dumps({"id": 1, "result": {"content": [], "isError": True}})
     result = _registry(f"print({json.dumps(reply)})").call_tool("srv/echo", {})
     assert result.is_ok() and result.unwrap().is_error
     assert _kinds(events, "extension.denied") == []

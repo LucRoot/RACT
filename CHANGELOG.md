@@ -131,8 +131,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   crashes, times out, cannot start or prints a malformed or oversized answer denies the step or the
   request, as before for policy hooks, and an MCP server that crashes, times out, cannot be reached
   or gives an answer that is not a JSON-RPC object with an object result, a list of content objects
-  and at most 4 MiB now denies the tool call instead of failing with a traceback on a malformed
-  answer. Each such denial says why and is recorded in the trace as `extension.denied`. After a hook
+  and at most 4 MiB, or answers another request id, now denies the tool call instead of failing
+  with a traceback on a malformed answer. A stdio server is read with that cap and stopped with
+  every process it started at the cap, after 60 seconds or when the turn is interrupted. Each such denial says why and is recorded in the trace as `extension.denied`. After a hook
   failed, an operator at a real terminal is asked whether to allow that one step or request (default
   no); a yes is recorded as `extension.allowed_once` and covers that action only. The question is
   never put headless, and `--yolo` approves tool calls but does not override an extension's failure.
@@ -143,7 +144,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   usage, as a copy on its stdin, and never the request or reply text unless its permissions declare
   `"model_body": true`, which any other extension is refused for declaring. A hook cannot change the
   trace, the request or the reply; a before-request hook with `can_block` can deny the request (an
-  allow changes nothing, an error denies), and each verdict is recorded as `model.hook`. With no
+  allow changes nothing, an error denies, an interrupted turn stops it and denies), other hooks
+  are observers stopped after 5 seconds, and each verdict is recorded as `model.hook`, never the
+  hook's output. Runs that overlap keep their own hooks. With no
   such hook nothing runs, so a run without hooks is unchanged.
 - A destructive-command floor (V7-R07): for the programs `docs/SECURITY.md` lists (delete, wipe,
   move, overwrite, download, extract and permission programs, also through `busybox` or `npx`),

@@ -26,7 +26,7 @@ def test_stdio_client_parses_tool_list():
         "result": {"tools": [{"name": "read_file", "description": "Read a file"}]},
     }
     with patch(
-        "ract.mcp_adapter.subprocess.run",
+        "ract.mcp_adapter._run_server",
         return_value=__import__("subprocess").CompletedProcess(
             args=["echo"],
             returncode=0,
@@ -55,7 +55,7 @@ def test_stdio_client_parses_tool_call():
         "result": {"content": [{"type": "text", "text": "hello"}]},
     }
     with patch(
-        "ract.mcp_adapter.subprocess.run",
+        "ract.mcp_adapter._run_server",
         return_value=__import__("subprocess").CompletedProcess(
             args=["echo"],
             returncode=0,
@@ -162,6 +162,10 @@ class _FakeSseStream:
 
     def iter_lines(self):
         return iter(self._lines)
+
+    def iter_bytes(self):
+        # The client reads bytes with a cap (V7-R02) and splits the lines itself.
+        return iter([(line + "\n").encode("utf-8") for line in self._lines])
 
     def raise_for_status(self) -> None:
         pass

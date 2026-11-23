@@ -117,6 +117,10 @@ def settle_failures(
         name = str(result.get("name", "?"))
         label = f"policy hook {name}" if kind == POLICY_HOOK else f"model hook {name}"
         record_denied(kind, name, str(failure), action)
+        if result.get("interrupted"):
+            # The turn was cancelled: nothing to offer, the action stays denied.
+            settled.append(result)
+            continue
         if offer_override(kind, name, str(failure), action, ask, label=label):
             settled.append({**result, "decision": "allow", "allowed_once": True})
         else:

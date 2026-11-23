@@ -1191,7 +1191,9 @@ server on a tool call (`src/ract/mcp_adapter.py`,
 exit, a timeout, a command that could not start, output past the cap, an
 answer that is not one JSON object or has no known decision, an MCP server
 that cannot be reached, and an MCP answer that is malformed or larger than
-4 MiB. A clean deny from a hook is a verdict, not a failure, and is not
+4 MiB, or answers another JSON-RPC request id, and a hook or stdio server
+stopped because its turn was interrupted (that is a denial with no
+override question). A clean deny from a hook is a verdict, not a failure, and is not
 recorded here. Fields: `extension_kind` (string: `policy_hook`,
 `model_hook` or `mcp_server`), `extension` (string, at most 64 characters:
 the hook or server name), `failure` (string, at most 300 characters,
@@ -1212,7 +1214,8 @@ it gave no usable answer to allow. Fields: as `extension.denied`, plus
 
 Added in schema_version 12 (V7-R22). One per hook that ran (or was refused)
 before or after a model request (`src/ract/model_hooks.py`); nothing is
-emitted when no such hook exists. The hook's output is never recorded.
+emitted when no such hook exists. Nothing the hook printed is recorded,
+its stated reason included: every text field is written by RACT.
 Fields: `phase` (`before-request` or `after-request`), `hook` (string, its
 name), `request_id` (string, 16 hex characters, made by the harness for
 the request; the after-request event carries the id of the request it
@@ -1220,12 +1223,16 @@ answers), `attempt` (int), `request_digest` (hex, as in `model.request`),
 `response_digest` (hex, or null before the request), `verdict` (`allow`,
 `deny` or `ask` for a before-request policy hook; `observed` for any other
 hook that ran, whose output and exit are ignored; `refused` for a hook that
-was not run), `reason` (string, at most 300 characters), `failure`
-(string, at most 300 characters; empty unless the policy hook failed, which
-is a denial), `body_given` (bool; true only when the hook declared
-`model_body: true` and was given the request or reply text). A denied
-request writes no `model.request` (nothing was sent); its `model.hook`
-carries the digest it would have had.
+was not run), `reason` (string, at most 300 characters: `the hook denied
+the request`, `the hook asked for approval`, the failure, or why RACT
+refused the hook file; empty otherwise), `failure` (string, at most 300
+characters; empty unless the hook failed: for a policy hook that is a
+denial, for an observer it is recorded and changes nothing; an observer
+that runs past 5 seconds is stopped and recorded as timed out),
+`body_given` (bool; true only when the hook declared `model_body: true`
+and was given the request or reply text). A denied request writes no
+`model.request` (nothing was sent); its `model.hook` carries the digest it
+would have had.
 
 ### `tool.invocation.pre`: `repairs` (schema_version 12)
 

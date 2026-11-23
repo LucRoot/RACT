@@ -20,6 +20,18 @@ MAX_HOOK_FILE_BYTES = 16 * 1024
 # whose stdout is longer is a denial.
 MAX_HOOK_OUTPUT_CHARS = 16 * 1024
 HOOK_TIMEOUT_SECONDS = 30
+# V7-R02, V7-R22: a model-request observer hook gets at most this long, so an
+# observer cannot stall a run (a policy hook keeps HOOK_TIMEOUT_SECONDS). A
+# hooks folder can be given a shorter limit, never a longer one.
+OBSERVER_TIMEOUT_SECONDS = 5.0
+# How often a running hook checks whether its turn was cancelled.
+_CANCEL_POLL_SECONDS = 0.2
+
+
+class HookInterrupted(Exception):
+    """A hook stopped because its turn was cancelled; the action it guarded is denied."""
+
+
 _REQUIRED_KEYS = frozenset({"phase", "name", "command"})
 _OPTIONAL_KEYS = frozenset({"can_block", "permissions"})
 _HOOK_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
@@ -247,27 +259,51 @@ def ask_operator(question: str) -> bool | None:
         return False
 
 
+def _turn_cancelled() -> bool:
+    """True once the turn this runs in was interrupted (Ctrl-C) or cancelled."""
+    from ract import turn_context  # noqa: PLC0415
+
+    return turn_context.cancelled() or turn_context.stop_requested()
+
+
 def _run_bounded(
-    command: List[str], env: Dict[str, str], stdin_bytes: bytes | None = None
+    command: List[str],
+    env: Dict[str, str],
+    stdin_bytes: bytes | None = None,
+    *,
+    timeout: float | None = None,
+    out_limit: int | None = None,
+    err_limit: int | None = None,
+    cwd: Any = None,
+    cancelled: Any = _turn_cancelled,
 ) -> tuple[int, str, str, bool]:
     """Run *command* keeping at most the output cap of each stream (P2: bounded memory).
 
-    The hook gets no terminal: stdin is empty (or, for a model-request hook,
-    *stdin_bytes*, a copy of the event, after which it is closed), and it runs in a session of its own
-    (POSIX) or with no console (Windows), so it cannot type into a later prompt. A
-    hook that prints past the cap is stopped and its result says so. When it ends,
-    is stopped or times out, its whole process tree is stopped, so a child it left
-    behind neither holds the output pipes nor outlives it. Undecodable bytes are
-    replaced, never raised. A flood on stderr stops the hook as stdout would.
+    The hook gets no terminal: stdin is empty (or *stdin_bytes*, after which it
+    is closed), and it runs in a session of its own (POSIX) or with no console
+    (Windows), so it cannot type into a later prompt. A process that prints
+    past the cap (*out_limit* and *err_limit* bytes, by default the hook output
+    cap) is stopped and the result says so. When it ends, is stopped, times out
+    (*timeout* seconds, ``TimeoutExpired``) or its turn is cancelled
+    (*cancelled* returns True, ``HookInterrupted``), its whole process tree is
+    stopped, so a child it left behind neither holds the output pipes nor
+    outlives it. Undecodable bytes are replaced, never raised.
     """
     import threading  # noqa: PLC0415
+    import time  # noqa: PLC0415
 
     from ract.executor import process_group  # noqa: PLC0415
 
-    limit = MAX_HOOK_OUTPUT_CHARS * 4 + 1  # bytes; enough for the cap in any encoding
+    default_limit = MAX_HOOK_OUTPUT_CHARS * 4 + 1  # bytes; the cap in any encoding
+    limits = {
+        "out": default_limit if out_limit is None else out_limit,
+        "err": default_limit if err_limit is None else err_limit,
+    }
+    wait_for = HOOK_TIMEOUT_SECONDS if timeout is None else timeout
     handle = process_group.spawn(
         command,
         env=env,
+        cwd=cwd,
         stdin=subprocess.DEVNULL if stdin_bytes is None else subprocess.PIPE,
         extra_creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
@@ -309,7 +345,7 @@ def _run_bounded(
                 return
             if not chunk:
                 return
-            room = limit - len(kept[key])
+            room = limits[key] - len(kept[key])
             if room > 0:
                 kept[key] += chunk[:room]
             if len(chunk) > room:
@@ -323,11 +359,22 @@ def _run_bounded(
     ]
     for reader in readers:
         reader.start()
+    deadline = time.monotonic() + wait_for
     try:
-        returncode = proc.wait(timeout=HOOK_TIMEOUT_SECONDS)
-    except subprocess.TimeoutExpired:
-        stop_tree()
-        raise
+        while True:
+            remaining = deadline - time.monotonic()
+            try:
+                returncode = proc.wait(
+                    timeout=max(0.0, min(_CANCEL_POLL_SECONDS, remaining))
+                )
+                break
+            except subprocess.TimeoutExpired:
+                if cancelled is not None and cancelled():
+                    stop_tree()
+                    raise HookInterrupted() from None
+                if time.monotonic() >= deadline:
+                    stop_tree()
+                    raise
     finally:
         for reader in readers:
             reader.join(timeout=1)
@@ -375,10 +422,19 @@ class HookManager:
     """
 
     base_dir: Path = field(default_factory=lambda: Path(".ract/hooks"))
+    # Seconds a model-request observer hook may run; never above the default.
+    observer_timeout: float = OBSERVER_TIMEOUT_SECONDS
 
     def __post_init__(self) -> None:
         self.base_dir = Path(self.base_dir)
         self.base_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            wanted = float(self.observer_timeout)
+        except (TypeError, ValueError):
+            wanted = OBSERVER_TIMEOUT_SECONDS
+        if not wanted > 0:
+            wanted = OBSERVER_TIMEOUT_SECONDS
+        self.observer_timeout = min(wanted, OBSERVER_TIMEOUT_SECONDS)
 
     def _hook_path(self, phase: str, name: str) -> Path:
         return self.base_dir / f"{phase}_{name}.json"
@@ -522,12 +578,18 @@ class HookManager:
                 stdin_bytes = json.dumps(given).encode("utf-8")
             stdout = ""
             over = False
+            interrupted = False
+            observer = not policy and phase in MODEL_PHASES
+            limit = self.observer_timeout if observer else HOOK_TIMEOUT_SECONDS
             try:
                 returncode, stdout, stderr, over = _run_bounded(
-                    hook["command"], hook_env, stdin_bytes=stdin_bytes
+                    hook["command"], hook_env, stdin_bytes=stdin_bytes, timeout=limit
                 )
             except subprocess.TimeoutExpired:
-                returncode, stderr = -1, f"timed out after {HOOK_TIMEOUT_SECONDS}s"
+                returncode, stderr = -1, f"timed out after {limit:g}s"
+            except HookInterrupted:
+                interrupted = True
+                returncode, stderr = -4, "stopped: the turn was interrupted"
             except FileNotFoundError as exc:
                 returncode, stderr = 127, str(exc)
             except (OSError, ValueError) as exc:
@@ -541,14 +603,31 @@ class HookManager:
                 result["stdout"] += (
                     "\n[the hook printed more than the output cap and was stopped]"
                 )
+            failure = _failure_of(stdout, returncode)
+            if over:
+                failure = "the hook printed more than the output cap and was stopped"
+            elif interrupted:
+                failure = "the hook was stopped because the turn was interrupted"
+            elif returncode == -1:
+                failure = f"the hook timed out after {limit:g}s"
             if policy:
                 decision, reason = _decision_from(stdout, returncode)
+                if failure:
+                    decision, reason = "deny", failure
                 result.update(
                     can_block=True, decision=decision, reason=_kept(reason)[:500]
                 )
-                failure = _failure_of(stdout, returncode)
                 if failure:
                     result["failure"] = failure
+                if interrupted:
+                    result["interrupted"] = True
+            elif observer and (over or interrupted or returncode != 0):
+                # Recorded, never acted on: an observer cannot deny.
+                result["failure"] = (
+                    failure
+                    if over or interrupted or returncode == -1
+                    else f"the hook exited {returncode}"
+                )
             results.append(result)
 
         return results
