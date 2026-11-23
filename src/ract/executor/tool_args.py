@@ -17,6 +17,7 @@ enum can never force a tool call where none is wanted.
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -27,7 +28,10 @@ from ract.executor.tool_gate import ToolArgSchema
 FINISHED = "finished"
 FINISHED_TEXT = "no tool, I am finished"
 
-_INT = re.compile(r"[+-]?\d+")
+_INT = re.compile(r"[+-]?\d{1,18}")
+# A coercion is only for short, exact text: a longer number stays as given (and
+# the schema check refuses it), so no coercion can raise or become infinite.
+_MAX_NUMBER_TEXT = 40
 _FLOAT = re.compile(r"[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?")
 
 
@@ -45,10 +49,15 @@ def _coerce(value: Any, want: type) -> tuple[bool, Any]:
     """Return (changed, value) for one simple coercion; unchanged when the text is not exact."""
     if isinstance(value, str):
         text = value.strip()
+        if len(text) > _MAX_NUMBER_TEXT:
+            return False, value
         if want is int and _INT.fullmatch(text):
             return True, int(text)
         if want is float and _FLOAT.fullmatch(text):
-            return True, float(text)
+            number = float(text)
+            if math.isfinite(number):
+                return True, number
+            return False, value
         if want is bool and text.lower() in ("true", "false"):
             return True, text.lower() == "true"
     if want is float and isinstance(value, int) and not isinstance(value, bool):

@@ -28,8 +28,8 @@ from ract.tool_calls import (
 )
 
 TOOLS = [
-    ToolSignature("read_file", frozenset({"file_path", "offset", "limit"})),
-    ToolSignature("grep", frozenset({"pattern", "path"})),
+    ToolSignature("read_file", frozenset({"file_path", "offset", "limit"}), True),
+    ToolSignature("grep", frozenset({"pattern", "path"}), True),
     ToolSignature("write_file", frozenset({"file_path", "content"})),
     ToolSignature("write_notes", frozenset({"text"})),
 ]
@@ -334,7 +334,7 @@ def test_unknown_tool_and_unknown_key_are_refused() -> None:
 
 
 def test_ambiguous_key_is_refused() -> None:
-    tools = [ToolSignature("copy", frozenset({"src_path", "dst_path"}))]
+    tools = [ToolSignature("copy", frozenset({"src_path", "dst_path"}), True)]
     result = extract(_resp('{"name": "copy", "arguments": {"path": "a"}}'), tools)
     assert "matches more than one argument" in (result.error or "")
 
@@ -602,7 +602,7 @@ def test_j3_streamed_fragmented_calls_are_accumulated_and_extracted(
     server = fake_model_server("j3_ask_code")
     msgs = [{"role": "user", "content": "where is the config loader?"}]
     tools = [
-        ToolSignature("grep", frozenset({"pattern", "path"})),
+        ToolSignature("grep", frozenset({"pattern", "path"}), True),
         ToolSignature("read_file", frozenset({"path", "offset", "limit"})),
     ]
     first = extract(_stream(server, msgs), tools).unwrap()

@@ -30,8 +30,11 @@ harness checks the step (T1).
 
 from __future__ import annotations
 
+import dataclasses
+import hashlib
 import itertools
 import json
+import os
 import re
 import time
 from collections.abc import Callable
@@ -40,6 +43,9 @@ from pathlib import Path
 from typing import Any
 
 from ract import turn_context, wall_clock
+from ract.core.threat_model import CapabilityTier
+from ract.executor.loop_detection import Call, LoopDetector, Observation, digest_of
+from ract.executor.tool_args import FINISHED, FINISHED_TEXT, choice_options, repair_call
 from ract.executor.tool_gate import (
     ToolArgSchema,
     ToolArgSpec,
@@ -87,11 +93,17 @@ class LoopBudgets:
 
 def tool_lines(tools: dict[str, Any] | None = None) -> str:
     """One ``- name(args)`` line per tool (the answer loop's set by default)."""
+    specs = tools if tools is not None else answer_tools()
     lines = []
-    for spec in (tools if tools is not None else answer_tools()).values():
+    # V7-R21: the list of choices always ends with the option to call no tool.
+    for name in choice_options(specs):
+        if name == FINISHED:
+            lines.append(f'- {FINISHED_TEXT}: reply with {{"final": "..."}}')
+            continue
+        spec = specs[name]
         fields = ", ".join(
-            f"{name}{'' if info.is_required() else '?'}"
-            for name, info in spec.args_model.model_fields.items()
+            f"{field}{'' if info.is_required() else '?'}"
+            for field, info in spec.args_model.model_fields.items()
         )
         lines.append(f"- {spec.name}({fields})")
     return "\n".join(lines)
@@ -172,7 +184,11 @@ def answer_tools() -> dict[str, Any]:
 
 def _signatures(tools: dict[str, Any] | None = None) -> list[ToolSignature]:
     return [
-        ToolSignature(spec.name, frozenset(spec.args_model.model_fields))
+        ToolSignature(
+            spec.name,
+            frozenset(spec.args_model.model_fields),
+            repair_keys=not spec.mutates and spec.tier is CapabilityTier.TIER_0_READ,
+        )
         for spec in (tools if tools is not None else answer_tools()).values()
     ]
 
@@ -325,14 +341,20 @@ def _run_call(
     tools: dict[str, Any] | None = None,
     facts_out: list[dict[str, Any]] | None = None,
     root: Path | None = None,
+    contract_repairs: tuple[str, ...] = (),
 ) -> tuple[bool, str, str | None]:
     """Run one call through the gate; report it; return (ok, text, hint).
+
+    *contract_repairs* are the tool-contract repairs already applied to
+    *call*'s arguments (V7-R21); they are reported with the call.
 
     A successful call's facts are appended to *facts_out* with its tool name.
     """
     call_id = f"t{next(ids)}"
     summary = _summary(call)
     spec = (tools if tools is not None else answer_tools()).get(call.name)
+    arguments = {k: v for k, v in call.arguments.items() if v is not None}
+    repairs = [str(r) for r in call.repairs] + list(contract_repairs)
     turn_context.report(
         "tool.call.started",
         {
@@ -340,12 +362,11 @@ def _run_call(
             "tool": call.name,
             "tier": _shown_tier(spec, call, root),
             "summary": summary,
-            "repairs": [str(r) for r in call.repairs],
+            "repairs": repairs,
             "rung": call.rung,
         },
     )
     started = time.monotonic()
-    arguments = {k: v for k, v in call.arguments.items() if v is not None}
     truncated = False
     try:
         rooted: Rooted[ToolResult] = gate.invoke(call.name, arguments)
@@ -435,6 +456,75 @@ def _shown_tier(spec: Any, call: ToolCall, root: Path | None) -> str:
         return call_tier(spec, args, root).value
     except (ValueError, ToolRefused):
         return spec.tier.value
+
+
+def _spec_of(call: ToolCall, tools: dict[str, Any] | None) -> Any:
+    return (tools if tools is not None else answer_tools()).get(call.name)
+
+
+def _contract(
+    call: ToolCall, tools: dict[str, Any]
+) -> tuple[ToolCall, tuple[str, ...]]:
+    """V7-R21: a read tool's call after the deterministic repairs, and the repairs.
+
+    Only a tool that does not write and is declared tier 0 is repaired (an
+    unknown key stripped, short exact text coerced), and only when the result
+    then validates; any other call is returned as the model sent it, so the
+    tier gate and every approval see exactly the model's arguments.
+    """
+    spec = tools.get(call.name)
+    if spec is None or spec.mutates or spec.tier is not CapabilityTier.TIER_0_READ:
+        return call, ()
+    arguments = {k: v for k, v in call.arguments.items() if v is not None}
+    outcome = repair_call(_gate_schema(spec), arguments, risky=False)
+    if not outcome.ok or not outcome.repairs:
+        return call, ()
+    return dataclasses.replace(call, arguments=outcome.args), outcome.repairs
+
+
+def _loop_call(call: ToolCall) -> Call:
+    """The loop detector's view of a call: the tool and a digest of the
+    arguments that run (an absent and a null argument are the same call)."""
+    arguments = {k: v for k, v in call.arguments.items() if v is not None}
+    try:
+        args_digest = digest_of(arguments)
+    except (TypeError, ValueError, RecursionError):
+        # Arguments JSON cannot hold (a set, a NaN): digest a stable text form.
+        args_digest = _text_digest(
+            repr(sorted(arguments.items(), key=lambda kv: kv[0]))
+        )
+    return Call(tool_id=call.name, args_digest=args_digest)
+
+
+def _text_digest(text: str) -> str:
+    return hashlib.sha256(str(text).encode("utf-8", "surrogatepass")).hexdigest()
+
+
+def _edit_paths(
+    call: ToolCall, tools: dict[str, Any] | None, root: Path | None
+) -> tuple[str, ...]:
+    """The files a writing call changes, each in one spelling, for the edit count.
+
+    The write tools' own target list is used (so a patch or a move counts
+    every file it touches), and each path is normalised against the
+    workspace, so ``a.py``, ``./a.py`` and ``src/../a.py`` are one file.
+    """
+    spec = _spec_of(call, tools)
+    if spec is None or not spec.mutates:
+        return ()
+    from ract.tools.write import targets  # noqa: PLC0415
+
+    try:
+        validated = spec.args_model.model_validate(call.arguments)
+        raw_paths = targets(spec.name, validated)
+    except Exception:  # noqa: BLE001 -- fallback: the gate refused this call, so nothing was written
+        return ()
+    base = str(root) if root is not None else "."
+    names = [
+        os.path.normcase(os.path.realpath(os.path.join(base, str(raw))))
+        for raw in raw_paths
+    ]
+    return tuple(dict.fromkeys(names))
 
 
 def _stopped(why: str, hint: str) -> Rooted[str]:
@@ -600,6 +690,9 @@ def _drive(
     gate = _gate(root, budgets, tools, approve_tier_2)
     signatures = _signatures(tools)
     guard = LoopGuard()
+    # V7-R14: repeats are judged on the call AND its result, so polling whose
+    # output changes is not a loop; a loop stops the step for the operator.
+    detector = LoopDetector()
     ids = itertools.count(1)
     deadline = time.monotonic() + budgets.max_wall_seconds
     reformat_tried = False
@@ -685,11 +778,9 @@ def _drive(
                     blocks.append(_result_block(call, False, wall_stop))
                     summarize = True
                     break
-                stop = guard.record_call(call)
-                if stop:
-                    blocks.append(_result_block(call, False, stop))
-                    summarize = True
-                    break
+                call, contract_repairs = _contract(
+                    call, tools if tools is not None else answer_tools()
+                )
                 wrong = _malformed(call, tools if tools is not None else answer_tools())
                 if wrong is not None:
                     # B-140: said to the model once, plainly; three end the step.
@@ -705,7 +796,9 @@ def _drive(
                         )
                     continue
                 before = len(facts_out) if facts_out is not None else 0
-                ok, text, _hint = _run_call(gate, call, ids, tools, facts_out, root)
+                ok, text, _hint = _run_call(
+                    gate, call, ids, tools, facts_out, root, contract_repairs
+                )
                 if work is not None:
                     work.tool_calls += 1
                     work.changes += [
@@ -715,6 +808,45 @@ def _drive(
                     ]
                     _note_written(work.changes)
                     failed = not ok
+                loop_call = _loop_call(call)
+                spec = _spec_of(call, tools)
+                writes = bool(spec is not None and spec.mutates)
+                # A write replies with the same short text whatever it wrote,
+                # so its observation is the reply plus the call: different
+                # writes differ, an identical repeat does not. A refusal keeps
+                # its plain text, so five different calls refused alike (a spent
+                # budget, say) are stagnation.
+                seen = (
+                    text if not (ok and writes) else f"{text} | {loop_call.args_digest}"
+                )
+                verdict = detector.observe(
+                    loop_call,
+                    Observation(result_digest=_text_digest(seen)),
+                    edit_paths=_edit_paths(call, tools, root) if ok else (),
+                )
+                if verdict.stop:
+                    turn_context.report(
+                        "notice",
+                        {"text": verdict.ask_text, "reason": verdict.reason},
+                    )
+                if verdict.stop and work is None:
+                    # A read-only answer: no more tools; the model answers from
+                    # what it has read (one turn, never a retry). The operator
+                    # sees the notice above.
+                    blocks.append(_result_block(call, ok, text))
+                    blocks.append(
+                        "[RACT's own message]\nTool use has stopped: "
+                        + verdict.model_text
+                    )
+                    summarize = True
+                    break
+                if verdict.stop:
+                    # The step agent loop changes files: the step stops and the
+                    # operator decides; nothing retries on its own.
+                    return _stopped(
+                        verdict.ask_text,
+                        "look at the last tool calls, then ask again to go on",
+                    )
                 if not ok and guard.record_failure(call, text):
                     summarize = True
                 blocks.append(_result_block(call, ok, text))
