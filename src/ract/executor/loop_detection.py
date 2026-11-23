@@ -25,20 +25,20 @@ HISTORY = 32
 
 _ASK = {
     "identical_repeat": (
-        "The same call returned the same result {n} times in a row. "
-        "The run has stopped. Ask the operator whether to go on."
+        "The same tool call returned the same result {n} times in a row. "
+        "RACT stopped the step; it goes on only if you ask again."
     ),
     "alternation": (
-        "Two calls alternate with the same results each time. "
-        "The run has stopped. Ask the operator whether to go on."
+        "Two tool calls alternate with the same results each time. "
+        "RACT stopped the step; it goes on only if you ask again."
     ),
     "stagnation": (
-        "Many different calls returned the same output. "
-        "The run has stopped. Ask the operator whether to go on."
+        "Several different tool calls returned the same output. "
+        "RACT stopped the step; it goes on only if you ask again."
     ),
     "file_edits": (
-        "One file was edited more than {n} times. "
-        "The run has stopped. Ask the operator whether to go on."
+        "One file was edited more than {n} times in this step. "
+        "RACT stopped the step; it goes on only if you ask again."
     ),
 }
 

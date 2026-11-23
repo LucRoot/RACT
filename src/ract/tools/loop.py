@@ -40,6 +40,9 @@ from pathlib import Path
 from typing import Any
 
 from ract import turn_context, wall_clock
+from ract.core.threat_model import CapabilityTier
+from ract.executor.loop_detection import Call, LoopDetector, Observation, digest_of
+from ract.executor.tool_args import repair_call
 from ract.executor.tool_gate import (
     ToolArgSchema,
     ToolArgSpec,
@@ -333,6 +336,18 @@ def _run_call(
     call_id = f"t{next(ids)}"
     summary = _summary(call)
     spec = (tools if tools is not None else answer_tools()).get(call.name)
+    arguments = {k: v for k, v in call.arguments.items() if v is not None}
+    # V7-R21: a read tool's arguments get only deterministic repairs (unknown
+    # keys stripped, exact text coerced) and are validated again; a risky tool
+    # (one that writes, or any tool above tier 0) is never repaired, and a call
+    # the repair cannot make valid goes to the gate unchanged to be refused.
+    repairs = [str(r) for r in call.repairs]
+    if spec is not None:
+        risky = bool(spec.mutates) or spec.tier is not CapabilityTier.TIER_0_READ
+        outcome = repair_call(_gate_schema(spec), arguments, risky=risky)
+        if outcome.ok and outcome.repairs:
+            arguments = outcome.args
+            repairs += list(outcome.repairs)
     turn_context.report(
         "tool.call.started",
         {
@@ -340,12 +355,11 @@ def _run_call(
             "tool": call.name,
             "tier": _shown_tier(spec, call, root),
             "summary": summary,
-            "repairs": [str(r) for r in call.repairs],
+            "repairs": repairs,
             "rung": call.rung,
         },
     )
     started = time.monotonic()
-    arguments = {k: v for k, v in call.arguments.items() if v is not None}
     truncated = False
     try:
         rooted: Rooted[ToolResult] = gate.invoke(call.name, arguments)
@@ -435,6 +449,34 @@ def _shown_tier(spec: Any, call: ToolCall, root: Path | None) -> str:
         return call_tier(spec, args, root).value
     except (ValueError, ToolRefused):
         return spec.tier.value
+
+
+def _loop_call(call: ToolCall) -> Call:
+    """The loop detector's view of a call: the tool and a digest of its arguments."""
+    try:
+        args_digest = digest_of(call.arguments)
+    except (TypeError, ValueError, RecursionError):
+        # Arguments JSON cannot hold (a set, a NaN): digest a stable text form.
+        args_digest = _text_digest(LoopGuard.key(call))
+    return Call(tool_id=call.name, args_digest=args_digest)
+
+
+def _text_digest(text: str) -> str:
+    import hashlib
+
+    return hashlib.sha256(str(text).encode("utf-8", "surrogatepass")).hexdigest()
+
+
+def _edit_path(call: ToolCall, tools: dict[str, Any] | None) -> str | None:
+    """The file a writing call edits, for the per-file edit count; None otherwise."""
+    spec = (tools if tools is not None else answer_tools()).get(call.name)
+    if spec is None or not spec.mutates:
+        return None
+    for key in ("file_path", "path"):
+        value = call.arguments.get(key)
+        if isinstance(value, str) and value:
+            return value
+    return None
 
 
 def _stopped(why: str, hint: str) -> Rooted[str]:
@@ -600,6 +642,9 @@ def _drive(
     gate = _gate(root, budgets, tools, approve_tier_2)
     signatures = _signatures(tools)
     guard = LoopGuard()
+    # V7-R14: repeats are judged on the call AND its result, so polling whose
+    # output changes is not a loop; a loop stops the step for the operator.
+    detector = LoopDetector()
     ids = itertools.count(1)
     deadline = time.monotonic() + budgets.max_wall_seconds
     reformat_tried = False
@@ -685,11 +730,6 @@ def _drive(
                     blocks.append(_result_block(call, False, wall_stop))
                     summarize = True
                     break
-                stop = guard.record_call(call)
-                if stop:
-                    blocks.append(_result_block(call, False, stop))
-                    summarize = True
-                    break
                 wrong = _malformed(call, tools if tools is not None else answer_tools())
                 if wrong is not None:
                     # B-140: said to the model once, plainly; three end the step.
@@ -715,6 +755,37 @@ def _drive(
                     ]
                     _note_written(work.changes)
                     failed = not ok
+                loop_call = _loop_call(call)
+                edit_path = _edit_path(call, tools)
+                # A write replies with the same short text whatever it wrote,
+                # so its observation is the reply plus what it was asked to
+                # write: different writes differ, an identical repeat does not.
+                seen = (
+                    text if edit_path is None else f"{text} | {loop_call.args_digest}"
+                )
+                verdict = detector.observe(
+                    loop_call,
+                    Observation(result_digest=_text_digest(seen)),
+                    edit_path=edit_path,
+                )
+                if verdict.stop and work is None:
+                    # A read-only answer: no more tools; the model answers from
+                    # what it has read (one turn, never a retry).
+                    blocks.append(_result_block(call, ok, text))
+                    blocks.append(_result_block(call, False, verdict.ask_text))
+                    summarize = True
+                    break
+                if verdict.stop:
+                    # The step agent loop changes files: the step stops and the
+                    # operator decides; nothing retries on its own.
+                    turn_context.report(
+                        "notice",
+                        {"text": verdict.ask_text, "reason": verdict.reason},
+                    )
+                    return _stopped(
+                        verdict.ask_text,
+                        "look at the last tool calls, then ask again to go on",
+                    )
                 if not ok and guard.record_failure(call, text):
                     summarize = True
                 blocks.append(_result_block(call, ok, text))

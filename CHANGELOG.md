@@ -88,6 +88,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   response text. Every string is redacted before it is written. A trace that cannot be written, or
   that would pass 64 MiB, stops the run with outcome error; RACT never deletes a trace.
   `ract trace` and `ract verify --run` find a run by its id. `docs/EVENTS.md` is now schema 12.
+- Loop detection in the agent loops (V7-R14): a repeat is judged on the tool call and its result,
+  so polling whose output changes goes on. The same call with the same result three times, two
+  calls alternating with unchanged results, five different calls with one output, or one file
+  edited more than eight times in a step stops the step and leaves the decision to you; the
+  read-only answer loop instead gets one turn without tools to answer from what it read.
+- The weak-model tool contract (V7-R21): a read tool's arguments get only deterministic repairs
+  (an unknown key stripped; short, exact text turned into a whole number, a finite decimal, true or
+  false), each recorded on the tool call, and are checked again; a tool that writes, or any tool
+  above tier 0, is never repaired.
 - `ract trace inspect <run>` (v0.7 WP1, V7-12) prints one run's timeline at 80, 60 or 40 columns: the
   steps, the requests by purpose with token counts, the gate decisions and the halt cause; `--json`
   gives the same facts as one document. `--model-view STEP[.N]` shows one request of a step: its
