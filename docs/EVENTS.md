@@ -1168,6 +1168,23 @@ built-in check refused it), `rule` (string, at most 200 characters: the
 rule that decided, or empty), `reason` (string, at most 300 characters),
 `argv_digest` (string, SHA-256 of the command's canonical JSON; the command
 itself is in the command record, not here).
+
+### `check.copied`
+
+Added in schema_version 12. Emitted by `src/ract/check_copy.py` once for
+each acceptance check the harness runs itself (a claim in a summary that a
+check passes, or the tests a request names), after the check ends. The
+check runs in a read-only copy of the step's result outside the folder the
+tools work in. Fields: `source` (string, at most 200 characters: `claim:
+tests`, `claim: lint`, `claim: build` or `named tests`), `outcome` (string:
+`copied`, or `not_run` when no copy could be made and so nothing ran),
+`reason` (string, at most 300 characters; empty when copied), `files`
+(int, files copied), `bytes` (int), `skipped` (int: links, `.git`, `.ract`,
+virtual environments and cache folders left out), `tree_digest` (hex,
+SHA-256 over each copied file's path and content digest; empty when not
+copied), `removed` (string: `removed`, `not removed`, or empty when no
+folder was made).
+
 ### `loop.stopped`
 
 Added in schema_version 12 (V7-R14). Emitted by the agent loops

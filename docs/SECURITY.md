@@ -93,6 +93,49 @@ and says why. Each tier-3 decision is recorded in
 the run's trace as `policy.decided`, naming the layer and the rule. There is
 no organisation layer above the user in this release.
 
+## Protected files and the step check
+
+A write to a control file (RACT's guidance files, `ract.yaml`, the prompts
+folder), to CI configuration (`.github/workflows/`, `.gitlab-ci.yml`,
+`azure-pipelines.yml`, `.circleci/`, `Jenkinsfile`, `.travis.yml`,
+`bitbucket-pipelines.yml`) or to other files a program acts on by itself is
+tier 2. So is changing, moving or deleting a test file that is already
+there: a file in a `tests`, `test` or `__tests__` folder, `test_*.py`,
+`*_test.py`, `conftest.py`, `pytest.ini`, `tox.ini`, `noxfile.py`, and
+`*.test.*` or `*.spec.*` files. Creating a new test file is an ordinary
+write, so writing tests first is not slowed. A tier-2 write asks you in
+every file-change mode: "auto-accept" accepts ordinary edits and still asks
+for these, whether the step works through the tools or writes its file in
+one reply. Where nobody can answer (headless, `--yolo`) it is refused and
+recorded as a denial.
+
+A step that writes a file declares it (its target). When the step works
+through the tools, every file its write calls touched and every file its own
+commands changed is compared with that target; a file outside it fails the
+step, names the files, and nothing is applied. A step whose target is a test
+file may also create new test files, but not change existing ones. A step
+with no declared target (a request run as one step) is not judged by this
+rule.
+
+When the harness runs a step's acceptance check itself (a claim that tests,
+lint or a build pass, or the tests a request names), it runs the command in
+a copy of the step's result made in a temporary folder outside the folder
+the tools work in, with every copied file read-only where the platform
+allows. The copy leaves out `.git`, `.ract`, virtual environments and cache
+folders, and does not follow links; it is bounded (20,000 files, 512 MiB,
+60 seconds to make) and removed afterwards. Each copy is recorded as a
+`check.copied` trace event. When no copy can be made the check is not run,
+and the reason says so; it is never run in place. The model's own
+`run_tests` still runs in the step's folder.
+
+`verify.held_out` in `ract.yaml` lists checks the model is never shown (see
+`HARNESS.md`). The read tools refuse to read them and leave them out of
+listings, searches and the repository map, the write tools refuse to change
+them, and the model's `run_tests` refuses to name them. Not built: the
+context files a single-reply step is given do not consult this list, and a
+model's `run_tests` without names runs the grant's whole test rule, held-out
+tests included, and shows their output.
+
 ## Commands that delete or overwrite
 
 A command the model proposes runs as a list of words, never through a shell,

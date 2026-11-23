@@ -10,6 +10,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Protected files and a locked check. Changing, moving or deleting a test file that exists, and
+  any write to CI configuration (now also `.gitlab-ci.yml`, `azure-pipelines.yml`, `.circleci/`,
+  `Jenkinsfile`, `.travis.yml`, `bitbucket-pipelines.yml`) or RACT's own configuration, is tier 2:
+  it asks in every file-change mode, auto-accept included, also for a step that writes its file in
+  one reply, and is refused and recorded as a denial where nobody can answer. Creating a new test
+  file stays an ordinary write. A step that works through the tools and changes files outside its
+  declared target fails, naming them, and nothing is applied (a step writing a test file may create
+  new test files; a step with no declared target is not judged). The harness's own acceptance check
+  runs in a read-only copy of the step's result outside the tools' folder, recorded as a
+  `check.copied` trace event; without a copy it is not run. `verify.held_out` in `ract.yaml` lists
+  checks the read, write and test tools never show to or take from the model.
 - A claim that the tests pass, lint is clean or the build works now needs a receipt: a passing
   run of the same kind that the harness recorded after the last change. Each command record keeps
   when it started (UTC), the files it changed, and for a test run the passed, failed and skipped

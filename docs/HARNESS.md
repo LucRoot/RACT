@@ -26,9 +26,23 @@ providers:
     api_key: ${OPENAI_API_KEY}
 
 prompts_dir: prompts
+
+verify:
+  held_out:
+    - tests/acceptance
+    - tests/test_contract.py
 ```
 
-The `project.name` field is required. `PreflightValidator` checks for it before the harness starts.
+The `project.name` field is required.
+
+`verify.held_out` (optional) is a list of project paths, each a file or a
+folder with everything under it, that the model is never shown: the read
+tools refuse them and leave them out of listings and searches, the write
+tools refuse them, and the model's `run_tests` cannot name them. Only the
+harness's own check runs them. An entry that is not a relative path inside
+the project holds nothing out, and the configuration check says so. See
+`SECURITY.md` ("Protected files and the step check") for what is and is
+not covered. `PreflightValidator` checks for it before the harness starts.
 
 ## Lifecycle
 
