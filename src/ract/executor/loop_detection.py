@@ -1,0 +1,142 @@
+"""Loop detection over tool calls (V7-R14).
+
+The detector watches the tool calls of one run. It stops the run and asks the
+operator when a call repeats with an unchanged result three times, when two
+calls alternate (A, B, A, B) with unchanged results, when many calls return the
+same output, or when one file is edited more often than the limit.
+
+It is a pure check: it reads nothing, writes nothing and approves nothing. A
+stop is a question to the operator, and the run does not continue past it. A
+repeat whose result changes is polling, not a loop, and is not counted.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from collections import deque
+from dataclasses import dataclass, field
+
+from ract.canonical import dumps_jcs
+
+REPEATS = 3
+STAGNATION_LIMIT = 5
+EDIT_LIMIT = 8
+HISTORY = 32
+
+_ASK = {
+    "identical_repeat": (
+        "The same call returned the same result {n} times in a row. "
+        "The run has stopped. Ask the operator whether to go on."
+    ),
+    "alternation": (
+        "Two calls alternate with the same results each time. "
+        "The run has stopped. Ask the operator whether to go on."
+    ),
+    "stagnation": (
+        "Many different calls returned the same output. "
+        "The run has stopped. Ask the operator whether to go on."
+    ),
+    "file_edits": (
+        "One file was edited more than {n} times. "
+        "The run has stopped. Ask the operator whether to go on."
+    ),
+}
+
+
+def digest_of(value: object) -> str:
+    """The SHA-256 of the canonical JSON form of *value*."""
+    return hashlib.sha256(dumps_jcs(value)).hexdigest()
+
+
+@dataclass(frozen=True)
+class Call:
+    """One tool call: the tool and the digest of its arguments."""
+
+    tool_id: str
+    args_digest: str
+
+
+@dataclass(frozen=True)
+class Observation:
+    """What one call returned: the digest of its result."""
+
+    result_digest: str
+
+
+@dataclass(frozen=True)
+class LoopVerdict:
+    """Whether the run must stop, why, and the question to put to the operator."""
+
+    stop: bool
+    reason: str | None = None
+    ask_text: str = ""
+
+
+_GO_ON = LoopVerdict(stop=False)
+
+
+@dataclass
+class LoopDetector:
+    """The state of one run's tool calls. Create one per run."""
+
+    repeats: int = REPEATS
+    stagnation_limit: int = STAGNATION_LIMIT
+    edit_limit: int = EDIT_LIMIT
+    _history: deque[tuple[Call, Observation]] = field(
+        default_factory=lambda: deque(maxlen=HISTORY)
+    )
+    _edits: dict[str, int] = field(default_factory=dict)
+    _stopped: LoopVerdict | None = None
+
+    def observe(
+        self,
+        call: Call,
+        observation: Observation,
+        *,
+        edit_path: str | None = None,
+    ) -> LoopVerdict:
+        """Record one call and its result; return the verdict for the run so far."""
+        if self._stopped is not None:
+            return self._stopped
+        self._history.append((call, observation))
+        if edit_path is not None:
+            self._edits[edit_path] = self._edits.get(edit_path, 0) + 1
+        reason = self._reason(edit_path)
+        if reason is None:
+            return _GO_ON
+        text = _ASK[reason].format(n=self._count_for(reason))
+        self._stopped = LoopVerdict(stop=True, reason=reason, ask_text=text)
+        return self._stopped
+
+    def _count_for(self, reason: str) -> int:
+        if reason == "identical_repeat":
+            return self.repeats
+        if reason == "file_edits":
+            return self.edit_limit
+        return 0
+
+    def _reason(self, edit_path: str | None) -> str | None:
+        history = list(self._history)
+        if len(history) >= self.repeats and all(
+            entry == history[-1] for entry in history[-self.repeats :]
+        ):
+            return "identical_repeat"
+        if len(history) >= 4 and _alternates(history[-4:]):
+            return "alternation"
+        if len(history) >= self.stagnation_limit:
+            window = history[-self.stagnation_limit :]
+            same_output = len({obs.result_digest for _, obs in window}) == 1
+            distinct_calls = len({call for call, _ in window}) > 1
+            if same_output and distinct_calls:
+                return "stagnation"
+        if edit_path is not None and self._edits[edit_path] > self.edit_limit:
+            return "file_edits"
+        return None
+
+
+def _alternates(window: list[tuple[Call, Observation]]) -> bool:
+    """True for A, B, A, B where each call returns the same result every time."""
+    (a, ra), (b, rb), (a2, ra2), (b2, rb2) = window
+    if a == b or a != a2 or b != b2:
+        return False
+    return ra == ra2 and rb == rb2
