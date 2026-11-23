@@ -331,7 +331,8 @@ def deny_matches(rule: list[str] | tuple[str, ...], argv: list[str]) -> bool:
         return False
     need = [str(word) for word in rule[1:]]
     words = [str(word) for word in argv[1:]]
-    if _name(str(argv[0])) in {"python", "pypy"}:
+    interpreter = _name(str(argv[0])) in {"python", "pypy"}
+    if interpreter:
         words = _split_interpreter_options(words)
     if not need:
         return True
@@ -342,6 +343,11 @@ def deny_matches(rule: list[str] | tuple[str, ...], argv: list[str]) -> bool:
         if word == need[0]:
             start = index
             break
+        if need[0].startswith("-") and not interpreter:
+            # A rule that starts with an option ([rm, -rf]) finds it anywhere:
+            # many programs read options after their operands. An interpreter's
+            # own options end at its script; later ones belong to the script.
+            continue
         if word.startswith("-") and len(word) > 1:
             after_option = "=" not in word
         elif after_option:
@@ -363,10 +369,17 @@ def _split_interpreter_options(words: list[str]) -> list[str]:
     ``-c`` end the cluster, and the rest of the word is their value.
     """
     out: list[str] = []
-    for index, word in enumerate(words):
-        if not (word.startswith("-") and not word.startswith("--") and len(word) > 2):
+    index = 0
+    while index < len(words):
+        word = words[index]
+        if not word.startswith("-") or word == "-":
+            # An operand (the script) ends the interpreter's own options.
             out.extend(words[index:])
             return out
+        if word.startswith("--"):
+            out.append(word)
+            index += 1
+            continue
         letters = word[1:]
         for position, letter in enumerate(letters):
             out.append(f"-{letter}")
@@ -374,7 +387,15 @@ def _split_interpreter_options(words: list[str]) -> list[str]:
                 tail = letters[position + 1 :]
                 if tail:
                     out.append(tail)
+                elif index + 1 < len(words):
+                    # A bare -X, -W, -m or -c takes the next word as its value.
+                    index += 1
+                    out.append(words[index])
+                if letter in "mc":
+                    out.extend(words[index + 1 :])
+                    return out
                 break
+        index += 1
     return out
 
 

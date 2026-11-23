@@ -223,6 +223,11 @@ def test_the_decision_event_names_the_rule_and_tier_that_decided(
         (["python", "-m", "pip"], ["python", "-I", "-m", "pip", "install"], True),
         (["rm"], ["bin/rm.exe", "-rf", "x"], True),
         (["git", "push"], ["git", "log", "push"], False),
+        (["python", "-m", "pip"], ["python", "-I", "-mpip", "install"], True),
+        (["python", "-m", "pip"], ["python", "-u", "-Im", "pip"], True),
+        (["python", "-m", "pip"], ["python", "-X", "utf8", "-mpip"], True),
+        (["python", "-m", "pip"], ["python", "script.py", "-m", "pip"], False),
+        (["rm", "-rf"], ["rm", "x", "y", "-rf"], True),
         (
             ["git", "push", "--force"],
             ["git", "push", "origin", "main", "--force"],
