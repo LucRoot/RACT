@@ -1,6 +1,7 @@
 """``ract ship``: the ship gates on the command line (v0.7 WP6, ADR-0052, V7-22).
 
-This build has ``ract ship check``. It reads ``ract.ship.yaml`` (hostile input, D1), refuses it
+This build has ``ract ship check``, ``report``, ``approve`` and ``verify``. ``check`` reads
+``ract.ship.yaml`` (hostile input, D1), refuses it
 until the project is trusted (an unattended run refuses it without ``--trust-project``), runs the
 gates in phase order (D2) and prints one line per gate in the words of SCREEN_SPEC_SHIP.md, then
 ``result: pass (exit 0)``, ``result: fail (exit 1)`` or ``manifest: ... (exit 2)``. No ``ract ship``

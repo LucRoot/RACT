@@ -269,14 +269,18 @@ def _print_report_screen(
     for n in range(0, len(digest), 32):
         print(f"  {digest[n : n + 32]}", file=stream)
     print("", file=stream)
-    if result.passed:
-        print(CLOSING_SENTENCE, file=stream)
-    else:
-        print(
-            "These checks did not all pass. This is a record of the checks "
-            "listed, not a security audit.",
-            file=stream,
-        )
+    import shutil  # noqa: PLC0415
+    import textwrap  # noqa: PLC0415
+
+    width = max(40, min(80, shutil.get_terminal_size((80, 24)).columns))
+    closing = (
+        CLOSING_SENTENCE
+        if result.passed
+        else "These checks did not all pass. This is a record of the checks "
+        "listed, not a security audit."
+    )
+    for line in textwrap.wrap(closing, width):
+        print(line, file=stream)
 
 
 def _echo(stream: TextIO) -> None:

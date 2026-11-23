@@ -1465,7 +1465,7 @@ def _plan_analyze(parsed: argparse.Namespace) -> int:
             print(f"[ract] failed: {exc}", file=sys.stderr)
             return 1
         return 0
-    print(shown_line(f"Plan risk report — session {parsed.session}"))
+    print(shown_line(f"Plan risk report for session {parsed.session}"))
     print(
         shown_line(f"  plan_id: {report.plan_id.hex() if report.plan_id else '(none)'}")
     )
@@ -1476,7 +1476,7 @@ def _plan_analyze(parsed: argparse.Namespace) -> int:
             print(
                 shown_line(
                     f"    - {step.step_id} [{step.risk_kind}] "
-                    f"score={step.score:.2f} — {step.rationale}"
+                    f"score={step.score:.2f}: {step.rationale}"
                 )
             )
     if report.suggestions:
@@ -1711,10 +1711,15 @@ def _doctor_extensions(config: Path, *, json_output: bool) -> int:
     if json_output:
         print(json.dumps({"extensions": states}, indent=2))
         return 0
-    if not states:
-        print("no repository extensions found (no hooks, no MCP servers)")
-        return 0
     width = max(40, min(80, shutil.get_terminal_size((80, 24)).columns))
+    if not states:
+        for line in _wrapped(
+            "no repository extensions found (no hooks, no MCP servers)",
+            width,
+            indent="  ",
+        ):
+            print(line)
+        return 0
     for item in states:
         name = safe_text(item["name"])
         command = safe_text(item["command"])
@@ -4264,7 +4269,7 @@ def _session_substrate_command(parsed: argparse.Namespace) -> int:
         try:
             branches = manager.list_active()
             records = manager.worktree_list()
-        except Exception as exc:  # noqa: BLE001 — surface the git error verbatim
+        except Exception as exc:  # noqa: BLE001 -- surface the git error verbatim
             print(f"[ract] session ls failed: {exc}", file=sys.stderr)
             return 1
         # Index worktree records by branch for a joined view.
@@ -4501,14 +4506,14 @@ def _session_command(args: list[str]) -> int:
     # v0.4 substrate verbs (SUBSTRATE §3, module_02 CLI): ``session ls``
     # enumerates the active worktrees, ``session diff <step_id>`` shows
     # the patch a given step transaction produced against its parent
-    # snapshot. Kept alongside the v0.3 saved-session verbs — the
+    # snapshot. Kept alongside the v0.3 saved-session verbs; the
     # ``session`` namespace already exists; adding sibling subcommands
     # avoids a new top-level verb.
     ls_parser = subparsers.add_parser(
         "ls",
         help="List active worktree-per-step transactions (rootact/step/*)",
         description=(
-            "List every rootact/step/* branch with its worktree state — the "
+            "List every rootact/step/* branch with its worktree state: the "
             "v0.4 substrate CLI view (SUBSTRATE §3, module_02)."
         ),
     )
@@ -4693,7 +4698,7 @@ def _conformance_command(args: list[str]) -> int:
     )
     parsed = parser.parse_args(args)
 
-    if parsed.action != "run":  # pragma: no cover — argparse enforces
+    if parsed.action != "run":  # pragma: no cover -- argparse enforces
         return 1
 
     from ract.providers.conformance import run_conformance, write_report
