@@ -175,7 +175,7 @@ module_10, Lens A M8 closure).
 - `ract session`: List, export, import, backup, or restore saved sessions.
 - `ract doctor`: Diagnose RACT installation, config, and workspace state; `--sandbox` says what confines a command here.
 - `ract status`: Print a one-line summary of the current workspace state.
-- `ract self-audit`: Audit RACT's own code against the audit lens findings.
+- `ract self-audit`: Count the Python files under src and tests and print a summary.
 - `ract audit`: Audit a workspace or run for anti-rot and provenance issues.
 - `ract leaderboard`: Print the provider leaderboard by success rate.
 - `ract source-digest`: Print the SHA-256 digest of a source file or workspace.
