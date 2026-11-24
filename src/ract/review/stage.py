@@ -83,22 +83,30 @@ def _record_disagreement(base: dict[str, Any], kept: list[Finding]) -> None:
     defects = [f for f in kept if f.severity == "defect"]
     if not defects:
         return
+    from ract.trace.run_trace import TraceWriteError
     from ract.trace.sink import emit
 
-    emit(
-        "review.disagreed",
-        {
-            **base,
-            "defects": [
-                {
-                    "path": f.path,
-                    "line": f.line,
-                    "claim_digest": hashlib.sha256(f.claim.encode("utf-8")).hexdigest(),
-                }
-                for f in defects
-            ],
-        },
-    )
+    try:
+        emit(
+            "review.disagreed",
+            {
+                **base,
+                "defects": [
+                    {
+                        "path": f.path,
+                        "line": f.line,
+                        "claim_digest": hashlib.sha256(
+                            f.claim.encode("utf-8")
+                        ).hexdigest(),
+                    }
+                    for f in defects
+                ],
+            },
+        )
+    except TraceWriteError as exc:
+        # The writer keeps the failure; the run stops at its next model
+        # request or tool call (require_trace). The review itself stands.
+        print(f"[review] the disagreement was not written: {exc}", flush=True)
 
 
 def _remaining() -> int | None:

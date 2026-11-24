@@ -1199,10 +1199,17 @@ tool's tier decided), `operator` (the operator answered a tier-2 question)
 or `none` (nobody could answer); its `rule` is `tier 0` to `tier 3`, or
 `tier-2 approval`; its `argv_digest` is empty, and it adds `tool` (string,
 the tool's name), `tier` (string, `T0` to `T3`, the call's tier after the
-paths it touches raised it) and `args_digest` (string, SHA-256 of the
-validated arguments' canonical JSON, or empty if they cannot be
-serialised). A tier-3 tool that the gate allowed then writes its own
-decision on its command, as above.
+paths it touches raised it), `args_bytes` (int, the byte length of the
+validated arguments' canonical JSON, or -1 when they cannot be
+serialised) and `args_error` (string, at most 300 characters: why they
+could not be serialised, else empty). The arguments are recorded by
+length only, never as text or digest: an unkeyed digest of arguments
+that are not yet masked would confirm a guessed path or a short secret.
+A tier-3 tool that the gate allowed then writes its own decision on its
+command, as above. So each tool call through `run_tool` adds one trace
+event, and a tier-3 call one more. Calls that do not pass through
+`run_tool` write no tool-gate decision: the executor's own tier-2 file
+writes and MCP tool calls.
 
 ### `review.disagreed`
 
@@ -1214,8 +1221,11 @@ result and changes nothing; the step's own result and the turn's
 verification still decide whether the step is done. Fields: `n` (int, the
 step as shown), `reviewer` (string), `path` (string, the reviewed file),
 `defects` (list of objects: `path` (string), `line` (int), `claim_digest`
-(string, SHA-256 of the claim's UTF-8 text; the claim itself is in
-`review.finished`, not here)).
+(string, SHA-256 of the claim's UTF-8 text)). The claim's text is not in
+the trace; it is shown in the session event `review.finished`
+(`EVENTS_SESSION.md`), which is not part of the trace. If the trace
+cannot be written, the review stage prints why and carries on; the run
+then stops at its next model request or tool call.
 
 ```json
 {

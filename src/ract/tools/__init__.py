@@ -57,6 +57,30 @@ WRITE_FIELDS: frozenset[str] = frozenset(
 )
 
 
+def _argument_names(model: type[BaseModel]) -> set[str]:
+    """Every argument name a model is shown, at any depth, and the field names.
+
+    The names come from the JSON schema (so an alias counts, not the Python
+    name behind it) and from every nested model in it; the Python field
+    names of the top level are added too.
+    """
+    names: set[str] = set(model.model_fields)
+
+    def walk(node: Any) -> None:
+        if isinstance(node, dict):
+            props = node.get("properties")
+            if isinstance(props, dict):
+                names.update(str(key) for key in props)
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    walk(model.model_json_schema())
+    return names
+
+
 class ToolRefused(Exception):
     """A tool declined the call; ``hint`` says what to change."""
 
@@ -107,7 +131,7 @@ class ToolSpec:
         if self.args_model.model_config.get("extra") != "forbid":
             raise ValueError(f"tool {self.name!r} must forbid extra arguments")
         if self.tier is CapabilityTier.TIER_0_READ or not self.mutates:
-            found = sorted(set(self.args_model.model_fields) & WRITE_FIELDS)
+            found = sorted(_argument_names(self.args_model) & WRITE_FIELDS)
             if found:
                 raise ValueError(
                     f"tool {self.name!r} changes nothing but takes the write "
@@ -161,20 +185,25 @@ def _record_decision(
 ) -> None:
     """Record the gate's decision on one call (``policy.decided``) before it acts.
 
-    The arguments are recorded by digest, never as text. A trace that
-    cannot be written stops the call here with ``TraceUnavailable`` (as
-    ``require_trace`` does), so no tool runs without its decision on record.
+    The arguments are recorded only by their length in bytes, never as
+    text or digest. A trace that cannot be written stops the call here with
+    ``TraceUnavailable`` (as ``require_trace`` does), so no tool that
+    ``run_tool`` runs goes without its decision on record. Calls that do
+    not pass through ``run_tool`` write none here: the executor's own
+    tier-2 file writes and MCP tool calls.
     """
     from ract.canonical import dumps_jcs
     from ract.trace.run_trace import TraceUnavailable, TraceWriteError
     from ract.trace.sink import emit
 
+    # Only the length: a digest of arguments that are not yet masked would
+    # confirm a guessed path, a short secret or text past the redaction cut.
+    args_error = ""
     try:
-        args_digest = hashlib.sha256(
-            dumps_jcs(args.model_dump(mode="json"))
-        ).hexdigest()
-    except (TypeError, ValueError):
-        args_digest = ""
+        args_bytes = len(dumps_jcs(args.model_dump(mode="json")))
+    except (TypeError, ValueError) as exc:
+        args_bytes = -1
+        args_error = f"the arguments could not be serialised: {exc}"[:300]
     try:
         emit(
             "policy.decided",
@@ -186,7 +215,8 @@ def _record_decision(
                 "argv_digest": "",
                 "tool": name,
                 "tier": tier.value,
-                "args_digest": args_digest,
+                "args_bytes": args_bytes,
+                "args_error": args_error,
             },
         )
     except TraceWriteError as exc:

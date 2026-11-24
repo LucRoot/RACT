@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 import ract.tools.command  # noqa: F401  (registers its tools)
 import ract.tools.git_tools  # noqa: F401
@@ -245,9 +245,68 @@ def test_decision_event_precedes_execution(tmp_path: Path) -> None:
     assert decided["layer"] == "tool_gate"
     assert decided["tool"] == "read_file"
     assert decided["tier"] == "T0"
-    assert len(decided["args_digest"]) == 64
-    # The arguments are recorded by digest, never as text.
+    # The arguments are recorded by their length, never as text or digest.
+    from ract.canonical import dumps_jcs
+
+    args = tool_layer.REGISTRY["read_file"].args_model(path="a.txt")
+    assert decided["args_bytes"] == len(dumps_jcs(args.model_dump(mode="json")))
+    assert decided["args_error"] == ""
+    assert "args_digest" not in decided
     assert "a.txt" not in json.dumps(decided)
+
+
+def _decided(tmp_path: Path, arguments: dict) -> dict:
+    writer = _Writer()
+    sink.set_writer(writer)
+    try:
+        tool_layer.run_tool(tmp_path, "read_file", arguments)
+    finally:
+        sink.clear_writer()
+    return writer.payloads[0]
+
+
+def test_the_decision_depends_on_the_arguments_only_by_length(
+    tmp_path: Path,
+) -> None:
+    # Two calls whose arguments differ only in content, not in length,
+    # give the same event; so no field can confirm a guessed path.
+    one = _decided(tmp_path, {"path": "secret_plan.md"})
+    two = _decided(tmp_path, {"path": "zzzzzz_zzzz.zz"})
+    assert one == two
+    longer = _decided(tmp_path, {"path": "secret_plan.mdx"})
+    assert {k for k in one if one[k] != longer[k]} == {"args_bytes"}
+    assert longer["args_bytes"] == one["args_bytes"] + 1
+
+
+def test_arguments_that_cannot_be_measured_record_minus_one_and_why(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import ract.canonical
+
+    def refuse(value: Any) -> bytes:
+        raise ValueError("not canonical")
+
+    monkeypatch.setattr(ract.canonical, "dumps_jcs", refuse)
+    decided = _decided(tmp_path, {"path": "a.txt"})
+    assert decided["args_bytes"] == -1
+    assert "not canonical" in decided["args_error"]
+
+
+@pytest.mark.parametrize("answer", ["deny", "no", {"approved": True}])
+def test_the_executor_tier_2_question_takes_only_a_true_yes(answer: Any) -> None:
+    from ract.executor.steps import Executor
+
+    class _Stand:
+        def __init__(self) -> None:
+            self.tier_2_approver = lambda name, args: answer
+
+        def _shown(self, index: int) -> int:
+            return index
+
+    held = Executor._ask_tier_2(  # type: ignore[arg-type]
+        _Stand(), 1, [".github/workflows/ci.yml"], None, "would change"
+    )
+    assert held is not None and not held.is_ok()
 
 
 @pytest.mark.parametrize(("answer", "layer"), [(None, "none"), (False, "operator")])
@@ -308,6 +367,41 @@ def test_a_tool_that_says_it_changes_nothing_cannot_take_a_write_field() -> None
             name="probe_quiet",
             tier=CapabilityTier.TIER_1_WRITE,
             args_model=_WriteLikeArgs,
+            mutates=False,
+            result_cap_bytes=1024,
+            run=lambda root, args: None,
+        )
+
+
+class _AliasedArgs(BaseModel):
+    model_config = {"extra": "forbid", "populate_by_name": True}
+    body: str = Field(alias="content")
+
+
+class _Inner(BaseModel):
+    model_config = {"extra": "forbid"}
+    content: str
+
+
+class _NestedArgs(BaseModel):
+    model_config = {"extra": "forbid"}
+    edit: _Inner
+
+
+class _ListNestedArgs(BaseModel):
+    model_config = {"extra": "forbid"}
+    edits: list[_Inner] | None = None
+
+
+@pytest.mark.parametrize(
+    "model", [_AliasedArgs, _NestedArgs, _ListNestedArgs], ids=lambda m: m.__name__
+)
+def test_a_write_field_under_an_alias_or_nested_is_refused(model: Any) -> None:
+    with pytest.raises(ValueError, match="content"):
+        ToolSpec(
+            name="probe_hidden",
+            tier=CapabilityTier.TIER_0_READ,
+            args_model=model,
             mutates=False,
             result_cap_bytes=1024,
             run=lambda root, args: None,
@@ -462,8 +556,11 @@ _OLD = "def add(a, b):\n    return a - b\n"
 
 
 def _review(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, findings: list[dict]
-) -> tuple[dict, _Writer]:
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    findings: list[dict],
+    writer: Any = None,
+) -> tuple[dict, Any]:
     from ract import turn_context
     from ract.review import stage
     from ract.review.findings import parse_findings
@@ -479,7 +576,7 @@ def _review(
             value=parsed, assumption="probe", confidence=1.0
         ),
     )
-    writer = _Writer()
+    writer = writer if writer is not None else _Writer()
     sink.set_writer(writer)
     turn_context.bind(turn_context.CancelSignal(), lambda kind, data: None)
     try:
@@ -542,3 +639,22 @@ def test_a_review_with_no_defect_records_no_disagreement(
         [_finding("risk", "may break"), _finding("note", "fine")],
     )
     assert writer.kinds == []
+
+
+def test_a_disagreement_the_trace_cannot_take_does_not_break_the_review(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from ract.trace.run_trace import TraceWriteError
+
+    class _Broken(_Writer):
+        def emit(self, kind, payload, **kw):  # noqa: ANN001, ANN003
+            raise TraceWriteError("the disk is full")
+
+    summary, _ = _review(
+        tmp_path, monkeypatch, [_finding("defect", "wrong")], _Broken()
+    )
+    assert summary["status"] == "done"
+    assert [f["claim"] for f in summary["findings"]] == ["wrong"]
+    assert "the disk is full" in capsys.readouterr().out

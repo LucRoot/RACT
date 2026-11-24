@@ -378,14 +378,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The tool gate writes its decision on each call to the run's
   trace as `policy.decided` before the tool runs: an allow, or
   a deny for a tier-3 call with no grant in its step or a
-  tier-2 call with no yes. The event adds `tool`, `tier` and
-  `args_digest` (the arguments by digest, never as text). A
-  trace that cannot be written stops the call before the tool
-  runs.
+  tier-2 call with no yes. The event adds `tool`, `tier`,
+  `args_bytes` (the byte length of the arguments, -1 when they
+  cannot be serialised) and `args_error`. The arguments are
+  recorded by length only, never as text or digest. This is
+  one more trace event for each tool call. A trace that cannot
+  be written stops the call before the tool runs. The
+  executor's own tier-2 file writes and MCP tool calls do not
+  pass through this gate and write no such event.
 - A tool that says it changes nothing may not take an argument
   the write tools use (`content`, `old`, `new`, `patch`,
   `destination`, `expected_digest`, `create`, `replace_all`);
-  it is refused when it is defined.
+  it is refused when it is defined. The check reads the names
+  a model is shown, aliases and nested models included. It
+  covers `ToolSpec` tools only; MCP tools keep their own pins
+  and approval.
 - `schema_digest()` in `src/ract/tools/__init__.py` gives the
   SHA-256 of each tool's name and argument schema, the part a
   model is shown. The command runner and the sandbox backend
@@ -393,15 +400,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - New trace event `review.disagreed`: a review whose kept
   findings include a `defect` records each such finding's
   path, line and claim digest beside the step's result. It
-  changes nothing about whether the step is done.
+  changes nothing about whether the step is done. When the
+  trace cannot take it, the review prints why and carries on.
 
 ### Changed
 
-- A tier-2 tool call runs only when the approval answer is
-  exactly `True`. Before, any truthy value from the approval
-  callback let it run. The callbacks RACT sets return a bool,
-  so this changes nothing for them; a callback that relays
-  text is now refused.
+- A tier-2 tool call, and the executor's own tier-2 file
+  write, runs only when the approval answer is exactly
+  `True`. A tier-3 command or web fetch runs only on `True` or
+  `"session"`. Before, any truthy value from the approval
+  callback let each of them run. The callbacks RACT sets
+  answer with those values, so this changes nothing for them;
+  a callback that relays text such as "no" or "deny", or any
+  other value, is now refused.
 
 - Hidden characters are escaped or refused by one set of rules (`src/ract/hidden_text.py`), shared by
   the `hidden-text` ship gate, the trust prompt, the approval and session screens, streamed replies

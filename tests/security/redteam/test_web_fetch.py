@@ -555,3 +555,14 @@ def test_a_command_approval_never_covers_a_fetch(world, monkeypatch) -> None:
         world, "web_fetch", {"url": url}, answer=True, sessions=sessions
     )
     assert rooted.is_ok() and len(asked) == 1
+
+
+@pytest.mark.parametrize(
+    "answer", ["deny", "no", {"approved": True}], ids=["deny", "no", "dict"]
+)
+def test_only_a_yes_or_a_session_answer_fetches(world, monkeypatch, answer) -> None:
+    seen = _serve(monkeypatch, lambda r: _html("x"))
+    rooted, asked, _r = call(
+        world, "web_fetch", {"url": "https://docs.example.com/a"}, answer=answer
+    )
+    assert not rooted.is_ok() and len(asked) == 1 and seen == []
