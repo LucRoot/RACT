@@ -76,7 +76,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   warning). A finding names a path and a line, never the text, and a gate that could not read a
   file says `warn` with the count, never `pass`. Each parse of a tracked file runs in a separate
   process that is stopped after 5 seconds (the file then counts as unread), and each gate has a
-  five-minute budget after which it says `not_run`. Command gates landed later in this section; adapter gates are not in this build. Nothing in `ract ship` deploys, publishes, pushes, tags or
+  five-minute budget after which it says `not_run`. Adapter gates are not in this build. Nothing in `ract ship` deploys, publishes, pushes, tags or
   merges.
 
 - The remaining six built-in ship gates (v0.7 WP6, V7-23): `secrets` (the secret-shaped patterns over
@@ -118,7 +118,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   finishes and its result is kept, and the turn stops before the next step, model request or tool
   call. The step cut there is recorded as `interrupted`, never done, and the turn exits 5 (a turn
   whose last call was in hand, with no checkpoint after it, ends with its own result). A second
-  Ctrl-C is the hard stop it always was. A resumed run runs an interrupted step again. A question
+  Ctrl-C is the hard stop: the model reply in hand is closed at once and discarded, and a command's process tree is stopped. The step loops that read and edit files still end the step as skipped on a hard stop. A resumed run runs an interrupted step again. A question
   open at the first Ctrl-C is asked again: the answer stays the operator's.
 - Each `!<command>` shell escape in a session leaves one record in the project's `commands.jsonl` in
   the user state folder (v0.7, V7-X1a): `kind: shell_escape`, schema `ract.shell_escape/1`, the line as
@@ -218,11 +218,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   terminal (and refused where no one can answer); the same flag accepts it. A changed platform or
   settings gives a notice. A checkpoint written before this version still resumes, with a notice that
   there is nothing to compare.
+- Repository extensions declare what they need. A hook file under `.ract/hooks` may carry a `permissions`
+  object: the files it reads and writes, the hosts it contacts, the environment variable names it is given,
+  and whether it runs anything. `ract doctor --extensions` lists each extension, what it declares and what
+  this machine can enforce. Beyond a safe base and RACT's own context, only the declared environment names
+  are passed; an observer hook with no declaration keeps the standing scrubbed environment. A subprocess is
+  confined only by a sandbox that enforces, which on Linux is the bubblewrap backend. A policy hook with no
+  permissions declaration is refused, and it denies.
+- `/permissions` numbers this session's choices, and `/permissions drop <n>` removes one from memory; the
+  path or command asks again next time.
+- `ract plan analyze` prints through the one printer, so a step id or rationale with control characters prints
+  escaped on one line, and a bad payload is refused in words instead of raising an error.
+- Continuous integration: pull requests into `next` and the `v7/**` branches run the same checks as pull
+  requests into `main`. Workflow actions are pinned to full commit hashes. The sharded full-suite gate is a
+  manual workflow.
 - The tier-2 approval prompt says what "s for this session" covers: this exact path only. The tier-3 choice says this exact command only. A new session asks again.
-  the platform. Another minor or major version of RACT, or another provider or model, is refused before
-  anything is reset unless `ract run --resume` is given `--accept-version-change`; a changed provider
-  or model is asked about at a terminal. A checkpoint written before this version still resumes, with
-  a notice that there is nothing to compare.
 - Policy hooks (V7-17): a pre-step hook with `"can_block": true` can deny a step or ask you about it at
   a terminal (no mode or earlier approval answers that question), and can never approve one; a hook that errors, times out or prints anything but its decision denies.
   Other hooks stay observers. Hook files are read as untrusted input and a broken one is reported as
