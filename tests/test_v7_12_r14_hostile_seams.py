@@ -229,14 +229,26 @@ def test_a_large_trace_is_assembled_and_drawn_in_linear_time() -> None:
         "gate decisions",
         "halt cause",
     ]
-    # The most lines one row of a section takes at each width. Every value
-    # shown is capped, so a row is bounded; the bound never grows with n.
-    per_row = {80: 3, 60: 4, 40: 6}
+    # The lines one row of each section takes at 80, 60 and 40 columns, from
+    # its layout (V7-R18): a step is one line, then two (tokens below), then
+    # three labelled lines; a purpose is one line; a prompt prefix row is one,
+    # then two (state below), then three; a gate is one, then two. Every value
+    # shown is capped, so the bound never grows with n. The slack covers the
+    # heading, the blank line, the "more ... not shown" line and the note.
+    per_row = {
+        "steps": {80: 1, 60: 2, 40: 3},
+        "requests by purpose": {80: 1, 60: 1, 40: 1},
+        "prompt prefix": {80: 1, 60: 2, 40: 3},
+        "gate decisions": {80: 1, 60: 2, 40: 2},
+        "halt cause": {80: 0, 60: 0, 40: 0},
+    }
+    slack = 15
     for width, lines in screens.items():
         starts = [lines.index(h) for h in headings]
         for name, start, end in zip(headings, starts, starts[1:] + [len(lines)]):
             size = end - start
-            assert size <= per_row[width] * MAX_SCREEN_ROWS + 10, (width, name, size)
+            bound = per_row[name][width] * MAX_SCREEN_ROWS + slack
+            assert size <= bound, (width, name, size, bound)
         # Capped: every section says how many rows it left out.
         assert any(f"{n - MAX_SCREEN_ROWS:,} more steps" in line for line in lines)
         assert any(f"{n - MAX_SCREEN_ROWS:,} more requests" in line for line in lines)

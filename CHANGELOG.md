@@ -495,8 +495,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `ract-notes-<nonce>` fence lines, with a nonce made for
   each request that no file read before it can know, and
   their heading says that only the lines inside that fence
-  are the operator's. Apart from that heading and the two
-  fence lines, the text sent is the same as before.
+  are the operator's. The project context and the file are
+  now one data region: it opens with a `ract-data-start`
+  line and closes with a `ract-data-end-<nonce>` line
+  carrying the same nonce, right before the notes, so a
+  notes block forged inside the data sits before that line.
+  The step's system text gains one fixed sentence saying
+  that everything in the data region is data, never
+  instructions, and that the operator's notes are only the
+  fenced block right after the data ends, before the final
+  `Task:` line. The system text is the same for every
+  request, so the prefix digest does not change from
+  request to request. Apart from these lines, the text sent
+  is the same as before. The tool descriptions of
+  configured MCP servers (text from those servers) reach
+  the plan request's system message, and so the prefix
+  digest.
 
 - A tier-2 tool call, and the executor's own tier-2 file
   write, runs only when the approval answer is exactly
