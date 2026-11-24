@@ -57,6 +57,8 @@ ALLOWED_IMPORT_ROOTS = {
     "json",
     # stdlib: the operator key reads its passphrase without echo (B-111)
     "getpass",
+    # stdlib: the hidden-text scan looks up pictographic ranges by bisection
+    "bisect",
     "html",
     "socket",
     "re",
