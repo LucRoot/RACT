@@ -54,7 +54,7 @@ AGENT_CONFIG_DIRS = frozenset(
 GUIDANCE_FILES = frozenset({"ract.md", "agents.md", "claude.md"})
 # D3: files some program acts on by itself.
 EXECUTABLE_CONFIG_GLOBS = (
-    ".github/workflows/*",
+    ".github/*",
     ".envrc",
     ".vscode/*",
     ".idea/*",
@@ -83,6 +83,32 @@ TEST_FILE_GLOBS = (
     "noxfile.py",
     "*.test.*",
     "*.spec.*",
+    "*_test.go",
+    "*_spec.rb",
+)
+# Files that decide how tests, builds and packages run: tier 2 at any depth,
+# even when new, so a step cannot add one that changes what the check does.
+RUNNER_CONFIG_FILES = frozenset(
+    {
+        "conftest.py",
+        "pytest.ini",
+        "tox.ini",
+        "noxfile.py",
+        "setup.cfg",
+        "setup.py",
+        "pyproject.toml",
+        "package.json",
+        "makefile",
+        "gnumakefile",
+        "ract.yaml",
+    }
+)
+RUNNER_CONFIG_GLOBS = (
+    "jest.config.*",
+    "vitest.config.*",
+    "vitest.workspace.*",
+    ".mocharc*",
+    "karma.conf.*",
 )
 
 
@@ -152,7 +178,9 @@ def _in_venv(root: Path, rel: str) -> bool:
 
 def is_test_path(rel: str) -> bool:
     """True when *rel* is a test file or sits in a test folder."""
-    parts = [p.casefold() for p in rel.replace("\\", "/").split("/") if p]
+    from ract.held_out import path_key
+
+    parts = [p.casefold() for p in path_key(rel).split("/") if p]
     if not parts:
         return False
     if any(p in TEST_DIRS for p in parts[:-1]):
@@ -160,12 +188,31 @@ def is_test_path(rel: str) -> bool:
     return any(fnmatch.fnmatchcase(parts[-1], g) for g in TEST_FILE_GLOBS)
 
 
-def path_tier(root: Path, rel: str) -> CapabilityTier:
+def is_runner_config(rel: str) -> bool:
+    """True for a file that decides how tests, builds or packages run."""
+    from ract.held_out import path_key
+
+    name = path_key(rel).rsplit("/", 1)[-1].casefold()
+    return name in RUNNER_CONFIG_FILES or any(
+        fnmatch.fnmatchcase(name, g) for g in RUNNER_CONFIG_GLOBS
+    )
+
+
+def path_tier(root: Path, rel: str, *, existed: bool | None = None) -> CapabilityTier:
     """The tier of writing *rel* (D3). Raises ToolRefused for a protected path.
 
-    A test file that exists (``is_test_path``) is tier 2; a new one is tier 1.
+    *rel* is read the way the file system reads it in *root* (``path_key``:
+    links followed, ``.``, ``..``, repeated slashes and, on Windows, trailing
+    dots and spaces folded), so another spelling of a file has its tier. A
+    test file that exists (``is_test_path``; *existed* says so when the file
+    may since have changed) is tier 2 and a new one tier 1; a runner or
+    build configuration file (``is_runner_config``) is tier 2 even when new.
     """
-    posix = rel.replace("\\", "/").strip("/")
+    from ract.held_out import path_key
+
+    posix = path_key(rel, root)
+    if posix == ".." or posix.startswith("../"):
+        raise ToolRefused(f"{rel} is outside the project", "use a path inside it")
     parts = [p.casefold() for p in posix.split("/") if p]
     if not parts:
         raise ToolRefused("the project root itself cannot be written", "name a file")
@@ -190,7 +237,10 @@ def path_tier(root: Path, rel: str) -> CapabilityTier:
             return CapabilityTier.TIER_2_ENV
     if _in_venv(root, posix):
         return CapabilityTier.TIER_2_ENV
-    if is_test_path(posix) and os.path.lexists(root / posix):
+    if is_runner_config(posix):
+        return CapabilityTier.TIER_2_ENV
+    there = os.path.lexists(root / posix) if existed is None else existed
+    if is_test_path(posix) and there:
         return CapabilityTier.TIER_2_ENV
     return CapabilityTier.TIER_1_WRITE
 
@@ -244,7 +294,7 @@ def _target(root: Path, raw: str) -> tuple[Path, str]:
     from ract import held_out
 
     held = held_out.paths_for(root)
-    if held_out.is_held_out(rel, held) or held_out.is_held_out(raw, held):
+    if held_out.is_held_out(rel, held, root) or held_out.is_held_out(raw, held, root):
         raise ToolRefused(f"{rel} {held_out.REFUSAL}", "change a project file instead")
     return full, rel
 

@@ -122,9 +122,13 @@ def _resolve(root: Path, raw: str) -> tuple[Path, str]:
     rel = _rel(base, target) if target.exists() else Path(raw).as_posix()
     if rel != "." and (is_never_sent(rel) or is_never_sent(raw)):
         raise ToolRefused(f"{rel} is not read: {_NEVER}", "read another file")
-    if rel != "." and any(
-        held_out.is_held_out(name, held_out.paths_for(base)) for name in (rel, raw)
+    held = held_out.resolved(held_out.paths_for(base), base)
+    # Compared the way the file system reads the path, however it is spelled.
+    if rel != "." and (
+        held_out.is_held_out(raw, held, base) or held_out.is_held_out(rel, held, base)
     ):
+        raise ToolRefused(f"{rel} {held_out.REFUSAL}", "read another file")
+    if target.is_file() and held_out.links_to_held_out(target, base, held):
         raise ToolRefused(f"{rel} {held_out.REFUSAL}", "read another file")
     if not target.exists():
         raise ToolRefused(f"{rel} does not exist", "list_dir shows what is there")
@@ -159,7 +163,7 @@ def _git_ignored(base: Path, rels: list[str]) -> set[str]:
 def _walk(base: Path, start: Path, include_ignored: bool) -> list[str]:
     """Every file under *start*, relative to *base*, in a stable order."""
     files: list[str] = []
-    held = held_out.paths_for(base)
+    held = held_out.resolved(held_out.paths_for(base), base)
     for dirpath, dirnames, filenames in os.walk(start, followlinks=False):
         here = Path(dirpath)
         keep = []
@@ -269,7 +273,7 @@ def list_dir(root: Path, args: ListDirArgs) -> ToolResult:
         raise ToolRefused(f"{rel} is not a folder", "use read_file for a file")
     base = _base(root)
     entries: list[dict[str, Any]] = []
-    held = held_out.paths_for(base)
+    held = held_out.resolved(held_out.paths_for(base), base)
     for child in sorted(full.iterdir(), key=lambda p: p.name.casefold()):
         child_rel = child.relative_to(base).as_posix()
         if is_never_sent(child_rel) or held_out.is_held_out(child_rel, held):
@@ -374,6 +378,7 @@ def _keep_match(base: Path, rel: str, held: tuple[str, ...] = ()) -> bool:
         not is_never_sent(rel)
         and not held_out.is_held_out(rel, held)
         and _inside(base, base / rel)
+        and not held_out.links_to_held_out(base / rel, base, held)
     )
 
 
@@ -425,7 +430,7 @@ def _grep_ripgrep(
             f"the pattern was refused: {first}", "fix the regular expression"
         )
     matches: list[dict[str, Any]] = []
-    held = held_out.paths_for(base)
+    held = held_out.resolved(held_out.paths_for(base), base)
     for line in done.stdout.splitlines():
         try:
             record = json.loads(line)
@@ -515,7 +520,7 @@ def _grep_python(base: Path, full: Path, args: GrepArgs) -> list[dict[str, Any]]
         raise ToolRefused(
             f"the pattern was refused: {reply['error']}", "fix the regular expression"
         )
-    held = held_out.paths_for(base)
+    held = held_out.resolved(held_out.paths_for(base), base)
     return [m for m in reply.get("matches", []) if _keep_match(base, m["path"], held)]
 
 

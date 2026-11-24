@@ -11,6 +11,7 @@ import hashlib
 import json
 import re
 import time
+import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -203,6 +204,8 @@ class Executor:
     # release_held_step once the apply result is known.
     hold_step_report: bool = False
     _held_step: tuple[int, Step, float, float | None] | None
+    # Tier-2 text the operator approved in this step, by path (SHA-256 of the text).
+    _tier2_cleared: dict[str, str]
     # Characters of formatting the write gate stripped from this step's
     # reply, for the step.finished event; None when the reply was written
     # as it came. Set by _write_artifact, consumed by _step_done (or by
@@ -1211,6 +1214,8 @@ class Executor:
                 if candidate not in candidates:
                     candidates.append(candidate)
 
+        # Tier-2 text the operator approved belongs to one step only.
+        self._tier2_cleared = {}
         held = self._held_out_target(index, step)
         if held is not None:
             return held
@@ -1447,20 +1452,11 @@ class Executor:
         novelty_scores: list[dict[str, Any]],
         assumptions: list[str],
         unsigned_artifacts: list[str],
-        gated: bool = False,
     ) -> Rooted[Any] | str | object:
         """Check a file step's reply and write it (the gates every write passes).
 
-        *gated* is true when the reply came from the step's tools, whose
-        tier gate already held a protected file for the operator's answer;
-        otherwise ``_hold_protected_write`` asks here.
-
-        LR:: One sequence for the step's first write and for a review retry
-        (B-061d), so a retry passes the same gates: the label, the empty
-        reply, the diff, the guardrails, duplication, load-bearing, novelty
-        and the write gate. Returns the refusal (a Rooted), ``_QUEUED`` when
-        a novelty handshake was queued instead of writing, or the content
-        that was written.
+        A tier-2 target is held for the operator here whatever wrote it
+        (``_hold_protected_write``).
         """
         content = self._normalize_model_output(content, step.expected_artifact)
         other = (
@@ -1679,10 +1675,9 @@ class Executor:
                         hint="novelty",
                     )
 
-        if not gated:
-            held = self._hold_protected_write(index, step, content)
-            if held is not None:
-                return held
+        held = self._hold_protected_write(index, step, content)
+        if held is not None:
+            return held
         try:
             with turn_context.persisting() as allowed:
                 if allowed and not self._write_artifact(
@@ -1909,7 +1904,6 @@ class Executor:
             novelty_scores=novelty_scores,
             assumptions=assumptions,
             unsigned_artifacts=unsigned_artifacts,
-            gated="step_agent" in (result.provenance or []),
         )
         if not isinstance(written, str):
             why = written.error if isinstance(written, Rooted) else "not written"
@@ -1951,44 +1945,95 @@ class Executor:
 
         LR:: The target's text goes into the request (``_target_file_block``)
         and the reply replaces it, so a held-out check (``verify.held_out``)
-        is never a step's target. None lets the step go on.
+        is never a step's target; the target is compared the way the file
+        system reads it. Verify settings that cannot be read refuse the step.
+        None lets the step go on.
         """
         if self.project_dir is None or not step.expected_artifact:
             return None
         from ract import held_out
 
-        # The operator's ract.yaml counts as well as the step worktree's own.
-        held = held_out.paths_for(self.project_dir) + held_out.from_project(
-            getattr(self, "grant_root", None)
-        )
-        if not held_out.is_held_out(step.expected_artifact, held):
-            return None
+        try:
+            # The operator's ract.yaml counts as well as the step worktree's own.
+            held = held_out.paths_for(self.project_dir) + held_out.from_project(
+                getattr(self, "grant_root", None)
+            )
+        except held_out.HeldOutConfigError as exc:
+            why = str(exc)
+        else:
+            if not held_out.is_held_out(step.expected_artifact, held, self.project_dir):
+                return None
+            why = f"{step.expected_artifact} {held_out.REFUSAL}"
         return Rooted(
             value=None,
             assumption=f"Step {self._shown(index)}'s target may be shown to a model.",
             confidence=0.0,
             provenance=[f"executor.step:{index}", "held_out"],
             error=(
-                f"Step {self._shown(index)} refused: {step.expected_artifact} "
-                f"{held_out.REFUSAL}. Nothing was sent or written."
+                f"Step {self._shown(index)} refused: {why}. Nothing was sent or "
+                "written."
             ),
-            hint="ask for a change to another file",
+            hint="ask for a change to another file, or fix ract.yaml",
+        )
+
+    def _ask_tier_2(
+        self, index: int, paths: list[str], args: Any, what: str
+    ) -> Rooted[Any] | None:
+        """Ask the operator's tier-2 question for *paths*; None on a yes.
+
+        Where nobody can answer (headless, --yolo) the change is refused and
+        recorded as a denial. It is asked in every file-change mode.
+        """
+        approver = self.tier_2_approver
+        shown = ", ".join(paths)
+        if approver is None:
+            turn_context.record_denial("T2", f"write_file {shown}", rule="tier-2 write")
+        elif approver("write_file", args):
+            return None
+        return Rooted(
+            value=None,
+            assumption=(
+                f"The operator approves step {self._shown(index)}'s change to {shown}."
+            ),
+            confidence=0.0,
+            provenance=[f"executor.step:{index}", "tier_2"],
+            error=(
+                f"Step {self._shown(index)} {what} {shown}, a test, CI, build or "
+                "control file (tier 2), which needs the operator's approval in "
+                "every mode"
+                + (
+                    "; nobody can answer here"
+                    if approver is None
+                    else "; the operator declined"
+                )
+                + ". Nothing was applied to your files."
+            ),
+            hint=(
+                "run it in a session at a terminal to be asked, or change a "
+                "project file instead"
+            ),
         )
 
     def _hold_protected_write(
         self, index: int, step: Step, content: str
     ) -> Rooted[Any] | None:
-        """Hold a single-completion write of a tier-2 file for the operator.
+        """Hold a write of a tier-2 target for the operator, whatever wrote it.
 
         LR:: The same tier as the write tools (``path_tier``): a test file
-        that exists, CI configuration, RACT's own control files. The
-        operator's tier-2 answer decides, in every file-change mode,
-        auto-accept included; where nobody can answer (headless, --yolo) the
-        write is refused and recorded as a denial. None lets the write go on.
+        that exists, CI, build or runner configuration, RACT's own control
+        files. It is decided from the content, never from which route made
+        it: the only text that is not asked about again is the exact text
+        the operator already approved through a tool call in this step
+        (``_tier2_cleared``, by SHA-256 of the text). A command that changed
+        the target after that approval changed its bytes, so it is asked.
+        None lets the write go on.
         """
         if self.project_dir is None or not step.expected_artifact:
             return None
+        import hashlib
+
         from ract.core.threat_model import CapabilityTier
+        from ract.held_out import path_key
         from ract.tools import ToolRefused
         from ract.tools.write import WriteFileArgs, path_tier
 
@@ -1998,6 +2043,14 @@ class Executor:
             return None  # a protected path: the write path refuses it with its reason
         if tier is not CapabilityTier.TIER_2_ENV:
             return None
+        cleared = getattr(self, "_tier2_cleared", None) or {}
+        key = path_key(step.expected_artifact).casefold()
+        digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+        if any(
+            path_key(path).casefold() == key and seen == digest
+            for path, seen in cleared.items()
+        ):
+            return None
         exists = (self.project_dir / step.expected_artifact).exists()
         args = WriteFileArgs.model_construct(
             path=step.expected_artifact,
@@ -2005,37 +2058,89 @@ class Executor:
             expected_digest=None,
             create=not exists,
         )
-        approver = self.tier_2_approver
-        if approver is None:
-            turn_context.record_denial(
-                "T2", f"write_file {step.expected_artifact}", rule="tier-2 write"
-            )
-        elif approver("write_file", args):
+        return self._ask_tier_2(index, [step.expected_artifact], args, "would change")
+
+    def _hold_command_changes(self, index: int, runs: list[Any]) -> Rooted[Any] | None:
+        """Hold the protected files the step's own commands changed.
+
+        LR:: A command (a test hook, a formatter) can change any file. Each
+        file a run of the step changed (``changed_files``) is judged by its
+        tier as it was before the step: a test file that was in the step's
+        starting commit, or any runner, build, CI or control file, is asked
+        about, in every mode. A run whose changes RACT could not tell
+        (``changes_unknown``) fails closed. None lets the step go on.
+        """
+        if self.project_dir is None:
             return None
-        return Rooted(
-            value=None,
-            assumption=(
-                f"The operator approves step {self._shown(index)}'s change to "
-                f"{step.expected_artifact}."
-            ),
-            confidence=0.0,
-            provenance=[f"executor.step:{index}", "tier_2"],
-            error=(
-                f"Step {self._shown(index)} would change {step.expected_artifact}, "
-                "a test, CI or control file (tier 2), which needs the operator's "
-                "approval in every mode"
-                + (
-                    "; nobody can answer here"
-                    if approver is None
-                    else "; the operator declined"
-                )
-                + ". Nothing was written."
-            ),
-            hint=(
-                "run it in a session at a terminal to be asked, or change a "
-                "project file instead"
-            ),
+        from ract.core.threat_model import CapabilityTier
+        from ract.tools import ToolRefused
+        from ract.tools.write import WriteFileArgs, path_tier
+
+        unknown = [
+            str(getattr(run, "changes_unknown", "") or "")
+            for run in runs
+            if getattr(run, "changes_unknown", "")
+        ]
+        if unknown:
+            return Rooted(
+                value=None,
+                assumption=f"RACT knows which files step {self._shown(index)} changed.",
+                confidence=0.0,
+                provenance=[f"executor.step:{index}", "scope"],
+                error=(
+                    f"Step {self._shown(index)} ran a command and RACT could not "
+                    f"tell which files it changed ({unknown[0][:200]}), so the "
+                    "step fails. Nothing was applied to your files."
+                ),
+                hint="ask again; a smaller project or a git repository lets RACT tell",
+            )
+        protected: list[str] = []
+        for run in runs:
+            for path in getattr(run, "changed_files", None) or []:
+                rel = str(path)
+                try:
+                    tier = path_tier(
+                        self.project_dir, rel, existed=self._was_tracked(rel)
+                    )
+                except ToolRefused:
+                    tier = CapabilityTier.TIER_2_ENV
+                if tier is CapabilityTier.TIER_2_ENV and rel not in protected:
+                    protected.append(rel)
+        if not protected:
+            return None
+        shown = [_safe_label(p) for p in protected[:10]]
+        args = WriteFileArgs.model_construct(
+            path=shown[0],
+            content="(changed by a command the step ran: " + ", ".join(shown) + ")",
+            expected_digest=None,
+            create=False,
         )
+        return self._ask_tier_2(index, shown, args, "ran a command that changed")
+
+    def _was_tracked(self, rel: str) -> bool | None:
+        """True when *rel* is in the step folder's starting commit; None if unknown."""
+        if self.project_dir is None:
+            return None
+        from ract.git_run import run_git
+
+        try:
+            done = run_git(
+                "cat-file",
+                "-e",
+                f"HEAD:{rel}",
+                cwd=self.project_dir,
+                timeout=30,
+            )
+            if done.returncode == 0:
+                return True
+            head = run_git(
+                "rev-parse", "--verify", "-q", "HEAD", cwd=self.project_dir, timeout=30
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            print(f"[executor] could not tell whether {rel} was tracked: {exc}")
+            return None
+        # Not a repository (or no commit yet): the file's presence decides.
+        return False if head.returncode == 0 else None
 
     @staticmethod
     def _outside_declared_target(
@@ -2266,6 +2371,27 @@ class Executor:
                             "again for this file only"
                         ),
                     )
+            # Files the step's own commands changed, by their tier before the
+            # step (the target's new text is judged by _hold_protected_write).
+            from types import SimpleNamespace
+
+            from ract.held_out import path_key
+
+            own = path_key(step.expected_artifact or "").casefold()
+            command_runs = [
+                SimpleNamespace(
+                    changed_files=[
+                        p
+                        for p in (getattr(run, "changed_files", None) or [])
+                        if not target or path_key(str(p)).casefold() != own
+                    ],
+                    changes_unknown=getattr(run, "changes_unknown", ""),
+                )
+                for run in context.runs[:runs_by_step]
+            ]
+            held_by_command = self._hold_command_changes(index, command_runs)
+            if held_by_command is not None:
+                return held_by_command
             if target is None:
                 # B-137: no single file; every change stays in the worktree and
                 # reaches the operator's files through the substrate's apply.
@@ -2319,6 +2445,26 @@ class Executor:
                     ),
                     hint="ask again",
                 )
+            # The operator approved exactly these bytes through a tool's tier-2
+            # question: that text is not asked about again. Anything else
+            # (a command rewrote it after) is asked by _hold_protected_write.
+            final = hashlib.sha256(after).hexdigest()
+            if any(
+                change.get("tier") == "T2"
+                and path_key(str(path)).casefold() == own
+                and seen == final
+                for change in work.changes
+                for path, seen in [(change.get("path"), change.get("digest_after"))]
+                + [
+                    (f.get("path"), f.get("digest_after"))
+                    for f in change.get("files") or []
+                    if isinstance(f, dict)
+                ]
+                if path
+            ):
+                self._tier2_cleared[step.expected_artifact] = hashlib.sha256(
+                    content.encode("utf-8")
+                ).hexdigest()
             # Put the file back; _check_and_write writes the text with its gates.
             if before is None:
                 target.unlink()
@@ -2753,8 +2899,6 @@ class Executor:
             raw: Any
             content: str
             metrics: dict[str, Any] = {}
-            # True when the step's tools wrote the reply (their tier gate held it).
-            from_tools = False
             if step.tool_call is not None:
                 from ract.trace.run_trace import require_trace  # noqa: PLC0415
 
@@ -2906,7 +3050,6 @@ class Executor:
                         hint=step_result.hint,
                     )
                 raw, content, metrics = step_result.unwrap()
-                from_tools = "step_agent" in (step_result.provenance or [])
 
             content = strip_reasoning(content)
             if not step.expected_artifact and step.tool_call is None:
@@ -2949,7 +3092,6 @@ class Executor:
                 novelty_scores=novelty_scores,
                 assumptions=assumptions,
                 unsigned_artifacts=unsigned_artifacts,
-                gated=from_tools,
             )
             if written is _QUEUED:
                 continue

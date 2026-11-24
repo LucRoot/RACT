@@ -93,7 +93,14 @@ class KeywordRetrievalAdapter(RetrievalAdapter):
         """Return ``*.py`` files under the project directory, excluding skips."""
         from ract import held_out
 
-        held = held_out.paths_for(self.project_dir)
+        try:
+            held = held_out.resolved(
+                held_out.paths_for(self.project_dir), self.project_dir
+            )
+        except held_out.HeldOutConfigError as exc:
+            # Unsure which files are held out: no file is offered.
+            print(f"[retrieval] no files: {exc}", flush=True)
+            return []
         files: list[Path] = []
         for path in self.project_dir.rglob("*.py"):
             if any(part in self.exclude_dirs for part in path.parts):
@@ -153,7 +160,14 @@ class KeywordRetrievalAdapter(RetrievalAdapter):
         # and ract.yaml (snippets of these files go into the plan prompt).
         from ract import held_out
 
-        held = held_out.paths_for(self.project_dir)
+        try:
+            held = held_out.resolved(
+                held_out.paths_for(self.project_dir), self.project_dir
+            )
+        except held_out.HeldOutConfigError as exc:
+            # Unsure which files are held out: no file is offered.
+            print(f"[retrieval] no files: {exc}", flush=True)
+            return []
         return [
             f
             for f in files

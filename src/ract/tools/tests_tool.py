@@ -159,17 +159,7 @@ def run_tests(root: Path, args: RunTestsArgs) -> ToolResult:
     of what the model is shown. The harness's own check (in its copy) runs
     them.
     """
-    from ract import check_copy, held_out
-
-    held: tuple[str, ...] = ()
-    if check_copy.current() is None:
-        held = held_out.paths_for(root)
-        for selector in args.selectors:
-            if held_out.is_held_out(selector.split("::", 1)[0], held):
-                raise ToolRefused(
-                    f"{selector.split('::', 1)[0]} {held_out.REFUSAL}",
-                    "name other tests",
-                )
+    held = held_out_for_model(root, args.selectors)
     ctx = tier3_context()
     policy = ctx.grant.policy
     rule = _test_rule(policy)
@@ -208,9 +198,39 @@ def run_tests(root: Path, args: RunTestsArgs) -> ToolResult:
     return _without_held_out(result, held) if held else result
 
 
+def held_out_for_model(root: Path, names: list[str]) -> tuple[str, ...]:
+    """The held-out paths for a model's command in *root*, refusing any it names.
+
+    Each name (a test selector or a path, before any ``::``) is compared the
+    way the file system reads it in *root* (``held_out.path_key``), so
+    ``tests/./held``, ``tests//held`` or, on Windows, ``tests/held.`` is
+    still the held-out folder. Inside the harness's own check (its copy)
+    nothing is held out and () is returned.
+    """
+    from ract import check_copy, held_out
+
+    if check_copy.current() is not None:
+        return ()
+    held = held_out.paths_for(root)
+    for name in names:
+        path = name.split("::", 1)[0]
+        if held_out.is_held_out(path, held, root):
+            raise ToolRefused(f"{path} {held_out.REFUSAL}", "name other tests")
+    return held
+
+
+def without_held_out(result: ToolResult, held: tuple[str, ...]) -> ToolResult:
+    """*result* with every output line that names a held-out path left out."""
+    return _without_held_out(result, held) if held else result
+
+
 def _without_held_out(result: ToolResult, held: tuple[str, ...]) -> ToolResult:
     """*result* with every output line that names a held-out path left out."""
-    names = [path.casefold() for path in held]
+    from ract.held_out import path_key
+
+    names = {path_key(path).casefold() for path in held} | {
+        path.replace(chr(92), "/").casefold() for path in held
+    }
     kept: list[str] = []
     dropped = 0
     for line in result.text.splitlines():
@@ -448,6 +468,7 @@ def run_under_rule(
         network=bool(rule.network),
         project=ctx.project,
         count_tests=kind == "tests",
+        checked_copy=run_in is not None,
     )
     if not rooted.is_ok():
         raise ToolRefused(rooted.error or "the command did not run", rooted.hint or "")

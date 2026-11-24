@@ -95,55 +95,114 @@ no organisation layer above the user in this release.
 
 ## Protected files and the step check
 
-A write to a control file (RACT's guidance files, `ract.yaml`, the prompts
-folder), to CI configuration (`.github/workflows/`, `.gitlab-ci.yml`,
-`azure-pipelines.yml`, `.circleci/`, `Jenkinsfile`, `.travis.yml`,
-`bitbucket-pipelines.yml`) or to other files a program acts on by itself is
-tier 2. So is changing, moving or deleting a test file that is already
-there: a file in a `tests`, `test` or `__tests__` folder, `test_*.py`,
-`*_test.py`, `conftest.py`, `pytest.ini`, `tox.ini`, `noxfile.py`, and
-`*.test.*` or `*.spec.*` files. Creating a new test file is an ordinary
-write, so writing tests first is not slowed. A tier-2 write asks you in
-every file-change mode: "auto-accept" accepts ordinary edits and still asks
-for these, whether the step works through the tools or writes its file in
-one reply. Where nobody can answer (headless, `--yolo`) it is refused and
-recorded as a denial.
+A path is judged the way the file system reads it: resolved inside the
+project (links followed), with `.`, `..` and repeated slashes folded, on
+Windows with the trailing dots and spaces of each part dropped, and with
+case ignored where it matters. So `tests/./x`, `tests//x`, `src/../x` and,
+on Windows, `tests/x.` name the same file as `tests/x`.
+
+These writes are tier 2, even when the file is new:
+
+- RACT's control files (its guidance files, `ract.yaml` at any depth, the
+  prompts folder);
+- CI configuration: everything under `.github/`, `.gitlab-ci.yml`,
+  `azure-pipelines.yml`, `.circleci/`, `Jenkinsfile`, `.travis.yml`,
+  `bitbucket-pipelines.yml`;
+- files that decide how tests, builds and packages run, at any depth:
+  `conftest.py`, `pytest.ini`, `tox.ini`, `noxfile.py`, `setup.cfg`,
+  `setup.py`, `pyproject.toml`, `package.json`, `Makefile`,
+  `GNUmakefile`, `jest.config.*`, `vitest.config.*`, `vitest.workspace.*`,
+  `.mocharc*` and `karma.conf.*`;
+- other files a program acts on by itself (`.envrc`, editor and container
+  settings, git hooks, a virtual environment).
+
+Changing, moving or deleting a test file that is already there is tier 2
+too: a file in a `tests`, `test` or `__tests__` folder, `test_*.py`,
+`*_test.py`, `*_test.go`, `*_spec.rb`, and `*.test.*` or `*.spec.*` files.
+Creating a new test file is an ordinary write, so writing tests first is
+not slowed.
+
+A tier-2 change asks you in every file-change mode: "auto-accept" accepts
+ordinary edits and still asks for these. Where nobody can answer
+(headless, `--yolo`) it is refused and recorded as a denial. It does not
+matter which route made the change:
+
+- a write tool asks before it writes;
+- a step's target that is tier 2 is asked about when the step's text is
+  written, unless it is byte for byte the text you already approved
+  through a tool in that step (a command that changed it afterwards
+  changed its bytes, so you are asked again);
+- every file the step's own commands changed is judged by its tier before
+  the step (a test file counts as existing when it was in the step's
+  starting commit), and a tier-2 one is asked about before anything is
+  applied.
 
 A step that writes a file declares it (its target). When the step works
 through the tools, every file its write calls touched and every file its own
 commands changed is compared with that target; a file outside it fails the
 step, names the files, and nothing is applied. A step whose target is a test
 file may also create new test files, but not change existing ones. A step
-with no declared target (a request run as one step) is not judged by this
-rule.
+with no declared target (a request run as one step) is not judged by the
+target rule, but its commands' changes to protected files are still asked
+about. When RACT cannot tell which files a command changed (more than
+20,000 files outside git, or git status failed), the step fails and says
+so.
 
-When the harness runs a step's acceptance check itself (a claim that tests,
-lint or a build pass, or the tests a request names), it runs the command in
-a copy of the step's result made in a temporary folder outside the folder
-the tools work in, with every copied file read-only where the platform
-allows. The copy leaves out `.git`, `.ract`, virtual environments and cache
-folders, and does not follow links; it is bounded (20,000 files, 512 MiB,
-60 seconds to make) and removed afterwards. The copy then gets a fresh git
-repository of its own: `git init` with no template and one commit of the
-copied tree with a fixed identity and date, with hooks off, no signing, no
-user or system git configuration and no remote, each git call bounded to
-60 seconds. Tests that use git see that repository, never the project's.
-Each copy is recorded as a `check.copied` trace event. When the copy or its
-repository cannot be made the check is not run, and the reason says so; it
-is never run in place. The model's own `run_tests` still runs in the step's
-folder.
+The step's acceptance is always the harness's own run. At the end of every
+step that worked with the tools, the harness runs the grant's test rule
+itself, asked like any tier-3 command and never without the grant, in a
+copy of the step's result; it also runs the lint or build rule there when
+the summary claims one passes, and the turn's answer and the tests a
+request names are checked the same way. A run the model asked for, even a
+passing one after the last change, is progress information and is never a
+receipt for a claim; command records mark the harness's runs with
+`checked_copy: true`.
+
+The copy is made in a temporary folder outside the folder the tools work
+in, as `mkdtemp` makes it. Every copied file is read-only where the
+platform allows; folders are not write-protected (on Windows a folder's
+read-only flag does not stop new files), so a test runner can keep its
+caches, and a test that writes over a fixture file in place fails there.
+The copy leaves out `.git`, `.ract` and cache folders and does not follow
+links. Dependency folders (`node_modules` and any folder holding
+`pyvenv.cfg`) are copied. Project files are bounded to 20,000 files and
+512 MiB, dependency folders to 400,000 files and 4 GiB, and making the copy
+to 300 seconds; past a bound the check is not run, never a pass. Held-out
+checks are taken from the project itself.
+
+The copy then gets a fresh git repository of its own: `git init` with no
+template and one commit of the copied tree with a fixed identity and date,
+with hooks off, no signing, no user or system git configuration and no
+remote, each git call bounded to 300 seconds. The commit leaves out the
+dependency folders and `.env*`, `*.pem` and `*.key` files; those files are
+in the copy while the check runs and are removed with it. Tests that use
+git see that repository, never the project's. Each copy is recorded as a
+`check.copied` trace event. When the copy or its repository cannot be made
+the check is not run, and the reason says so; it is never run in place.
 
 `verify.held_out` in `ract.yaml` lists checks the model is never shown (see
-`HARNESS.md`). The read tools refuse to read them and leave them out of
-listings, searches and the repository map; the write tools refuse to change
-them; the context files and keyword retrieval given to a model leave them
-out; and a step whose target is one is refused before any request. The
-model's `run_tests` refuses to name them. When the grant's test rule is
-pytest, every held-out path is passed to it as `--ignore`, relative to the
-folder the rule runs in; with another runner, a run that names no tests is
-refused while held-out checks are configured. Any output line that names a
-held-out path is left out of what the model is shown. The harness's own
-check runs them.
+`HARNESS.md`). They are taken out of each step's worktree when it is made
+(marked `skip-worktree` in its index first, so the step's commit never
+records them as deleted), so code the model writes and runs there cannot
+read them. The read tools refuse to read them, or a hard link to one, and
+leave them out of listings, searches and the repository map; the write
+tools refuse to change them; the context files and keyword retrieval given
+to a model leave them out; and a step whose target is one is refused
+before any request. The model's `run_tests` and the verifier tools
+(`run_lint`, `run_typecheck`, `run_build`) refuse to name them, in any
+spelling. When the grant's test rule is pytest, every held-out path is also
+passed to it as `--ignore`, relative to the folder the rule runs in; with
+another runner, a run that names no tests is refused while held-out checks
+are configured. Any output line of those tools that names a held-out path
+is left out of what the model is shown. The harness's own check runs them.
+Not covered: model-written code that reads a held-out file in your project
+folder by its absolute path, where no sandbox confines commands.
+
+The verify settings fail closed. An unknown key under `verify`, an entry
+that is not a relative path inside the project, and a `ract.yaml` that
+cannot be read, is larger than 1 MiB or does not parse stop the run before
+it starts, and refuse every tool call that would read the list, with the
+reason.
 
 ## Commands that delete or overwrite
 

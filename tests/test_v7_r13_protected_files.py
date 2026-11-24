@@ -110,9 +110,9 @@ def test_editing_a_test_file_during_a_fix_step_needs_approval(project: Path) -> 
     step = Step(
         action="fix add", provider_hint="local", expected_artifact="tests/test_calc.py"
     )
-    executor: Any = SimpleNamespace(
-        project_dir=project, tier_2_approver=None, _shown=lambda i: i + 1
-    )
+    executor: Any = Executor.__new__(Executor)
+    executor.project_dir = project
+    executor.tier_2_approver = None
     held = Executor._hold_protected_write(executor, 0, step, TEST_TEXT)
     assert held is not None and not held.is_ok()
     assert "approval in every mode" in (held.error or "")
@@ -487,7 +487,8 @@ def test_a_single_reply_step_never_sends_a_held_out_target(project: Path) -> Non
     step = Step(
         action="fix", provider_hint="local", expected_artifact="tests/test_calc.py"
     )
-    executor: Any = SimpleNamespace(project_dir=project, _shown=lambda i: i + 1)
+    executor: Any = Executor.__new__(Executor)
+    executor.project_dir = project
     refused = Executor._held_out_target(executor, 0, step)
     assert refused is not None and "held-out check" in (refused.error or "")
     plain = Step(action="fix", provider_hint="local", expected_artifact="src/calc.py")
@@ -605,13 +606,15 @@ def test_a_held_out_list_that_is_not_project_paths_is_reported(value: Any) -> No
     assert "/abs/x.py" not in held_out.entries(config)
 
 
-def test_a_broken_ract_yaml_holds_nothing_out_and_does_not_raise(
-    tmp_path: Path,
-) -> None:
+def test_a_broken_ract_yaml_fails_closed_with_a_reason(tmp_path: Path) -> None:
+    # Unsure which checks are held out, nothing is shown or run.
     (tmp_path / "ract.yaml").write_bytes(b"\xff\xfe: [unclosed")
-    assert held_out.from_project(tmp_path) == ()
+    with pytest.raises(held_out.HeldOutConfigError, match="does not parse"):
+        held_out.from_project(tmp_path)
     (tmp_path / "ract.yaml").write_bytes(b"x" * (held_out.CONFIG_CAP_BYTES + 2))
-    assert held_out.from_project(tmp_path) == ()
+    with pytest.raises(held_out.HeldOutConfigError, match="larger than"):
+        held_out.from_project(tmp_path)
+    assert held_out.from_project(tmp_path / "missing") == ()
 
 
 def test_the_harness_check_may_name_a_held_out_test(project: Path) -> None:

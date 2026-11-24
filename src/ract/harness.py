@@ -228,7 +228,12 @@ def _curate_context(
 
     candidates: list[tuple[Path, float, str]] = []
     # verify.held_out: a held-out check is never given to a model.
-    held = held_out.paths_for(project_dir)
+    try:
+        held = held_out.resolved(held_out.paths_for(project_dir), project_dir)
+    except held_out.HeldOutConfigError as exc:
+        # Unsure which files are held out: no file is given as context.
+        print(f"[harness] no context files: {exc}", flush=True)
+        return ""
     prompts_prefix = prompts_dir.strip("/\\").replace("\\", "/") + "/"
     for file_path in project_dir.rglob("*"):
         if not file_path.is_file():
@@ -731,6 +736,19 @@ class Harness:
 
         config = config_rooted.unwrap()
         project_dir = path.parent
+        from ract import held_out
+
+        verify_problems = held_out.problems(config)
+        if verify_problems:
+            # The verify settings fail closed: unsure which checks are held out,
+            # the run does not start.
+            return Rooted(
+                value=None,
+                assumption="The verify settings in ract.yaml are valid.",
+                confidence=0.0,
+                provenance=["harness.from_config_path"],
+                error=" ".join(verify_problems) + " The run did not start.",
+            )
         router = ProviderRouter(config.get("providers", {}))
         manager_provider, manager_error = resolve_manager_provider(config)
         if manager_provider is None:

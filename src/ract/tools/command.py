@@ -356,6 +356,10 @@ class CommandResult:
     # V7-R11: why that comparison was not possible ("" when it was). Such a
     # run backs no claim, and the reason is said.
     changes_unknown: str = ""
+    # True when the harness ran this as its own check, in the read-only copy
+    # of the step's result (``ract.check_copy``). Only such a run is a
+    # receipt for a claim; a run the model asked for is progress only.
+    checked_copy: bool = False
 
     @property
     def passed(self) -> bool:
@@ -698,6 +702,7 @@ def run_command(
     process_env: dict[str, str] | None = None,
     project: Path | None = None,
     count_tests: bool = False,
+    checked_copy: bool = False,
 ) -> Rooted[CommandResult]:
     """Run the command *match* resolved, under *rule*, in *worktree* (D5).
 
@@ -867,6 +872,7 @@ def run_command(
         test_counts=parse_test_counts(stdout) if count_tests else None,
         changed_files=changed_files,
         changes_unknown=changes_unknown,
+        checked_copy=checked_copy,
     )
     _record(Path(project) if project is not None else worktree, result)
     return Rooted(

@@ -138,7 +138,8 @@ class _Run(SimpleNamespace):
 
 
 def _run(passed: bool = True, runner: str = "process") -> _Run:
-    return _Run(argv=["pytest", "-q"], runner=runner, passed=passed)
+    """A run the harness made itself in its check copy: the only kind of receipt."""
+    return _Run(argv=["pytest", "-q"], runner=runner, passed=passed, checked_copy=True)
 
 
 # ------------------------------------------------------- acceptance tests
@@ -178,17 +179,16 @@ def test_an_edit_after_the_receipt_invalidates_it(
     monkeypatch: pytest.MonkeyPatch,
     env: None,  # noqa: F811
 ) -> None:
-    # The model's own passing run, then a gated edit: the run is a receipt
-    # for the tree before the edit only. The harness asks to run the tests
-    # again and is told no, so the claim stays not verified, as stale.
+    # The model's own passing run, then an edit. A model's run is never a
+    # receipt (only the harness's run in its copy is). The harness asks to
+    # run the tests and is told no, so the claim stays not verified.
     ws = _workspace(tmp_path, fake_model_server, CLAIM, run_first=True)
     _grant(ws)
     events, runner, _asked = _turn(ws, monkeypatch, [PASSED], ["y", "n", "y"])
 
     assert len(runner.calls) == 1
     claims = _unverified(events)
-    assert [c["reason"] for c in claims] == ["stale"]
-    assert "before a later change" in claims[0]["why"]
+    assert [c["reason"] for c in claims] == ["no_receipt"]
     assert "declined" in claims[0]["why"]
 
 
@@ -212,7 +212,8 @@ def test_a_run_whose_command_writes_a_file_is_not_a_receipt_for_it(
 
     assert len(runner.calls) == 1
     claims = _unverified(events)
-    assert [c["reason"] for c in claims] == ["stale"]
+    # The model's run is no receipt at all, and the harness's was declined.
+    assert [c["reason"] for c in claims] == ["no_receipt"]
     finished = _finished(events)
     assert finished["verification"]["status"] == "stale"
 
@@ -376,20 +377,22 @@ def test_a_known_failure_after_the_last_change_asks_no_second_run(
 ) -> None:
     reruns: list[str] = []
     monkeypatch.setattr(
-        claim_check, "rerun", lambda root, kind: reruns.append(kind) or "no"
+        claim_check, "rerun", lambda root, kind, **_kw: reruns.append(kind) or "no"
     )
+    lint = "Lint is clean now."
     turn_context.bind(threading.Event(), None, runs=[])
     try:
-        turn_context.record_run("tests", _run(passed=False))
-        failed = claim_check.check_step(tmp_path, CLAIM, "step 1")
+        turn_context.record_run("lint", _run(passed=False))
+        failed = claim_check.check_step(tmp_path, lint, "step 1")
         turn_context.note_changed("a.py", b"A = 2\n")
-        stale = claim_check.check_step(tmp_path, CLAIM, "step 2")
+        stale = claim_check.check_step(tmp_path, lint, "step 2")
     finally:
         turn_context.bind(None)
     assert [c.reason for c in failed] == ["failed"]
     assert [c.reason for c in stale] == ["no_receipt"]
-    # Asked once, for the claim no known failure answers.
-    assert reruns == ["tests"]
+    # The acceptance run (tests) is asked at every step; the lint claim
+    # whose run after the last change failed is not run again.
+    assert reruns == ["tests", "tests", "lint"]
 
 
 @pytest.mark.parametrize(
@@ -668,7 +671,13 @@ def test_an_unknown_tree_is_no_receipt_and_no_change(
         assert turn_context.changes_made() == 0
     finally:
         turn_context.bind(None)
-    run = _Run(argv=["pytest"], runner="process", passed=True, changes_unknown=why)
+    run = _Run(
+        argv=["pytest"],
+        runner="process",
+        passed=True,
+        changes_unknown=why,
+        checked_copy=True,
+    )
     check = claim_check.evaluate("tests pass", "x", [("tests", run, 0)], 0, "answer")
     assert not check.backed and check.reason == "no_receipt"
     assert "could not tell" in check.why

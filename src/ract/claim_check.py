@@ -10,6 +10,14 @@ as a ``claim.unverified`` event. A claim in a step summary sends the harness
 to run the check itself, through the same tier-3 path as any command: the
 grant must hold, the operator is asked in ``ask`` mode, and with nobody to
 ask nothing runs. The run is the receipt; the model's sentence never is.
+
+Only the harness's own run in the read-only copy of the step's result
+(``check_copy``, ``checked_copy`` on the record) is a receipt. A run the
+model asked for, even a passing one after the last change, is progress
+information and backs nothing. At the end of every step that worked with
+the tools the harness runs the grant's test rule in the copy, held-out
+checks included, whether or not the summary claims anything: that run is
+the step's acceptance check.
 """
 
 from __future__ import annotations
@@ -76,7 +84,10 @@ def _command(result: Any) -> str:
 
 
 def _real(result: Any) -> bool:
-    return getattr(result, "runner", "fake") != "fake"
+    """A run by a real runner that the harness made in its check copy."""
+    return getattr(result, "runner", "fake") != "fake" and bool(
+        getattr(result, "checked_copy", False)
+    )
 
 
 def _passed(result: Any) -> bool:
@@ -96,7 +107,8 @@ def evaluate(
     change (``changes seen == changes_now``) passed. A claim of kind
     ``any`` ("verified", "all checks pass") counts test, lint and build runs
     only, never another command such as a push. A run by the scripted runner
-    is never a receipt.
+    is never a receipt, and neither is a run the model asked for: only the
+    harness's own run in the check copy is.
     """
     kind = turn_summary.CLAIM_KINDS.get(claim, "any")
     noun = _NOUN.get(kind, "check")
@@ -156,7 +168,7 @@ def with_note(checks: list[ClaimCheck], notes: dict[str, str]) -> list[ClaimChec
     return out
 
 
-def rerun(root: Path, kind: str) -> str:
+def rerun(root: Path, kind: str, *, acceptance: bool = False) -> str:
     """Run the *kind* check under the step's tier-3 context; "" when it ran.
 
     The same path as the model's own ``run_tests`` or ``run_lint`` call
@@ -187,7 +199,14 @@ def rerun(root: Path, kind: str) -> str:
             return f"the grant has no {_NOUN.get(kind, kind)} rule"
         if ctx.approve is None:
             return "nobody can answer the tier-3 question here"
-        with check_copy.snapshot(Path(root), f"claim: {kind}") as copy:
+        # Held-out checks are not in a step's worktree; the copy takes them
+        # from the project itself.
+        project = getattr(ctx, "project", None)
+        with check_copy.snapshot(
+            Path(root),
+            "step acceptance" if acceptance else f"claim: {kind}",
+            held_from=project,
+        ) as copy:
             if not copy.made:
                 return NO_COPY + copy.reason
             run_under_rule(
@@ -195,11 +214,18 @@ def rerun(root: Path, kind: str) -> str:
                 ctx,
                 rule,
                 list(rule.argv),
-                "the model's summary claims this passes; RACT runs it to check",
+                (
+                    "RACT runs the project's tests itself to accept the step"
+                    if acceptance
+                    else "the model's summary claims this passes; RACT runs it to check"
+                ),
                 kind=kind,
                 refused_hint="the harness runs the grant's rule as written",
                 notes=[
-                    "RACT runs this itself to check a claim in the model's summary",
+                    "RACT runs this itself: the step's acceptance check"
+                    if acceptance
+                    else "RACT runs this itself to check a claim in the model's "
+                    "summary",
                     "it runs in a read-only copy of the folder that the model's "
                     "tools cannot write",
                 ],
@@ -217,22 +243,30 @@ def check_step(root: Path | None, text: str, source: str) -> list[ClaimCheck]:
 
     Called by the executor when a step's tool loop ends, with the step's
     tier-3 context bound, for every step (the summary of a step that writes
-    one file is not shown, and is checked all the same). The checks are kept
-    on the turn for its summary. Each step that makes a claim can ask once
-    per kind; a kind whose run after the last change already failed is not
-    run again. Without a turn that keeps runs nothing is checked. It never
-    raises.
+    one file is not shown, and is checked all the same). First the step's
+    acceptance check: the grant's test rule, run by the harness in the
+    read-only copy, every step, claim or not. Then each claimed lint or
+    build kind without a receipt is run the same way once; a kind whose run
+    after the last change already failed is not run again. The checks are
+    kept on the turn for its summary. Without a turn that keeps runs nothing
+    is checked. It never raises.
     """
     try:
         if not turn_context.recording_runs():
             return []
+        notes: dict[str, str] = {}
+        accepted = (
+            rerun(root, "tests", acceptance=True) if root is not None else "no folder"
+        )
+        if accepted:
+            notes["tests"] = accepted
+            print(f"[claim_check] {source}: the acceptance check: {accepted}")
         found = turn_summary.claim_sentences(text)
         if not found:
             return []
         checks = check(
             found, turn_context.runs_so_far(), turn_context.changes_made(), source
         )
-        notes: dict[str, str] = {}
         for kind in dict.fromkeys(
             item.kind
             for item in checks
@@ -240,6 +274,8 @@ def check_step(root: Path | None, text: str, source: str) -> list[ClaimCheck]:
             and not item.final
             and item.reason != "failed"
             and item.kind in RERUN_KINDS
+            and item.kind != "tests"
+            and item.kind not in notes
         ):
             notes[kind] = rerun(root, kind) if root is not None else "no folder"
         if notes:

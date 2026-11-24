@@ -26,6 +26,7 @@ from typing import Any
 from pydantic import BaseModel, ValidationError
 
 from ract import egress_scan
+from ract.held_out import HeldOutConfigError
 from ract.core.threat_model import CapabilityTier
 from ract.rooted import Rooted
 
@@ -196,6 +197,16 @@ def run_tool(
                 facts={**result.facts, "tier": tier.value},
                 truncated=result.truncated,
             )
+    except HeldOutConfigError as exc:
+        # The verify settings are not known: nothing is shown or run.
+        return Rooted(
+            value=None,
+            assumption="The verify settings in ract.yaml can be read.",
+            confidence=0.0,
+            provenance=["tools.run_tool", name],
+            error=f"{name} refused: {exc}",
+            hint="fix the verify section of ract.yaml",
+        )
     except ToolRefused as exc:
         return Rooted(
             value=None,
