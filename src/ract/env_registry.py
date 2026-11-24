@@ -67,7 +67,7 @@ ENV_VARS: tuple[EnvVar, ...] = (
         "secret-ref",
         "unset",
         "ract.core.intent_recompile: the operator's signing key for intent recompile",
-        "README.md",
+        "docs/USE_CASES.md",
     ),
     EnvVar(
         "RACT_KEY_HOSTS",

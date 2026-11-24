@@ -32,6 +32,10 @@ DYNAMIC_READS: dict[str, str] = {
     "src/ract/setup/local_probe.py": "iterates ADDRESS_VARIABLES (RACT_BASE_URL and OPENAI_BASE_URL); checked below",
     "src/ract/cli.py": "_doctor_env reads each name in the registry itself (ract doctor --env)",
     "src/ract/tools/read.py": "copies SYSTEMROOT, WINDIR, TEMP and TMP into a child process's environment",
+    "src/ract/verifier_adapters.py": (
+        "expands one of _PATH_VARIABLES (home and data folders); "
+        "checked below"
+    ),
 }
 
 
@@ -140,6 +144,21 @@ def test_dynamic_reads_are_only_the_listed_sites() -> None:
     )
     stale = [f for f in DYNAMIC_READS if f not in dynamic]
     assert not stale, f"DYNAMIC_READS entries with no dynamic read: {stale}"
+
+
+def test_an_offline_path_expands_only_the_listed_folder_variables() -> None:
+    from ract import verifier_adapters as va
+
+    assert set(va._PATH_VARIABLES) == {
+        "HOME",
+        "USERPROFILE",
+        "LOCALAPPDATA",
+        "APPDATA",
+        "XDG_CACHE_HOME",
+        "XDG_DATA_HOME",
+    }
+    assert va.offline_path_refusal("${RACT_OPERATOR_KEY}/x") is not None
+    assert va.expand_offline_path("${RACT_OPERATOR_KEY}/x") is None
 
 
 def test_the_address_variables_are_registered() -> None:
