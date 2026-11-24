@@ -1192,19 +1192,22 @@ def _make_empty_file(root: Path) -> tuple[str | None, str]:
 
 
 def _remove_empty_file(folder: str) -> None:
-    for remove, path in (
-        (os.remove, os.path.join(folder, _EMPTY_NAME)),
-        (os.rmdir, folder),
-    ):
-        try:
-            remove(path)
-        except FileNotFoundError:
-            continue
-        except OSError as exc:
-            print(
-                f"[adapter] could not remove {path}: {type(exc).__name__}",
-                file=sys.stderr,
-            )
+    """Remove the one folder RACT made for the empty file, with anything left in it.
+
+    ``shutil.rmtree`` does not follow a link inside the folder, so only the folder's own
+    entries go.
+    """
+    import shutil
+
+    try:
+        shutil.rmtree(folder)
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        print(
+            f"[adapter] could not remove {folder}: {type(exc).__name__}",
+            file=sys.stderr,
+        )
 
 
 def _incomplete_note(adapter: Adapter, data: Any) -> str:

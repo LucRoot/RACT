@@ -1,10 +1,11 @@
 # A GitHub Actions workflow auditor. RACT only starts it when it is
 # already installed and on PATH; RACT never installs it. It runs in the
-# project folder with its own offline flag, and with --no-config (in the
-# tool since 0.3.0) so it reads no zizmor.yml from the repository or from
-# a folder above it. Inline ignore comments in a workflow are still
-# honoured. It writes SARIF, whose lines start at 1. The license is the
-# one its own package metadata states.
+# project folder with its own offline flag, and with --no-config (listed
+# under 0.3.0 in its release notes; a release without it exits 2 with no
+# report, which fails the gate) so it reads no zizmor.yml from the
+# repository or from a folder above it. Inline ignore comments in a
+# workflow are still honoured. It writes SARIF, whose lines start at 1.
+# The license is the one its own package metadata states.
 name: zizmor
 kind: workflow
 source: https://docs.zizmor.sh/

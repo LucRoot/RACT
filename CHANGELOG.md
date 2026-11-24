@@ -324,8 +324,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (ADR-0053).
 - Verifier adapter definitions have a second argv placeholder,
   `{empty_file}`: an empty file RACT writes in a new folder outside the
-  project for one run and removes after. When RACT cannot write it, the
-  gate is `not_run`. A new optional map key, `incomplete`, names where
+  project for one run, then removes that folder with anything left in
+  it. When RACT cannot write it outside the project, the gate is
+  `not_run`. A new optional map key, `incomplete`, names where
   the tool lists what it could not read; a non-empty list there, or a
   value that is missing or not a list, keeps the gate from a pass, and
   the note counts the items.

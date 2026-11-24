@@ -67,8 +67,11 @@ zizmor --offline --no-config --format sarif .
 - Without `--no-config` the tool would read a `zizmor.yml` or
   `.github/zizmor.yml` from the repository, or, outside a git
   repository, from a folder above the project. Such a file can turn
-  audits off or ignore findings. `--no-config` (in the tool since 0.3.0)
-  makes it read none, so the repository's config file is cut off.
+  audits off or ignore findings. `--no-config` makes it read none, so
+  the repository's config file is cut off. The tool's release notes
+  list the flag under 0.3.0; no older release was checked. A release
+  that does not know the flag stops with an argument error (exit 2) and
+  prints no report, and the gate fails with "tool exited 2".
 - Ignore comments written inline in a workflow are still honoured. They
   sit in the workflow next to the line they quiet, where a reviewer
   sees them.
@@ -97,9 +100,14 @@ bandit -f json -o - --ini <empty file> -x <folders> -r .
   repository's `.bandit` is cut off. The tool reads no other config
   file unless it is given `-c`, which RACT does not pass.
 - `-o -` sends the report to standard output, where RACT reads it.
-- `-x` skips `./.venv`, `./venv`, `./node_modules`, `./build`, `./dist`,
-  `./.git` and `./.tox` at the project's top. These replace the tool's
-  own default list. A large tree elsewhere in the project can still push
+- `-x` skips the folders `./.venv/`, `./venv/`, `./node_modules/`,
+  `./build/`, `./dist/`, `./.git/` and `./.tox/` at the project's top.
+  The tool turns an entry that is a folder into a pattern for everything
+  under it, and also drops any path that holds an entry as plain text.
+  The trailing slash keeps that text match to the whole folder name, so
+  `buildkit/`, `build_tools.py`, `distance.py` and `.github/` are still
+  scanned. These entries replace the tool's own default list. A large
+  tree elsewhere in the project can still push
   the report past the 1 MiB cap, and the gate is then `not_run`.
 - Inline `# nosec` comments are still honoured. They sit in the source
   next to the line they quiet, where a reviewer sees them.
@@ -149,8 +157,10 @@ Rules:
   `PATH`, never a path, and all argvs name the same tool. `run` and
   `offline_run` have two placeholders: `{project}` (the project root) and
   `{empty_file}`. For `{empty_file}` RACT writes an empty file in a new
-  folder outside the project just before the tool starts, and removes it
-  once the tool has exited; a definition points a tool's own config
+  folder outside the project just before the tool starts, and removes
+  that folder, with anything left in it, once the tool has exited. If
+  the temporary folder would be inside the project, RACT removes it and
+  the gate is `not_run`. A definition points a tool's own config
   option at it so the tool reads no config file from the repository. Any
   other brace, or any brace in `version_probe`, is refused.
 - `map.incomplete` is a place read from the top of the output, with no

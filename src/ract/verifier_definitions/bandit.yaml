@@ -4,7 +4,8 @@
 # names an empty file RACT writes outside the project, so the tool never
 # reads a .bandit file from the repository; it reads no other config file
 # unless given -c. Inline "# nosec" comments are still honoured. "-x"
-# skips dependency and build folders at the project's top. A non-empty
+# skips dependency and build folders at the project's top; the trailing
+# slash keeps a name such as buildkit/ or build_tools.py scanned. A non-empty
 # "errors" list (files it could not parse) keeps the gate from a pass.
 # The license is the one its own package metadata states.
 name: bandit
@@ -21,7 +22,7 @@ run:
   - --ini
   - "{empty_file}"
   - -x
-  - "./.venv,./venv,./node_modules,./build,./dist,./.git,./.tox"
+  - "./.venv/,./venv/,./node_modules/,./build/,./dist/,./.git/,./.tox/"
   - -r
   - "."
 network: none

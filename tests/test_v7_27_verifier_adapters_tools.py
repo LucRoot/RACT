@@ -87,7 +87,7 @@ def _fake_tool(
     return script
 
 
-BANDIT_EXCLUDES = "./.venv,./venv,./node_modules,./build,./dist,./.git,./.tox"
+BANDIT_EXCLUDES = "./.venv/,./venv/,./node_modules/,./build/,./dist/,./.git/,./.tox/"
 
 # A stand-in that reads repository config the way each tool's own source
 # and documentation say it does, so a test can show the argv cuts it off.
@@ -111,6 +111,8 @@ if mode == "bandit":
         ini = args[args.index("--ini") + 1]
         seen["ini_exists"] = os.path.isfile(ini)
         seen["ini_size"] = os.path.getsize(ini) if os.path.isfile(ini) else -1
+        if os.path.isfile("drop-stray"):
+            open(os.path.join(os.path.dirname(ini), "stray"), "w").write("x")
     else:
         found = []
         for top, _, names in os.walk("."):
@@ -658,6 +660,156 @@ def test_doctor_lists_the_two_tools_with_their_licenses(
     for width in (80, 60, 40):
         lines = verifier_adapters.doctor_lines(rows, width)
         assert all(len(line) <= width for line in lines)
+
+
+# ------------------------------------------------- the analyser's -x list
+
+# The analyser's own exclusion rule, as its source reads (the core module
+# that finds files):
+# discover_files splits -x on commas and, for an entry that is a folder
+# (os.path.isdir, from the project folder), uses os.path.join(entry, "*")
+# instead; _get_files_from_dir walks the target with os.walk and joins
+# each path with os.path.join; _is_file_included then drops a path that
+# matches an entry by fnmatch (which normcases both sides) or that holds
+# an entry as a plain substring. Modelled for both path styles, because
+# os.walk gives "./a/b.py" on POSIX and ".\\a\\b.py" on Windows.
+
+_TREE = (
+    "buildkit/app.py",
+    "build_tools.py",
+    "distance.py",
+    "venv_helpers/x.py",
+    ".github/scripts/release.py",
+    "src/build.py",
+    "src/build/inner.py",
+    "build/x.py",
+    "build/deep/y.py",
+    "dist/x.py",
+    ".venv/lib/x.py",
+    "venv/lib/x.py",
+    "node_modules/pkg/x.py",
+    ".tox/py/x.py",
+)
+_SKIPPED = {
+    "build/x.py",
+    "build/deep/y.py",
+    "dist/x.py",
+    ".venv/lib/x.py",
+    "venv/lib/x.py",
+    "node_modules/pkg/x.py",
+    ".tox/py/x.py",
+}
+
+
+def _skipped_by_the_analyser(pathmod: object, excludes: str) -> set[str]:
+    import fnmatch
+
+    join = pathmod.join  # type: ignore[attr-defined]
+    normcase = pathmod.normcase  # type: ignore[attr-defined]
+    folders = {
+        "/".join(item.split("/")[:n])
+        for item in _TREE
+        for n in range(1, item.count("/") + 1)
+    }
+
+    def isdir(entry: str) -> bool:
+        text = entry.replace(chr(92), "/").rstrip("/")
+        return text.startswith("./") and text[2:] in folders
+
+    entries = []
+    for entry in excludes.split(","):
+        entries.append(join(entry, "*") if isdir(entry) else entry)
+    skipped = set()
+    for item in _TREE:
+        path = join(".", *item.split("/"))
+        globbed = any(fnmatch.fnmatchcase(normcase(path), normcase(e)) for e in entries)
+        if globbed or any(e in path for e in entries):
+            skipped.add(item)
+    return skipped
+
+
+@pytest.mark.parametrize("style", ["posix", "windows"])
+def test_the_analyser_skips_only_whole_dependency_folders(style: str) -> None:
+    import ntpath
+    import posixpath
+
+    pathmod = posixpath if style == "posix" else ntpath
+    adapter = verifier_adapters.builtin_definitions()[PYTHON]
+    excludes = adapter.run[adapter.run.index("-x") + 1]
+    assert _skipped_by_the_analyser(pathmod, excludes) == _SKIPPED
+
+
+def test_a_zizmor_too_old_for_no_config_fails_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # An unknown flag is an argument failure: exit 2 and no report.
+    _fake_tool(tmp_path, monkeypatch, "", exit_code=2)
+    outcome = run_adapter_gate(_project(tmp_path), WORKFLOW, load_adapters())
+    assert outcome.word == "fail"
+    assert outcome.findings[0].id == "zizmor:exit:2"
+
+
+# ------------------------------------------------- the empty file's folder
+
+
+def test_a_project_path_holding_a_placeholder_is_not_filled_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "p{empty_file}q"
+    root.mkdir()
+    seen: list[list[str]] = []
+    real_run = verifier_adapters._run
+
+    def spy(where: Path, argv: list[str], *, seconds: float):  # type: ignore[no-untyped-def]
+        seen.append(list(argv))
+        return real_run(where, argv, seconds=seconds)
+
+    text = (
+        "name: sample\nkind: other\nsource: x\nlicense: MIT\n"
+        "version_probe: [sample, --version]\n"
+        'run: [sample, "{project}", --ini, "{empty_file}"]\n'
+        "network: none\noutput: json\n"
+        "map:\n  findings: /results\n  id: /id\n  severity: /level\n"
+        "  severities:\n    HIGH: high\n"
+    )
+    adapter = verifier_adapters.parse_definition(text.encode(), "test")
+    adapters = verifier_adapters.AdapterSet(builtin={"sample": adapter})
+    _fake_tool(tmp_path, monkeypatch, json.dumps({"results": []}))
+    monkeypatch.setattr(verifier_adapters, "_run", spy)
+    outcome = run_adapter_gate(root, "sample", adapters)
+    assert outcome.word == "pass", outcome.note
+    args = seen[-1][2:]
+    assert args[0] == str(root)
+    assert args[2] != str(root) and args[2].endswith("empty")
+
+
+def test_a_temporary_folder_inside_the_project_is_not_run_and_removed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tempfile
+
+    root = _project(tmp_path)
+    inside = root / "tmp"
+    inside.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(inside))
+    _fake_tool(tmp_path, monkeypatch, _bandit())
+    outcome = run_adapter_gate(root, PYTHON, load_adapters())
+    assert outcome.word == "not_run"
+    assert "outside the project" in outcome.note
+    assert list(inside.iterdir()) == []
+
+
+def test_a_stray_file_beside_the_empty_file_is_removed_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _project(tmp_path)
+    (root / "drop-stray").write_text("", encoding="utf-8")
+    seen = _emulator(tmp_path, monkeypatch, "bandit", _bandit())
+    outcome = run_adapter_gate(root, PYTHON, load_adapters())
+    assert outcome.word == "pass", outcome.note
+    args = json.loads(seen.read_text(encoding="utf-8"))["args"]
+    folder = Path(args[args.index("--ini") + 1]).parent
+    assert not folder.exists()
 
 
 # ------------------------------------------------------------ live runs
