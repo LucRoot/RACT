@@ -65,7 +65,8 @@ def test_an_untrusted_manifest_is_refused_with_exit_2(
     code, text = _check(_project(tmp_path, beta_blocking=False), trust_project=False)
     assert code == 2 and ran == []
     assert text.rstrip().endswith("manifest: untrusted (exit 2)")
-    assert "ract trust" in text
+    # The note wraps at the terminal width; the advice is read across lines.
+    assert "ract trust" in " ".join(text.split())
 
 
 def test_an_invalid_or_missing_manifest_is_exit_2(tmp_path: Path, gates: dict) -> None:
