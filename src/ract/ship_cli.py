@@ -355,7 +355,11 @@ def check_project(
 
 def _refusal(exc: Exception) -> str:
     """A refused trust item is named; any other failure only by its kind."""
-    return str(exc)[:300] if isinstance(exc, ValueError) else type(exc).__name__
+    from ract import redaction  # noqa: PLC0415
+
+    if isinstance(exc, ValueError):
+        return redaction.body(str(exc), 300)
+    return type(exc).__name__
 
 
 def _manifest_refused(out: TextIO, state: str, reason: str, width: int = WIDTH) -> int:
