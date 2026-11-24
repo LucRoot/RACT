@@ -8,6 +8,7 @@ read the live file from inside the review's questions.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 import threading
@@ -19,7 +20,10 @@ import pytest
 from ract.review_hunks import ReviewStopped, proposed_hunks, review_proposed_file
 from ract.session_events import EventStream, SessionEvent
 from ract.session_turn import TurnRequest, run_turn
-from tests.test_step_tools_wired import FIX_ARGS, _calls, _text_of, _workspace
+from tests.fixtures.fake_model_server import Scenario
+from tests.test_session_turn import _repo
+from tests.test_step_tools_wired import FIX_ARGS, _calls, _text, _text_of
+from tests.ux import run_baseline as rb
 
 FILL = b"".join(b"# line %d\n" % i for i in range(12))  # keeps the two hunks apart
 OLD = (
@@ -100,6 +104,32 @@ def _turn(ws: Path) -> tuple[int, list[SessionEvent]]:
     return code, events
 
 
+def _workspace(tmp_path: Path, fake_model_server: Any, *tool_turns: Any) -> Path:
+    """A step that changes two files, run as one step with no declared target.
+
+    A step that declares a target and changes another file fails (the diff
+    scope), so these reviews of two files use the request run as one step:
+    the model answers the planning request in prose twice, and the step
+    agent loop then works with the tools (B-137). Each of *tool_turns* is
+    given the digest of src/calc.py as written.
+    """
+    ws = _repo(tmp_path, "http://127.0.0.1:9/v1")
+    digest = hashlib.sha256((ws / "src" / "calc.py").read_bytes()).hexdigest()
+    prose = _text("I will fix add() and leave a note.")
+    turns = [prose, prose, *(turn(digest) for turn in tool_turns)]
+    turns.append({**_text(json.dumps({"final": "add() adds now."})), "repeat": True})
+    server = fake_model_server(
+        Scenario.from_dict({"name": "b110_review_agent", "turns": turns})
+    )
+    rb._configure(ws, server.base_url, "fake-coder")
+    config = ws / "ract.yaml"
+    config.write_text(
+        config.read_text(encoding="utf-8") + "\nagent:\n  step_tools: true\n",
+        encoding="utf-8",
+    )
+    return ws
+
+
 def _two_files(tmp_path: Path, fake_model_server: Any) -> Path:
     return _workspace(
         tmp_path,
@@ -133,8 +163,9 @@ def test_the_review_keeps_one_file_and_rejects_the_other(
 ) -> None:
     ws = _two_files(tmp_path, fake_model_server)
     before = _text_of(ws / "src" / "calc.py")
-    # git lists notes/fix.md first: restore it (r), then keep the calc.py hunk (a).
-    seen = _console(monkeypatch, ws, ["r", "a"])
+    # The plan (a), then: git lists notes/fix.md first: restore it (r), then
+    # keep the calc.py hunk (a).
+    seen = _console(monkeypatch, ws, ["a", "r", "a"])
 
     code, events = _turn(ws)
 
@@ -159,11 +190,15 @@ def test_rejecting_everything_changes_nothing(
 ) -> None:
     ws = _two_files(tmp_path, fake_model_server)
     before = (ws / "src" / "calc.py").read_bytes()
-    _console(monkeypatch, ws, ["R", "r"])
+    _console(monkeypatch, ws, ["a", "R", "r"])  # the plan, then reject all
 
     code, events = _turn(ws)
 
     assert code == 0, [e.data for e in events if e.kind == "error.surfaced"]
+    # The review ran (the plan was approved) and rejected every hunk.
+    assert {e.data["decision"] for e in events if e.kind == "diff.reviewed"} == {
+        "rejected"
+    }
     assert (ws / "src" / "calc.py").read_bytes() == before
     assert not (ws / "notes").exists()
     status = subprocess.run(
@@ -181,11 +216,15 @@ def test_a_review_that_ends_unanswered_applies_nothing(
 ) -> None:
     ws = _two_files(tmp_path, fake_model_server)
     before = (ws / "src" / "calc.py").read_bytes()
-    _console(monkeypatch, ws, ["a"])  # then end of input at the second file
+    # The plan, the first file, then end of input at the second file.
+    _console(monkeypatch, ws, ["a", "a"])
 
     code, events = _turn(ws)
 
     assert code != 0
+    assert [e.data["decision"] for e in events if e.kind == "diff.reviewed"] == [
+        "accepted"
+    ]
     assert (ws / "src" / "calc.py").read_bytes() == before  # the kept hunk waits too
     assert not (ws / "notes").exists()
     error = next(e.data for e in events if e.kind == "error.surfaced")
@@ -285,7 +324,8 @@ def test_a_proposed_control_file_is_shown_as_tier_2(
         ),
     )
     tier2_approvals._LIVE.clear()
-    _console(monkeypatch, ws, ["y", "a", "a"])  # the tier-2 question, then two hunks
+    # The plan, the tier-2 question, then two hunks.
+    _console(monkeypatch, ws, ["a", "y", "a", "a"])
 
     code, events = _turn(ws)
 
