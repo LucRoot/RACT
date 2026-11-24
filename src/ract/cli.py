@@ -557,19 +557,21 @@ def _operator_signer() -> tuple[str, Any] | None:
 
 
 def _mcp_command(args: list[str]) -> int:
-    """Handle 'ract mcp list', 'invoke', 'serve' and 'config'.
+    """Handle 'ract mcp list', 'invoke', 'serve', 'config' and 'import'.
 
     LR:: Lists tools exposed by configured MCP servers so users can see what
     external capabilities RACT can invoke before running a plan. The invoke
     action lets operators call a configured tool directly from the terminal
     for quick verification or one-off tasks. ``serve`` answers an editor's
     agent with read-only evidence over stdio (``ract.mcp_serve``), and
-    ``config`` prints the block an editor needs to start it.
+    ``config`` prints the block an editor needs to start it. ``import``
+    shows one editor MCP file as a diff against ``mcp_servers`` and writes
+    it only when a person at a terminal confirms (``ract.mcp_import``).
     """
     parser = argparse.ArgumentParser(prog="ract mcp")
     parser.add_argument(
         "action",
-        choices=["list", "invoke", "serve", "config"],
+        choices=["list", "invoke", "serve", "config", "import"],
         help="MCP action to perform.",
     )
     parser.add_argument("--config", type=Path, default=Path("ract.yaml"))
@@ -595,6 +597,12 @@ def _mcp_command(args: list[str]) -> int:
         choices=["claude", "cursor", "vscode"],
         help="Editor whose MCP block config prints.",
     )
+    parser.add_argument(
+        "--from",
+        dest="from_file",
+        type=Path,
+        help="The editor MCP file import reads.",
+    )
     parsed = parser.parse_args(args)
 
     if not parsed.config.is_file():
@@ -609,6 +617,8 @@ def _mcp_command(args: list[str]) -> int:
         return serve_stdio(parsed.config.resolve().parent)
     if parsed.action == "config":
         return _mcp_config(parsed.target, parsed.config)
+    if parsed.action == "import":
+        return _mcp_import(parsed.from_file, parsed.config, parsed.json_output)
 
     from ract import trust
 
@@ -682,6 +692,24 @@ def _mcp_config(target: str | None, config: Path) -> int:
     print("[ract] merge this into", file=sys.stderr)
     print(f"{file_name} in the project", file=sys.stderr)
     return 0
+
+
+def _mcp_import(source: Path | None, config: Path, json_output: bool) -> int:
+    """Show an editor MCP file as a diff; write it only when confirmed."""
+    from ract import turn_context
+    from ract.mcp_import import run_import
+    from ract.tui import stdin_is_terminal
+
+    if source is None:
+        print("[ract] import needs --from <file>", file=sys.stderr)
+        return 2
+    if json_output:
+        print("[ract] import has no --json output", file=sys.stderr)
+        return 2
+    interactive = (
+        stdin_is_terminal() and sys.stdout.isatty() and not turn_context.has_reporter()
+    )
+    return run_import(config, source, interactive=interactive)
 
 
 def _mcp_invoke(registry: McpToolRegistry, tool: str | None, input_json: str) -> int:

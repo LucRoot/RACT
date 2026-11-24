@@ -217,3 +217,63 @@ instead.
 The file names and keys were read on 2026-11-23 in each editor's own
 documentation for stdio servers. `ract mcp config` prints only the
 project block; it never writes either file.
+
+## Importing an editor's servers: `ract mcp import`
+
+`ract mcp import --from <file> --config <project>/ract.yaml` reads the
+one file it is given, in the formats in the table above: `mcpServers`
+in `.mcp.json` and `.cursor/mcp.json`, `servers` in `.vscode/mcp.json`.
+It never looks for a file itself. It prints each entry as a diff
+against the `mcp_servers` section of ract.yaml, then writes only what a
+person at a terminal confirms.
+
+The file is read as hostile input. A link is refused, and so is a file
+in the project whose real place is outside it. A file over 64 KiB, a
+file that is not UTF-8, that is not plain JSON (comments and trailing
+commas are not read), that gives a name twice, that holds both keys or
+neither, or that lists more than 32 servers is refused whole.
+
+Each entry is mapped to the `mcp_servers` schema and checked by the
+same code that checks ract.yaml. An entry is refused, with the reason
+in the diff, when:
+
+- it has a key other than `type`, `command`, `args`, `env`, `cwd`,
+  `url`, `headers` and `timeout` (for example `envFile`);
+- its type is not `stdio` or `sse`, or it has a `url` and no type;
+- its name is not a plain name, or a string in it holds a control or
+  invisible character;
+- it uses `${...}` anywhere RACT would pass it on as written; RACT
+  does not expand it;
+- its `env`, `headers`, `args`, `command`, `cwd` or `url` holds a value
+  that RACT's secret patterns match. The value is never shown. For an
+  `env` value the reason says to write `${NAME}` instead;
+- the schema check refuses it, for example an `env` name that can load
+  code into the process.
+
+An `env` value that is exactly `${NAME}` (or `${env:NAME}`) for its own
+name is not copied. The name becomes one the server receives from your
+environment once it is declared under `permissions` `env`.
+
+Editor files have no `permissions`, and RACT does not start a server
+without them. The diff says so. RACT then shows a minimal declaration
+for each server (`executes: true` and the `env` names for a stdio
+server, the address's host under `network` for an sse server) and
+writes it only if you answer yes.
+
+A server whose name is already in ract.yaml is replaced only when you
+type its name; any other answer keeps the old one. Without a terminal
+the diff is printed and nothing is written; the command exits 1 and
+says why. It has no `--json` output.
+
+ract.yaml is edited as text. New entries go after the last entry of the
+`mcp_servers` section, a replaced entry's lines are swapped, and a
+missing section is added at the end; every other byte stays, newlines
+included. If the section is written in a form RACT cannot add to that
+way (a one-line mapping, for example), or the result does not read back
+as exactly the old config with these servers set, nothing is written.
+If ract.yaml changed after the diff was shown, nothing is written.
+
+A written server changes the repository's trust digest, so the
+repository is untrusted, its old servers with the new, until you run
+`ract trust` again. Until then a run at a terminal asks before it starts
+them, and a run without one skips them.
