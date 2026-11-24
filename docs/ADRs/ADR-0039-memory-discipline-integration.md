@@ -42,6 +42,11 @@ questions:
 proceeds exactly as today — deterministic non-model steps and every
 v0.4.x caller see no behavior change.
 
+Later note: nothing ever set `metadata["retrieval_bundle"]`, and a
+loop-side `retrieval.satisfied` after the one `retrieve()` records
+would be a second outcome for the same call id. The loop-side event
+was removed; `retrieve()` alone records each request and its outcome.
+
 **EventKind bumps by seven closed-vocabulary members.** Master spec
 §Signals items 11-13 name the additions: `budget.declared`,
 `budget.exceeded`, `retrieval.requested`, `retrieval.satisfied`,

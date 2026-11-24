@@ -1416,14 +1416,13 @@ Module_09 plumbs the module_01-08 substrate into the existing
 `EventKind` vocabulary, and the ALM pre-commit gates. Every wiring
 is opt-in per caller so v0.4.x runs see no behavior change.
 
-**SubstrateStepSpec.metadata is the wiring channel.** A caller who
-constructs `SubstrateStepSpec(metadata={"retrieval_bundle": bundle})`
-triggers `SubstrateLoop.run_step` to emit a `retrieval.satisfied`
-event at step start with the bundle's `total_tokens`,
-`budget_used_pct`, and `call_id`. A spec without the key produces no
-such event. The field is a plain `dict` (default empty), so v0.4.x
-constructors that never touch it see no signature change beyond the
-new keyword default.
+**SubstrateStepSpec.metadata is the wiring channel.** The loop
+records no retrieval event of its own: `retrieve()` records each
+request and its one outcome. An earlier loop-side `retrieval.satisfied`
+for a spec's `metadata["retrieval_bundle"]` had no caller and was
+removed, since it would have recorded a second outcome. The field is
+a plain `dict` (default empty), so v0.4.x constructors that never
+touch it see no signature change beyond the new keyword default.
 
 **Rootknot gains an optional `retrieval_attestation: Digest | None`
 field.** `make_rootknot_v3` accepts the field as a kwarg;

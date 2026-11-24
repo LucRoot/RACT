@@ -29,10 +29,12 @@ import builtins
 import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from ract.git_run import run_git
 from ract.trace.events import ChainBrokenError, Event
+from ract.trace.checklist import any_failed, rows, run_checklist
 from ract.trace.repair import repair as repair_events
 from ract.trace.shown import MachineJSONRefused, machine_json, shown_line
 from ract.trace.writer import EventReader, JsonlEventWriter
@@ -218,8 +220,13 @@ def cmd_replay(args: argparse.Namespace) -> int:
         "final_snapshot": _last_committed_snapshot(events),
         "warnings": warnings,
     }
+    log_path = _run_events_path(args.runs_root, run_id)
+    verdict = _verdict_for(log_path)
+    checklist = run_checklist(
+        log_path, verdict.status, verdict.reason, verdict.tamper_details
+    )
     if args.json_output:
-        print_machine({"summary": summary, "reel": reel})
+        print_machine({"summary": summary, "reel": reel, "checklist": rows(checklist)})
     else:
         print(f"[ract] replayed {len(events)} events for run {run_id}")
         if warnings:
@@ -227,7 +234,45 @@ def cmd_replay(args: argparse.Namespace) -> int:
                 print(f"[ract] warning: {w}", file=sys.stderr)
         print(f"  reel length: {len(reel)}")
         print(f"  final snapshot: {summary['final_snapshot']}")
-    return 0
+        _print_checklist(checklist)
+    return 1 if any_failed(checklist) else 0
+
+
+_CHECK_INDENT = " " * 14  # "  " plus the result word padded to 11, plus a space
+
+
+def _print_checklist(lines: list[Any], columns: int | None = None) -> None:
+    """One entry per check: the result word, the check name, then the detail.
+
+    The detail follows a colon. An entry wider than the screen (80, 60 or
+    40 columns) wraps onto lines indented under the check name.
+    """
+    from ract.trace.inspect import _wrap, screen_width  # noqa: PLC0415
+
+    width = screen_width(columns)
+    for line in lines:
+        detail = f": {line.detail}" if line.detail else ""
+        # Shown once here; the wrapped lines are printed as they are, since a
+        # second pass through shown_line would double an escape it wrote.
+        text = shown_line(f"{line.check}{detail}")
+        wrapped = _wrap(text, width, first=_CHECK_INDENT)
+        wrapped[0] = f"  {line.result:<11} " + wrapped[0][len(_CHECK_INDENT) :]
+        for out in wrapped:
+            builtins.print(out)
+
+
+def _verdict_for(log_path: Path) -> Any:
+    """A cold verify of the run, or an INVALID verdict when it cannot be read."""
+    from ract.trace.verify import cold_verify  # noqa: PLC0415
+
+    try:
+        return cold_verify(log_path)
+    except Exception as exc:  # noqa: BLE001 -- a verify that raises is a verdict in words
+        return SimpleNamespace(
+            status="INVALID",
+            reason=f"the trace could not be verified ({type(exc).__name__})",
+            tamper_details=None,
+        )
 
 
 def _last_committed_snapshot(events: list[Event]) -> str | None:
@@ -621,6 +666,10 @@ def cmd_verify(args: argparse.Namespace) -> int:
             # The chain holds but the evidence does not: not verified.
             payload["is_valid"] = False
             payload["is_healthy"] = False
+    checklist = run_checklist(
+        log_path, result.status, result.reason, result.tamper_details
+    )
+    payload["checklist"] = rows(checklist)
     if args.json_output:
         print_machine(payload)
     else:
@@ -636,13 +685,14 @@ def cmd_verify(args: argparse.Namespace) -> int:
         print(f"  reason: {result.reason}")
         if body_problems:
             print(f"  kept bodies: not verified ({'; '.join(body_problems[:2])})")
+        _print_checklist(checklist)
     if body_problems and result.status in {"VALID", "TORN_TAIL"}:
         # The chain holds but a kept body does not match: not verified (1),
         # as the trace inspect screen says; a broken chain stays 2.
         return 1
     if result.status == "TAMPERED":
         return 2
-    if result.status == "INVALID":
+    if result.status == "INVALID" or any_failed(checklist):
         return 1
     return 0
 

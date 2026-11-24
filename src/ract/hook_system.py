@@ -33,17 +33,24 @@ class HookInterrupted(Exception):
 
 
 _REQUIRED_KEYS = frozenset({"phase", "name", "command"})
-_OPTIONAL_KEYS = frozenset({"can_block", "permissions"})
+_OPTIONAL_KEYS = frozenset({"can_block", "permissions", "on"})
 _HOOK_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
+# The event a notify hook names in its ``on`` key: a plain dotted kind.
+_EVENT_NAME = re.compile(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){0,7}")
 DECISIONS = ("allow", "deny", "ask")
 # The hook phases. ``pre`` and ``post`` run around each step; ``before-request``
-# and ``after-request`` run around each model request (V7-R22). A hook with
-# ``can_block`` is a policy hook only in a blocking phase; elsewhere it observes.
+# and ``after-request`` run around each model request (V7-R22); ``notify`` runs
+# when the event its ``on`` key names happens. A hook with ``can_block`` is a
+# policy hook only in a blocking phase; elsewhere it observes. A notify hook
+# is always an observer: one that asks to block is refused.
 BEFORE_REQUEST = "before-request"
 AFTER_REQUEST = "after-request"
-PHASES = ("pre", "post", BEFORE_REQUEST, AFTER_REQUEST)
+NOTIFY = "notify"
+PHASES = ("pre", "post", BEFORE_REQUEST, AFTER_REQUEST, NOTIFY)
 BLOCKING_PHASES = frozenset({"pre", BEFORE_REQUEST})
 MODEL_PHASES = frozenset({BEFORE_REQUEST, AFTER_REQUEST})
+# The phases whose observer hooks are stopped after the observer timeout.
+OBSERVER_PHASES = MODEL_PHASES | {NOTIFY}
 
 
 class HookFileRefused(ValueError):
@@ -123,6 +130,13 @@ def read_hook_file(path: Path, phase: str) -> Dict[str, Any]:
         raise HookFileRefused(f"the hook file has unknown keys: {', '.join(unknown)}")
     if data["phase"] != phase:
         raise HookFileRefused(f"the hook file's phase is not {phase}")
+    if phase == NOTIFY:
+        event = data.get("on")
+        # fullmatch: a trailing newline is refused, as "$" would let it pass.
+        if not isinstance(event, str) or not _EVENT_NAME.fullmatch(event):
+            raise HookFileRefused("a notify hook names its event in on")
+    elif "on" in data:
+        raise HookFileRefused("only a notify hook has an on key")
     name = data["name"]
     if not isinstance(name, str) or not _HOOK_NAME.match(name):
         raise HookFileRefused("the hook's name is not a plain name")
@@ -140,6 +154,8 @@ def read_hook_file(path: Path, phase: str) -> Dict[str, Any]:
     can_block = data.get("can_block", False)
     if not isinstance(can_block, bool):
         raise HookFileRefused("the hook's can_block is not true or false")
+    if phase == NOTIFY and can_block:
+        raise HookFileRefused("a notify hook is an observer and cannot block")
     permissions = None
     if "permissions" in data:
         from ract.extension_manifest import parse_permissions  # noqa: PLC0415
@@ -152,13 +168,16 @@ def read_hook_file(path: Path, phase: str) -> Dict[str, Any]:
                 "the hook declares model_body, which only a before-request or "
                 "after-request hook can declare"
             )
-    return {
+    hook: Dict[str, Any] = {
         "phase": phase,
         "name": name,
         "command": list(command),
         "can_block": can_block,
         "permissions": permissions,
     }
+    if phase == NOTIFY:
+        hook["on"] = data["on"]
+    return hook
 
 
 def _kept(text: str) -> str:
@@ -517,8 +536,12 @@ class HookManager:
         *,
         event: Dict[str, Any] | None = None,
         body: str | None = None,
+        on: str | None = None,
     ) -> List[Dict[str, Any]]:
         """Execute every hook for the given phase.
+
+        In the notify phase only the hooks whose ``on`` key is *on* run; a
+        refused notify file is still reported, since its event cannot be read.
 
         Each result has the exit code and the kept output (capped and redacted). A
         refused hook file is a result with ``returncode`` -2 and the reason, and is
@@ -538,6 +561,8 @@ class HookManager:
         host_env = dict(os.environ)
 
         for hook in self._load_hooks(phase):
+            if phase == NOTIFY and "refused" not in hook and hook.get("on") != on:
+                continue
             policy = bool(hook.get("can_block")) and phase in BLOCKING_PHASES
             result: Dict[str, Any] = {"phase": phase, "name": hook["name"]}
             if "refused" in hook:
@@ -589,7 +614,7 @@ class HookManager:
             stdout = ""
             over = ""
             interrupted = False
-            observer = not policy and phase in MODEL_PHASES
+            observer = not policy and phase in OBSERVER_PHASES
             limit = self.observer_timeout if observer else HOOK_TIMEOUT_SECONDS
             try:
                 returncode, stdout, stderr, over = _run_bounded(

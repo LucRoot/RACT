@@ -154,6 +154,23 @@ def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _prefix_digest(system_parts: list[bytes], tool_bytes: bytes) -> str:
+    """SHA-256 of the request's static prefix, each part length-prefixed.
+
+    Each system part (a system message's content, already tagged by the
+    caller: ``s`` and its text, or ``j`` and its canonical JSON), then the
+    encoded tool schemas, is written as an 8-byte big-endian length
+    followed by its bytes, after an 8-byte count of system parts. Two
+    different splits of the same bytes give different input, so they
+    cannot give the same digest.
+    """
+    framed = [len(system_parts).to_bytes(8, "big")]
+    for part in [*system_parts, tool_bytes]:
+        framed.append(len(part).to_bytes(8, "big"))
+        framed.append(part)
+    return _sha256(b"".join(framed))
+
+
 def redact_short(text: str, limit: int = 120) -> str:
     """An exception's text for a refusal line: redacted whole, then cut."""
     from ract import redaction  # noqa: PLC0415
@@ -285,7 +302,7 @@ def load_body(run_id_hex: str, name: str) -> dict[str, Any]:
 # any other key is reported by ``ract verify --run``.
 MODEL_EVENT_KEYS = {
     "context.assembled": frozenset(
-        {"step_id", "items", "template_digest", "total_bytes"}
+        {"step_id", "items", "template_digest", "prefix_digest", "total_bytes"}
     ),
     "model.request": frozenset(
         {
@@ -416,19 +433,33 @@ def record_request(
         items = context_items(messages)
         context_digest = _sha256(_encode_or_refuse(items, "the request manifest"))
         tool_schema_digest: str | None = None
+        tool_bytes = b""
         if tools:
-            tool_schema_digest = _sha256(_encode_or_refuse(tools, "the tool schemas"))
+            tool_bytes = _encode_or_refuse(tools, "the tool schemas")
+            tool_schema_digest = _sha256(tool_bytes)
         system_parts: list[bytes] = []
+        # The prefix parts carry every system content: text as its bytes
+        # behind an "s" byte, anything else as its canonical JSON behind a
+        # "j" byte, so any change to the content changes the digest.
+        prefix_parts: list[bytes] = []
         for m in messages:
             if m.get("role") == "system":
                 content = m.get("content", "")
-                system_parts.append(
-                    _text_bytes(
-                        content if isinstance(content, str) else "",
-                        "a system message's content",
-                    )
+                text = _text_bytes(
+                    content if isinstance(content, str) else "",
+                    "a system message's content",
                 )
+                system_parts.append(text)
+                if isinstance(content, str):
+                    prefix_parts.append(b"s" + text)
+                else:
+                    prefix_parts.append(
+                        b"j" + _encode_or_refuse(content, "a system message's content")
+                    )
         system = b"".join(system_parts)
+        # V7-R18: the static prefix (system text, then the tool schemas in the order
+        # given). Appended conversation does not change it; a prefix change does.
+        prefix_digest = _prefix_digest(prefix_parts, tool_bytes)
     except RequestRefused as exc:
         writer = sink.current_writer()
         if writer is not None and hasattr(writer, "failure"):
@@ -454,6 +485,7 @@ def record_request(
                 "step_id": None,
                 "items": items,
                 "template_digest": _sha256(system),
+                "prefix_digest": prefix_digest,
                 "total_bytes": sum(item["bytes"] for item in items),
             },
         )

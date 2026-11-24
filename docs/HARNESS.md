@@ -117,8 +117,10 @@ Every harness operation returns a `Rooted` result. Common failure modes:
   (`extension.allowed_once`) and is not kept for the next one. No one is asked in a headless run or
   a run that reports to a caller, and `--yolo` approves tool calls but does not override an
   extension's failure. A clean `deny` is a verdict, not a failure, and is never offered. A failed MCP
-  server is never offered either: it gave no usable answer. Verifier adapters, a reviewer and a
-  notification hook are not part of this build, so nothing here covers them yet.
+  server is never offered either: it gave no usable answer. Verifier
+  adapters and a reviewer are not part of this build, so nothing here covers
+  them yet. A notify hook (below) cannot deny, so its failure is kept in its
+  result and denies nothing.
 - Model-request hooks (V7-R22). A hook file whose phase is `before-request` or `after-request`
   (`.ract/hooks/before-request_<name>.json`) runs around each model request of a run. It gets, on
   its stdin as one JSON object and as `RACT_*` names, the request id, the attempt number, the
@@ -134,6 +136,21 @@ Every harness operation returns a `Rooted` result. Common failure modes:
   the threads it starts, meet only that run's hooks; a request made outside its run's context
   while a run is open is denied and recorded. With no such file, nothing
   runs.
+- Notify hooks. A hook file `.ract/hooks/notify_<name>.json` with
+  `"phase": "notify"` and an `on` key that names one event (for example
+  `approval.requested`) will run once when that event happens, through
+  `ract.notify_hook.notify`, once a caller is wired; nothing in this build
+  calls notify hooks yet. It is loaded and run as every other hook: a
+  hooks folder that is a link or junction is not read, a hook with no
+  `permissions` is
+  not run, and it gets the minimal environment, the names it declares and
+  three values, `RACT_KIND`, `RACT_STEP` and `RACT_SESSION_ID`, with empty
+  input; no content is passed. It is an observer: it cannot block or
+  approve (a notify hook with `"can_block": true` is refused), and it is
+  stopped after 5 seconds. Each hook's result (exit code, and output with
+  secrets masked) is returned to the caller; a timeout or a command that
+  cannot start is kept in that result as its `failure`, never raised. Only
+  a notify hook may have an `on` key, and it must be a plain dotted name.
 - Wrap `Harness` in a UI, scheduler, or CI step.
 
 ## Status

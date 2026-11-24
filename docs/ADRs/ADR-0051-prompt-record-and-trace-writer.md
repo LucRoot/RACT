@@ -33,7 +33,13 @@ The writer applies RACT's redactor to every string in every payload before the e
 
 ### D3. Three new kinds, digests not text
 
-- `context.assembled`: step id; a manifest of items, each with `source` (file, retrieval, plan, history, system, tool_result, role), `pointer` (a workspace-relative path or an artifact pointer, never an absolute path), `sha256`, `bytes`, `trust` (owned, external, model) and `attestation` (ok, unattested); `template_digest`; `total_bytes`.
+- `context.assembled`: step id; a manifest of items, each with `source`
+  (file, retrieval, plan, history, system, tool_result, role), `pointer` (a
+  workspace-relative path or an artifact pointer, never an absolute path),
+  `sha256`, `bytes`, `trust` (owned, external, model) and `attestation` (ok,
+  unattested); `template_digest`; `prefix_digest` (the digest of the system
+  text and the tool schemas, each part length-prefixed; added after this
+  record, absent from older logs); `total_bytes`.
 - `model.request`: `provider`, `model`, `adapter` (name and version), `request_digest`, `context_digest` (of the manifest), `tool_schema_digest`, `purpose`, `attempt`, `body_kept`, `body_ref`.
 - `model.response`: `finish_reason` (stop, length, tool_calls, content_filter, error, unknown), `usage` (input tokens, output tokens, `reported` true or false), `response_digest`.
 

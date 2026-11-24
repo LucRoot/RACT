@@ -1,12 +1,10 @@
-"""module_09: SubstrateLoop reads metadata['retrieval_bundle'] and emits.
+"""SubstrateLoop records no retrieval outcome of its own.
 
-Contract: when a caller populates ``SubstrateStepSpec.metadata['retrieval_
-bundle']`` with any object exposing ``total_tokens`` /
-``budget_used_pct`` / ``call_id``, ``SubstrateLoop.run_step`` emits a
-``retrieval.satisfied`` event with those numbers copied into the
-payload. A spec without the key produces no such event. The
-metadata field defaults to ``{}`` so v0.4.x callers see no behavior
-change.
+``retrieve()`` records each retrieval request and its one outcome. The
+loop never emits ``retrieval.satisfied``, with or without a
+``retrieval_bundle`` in ``SubstrateStepSpec.metadata``: a second
+satisfied event for a call id already answered would read as a second
+outcome in the replay checklist. The metadata field defaults to ``{}``.
 """
 
 from __future__ import annotations
@@ -77,8 +75,8 @@ class _StubBundle:
     call_id: str = "stub-call-id"
 
 
-def test_metadata_bundle_emits_retrieval_satisfied(tmp_path: Path) -> None:
-    """A step with metadata['retrieval_bundle'] set emits retrieval.satisfied."""
+def test_a_metadata_bundle_emits_no_loop_side_retrieval_event(tmp_path: Path) -> None:
+    """A step with metadata['retrieval_bundle'] set emits no retrieval event."""
     from ract.trace import sink as _sink
 
     events: list[tuple] = []
@@ -112,13 +110,12 @@ def test_metadata_bundle_emits_retrieval_satisfied(tmp_path: Path) -> None:
     finally:
         _sink.emit = original  # type: ignore[assignment]
 
-    # The retrieval.satisfied event was emitted with the bundle numbers.
-    satisfied = [e for e in events if e[0] == "retrieval.satisfied"]
-    assert len(satisfied) == 1, [e[0] for e in events]
-    payload = satisfied[0][1]
-    assert payload["total_tokens"] == 777
-    assert payload["budget_used_pct"] == 88.25
-    assert payload["call_id"] == "c-1"
+    # retrieve() records the outcome; the loop adds none of its own.
+    retrieval = [e for e in events if str(e[0]).startswith("retrieval.")]
+    assert retrieval == [], [e[0] for e in events]
+    import ract.executor.loop as loop_module
+
+    assert not hasattr(loop_module, "_maybe_emit_retrieval_satisfied")
 
 
 def test_metadata_absent_emits_no_retrieval_event(tmp_path: Path) -> None:

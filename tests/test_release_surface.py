@@ -330,9 +330,9 @@ MEMORY_SIGNALS: list[tuple[str, str, callable]] = [
     ),
     (
         "M12",
-        "SubstrateLoop wires retrieval bundle onto SubstrateStepSpec.metadata",
+        "SubstrateLoop records no retrieval outcome of its own",
         lambda: (
-            _grep_file("src/ract/executor/loop.py", "retrieval_bundle")
+            not _grep_file("src/ract/executor/loop.py", "retrieval_bundle")
             and _file_exists(
                 "tests",
                 "contracts",

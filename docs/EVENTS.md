@@ -70,6 +70,16 @@ Every event carries the following fields regardless of kind:
 - `prev_hash`: SHA-256 of the previous event's `hash` (32 bytes,
   hex-encoded). The chain's genesis is 32 zero bytes.
 
+The canonical serialisation is RFC 8785 (`ract.canonical.dumps_jcs`), with
+two differences from the RFC, both stated here. First, dictionary keys are
+ordered by Unicode code point, not UTF-16 code unit, and a key with a code
+point above U+FFFF is refused; the two orders agree on every key RACT
+accepts. Second, for an integer-valued float in [2**53, 1e16), RACT keeps
+Python's `.0` tail (`9500000000000000.0`), unlike RFC 8785, which writes no
+tail. This never changes, because logs are hashed with this form: changing
+it would break every log that holds such a number.
+`tests/test_v7_r16_jcs_vectors.py` pins the current bytes.
+
 `EventReader.load(path)` reads the log line-by-line and re-hashes each
 event; a mismatched `prev_hash` or a re-hash disagreement raises
 `ChainBrokenError` at load time.
@@ -426,9 +436,7 @@ hardening (per ADR-0015).
 
 The seven kinds below extend the closed vocabulary per master spec
 §Signals items 11-13. Producers live in `src/ract/memory/events.py`
-(the module_01-08 helpers) and in `src/ract/executor/loop.py`
-(`retrieval.satisfied` when `SubstrateStepSpec.metadata["retrieval_
-bundle"]` is populated). Payload keys reflect the retrieve / budget
+(the module_01-08 helpers). Payload keys reflect the retrieve / budget
 / probe surfaces landed in modules 01-08.
 
 ### `budget.declared`
@@ -454,11 +462,9 @@ Emitted by `retrieve()` at cascade entry. Fields:
 
 ### `retrieval.satisfied`
 
-Emitted by `retrieve()` on a returned bundle AND by
-`SubstrateLoop.run_step` when the step's spec carries a bundle in
-`metadata["retrieval_bundle"]`. Fields: `call_id` (hex string),
-`total_tokens` (integer), `budget_used_pct` (float), and `step_id`
-(hex) on the loop-side emission.
+Emitted by `retrieve()` on a returned bundle. Fields: `call_id` (hex
+string), `total_tokens` (integer), `budget_used_pct` (float). The loop
+records no retrieval event of its own, so each request has one outcome.
 
 ### `retrieval.cascaded`
 
@@ -1101,13 +1107,28 @@ One per model request, before it. Fields: `step_id` (string or null),
 `history`, `system`, `tool_result`, `role`), `pointer` (a workspace-relative
 path or an artifact pointer, never an absolute path), `sha256` (hex),
 `bytes` (int), `trust` (`owned`, `external` or `model`) and `attestation`
-(`ok` or `unattested`)), `template_digest` (hex), `total_bytes` (int).
+(`ok` or `unattested`)), `template_digest` (hex), `prefix_digest` (hex),
+`total_bytes` (int).
+
+`prefix_digest` is the SHA-256 of the request's static prefix: an 8-byte
+big-endian count of system messages, then each system message's content
+and then the encoded tool schemas, in the order given, each written as an
+8-byte big-endian length followed by its bytes. A content that is text is
+the byte `s` and its UTF-8 text; any other content (a list of blocks, for
+example) is the byte `j` and its canonical JSON, so any change to it
+changes the digest. A system content the canonical encoder refuses (a
+number that is not finite, a nesting too deep) refuses the whole model
+request: nothing is kept, no event is written, and the provider adapters
+return the refusal in words instead of sending it. A conversation that only
+appends messages keeps it; a changed system text or a reordered tool list
+changes it. Logs written before the field was added do not carry it.
 
 ```json
 {
   "step_id": null,
   "items": [{"source": "system", "pointer": "prompts/manager.txt", "sha256": "3f4c...", "bytes": 2048, "trust": "owned", "attestation": "unattested"}],
   "template_digest": "9a1e...",
+  "prefix_digest": "5d07...",
   "total_bytes": 2048
 }
 ```

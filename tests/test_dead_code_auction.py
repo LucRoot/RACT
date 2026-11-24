@@ -238,6 +238,10 @@ def test_ract_auction_reports_zero_dead_modules():
     allowlist.add("config_validation.py")
     # ADR-0049 WP3 (V7-13): ModelReply has no caller until the adapters return it (the V7-13 tests show it).
     allowlist.add("model_reply.py")
+    # The notify hook has no caller until the approval path calls it
+    # (tests/test_v7_c3_notify_hook.py shows it). The entry is removed
+    # when the first caller lands.
+    allowlist.add("notify_hook.py")
     items = DeadCodeAuction(
         project_root,
         config={"min_age_days": 0, "allowlist": allowlist},

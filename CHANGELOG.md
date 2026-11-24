@@ -208,8 +208,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   failed, an operator at a real terminal is asked whether to allow that one step or request (default
   no); a yes is recorded as `extension.allowed_once` and covers that action only. The question is
   never put headless, and `--yolo` approves tool calls but does not override an extension's failure.
-  A failed MCP server is a denial with no such question. The reviewer and a notification hook
-  are not covered here; they are not part of this build.
+  A failed MCP server is a denial with no such question. The reviewer is
+  not covered here; it is not part of this build. A
+  notify hook is an observer and cannot deny, so a notify hook's failure is
+  kept in its result and denies nothing.
+- Notify hooks: a hook file `.ract/hooks/notify_<name>.json` with
+  `"phase": "notify"` and an `on` key that names one event (for example
+  `approval.requested`) will run when that event happens, once a caller is
+  wired; nothing calls notify hooks yet. It runs once per event, as an
+  observer, and is loaded and run as every other hook: a hooks folder that
+  is a link or junction is not read, a hook with no `permissions` is not
+  run, and it gets only the
+  minimal environment, the names it declares and three values, `RACT_KIND`,
+  `RACT_STEP` and `RACT_SESSION_ID`; no content is passed. It cannot block
+  or approve (a notify hook with `"can_block": true` is refused), it is
+  stopped after 5 seconds, its output is redacted, and a timeout or a
+  command that cannot start is kept in its result, never raised. Only a
+  notify hook may have an `on` key, and it must be a plain dotted name.
 - Hooks before and after each model request (V7-R22): a `before-request` or `after-request` hook in
   `.ract/hooks` gets the request id, attempt, provider, model, request and response digests and token
   usage, as a copy on its stdin, and never the request or reply text unless its permissions declare
