@@ -3,16 +3,20 @@
 LR:: An editor's agent can ask what RACT already recorded for this project:
 whether a run's trace still verifies, what a run did, and whether the newest
 ship report still holds. The server speaks the MCP revision in
-``mcp_adapter.PROTOCOL_VERSION`` over stdio, one JSON-RPC message per line.
+``mcp_adapter.PROTOCOL_VERSION`` over stdio, one JSON-RPC message per line,
+and, for a client that opens with ``initialize``, the earlier revision in
+``LEGACY_VERSION`` for the rest of the process.
 
 The caller is untrusted. Every message is read with a size cap, its nesting
-is bounded before it is parsed, its id must be a string or a safe integer,
-and a batch, a duplicate key or a number that is not finite is refused. Each
-tool takes arguments checked against its own strict schema; a run id is a
-plain name, never a path, and is looked up only in the user state folder.
-Every string in an answer is escaped by the trace printer and capped, lists
-are capped with the rest counted, and a whole reply over the client's 8 MiB
-cap is replaced by an error. Tool calls are rate limited.
+is bounded by one linear pass before it is parsed, its id must be a string
+or a safe integer, and a batch, a duplicate key or a number that is not
+finite is refused. Each tool takes arguments checked against its own strict
+schema; a run id is a plain name, never a path, and is looked up only in the
+user state folder, where no link or junction is followed. Every string and
+key in an answer is escaped by the trace printer and capped, every list is
+capped with the rest counted, and a whole reply over the client's 8 MiB cap
+is replaced by an error. Tool calls are rate limited, and so are the lines
+written to stderr.
 
 No tool writes a file, starts a process or opens a socket; the tests run
 every tool under an audit hook to hold that. The server never sends a
@@ -22,6 +26,8 @@ request of its own and never asks the caller for input.
 from __future__ import annotations
 
 import json
+import math
+import os
 import re
 import sys
 import time
@@ -33,6 +39,8 @@ from typing import IO, Any
 from ract.mcp_adapter import MAX_REPLY_BYTES, PROTOCOL_VERSION
 from ract.trace.shown import shown_line
 
+# The earlier revision a client may open with ``initialize``.
+LEGACY_VERSION = "2025-11-25"
 # The largest request line read; a longer one is refused and skipped.
 MAX_REQUEST_BYTES = 1024 * 1024
 # The deepest nesting of arrays and objects a request may have.
@@ -40,12 +48,15 @@ MAX_DEPTH = 64
 # The longest string id accepted, and the integer range the spec allows.
 MAX_ID_CHARS = 256
 _SAFE_INT = 2**53 - 1
-# The cap on any one string in an answer, and on any one list.
+# The cap on any one string, any one key and any one list in an answer.
 TEXT_LIMIT = 300
+KEY_LIMIT = 60
 MAX_ROWS = 200
 # At most RATE_CALLS tool calls in any RATE_SECONDS.
 RATE_CALLS = 30
 RATE_SECONDS = 10.0
+# Lines of one kind written to stderr before the rest are only counted.
+LOG_LINES = 20
 # How long a client may keep the tool list (it never changes in a process).
 TOOLS_TTL_MS = 3_600_000
 
@@ -62,8 +73,8 @@ _META_SERVER = "io.modelcontextprotocol/serverInfo"
 
 _RUN_ID = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
 _RUN_ID_RE = re.compile(_RUN_ID)
-_STRINGS = re.compile(r'"(?:[^"\\]|\\.)*"', re.DOTALL)
-_BRACKETS = re.compile(r"[\[\]{}]")
+# The characters the nesting pass looks at; every other one is skipped.
+_SPECIAL = re.compile(r'[\\"\[\]{}]')
 
 _RUN_ARGS: dict[str, Any] = {
     "type": "object",
@@ -149,7 +160,7 @@ def _show(text: Any, limit: int = TEXT_LIMIT) -> str:
 
 
 def _clean(value: Any, depth: int = 0) -> Any:
-    """A copy of *value* with every string escaped and capped."""
+    """A copy of *value*: strings and keys escaped and capped, lists capped."""
     if depth > 16:
         return "(nested too deep)"
     if isinstance(value, str):
@@ -159,33 +170,59 @@ def _clean(value: Any, depth: int = 0) -> Any:
     if isinstance(value, int):
         return value if abs(value) <= _SAFE_INT else 0
     if isinstance(value, float):
-        return value if value == value and abs(value) < 1e300 else 0
+        return value if math.isfinite(value) and abs(value) < 1e300 else 0
     if isinstance(value, dict):
-        return {str(k): _clean(v, depth + 1) for k, v in value.items()}
+        out: dict[str, Any] = {}
+        for index, (key, item) in enumerate(value.items()):
+            if index >= MAX_ROWS:
+                out["(left out)"] = f"{len(value) - MAX_ROWS} more keys left out"
+                break
+            out[_show(key, KEY_LIMIT)] = _clean(item, depth + 1)
+        return out
     if isinstance(value, (list, tuple)):
-        return [_clean(v, depth + 1) for v in value]
+        kept = [_clean(item, depth + 1) for item in value[:MAX_ROWS]]
+        if len(value) > MAX_ROWS:
+            kept.append(f"({len(value) - MAX_ROWS} more left out)")
+        return kept
     return _show(value)
 
 
-def _version() -> str:
-    try:
-        from importlib.metadata import version  # noqa: PLC0415
-
-        return version("ract")
-    except Exception as exc:  # noqa: BLE001 -- the version is display only
-        return f"unknown ({type(exc).__name__})"
+def _scalar(value: Any) -> Any:
+    """A plain scalar from a hostile report field; anything else is None."""
+    if value is None or isinstance(value, (str, bool, int, float)):
+        return value
+    return None
 
 
-def _depth(text: str) -> int:
-    """The deepest nesting of arrays and objects in JSON *text*."""
-    deepest = level = 0
-    for mark in _BRACKETS.finditer(_STRINGS.sub("", text)):
-        if mark.group() in "[{":
+def _too_deep(text: str) -> bool:
+    """True when JSON *text* nests deeper than :data:`MAX_DEPTH`.
+
+    One pass over the brackets, quotes and backslashes: inside a string a
+    backslash escapes the next character, and the pass stops as soon as the
+    nesting passes the limit. Its time is linear in the length of *text*.
+    """
+    level = 0
+    in_string = False
+    escaped_at = -2
+    for mark in _SPECIAL.finditer(text):
+        char = mark.group()
+        where = mark.start()
+        if in_string:
+            if where == escaped_at + 1:
+                escaped_at = -2
+            elif char == "\\":
+                escaped_at = where
+            elif char == '"':
+                in_string = False
+        elif char == '"':
+            in_string = True
+        elif char in "[{":
             level += 1
-            deepest = max(deepest, level)
-        else:
+            if level > MAX_DEPTH:
+                return True
+        elif char in "]}":
             level -= 1
-    return deepest
+    return False
 
 
 def _no_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -199,6 +236,23 @@ def _no_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
 
 def _not_finite(name: str) -> Any:
     raise ValueError(f"{name} is not a number JSON allows")
+
+
+def _finite(text: str) -> float:
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError("a number is too large to be finite")
+    return value
+
+
+def _loads(text: str) -> Any:
+    """Strict JSON: no duplicate keys, no NaN, no number that is not finite."""
+    return json.loads(
+        text,
+        object_pairs_hook=_no_duplicates,
+        parse_constant=_not_finite,
+        parse_float=_finite,
+    )
 
 
 def _valid_id(value: Any) -> bool:
@@ -234,6 +288,12 @@ def _check_arguments(schema: dict[str, Any], arguments: dict[str, Any]) -> None:
             )
 
 
+def _is_link(path: Path) -> bool:
+    from ract.workspace_path import _is_link_or_junction  # noqa: PLC0415
+
+    return _is_link_or_junction(path)
+
+
 class EvidenceServer:
     """Answers one MCP request line at a time for the project at *root*."""
 
@@ -242,11 +302,42 @@ class EvidenceServer:
         root: Path | str,
         *,
         clock: Callable[[], float] = time.monotonic,
+        err: IO[str] | None = None,
     ) -> None:
+        from ract import __version__  # noqa: PLC0415
+
         self.root = Path(root)
         self._clock = clock
+        self._err = err
         self._calls: deque[float] = deque()
-        self._server_info = {"name": "ract", "version": _version()}
+        self._logged: dict[str, int] = {}
+        self._legacy = False
+        self._server_info = {"name": "ract", "version": __version__}
+
+    # ------------------------------------------------------------- logging
+
+    def log(self, kind: str, text: str) -> None:
+        """One stderr line; past :data:`LOG_LINES` of a kind, only a count."""
+        count = self._logged.get(kind, 0) + 1
+        self._logged[kind] = count
+        stream = self._err if self._err is not None else sys.stderr
+        if count <= LOG_LINES:
+            print(f"[ract mcp serve] {text}", file=stream)
+        elif count == LOG_LINES + 1:
+            print(
+                f"[ract mcp serve] more lines of kind {kind} are counted, not shown",
+                file=stream,
+            )
+
+    def log_totals(self) -> None:
+        """At the end: how many lines of each kind were only counted."""
+        stream = self._err if self._err is not None else sys.stderr
+        for kind, count in sorted(self._logged.items()):
+            if count > LOG_LINES:
+                print(
+                    f"[ract mcp serve] {count} lines of kind {kind} in all",
+                    file=stream,
+                )
 
     # ------------------------------------------------------------ framing
 
@@ -258,10 +349,7 @@ class EvidenceServer:
         except _Refused as exc:
             return self._encode_error(exc)
         except Exception as exc:  # noqa: BLE001 -- never crash on a request
-            print(
-                f"[ract mcp serve] request failed: {type(exc).__name__}",
-                file=sys.stderr,
-            )
+            self.log("failed", f"request failed: {type(exc).__name__}")
             return self._encode_error(_Refused(INTERNAL_ERROR, "the request failed"))
         if reply is None:
             return None
@@ -304,14 +392,12 @@ class EvidenceServer:
             text = line.decode("utf-8")
         except UnicodeDecodeError:
             raise _Refused(PARSE_ERROR, "the message is not UTF-8") from None
-        if _depth(text) > MAX_DEPTH:
+        if _too_deep(text):
             raise _Refused(
                 INVALID_REQUEST, f"the message nests deeper than {MAX_DEPTH} levels"
             )
         try:
-            return json.loads(
-                text, object_pairs_hook=_no_duplicates, parse_constant=_not_finite
-            )
+            return _loads(text)
         except (ValueError, RecursionError) as exc:
             raise _Refused(
                 PARSE_ERROR, f"the message is not JSON: {_show(exc, 80)}"
@@ -326,41 +412,42 @@ class EvidenceServer:
             )
         if not isinstance(message, dict):
             raise _Refused(INVALID_REQUEST, "a message is a JSON object")
-        has_id = "id" in message
-        id_ = message.get("id")
-        if has_id and not _valid_id(id_):
+        if "method" not in message:
+            # A response from the client: the server sent no request, so it is
+            # dropped, whatever its id.
+            self.log("response", "a response from the client was dropped")
+            return None
+        method = message["method"]
+        if "id" not in message:
+            if method != "notifications/initialized":
+                self.log(
+                    "notification",
+                    f"a notification was not acted on: {_show(method, 60)}",
+                )
+            return None
+        id_ = message["id"]
+        if not _valid_id(id_):
             raise _Refused(
                 INVALID_REQUEST,
                 "the id must be a string of at most 256 characters or a safe integer",
             )
-        if "method" not in message:
-            # A response from the client: the server sent no request, so it is dropped.
-            print(
-                "[ract mcp serve] a response from the client was dropped",
-                file=sys.stderr,
-            )
-            return None
-        if not has_id:
-            method = message.get("method")
-            print(
-                f"[ract mcp serve] a notification was not acted on: {_show(method, 60)}",
-                file=sys.stderr,
-            )
-            return None
         if message.get("jsonrpc") != "2.0":
             raise _Refused(
                 INVALID_REQUEST, 'the message must have "jsonrpc": "2.0"', id_
             )
-        method = message["method"]
         if not isinstance(method, str):
             raise _Refused(INVALID_REQUEST, "the method must be a string", id_)
+        params = message.get("params", {})
+        if not isinstance(params, dict):
+            raise _Refused(INVALID_PARAMS, "params must be an object", id_)
+        meta = params.get("_meta")
+        modern = isinstance(meta, dict) and _META_VERSION in meta
         if method == "initialize":
-            raise _Refused(
-                METHOD_NOT_FOUND,
-                "initialize is not used; this server speaks only MCP "
-                f"{PROTOCOL_VERSION}, with the version in each request's _meta",
-                id_,
-            )
+            return self._initialize(params, id_)
+        if method == "ping" and not modern:
+            # The earlier revision's ping; this revision removed it.
+            self._only(params, set(), id_)
+            return {"jsonrpc": "2.0", "id": id_, "result": {}}
         handlers = {
             "server/discover": self._discover,
             "tools/list": self._tools_list,
@@ -371,14 +458,47 @@ class EvidenceServer:
             raise _Refused(
                 METHOD_NOT_FOUND, f"unknown method: {_show(method, 60)}", id_
             )
-        params = message.get("params", {})
-        if not isinstance(params, dict):
-            raise _Refused(INVALID_PARAMS, "params must be an object", id_)
-        self._check_meta(params, id_)
-        result = handler(params, id_)
-        result["resultType"] = "complete"
-        result["_meta"] = {_META_SERVER: self._server_info}
+        if modern or not self._legacy or method == "server/discover":
+            self._check_meta(params, id_)
+            result = handler(params, id_, legacy=False)
+            result["resultType"] = "complete"
+            result["_meta"] = {_META_SERVER: self._server_info}
+        else:
+            result = handler(params, id_, legacy=True)
         return {"jsonrpc": "2.0", "id": id_, "result": result}
+
+    def _initialize(self, params: dict[str, Any], id_: Any) -> dict[str, Any]:
+        """The earlier revision's handshake, for this process only."""
+        self._only(params, {"protocolVersion", "capabilities", "clientInfo"}, id_)
+        version = params.get("protocolVersion")
+        if not isinstance(version, str):
+            raise _Refused(INVALID_PARAMS, "initialize needs protocolVersion", id_)
+        if not isinstance(params.get("capabilities"), dict):
+            raise _Refused(INVALID_PARAMS, "initialize needs capabilities", id_)
+        if "clientInfo" in params and not isinstance(params["clientInfo"], dict):
+            raise _Refused(INVALID_PARAMS, "clientInfo must be an object", id_)
+        if version != LEGACY_VERSION:
+            raise _Refused(
+                UNSUPPORTED_VERSION,
+                "Unsupported protocol version",
+                id_,
+                {
+                    "supported": [PROTOCOL_VERSION, LEGACY_VERSION],
+                    "requested": _show(version, 40),
+                },
+            )
+        if self._legacy:
+            raise _Refused(INVALID_REQUEST, "this process is already initialized", id_)
+        self._legacy = True
+        return {
+            "jsonrpc": "2.0",
+            "id": id_,
+            "result": {
+                "protocolVersion": LEGACY_VERSION,
+                "capabilities": {"tools": {}},
+                "serverInfo": dict(self._server_info),
+            },
+        }
 
     @staticmethod
     def _check_meta(params: dict[str, Any], id_: Any) -> None:
@@ -405,7 +525,9 @@ class EvidenceServer:
             names = ", ".join(_show(name, 40) for name in extra[:5])
             raise _Refused(INVALID_PARAMS, f"unexpected params: {names}", id_)
 
-    def _discover(self, params: dict[str, Any], id_: Any) -> dict[str, Any]:
+    def _discover(
+        self, params: dict[str, Any], id_: Any, *, legacy: bool
+    ) -> dict[str, Any]:
         self._only(params, set(), id_)
         return {
             "supportedVersions": [PROTOCOL_VERSION],
@@ -419,17 +541,21 @@ class EvidenceServer:
             "cacheScope": "private",
         }
 
-    def _tools_list(self, params: dict[str, Any], id_: Any) -> dict[str, Any]:
+    def _tools_list(
+        self, params: dict[str, Any], id_: Any, *, legacy: bool
+    ) -> dict[str, Any]:
         self._only(params, {"cursor"}, id_)
         if "cursor" in params:
             raise _Refused(INVALID_PARAMS, "this server gave no cursor", id_)
-        return {
-            "tools": [dict(tool) for tool in TOOLS],
-            "ttlMs": TOOLS_TTL_MS,
-            "cacheScope": "private",
-        }
+        listed: dict[str, Any] = {"tools": [dict(tool) for tool in TOOLS]}
+        if not legacy:
+            listed["ttlMs"] = TOOLS_TTL_MS
+            listed["cacheScope"] = "private"
+        return listed
 
-    def _tools_call(self, params: dict[str, Any], id_: Any) -> dict[str, Any]:
+    def _tools_call(
+        self, params: dict[str, Any], id_: Any, *, legacy: bool
+    ) -> dict[str, Any]:
         self._only(params, {"name", "arguments"}, id_)
         name = params.get("name")
         if not isinstance(name, str) or name not in _TOOL_NAMES:
@@ -480,25 +606,30 @@ class EvidenceServer:
         return self._trace_inspect(run_id, path)
 
     def _trace(self, run_id: str) -> Path:
-        """The run's trace in the user state folder; never a path the caller gives."""
-        from ract.trace.run_trace import TraceRefused, locate_trace  # noqa: PLC0415
+        """The run's trace in the user state folder; never a path the caller gives.
 
+        The file, its run folder, the repository folder and the runs folder
+        must not be links or junctions, and the file must be under the trace
+        cap. Each refusal says which of these it was.
+        """
+        from ract.trace import run_trace  # noqa: PLC0415
+
+        path = run_trace.trace_path(self.root, run_trace.trace_id_for(run_id))
+        not_read = f"the trace of run {run_id} is not read"
         try:
-            found = locate_trace(self.root, run_id)
-        except TraceRefused as exc:
-            why = (
-                "it is over the size cap"
-                if "cap" in str(exc)
-                else ("it is reached through a link or junction, or is not a file")
-            )
-            raise _ToolError(f"the trace of run {run_id} is not read: {why}") from None
+            if any(_is_link(p) for p in (path, *list(path.parents)[:3])):
+                raise _ToolError(
+                    f"{not_read}: it is reached through a link or junction"
+                )
+            if not os.path.lexists(path):
+                raise _ToolError(f"no trace for run {run_id} in this project")
+            if not path.is_file():
+                raise _ToolError(f"{not_read}: it is not a file")
+            if path.stat().st_size > run_trace.TRACE_MAX_BYTES:
+                raise _ToolError(f"{not_read}: it is over the size cap")
         except OSError as exc:
-            raise _ToolError(
-                f"the trace of run {run_id} cannot be read ({type(exc).__name__})"
-            ) from None
-        if found is None:
-            raise _ToolError(f"no trace for run {run_id} in this project")
-        return found
+            raise _ToolError(f"{not_read} ({type(exc).__name__})") from None
+        return path
 
     @staticmethod
     def _trace_verify(run_id: str, path: Path) -> dict[str, Any]:
@@ -516,8 +647,8 @@ class EvidenceServer:
             "verified_offset": result.verified_offset,
             "tampered_at": (
                 {
-                    "event_index": details.get("event_index"),
-                    "kind": details.get("kind"),
+                    "event_index": _scalar(details.get("event_index")),
+                    "kind": _scalar(details.get("kind")),
                 }
                 if details
                 else None
@@ -585,21 +716,52 @@ class EvidenceServer:
             },
         }
 
-    def _ship_status(self) -> dict[str, Any]:
+    def _newest_report(self) -> dict[str, Any]:
+        """The newest ship report, read as hostile input; :class:`_ToolError` if not."""
         from ract import ship_report  # noqa: PLC0415
         from ract.core.keys import _default_state_dir  # noqa: PLC0415
+        from ract.untrusted_file import (  # noqa: PLC0415
+            UntrustedFileRefused,
+            read_untrusted,
+        )
 
-        path = ship_report.latest_report(self.root, _default_state_dir())
-        if path is None:
-            raise _ToolError(
-                "no ship report for this project; `ract ship report` writes one"
+        missing = "no ship report for this project; `ract ship report` writes one"
+        unread = "the newest ship report is not read"
+        folder = ship_report._state_folder(_default_state_dir(), self.root)
+        try:
+            if _is_link(folder) or _is_link(folder.parent):
+                raise _ToolError(
+                    f"{unread}: its folder is reached through a link or junction"
+                )
+            if not folder.is_dir():
+                raise _ToolError(missing)
+            reports = sorted(folder.glob("report-*.json"))
+            if not reports:
+                raise _ToolError(missing)
+            raw = read_untrusted(
+                reports[-1], root=folder, max_bytes=ship_report._REPORT_MAX_BYTES
             )
-        body = ship_report._load_report(path)
-        if body is None:
-            raise _ToolError(
-                "the newest ship report is not read: it is a link, over the "
-                "size cap, not JSON or not a ship report"
-            )
+        except UntrustedFileRefused as exc:
+            raise _ToolError(f"{unread}: it {_show(exc.reason, 80)}") from None
+        except OSError as exc:
+            raise _ToolError(f"{unread} ({type(exc).__name__})") from None
+        if raw is None:
+            raise _ToolError(missing)
+        try:
+            body = _loads(raw.decode("utf-8", "replace"))
+        except (ValueError, RecursionError):
+            raise _ToolError(f"{unread}: it is not JSON") from None
+        if (
+            not isinstance(body, dict)
+            or body.get("schema") != ship_report.REPORT_SCHEMA
+        ):
+            raise _ToolError(f"{unread}: it is not a ship report")
+        return body
+
+    def _ship_status(self) -> dict[str, Any]:
+        from ract import ship_report  # noqa: PLC0415
+
+        body = self._newest_report()
         recorded = body.get("report_digest")
         holds = (
             isinstance(recorded, str)
@@ -613,7 +775,7 @@ class EvidenceServer:
             else []
         )
         blocking = [
-            g.get("id")
+            _scalar(g.get("id"))
             for g in gates
             if g.get("blocking") is True and g.get("word") != "pass"
         ]
@@ -630,11 +792,11 @@ class EvidenceServer:
             "offline": body.get("offline") is True,
             "gates": [
                 {
-                    "id": g.get("id"),
-                    "phase": g.get("phase"),
+                    "id": _scalar(g.get("id")),
+                    "phase": _scalar(g.get("phase")),
                     "blocking": g.get("blocking") is True,
-                    "word": g.get("word"),
-                    "note": g.get("note"),
+                    "word": _scalar(g.get("word")),
+                    "note": _scalar(g.get("note")),
                     "findings": (
                         len(g["findings"]) if isinstance(g.get("findings"), list) else 0
                     ),
@@ -663,21 +825,24 @@ def _read_line(inp: IO[bytes]) -> bytes | None:
 
 def serve(root: Path | str, inp: IO[bytes], out: IO[bytes], err: IO[str]) -> int:
     """Answer requests from *inp* on *out* until *inp* ends; 0 then."""
-    server = EvidenceServer(root)
-    while True:
-        line = _read_line(inp)
-        if line is None:
-            return 0
-        if line == b"":
-            reply: bytes | None = server.oversized()
-        elif not line.strip():
-            print("[ract mcp serve] an empty line was skipped", file=err)
-            continue
-        else:
-            reply = server.handle_line(line.rstrip(b"\r\n"))
-        if reply is not None:
-            out.write(reply)
-            out.flush()
+    server = EvidenceServer(root, err=err)
+    try:
+        while True:
+            line = _read_line(inp)
+            if line is None:
+                return 0
+            if line == b"":
+                reply: bytes | None = server.oversized()
+            elif not line.strip():
+                server.log("empty", "an empty line was skipped")
+                continue
+            else:
+                reply = server.handle_line(line.rstrip(b"\r\n"))
+            if reply is not None:
+                out.write(reply)
+                out.flush()
+    finally:
+        server.log_totals()
 
 
 def serve_stdio(root: Path) -> int:
@@ -732,6 +897,9 @@ def config_block(target: str, config_path: Path) -> tuple[str, dict[str, Any]]:
 
 
 __all__ = [
+    "KEY_LIMIT",
+    "LEGACY_VERSION",
+    "LOG_LINES",
     "MAX_DEPTH",
     "MAX_REQUEST_BYTES",
     "MAX_ROWS",
