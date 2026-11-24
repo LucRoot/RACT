@@ -406,6 +406,13 @@ EventKind = Literal[
     # v0.7: the harness made (or could not make) the read-only copy its own
     # check runs in. Producer: :func:`ract.check_copy.snapshot`.
     "check.copied",
+    # v0.7: one request to an MCP server and its outcome, and each stdio
+    # server process RACT started for one. Sizes and outcomes, never the
+    # arguments, the result or the server's words. Producer:
+    # ract.mcp_adapter._emit.
+    "mcp.server.started",
+    "mcp.server.call",
+    "mcp.server.failed",
     # v0.7 (V7-R14): the loop detector stopped an agent loop. Producer:
     # :func:`ract.tools.loop._record_loop_stop`.
     "loop.stopped",

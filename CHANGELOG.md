@@ -36,6 +36,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   test and verifier tools and the
   context files leave them out in any spelling or through a hard link, and output lines that name
   them are left out. Bad verify settings stop the run with the reason.
+- Each request RACT sends to an MCP server in a run is in its trace:
+  `mcp.server.call` for a usable answer, `mcp.server.failed` with a
+  reason code RACT writes (never the server's words) for anything else,
+  and `mcp.server.started` for each stdio server process RACT starts.
+  The events carry the server's name, the transport, the method, the
+  tool's name (escaped and cut), the request id, the size of the
+  reply, the outcome and the time taken; never the arguments, a digest
+  of them, or the result. A call the trace cannot record is denied
+  ("the call ran, but recording it failed"), and a server whose tool
+  listing cannot be recorded is left out of the tools offered. HTTP
+  requests were already in the egress ledger as kind `mcp` and still
+  are; a stdio server is a local process and has no ledger record.
+  Older traces verify unchanged.
+
 - A claim that the tests pass, lint is clean or the build works now needs a receipt: a passing
   run of the same kind that the harness recorded after the last change. Each command record keeps
   when it started (UTC), the files it changed, and for a test run the passed, failed and skipped

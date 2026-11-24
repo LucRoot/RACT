@@ -70,6 +70,17 @@ with what turned it on.
 The switch governs the requests RACT makes. A process RACT starts (a stdio
 MCP server, a hook) is not confined by it: declared, not enforced.
 
+## MCP calls
+
+Each request to an MCP server over HTTP, `tools/list` and `tools/call`
+alike, leaves one ledger record of kind `mcp`, to this machine or to
+another host. A stdio MCP server is a local process, not another host,
+so its requests have no ledger record. Both are in the run's trace:
+`mcp.server.call` or `mcp.server.failed` for each request, and
+`mcp.server.started` for each stdio process RACT starts (EVENTS.md).
+The trace keeps the size of the reply, never the arguments, a digest
+of them, or the result.
+
 ## Every outbound site
 
 All network requests go through one httpx client factory
