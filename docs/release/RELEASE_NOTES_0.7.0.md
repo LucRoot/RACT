@@ -57,8 +57,8 @@ the last feature lands and the claims check is run again on the final tip.
   RACT minor or major version changed, unless you pass
   `--accept-version-change`. A patch version change resumes with a notice. A
   changed provider or model is asked about first.
-- **Policy hooks.** A pre-step hook marked `"can_block": true` can deny a step or
-  ask you about it. It cannot approve a step.
+- **Policy hooks.** A pre-step hook marked `"can_block": true` can deny a
+  step or ask you about it. It cannot approve a step.
 
 ## Where a run's trace is kept
 
