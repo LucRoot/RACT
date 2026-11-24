@@ -398,7 +398,12 @@ EventKind = Literal[
     "tool.invocation.refused",
     # v0.7 (V7-R01): a tier-3 command was denied or allowed, naming the layer
     # and rule that decided. Producer: ract.tools.tests_tool._record_decision.
+    # The tool gate also records its decision on each call before the tool
+    # runs. Producer: ract.tools._record_decision.
     "policy.decided",
+    # v0.7: a REVIEWER finding of a defect in a step the editor finished.
+    # Producer: ract.review.stage.review_written_step.
+    "review.disagreed",
     # v0.7: an MCP server's tool definitions were recorded at their first
     # listing after approval, or a changed or new one was approved or refused.
     # Producer: ract.mcp_tool_pins._emit.

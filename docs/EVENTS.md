@@ -1190,6 +1190,57 @@ rule that decided, or empty), `reason` (string, at most 300 characters),
 `argv_digest` (string, SHA-256 of the command's canonical JSON; the command
 itself is in the command record, not here).
 
+The tool gate (`run_tool` in `src/ract/tools/__init__.py`) also writes one
+for each call it decides on, before the tool runs: an allow just before the
+run, or a deny when a tier-3 call has no grant in its step or a tier-2 call
+has no yes from the operator. A call refused for its name, its arguments or
+by the tool's own prepare writes none. Its `layer` is `tool_gate` (the
+tool's tier decided), `operator` (the operator answered a tier-2 question)
+or `none` (nobody could answer); its `rule` is `tier 0` to `tier 3`, or
+`tier-2 approval`; its `argv_digest` is empty, and it adds `tool` (string,
+the tool's name), `tier` (string, `T0` to `T3`, the call's tier after the
+paths it touches raised it), `args_bytes` (int, the byte length of the
+validated arguments' canonical JSON, or -1 when they cannot be
+serialised) and `args_error` (string, at most 300 characters: why they
+could not be serialised, else empty). The arguments are recorded by
+length only, never as text or digest: an unkeyed digest of arguments
+that are not yet masked would confirm a guessed path or a short secret.
+A tier-3 tool that the gate allowed then writes its own decision on its
+command, as above.
+
+Volume: each tool call through `run_tool` adds one trace event
+(`policy.decided`), and a tier-3 call one more; a call refused for its
+name, its arguments or by the tool's prepare adds none. Calls that do
+not pass through
+`run_tool` write no tool-gate decision: the executor's own tier-2 file
+writes and MCP tool calls.
+
+### `review.disagreed`
+
+Added in schema_version 12. Emitted by the review stage
+(`src/ract/review/stage.py`) once for a step review whose kept findings
+include at least one `defect`: the REVIEWER says the step the editor
+finished breaks its goal or its checks. It is written beside the step's
+result and changes nothing; the step's own result and the turn's
+verification still decide whether the step is done. Fields: `n` (int, the
+step as shown), `reviewer` (string), `path` (string, the reviewed file),
+`defects` (list of objects: `path` (string), `line` (int)). Nothing taken
+from the claim is in the trace, not even a digest, which would confirm a
+guess at a claim that quotes a secret. The claim is shown in the session
+event `review.finished`
+(`EVENTS_SESSION.md`), which is not part of the trace. If the trace
+cannot be written, the review stage prints why and carries on; the run
+then stops at its next model request or tool call.
+
+```json
+{
+  "n": 1,
+  "reviewer": "reviewed by the same model",
+  "path": "src/calc.py",
+  "defects": [{"path": "src/calc.py", "line": 2}]
+}
+```
+
 ### `check.copied`
 
 Added in schema_version 12. Emitted by `src/ract/check_copy.py` once for
@@ -1554,7 +1605,7 @@ Each stage of a turn emits the kinds in its row. The session kinds are the close
 | Sandbox | none | `sandbox.granted`, `sandbox.denied`, `sandbox.unenforced`, `sandbox.env_scrubbed`, `process.reaped` |
 | Step | `step.started`, `step.finished` | `step.started`, `step.committed`, `step.rolled_back` |
 | Write | `diff.proposed`, `diff.reviewed`, `change.applied` | `rootknot.created`, `rootknot.verified` |
-| Verify | `review.started`, `review.finished` | none emitted; `verification.started` and `verification.finished` are reserved, not emitted |
+| Verify | `review.started`, `review.finished` | review.disagreed (section under v0.7); `verification.started` and `verification.finished` are reserved, not emitted |
 | Assumptions | none | `assumption.proposed`, `assumption.discharged`, `assumption.violated` |
 | Summary | `turn.finished`, `cost.updated`, `error.surfaced`, `notice` | `auction.proposal` |
 | Trace | none | the trace file itself; `ract trace replay` reads it |

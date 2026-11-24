@@ -5,6 +5,8 @@
 the REVIEWER after the write; the validated findings are shown below the turn
 summary, labeled as the reviewer's. A review never changes whether a step is
 done: the step's own result and the turn's VerificationResult decide that.
+A kept ``defect`` finding is also recorded in the run's trace as
+``review.disagreed``, beside the step's result.
 
 Token budget (D-093 amendment 3): a review is skipped before it starts when
 fewer than ``MIN_TOKENS_TO_START`` tokens of the run's budget remain, and a
@@ -21,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from ract import run_token_budget, turn_context
-from ract.review.findings import ReviewRequest, describe, validate
+from ract.review.findings import Finding, ReviewRequest, describe, validate
 from ract.review.reviewer import review_step
 
 MODES = ("off", "advisory", "retry")
@@ -68,6 +70,34 @@ def unified_diff(path: str, before: str | None, after: str) -> str:
             tofile=f"b/{path}",
         )
     )
+
+
+def _record_disagreement(base: dict[str, Any], kept: list[Finding]) -> None:
+    """Record the kept ``defect`` findings in the run's trace (``review.disagreed``).
+
+    A defect finding says the step the editor finished breaks its goal or
+    its checks. It is recorded beside the step's result, which it does not
+    change. Only each finding's path and line are recorded: nothing taken
+    from the claim, not even a digest, which would confirm a guess at it.
+    """
+    defects = [f for f in kept if f.severity == "defect"]
+    if not defects:
+        return
+    from ract.trace.run_trace import TraceWriteError
+    from ract.trace.sink import emit
+
+    try:
+        emit(
+            "review.disagreed",
+            {
+                **base,
+                "defects": [{"path": f.path, "line": f.line} for f in defects],
+            },
+        )
+    except TraceWriteError as exc:
+        # The writer keeps the failure; the run stops at its next model
+        # request or tool call (require_trace). The review itself stands.
+        print(f"[review] the disagreement was not written: {exc}", flush=True)
 
 
 def _remaining() -> int | None:
@@ -119,6 +149,7 @@ def review_written_step(
         turn_context.report("review.finished", summary)
         return summary
     checked = validate(root, result.unwrap(), {key: changed_lines(before, after)})
+    _record_disagreement(base, checked.kept)
     summary = {
         **base,
         "status": "done",

@@ -162,3 +162,11 @@ def test_a_conftest_planted_after_signing_asks_even_when_hidden(world, ignored) 
     assert ("tests/conftest.py", "changed since the grant was signed") in asked[0][
         "entry_points"
     ]
+
+
+@pytest.mark.parametrize(
+    "answer", ["deny", "no", {"approved": True}], ids=["deny", "no", "dict"]
+)
+def test_only_a_yes_or_a_session_answer_runs(world, answer) -> None:
+    rooted, asked, runner = call(world, "run_tests", answer=answer)
+    assert not rooted.is_ok() and len(asked) == 1 and nothing_ran(runner)

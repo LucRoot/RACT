@@ -1991,7 +1991,7 @@ class Executor:
         shown = ", ".join(paths)
         if approver is None:
             turn_context.record_denial("T2", f"write_file {shown}", rule="tier-2 write")
-        elif approver("write_file", args):
+        elif approver("write_file", args) is True:
             return None
         return Rooted(
             value=None,

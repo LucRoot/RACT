@@ -426,7 +426,9 @@ def run_under_rule(
             and not steered
         )
         answer = ctx.approve(facts)
-        if not answer:
+        # Only a yes or a session answer runs it; text or any other value
+        # an answer relays is not consent.
+        if not (answer is True or answer == "session"):
             _record_decision(
                 "deny", "operator", "", "declined at the terminal", match.argv
             )

@@ -541,7 +541,9 @@ def web_fetch(root: Any, args: FetchArgs) -> ToolResult:
         if sessions is not None:
             facts["notes"].append("for this session covers this exact URL only")
         answer = ctx.approve(facts)
-        if not answer:
+        # Only a yes or a session answer fetches; text or any other value
+        # an answer relays is not consent.
+        if not (answer is True or answer == "session"):
             raise ToolDenied(
                 "you declined the fetch; nothing was sent", "the model can stop"
             )
