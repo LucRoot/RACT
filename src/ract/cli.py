@@ -557,17 +557,19 @@ def _operator_signer() -> tuple[str, Any] | None:
 
 
 def _mcp_command(args: list[str]) -> int:
-    """Handle 'ract mcp list' and 'ract mcp invoke'.
+    """Handle 'ract mcp list', 'invoke', 'serve' and 'config'.
 
     LR:: Lists tools exposed by configured MCP servers so users can see what
     external capabilities RACT can invoke before running a plan. The invoke
     action lets operators call a configured tool directly from the terminal
-    for quick verification or one-off tasks.
+    for quick verification or one-off tasks. ``serve`` answers an editor's
+    agent with read-only evidence over stdio (``ract.mcp_serve``), and
+    ``config`` prints the block an editor needs to start it.
     """
     parser = argparse.ArgumentParser(prog="ract mcp")
     parser.add_argument(
         "action",
-        choices=["list", "invoke"],
+        choices=["list", "invoke", "serve", "config"],
         help="MCP action to perform.",
     )
     parser.add_argument("--config", type=Path, default=Path("ract.yaml"))
@@ -588,11 +590,25 @@ def _mcp_command(args: list[str]) -> int:
         action="store_true",
         help="Emit machine-readable JSON output.",
     )
+    parser.add_argument(
+        "--target",
+        choices=["claude", "cursor", "vscode"],
+        help="Editor whose MCP block config prints.",
+    )
     parsed = parser.parse_args(args)
 
     if not parsed.config.is_file():
         _config_not_found(parsed.config)
         return 1
+
+    if parsed.action == "serve":
+        from ract.mcp_serve import serve_stdio
+
+        # Read-only evidence for an untrusted caller: no repository
+        # command runs, so the config is not read and trust is not asked.
+        return serve_stdio(parsed.config.resolve().parent)
+    if parsed.action == "config":
+        return _mcp_config(parsed.target, parsed.config)
 
     from ract import trust
 
@@ -651,6 +667,20 @@ def _mcp_command(args: list[str]) -> int:
             [tool.get("name", "unknown"), tool.get("description", "")] for tool in tools
         ],
     )
+    return 0
+
+
+def _mcp_config(target: str | None, config: Path) -> int:
+    """Print the block that starts ``ract mcp serve``; write nothing."""
+    from ract.mcp_serve import config_block
+
+    if target is None:
+        print("[ract] config needs --target", file=sys.stderr)
+        return 2
+    file_name, document = config_block(target, config)
+    print(json.dumps(document, indent=2))
+    print("[ract] merge this into", file=sys.stderr)
+    print(f"{file_name} in the project", file=sys.stderr)
     return 0
 
 
@@ -5266,6 +5296,9 @@ def main(argv: list[str] | None = None) -> int:
         sys.stderr = RedactingWriter(sys.stderr)
     if argv is None:
         argv = sys.argv[1:]
+    if argv[:2] == ["mcp", "serve"]:
+        # Before the state folder migration below: the server changes nothing.
+        return _mcp_command(argv[1:])
     if (
         not _EXAMPLE_HELP_ACTIVE
         and len(argv) == 2
