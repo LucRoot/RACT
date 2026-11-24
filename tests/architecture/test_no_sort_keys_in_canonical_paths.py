@@ -91,6 +91,19 @@ _ALLOWLIST: dict[str, str] = {
     # Memory session + records + CLI: JSONL records + YAML output
     # for operator inspection, not part of signature chain.
     "memory/session.py": "indent=2 session dump for operator",
+    # Screens and records a person reads, none of them hashed.
+    "approval_callback.py": (
+        "tool_call_lines shows an MCP call's arguments on the approval "
+        "screen, indent=2; the text is shown, never hashed or stored"
+    ),
+    "mcp_tool_pins.py": (
+        "_pretty lays out the approved and the new definition for the "
+        "diff a person reads; the digests use dumps_jcs (definition_text)"
+    ),
+    "sketch.py": (
+        "_append_promotion writes JSONL promotion records read back with "
+        "json.loads (sketch.promotions); not part of any hash chain"
+    ),
     "memory/failure_records.py": (
         "JSONL failure records for operator inspection -- grepped "
         "src/ract/ for consumers, no hash-input path exists as of "

@@ -162,10 +162,9 @@ def _read_store() -> tuple[dict[str, Any], bool]:
 
 
 def _write_store(store: dict[str, Any]) -> None:
-    write_atomic(
-        store_path(),
-        json.dumps(store, indent=2, sort_keys=True).encode("utf-8"),
-    )
+    # Indented for a person to read and only ever read back with json.loads;
+    # the digests it holds are taken over dumps_jcs bytes (definition_text).
+    write_atomic(store_path(), json.dumps(store, indent=2).encode("utf-8"))
 
 
 class StoreBusy(Exception):

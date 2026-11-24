@@ -85,8 +85,14 @@ def _configure(ws: Path, base_url: str, model: str) -> None:
         "prompts_dir: prompts\n",
         encoding="utf-8",
     )
+    # The planning prompt RACT ships, as ract setup and ract init write it.
+    # A prompt that differs from it is a trust item, and a session would ask
+    # about it before the journey's own first input.
     (ws / "prompts").mkdir(exist_ok=True)
-    shutil.copy(REPO / "prompts" / "manager.txt", ws / "prompts" / "manager.txt")
+    shutil.copy(
+        REPO / "src" / "ract" / "default_prompts" / "manager.txt",
+        ws / "prompts" / "manager.txt",
+    )
 
 
 CALC_FILES = {
