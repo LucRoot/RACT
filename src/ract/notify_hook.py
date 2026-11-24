@@ -10,10 +10,13 @@ run, and a hook gets only the minimal environment, its context and the
 names it declares.
 
 When the event happens, each hook that names it runs once, as an observer:
-it cannot block or approve anything (a notify hook that asks to block is
-refused), it starts in a console of its own with no window, not RACT's
-(Windows), and it is
-stopped after the observer timeout or the caller's budget. Its context is
+RACT never takes its output or exit code as a decision (a notify hook that
+asks to block is refused), it starts in a console of its own with no
+window, not RACT's (Windows), and its process tree is stopped after the
+observer timeout or the caller's budget. It is a program the operator
+trusted, running as the operator: a process it starts outside RACT's
+control can still act on the console, including typing an answer
+(:mod:`ract.approval_notice` says what RACT does about that). Its context is
 three values, the kind, the step and the session id, as ``RACT_KIND``,
 ``RACT_STEP`` and ``RACT_SESSION_ID``, and it gets empty input; the
 question's text is not passed. It runs in RACT's working directory, as

@@ -10,28 +10,29 @@ still runs in RACT's working directory (usually the repository root), as
 the operator, so it can read what the operator can: the run's state on
 disk and its parent's command line.
 
-What RACT guarantees, before the question is read:
+What holds:
 
-- every hook's process tree has been stopped: each hook runs in a job
-  (Windows) or a process group (POSIX) that is stopped when it exits or
-  runs out of time, and on Windows it starts in a console of its own with
-  no window, not RACT's;
-- the hooks of one question share one time budget, :data:`BUDGET_SECONDS`;
-  a hook not started by then is skipped, with one note;
-- input waiting at the console is dropped, so a key a hook typed into it
-  cannot answer: only a key pressed after this is read;
-- a fixed line of RACT's own, :data:`FROM_RACT`, is printed just before
-  the question.
+- RACT never takes a hook's output or exit code as an answer;
+- before each question, the hook's own process tree is stopped: each
+  hook runs in a job (Windows) or a process group (POSIX) that is stopped
+  when it exits or runs out of time, and on Windows it starts in a
+  console of its own with no window, not RACT's;
+- then the input waiting at the console is dropped, and a fixed line of
+  RACT's own, :data:`FROM_RACT`, is printed just before the question;
+- the hooks of one question share one time budget, :data:`BUDGET_SECONDS`,
+  the wait for their output included; a hook not started by then is
+  skipped, with one note.
 
-What it does not guarantee: while a hook runs it can write to the screen,
-escape sequences included, so text above RACT's line may be the hook's.
-A hook is a program the operator trusted, running as the operator: a
-process it starts outside its job or group could still act on the console
-after the drop. RACT stops the hook's own tree and clears pending input;
-it cannot confine the operator's own programs.
+What does not hold: a hook is a program the operator trusted, running as
+the operator. While it runs it can write to the screen, escape sequences
+included, so text above RACT's line may be the hook's. A process it
+starts outside RACT's control, such as through the system's own
+services, can still act on the console later, including typing an
+answer; RACT cannot prevent that. Only trust notify hooks you would trust
+to type at your terminal.
 
-A hook's failure, timeout or output never raises here and never answers
-the question; a hook that did not finish cleanly gets one line on stderr.
+A hook's failure, timeout or output never raises here; a hook that did
+not finish cleanly gets one line on stderr.
 Nothing runs outside a run (no hooks folder bound), in a run that loads no
 repository extensions, or for a kind not listed in :data:`KINDS`. Where no
 one can be asked (a headless run), no question is shown, so nothing calls

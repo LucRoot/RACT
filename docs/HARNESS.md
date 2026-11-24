@@ -160,21 +160,21 @@ Every harness operation returns a `Rooted` result. Common failure modes:
   input. The question's text is not passed to it, but it runs in RACT's
   working directory (usually the repository root), as you, so it can read
   what you can, such as the run's state on disk and its parent's command
-  line. It is an observer: it cannot block or
-  approve (a notify hook with `"can_block": true` is refused). What RACT
-  guarantees before the question is read: every hook's process tree has
-  been stopped (each runs in a job on Windows, in a console of its own
-  with no window, or in a process group on POSIX); all the hooks of one
-  question share 5 seconds, and a hook not started by then is skipped,
-  with one note; input waiting at the console is dropped, so a key a hook typed
-  cannot answer the question; and RACT prints its own line, "The question
-  below is from RACT, not from a notify hook.", just before the question.
-  What it does not guarantee: while it runs, a hook can write to the
-  screen, escape sequences included, so text above RACT's line may be the
-  hook's. A hook is a program you trusted, running as you: a process it
-  starts outside its job or group could still act on the console after
-  the drop. RACT stops the hook's own tree and clears pending input; it
-  cannot confine your own programs. A hook that does not finish cleanly
+  line. A notify hook with `"can_block": true` is refused. What holds:
+  RACT never takes a hook's output or exit code as an answer. Before each
+  question, RACT stops the hook's own process tree (a job on Windows, in
+  a console of its own with no window, or a process group on POSIX) and
+  drops the input waiting at the console, then prints its own line, "The
+  question below is from RACT, not from a notify hook.". All the hooks of
+  one question share 5 seconds, the wait for their output included; a
+  hook not started by then is skipped, with one note. What does not hold:
+  a hook is a program you trusted, running as you. While it runs it can
+  write to the screen, escape sequences included, so text above RACT's
+  line may be the hook's. A process it starts outside RACT's control,
+  such as through the system's own services, can still act on the
+  console later, including typing an answer; RACT cannot prevent that.
+  Only trust notify hooks you would trust to type at your terminal. A
+  hook that does not finish cleanly
   gets one line on stderr. Each hook's result (exit code, and output with
   secrets masked) is returned to the caller; a timeout or a command that
   cannot start is kept in that result as its `failure`, never raised. Only

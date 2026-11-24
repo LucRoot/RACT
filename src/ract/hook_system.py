@@ -309,11 +309,17 @@ def _run_bounded(
     cwd: Any = None,
     cancelled: Any = _turn_cancelled,
     on_start: Any = None,
+    deadline: float | None = None,
 ) -> tuple[int, str, str, str]:
     """Run *command* keeping at most the output cap of each stream (P2: bounded memory).
 
     The last item names the stream that went past its cap (``out`` or
     ``err``), or is empty when neither did.
+
+    *deadline* (a ``time.monotonic`` value) bounds the whole call: the wait
+    for the process and the wait for its output after it is stopped. Output
+    still open at the deadline (a process outside the tree holding the
+    pipe) is not waited for.
 
     The hook gets no terminal: stdin is empty (or *stdin_bytes*, after which it
     is closed), and it runs in a session of its own (POSIX) or in a console of
@@ -403,10 +409,19 @@ def _run_bounded(
     ]
     for reader in readers:
         reader.start()
-    deadline = time.monotonic() + wait_for
+    until = time.monotonic() + wait_for
+    if deadline is not None:
+        until = min(until, deadline)
+
+    def join_wait(cap: float) -> float:
+        """At most *cap* seconds, and never past the caller's deadline."""
+        if deadline is None:
+            return cap
+        return max(0.0, min(cap, deadline - time.monotonic()))
+
     try:
         while True:
-            remaining = deadline - time.monotonic()
+            remaining = until - time.monotonic()
             try:
                 returncode = proc.wait(
                     timeout=max(0.0, min(_CANCEL_POLL_SECONDS, remaining))
@@ -416,15 +431,15 @@ def _run_bounded(
                 if cancelled is not None and cancelled():
                     stop_tree()
                     raise HookInterrupted() from None
-                if time.monotonic() >= deadline:
+                if time.monotonic() >= until:
                     stop_tree()
                     raise
     finally:
         for reader in readers:
-            reader.join(timeout=1)
+            reader.join(timeout=join_wait(1))
         stop_tree()
         for reader in readers:
-            reader.join(timeout=5)
+            reader.join(timeout=join_wait(5))
         if not any(reader.is_alive() for reader in readers):
             for stream in (proc.stdout, proc.stderr):
                 if stream is not None:
@@ -561,8 +576,9 @@ class HookManager:
         refused notify file is still reported, since its event cannot be read.
 
         With *budget* (seconds), all the hooks of this call share that much
-        time: each is stopped when it runs out, and a hook not started by
-        then is skipped, with a result that says so.
+        time, the wait for each hook's output after it is stopped included:
+        each is stopped when it runs out, and a hook not started by then is
+        skipped, with a result that says so.
 
         Each result has the exit code and the kept output (capped and redacted). A
         refused hook file is a result with ``returncode`` -2 and the reason, and is
@@ -657,6 +673,7 @@ class HookManager:
                     hook_env,
                     stdin_bytes=stdin_bytes,
                     timeout=limit,
+                    deadline=deadline,
                 )
             except subprocess.TimeoutExpired:
                 returncode, stderr = -1, f"timed out after {limit:g}s"

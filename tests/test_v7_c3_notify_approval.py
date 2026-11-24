@@ -326,6 +326,111 @@ def test_all_hooks_of_one_question_share_one_budget(
     assert "skipped" in capsys.readouterr().err
 
 
+def test_the_budget_covers_a_hook_whose_output_stays_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A process outside the hook's tree holding its output pipe costs no more.
+
+    The tree stop is turned off here to stand in for such a process (one
+    started through the system's own services, outside the job or group):
+    the hook's child keeps the output pipe open after the hook ends. The
+    time spent waiting for that output still comes out of the budget.
+    """
+    import os
+    import signal
+    import subprocess
+
+    from ract.executor import process_group
+
+    folder = tmp_path / ".ract" / "hooks"
+    pids = tmp_path / "pids"
+    pids.mkdir()
+    child = "import time; time.sleep(20)"
+    for name in ("a", "b"):
+        _hook(
+            folder,
+            name,
+            "import subprocess, sys, time\n"
+            f"p = subprocess.Popen([sys.executable, '-c', {child!r}])\n"
+            f"open({str(pids / name)!r}, 'w').write(str(p.pid))\n"
+            "time.sleep(3)\n",
+        )
+    monkeypatch.setattr(hook_system, "_drop_typed_ahead", lambda: None)
+    monkeypatch.setattr(process_group, "stop_group", lambda handle: None)
+    started = time.monotonic()
+    try:
+        with approval_notice.bound(folder, "s"):
+            approval_notice.requested("step")
+        elapsed = time.monotonic() - started
+    finally:
+        # Stop the children this test started.
+        for path in pids.iterdir():
+            pid = int(path.read_text())
+            if sys.platform == "win32":
+                subprocess.run(
+                    ["taskkill", "/F", "/T", "/PID", str(pid)],
+                    capture_output=True,
+                    check=False,
+                )
+            else:
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except OSError as exc:
+                    print(f"[test] child {pid} already gone: {exc}")
+    assert elapsed < approval_notice.BUDGET_SECONDS + 2, elapsed
+
+
+def test_a_question_from_a_thread_with_the_run_context_announces(
+    tmp_path: Path,
+) -> None:
+    import threading
+
+    folder = tmp_path / ".ract" / "hooks"
+    out = tmp_path / "seen.jsonl"
+    _recorder(folder, out)
+    errors: list[BaseException] = []
+
+    def ask() -> None:
+        try:
+            approval_notice.requested("tier3")
+        except BaseException as exc:  # noqa: BLE001 -- reported below
+            errors.append(exc)
+
+    with approval_notice.bound(folder, "s"):
+        approval_notice.at_step(2)
+        context = contextvars.copy_context()
+        worker = threading.Thread(target=context.run, args=(ask,))
+        worker.start()
+        worker.join(60)
+    assert errors == []
+    [seen] = _seen(out)
+    assert (seen["RACT_KIND"], seen["RACT_STEP"]) == ("tier3", "2")
+
+
+def test_a_question_from_a_plain_thread_runs_no_hook_and_raises_nothing(
+    tmp_path: Path,
+) -> None:
+    import threading
+
+    folder = tmp_path / ".ract" / "hooks"
+    out = tmp_path / "seen.jsonl"
+    _recorder(folder, out)
+    errors: list[BaseException] = []
+
+    def ask() -> None:
+        try:
+            approval_notice.requested("tier3")
+        except BaseException as exc:  # noqa: BLE001 -- reported below
+            errors.append(exc)
+
+    with approval_notice.bound(folder, "s"):
+        worker = threading.Thread(target=ask)
+        worker.start()
+        worker.join(60)
+    assert errors == []
+    assert _seen(out) == []
+
+
 def test_the_review_announces_once_per_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
