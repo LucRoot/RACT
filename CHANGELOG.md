@@ -381,8 +381,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   tier-2 call with no yes. The event adds `tool`, `tier`,
   `args_bytes` (the byte length of the arguments, -1 when they
   cannot be serialised) and `args_error`. The arguments are
-  recorded by length only, never as text or digest. This is
-  one more trace event for each tool call. A trace that cannot
+  recorded by length only, never as text or digest. Each
+  `run_tool` call adds one trace event, and a tier-3 call one
+  more (its own command decision). A trace that cannot
   be written stops the call before the tool runs. The
   executor's own tier-2 file writes and MCP tool calls do not
   pass through this gate and write no such event.
@@ -390,8 +391,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the write tools use (`content`, `old`, `new`, `patch`,
   `destination`, `expected_digest`, `create`, `replace_all`);
   it is refused when it is defined. The check reads the names
-  a model is shown, aliases and nested models included. It
-  covers `ToolSpec` tools only; MCP tools keep their own pins
+  a model is shown, aliases and nested models included; a
+  name inside a default, an example or a const value does not
+  count. It covers `ToolSpec` tools only; MCP tools keep their
+  own pins
   and approval.
 - `schema_digest()` in `src/ract/tools/__init__.py` gives the
   SHA-256 of each tool's name and argument schema, the part a
@@ -399,7 +402,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   are not in it. No run step calls it yet.
 - New trace event `review.disagreed`: a review whose kept
   findings include a `defect` records each such finding's
-  path, line and claim digest beside the step's result. It
+  path and line beside the step's result. Nothing taken from
+  the claim is recorded, not even a digest. It
   changes nothing about whether the step is done. When the
   trace cannot take it, the review prints why and carries on.
 

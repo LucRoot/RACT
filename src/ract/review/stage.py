@@ -18,7 +18,6 @@ budget".
 from __future__ import annotations
 
 import difflib
-import hashlib
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -78,7 +77,8 @@ def _record_disagreement(base: dict[str, Any], kept: list[Finding]) -> None:
 
     A defect finding says the step the editor finished breaks its goal or
     its checks. It is recorded beside the step's result, which it does not
-    change. Each claim is recorded by digest, never as text.
+    change. Only each finding's path and line are recorded: nothing taken
+    from the claim, not even a digest, which would confirm a guess at it.
     """
     defects = [f for f in kept if f.severity == "defect"]
     if not defects:
@@ -91,16 +91,7 @@ def _record_disagreement(base: dict[str, Any], kept: list[Finding]) -> None:
             "review.disagreed",
             {
                 **base,
-                "defects": [
-                    {
-                        "path": f.path,
-                        "line": f.line,
-                        "claim_digest": hashlib.sha256(
-                            f.claim.encode("utf-8")
-                        ).hexdigest(),
-                    }
-                    for f in defects
-                ],
+                "defects": [{"path": f.path, "line": f.line} for f in defects],
             },
         )
     except TraceWriteError as exc:

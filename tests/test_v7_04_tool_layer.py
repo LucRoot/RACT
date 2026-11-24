@@ -393,6 +393,33 @@ class _ListNestedArgs(BaseModel):
     edits: list[_Inner] | None = None
 
 
+class _DefaultArgs(BaseModel):
+    model_config = {"extra": "forbid"}
+    opts: dict = {"properties": {"content": 1}}
+
+
+class _ExampleArgs(BaseModel):
+    model_config = {"extra": "forbid"}
+    opts: dict = Field(default_factory=dict, examples=[{"properties": {"content": 1}}])
+
+
+@pytest.mark.parametrize(
+    "model", [_DefaultArgs, _ExampleArgs], ids=lambda m: m.__name__
+)
+def test_a_write_name_inside_a_default_or_example_is_not_a_field(
+    model: Any,
+) -> None:
+    spec = ToolSpec(
+        name="probe_values",
+        tier=CapabilityTier.TIER_0_READ,
+        args_model=model,
+        mutates=False,
+        result_cap_bytes=1024,
+        run=lambda root, args: None,
+    )
+    assert spec.name == "probe_values"
+
+
 @pytest.mark.parametrize(
     "model", [_AliasedArgs, _NestedArgs, _ListNestedArgs], ids=lambda m: m.__name__
 )
@@ -617,17 +644,27 @@ def test_a_reviewer_disagreement_is_recorded_as_an_event(
     assert writer.kinds == ["review.disagreed"]
     payload = writer.payloads[0]
     assert payload["n"] == 1 and payload["path"] == "src/calc.py"
-    assert payload["defects"] == [
-        {
-            "path": "src/calc.py",
-            "line": 2,
-            "claim_digest": hashlib.sha256(claim.encode("utf-8")).hexdigest(),
-        }
-    ]
-    # Recorded, not overwritten: the claim is not in the trace as text,
+    assert payload["defects"] == [{"path": "src/calc.py", "line": 2}]
+    # Recorded, not overwritten: the claim is not in the trace,
     # and the review still reports the finding as it was kept.
     assert claim not in json.dumps(payload)
     assert [f["claim"] for f in summary["findings"]] == [claim, "fine"]
+
+
+def test_the_disagreement_carries_nothing_derived_from_the_claim(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Two reviews that differ only in the claim's text give the same event,
+    # so no field can confirm a guess at what the claim says.
+    events = []
+    for claim in ("password is hunter2", "a much longer claim of the defect"):
+        _, writer = _review(tmp_path, monkeypatch, [_finding("defect", claim)])
+        events.append(writer.payloads)
+    assert events[0] == events[1]
+    text = json.dumps(events[0])
+    secret = "password is hunter2".encode("utf-8")
+    for digest in (hashlib.sha256(secret), hashlib.md5(secret)):
+        assert digest.hexdigest() not in text
 
 
 def test_a_review_with_no_defect_records_no_disagreement(

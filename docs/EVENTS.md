@@ -1206,8 +1206,12 @@ could not be serialised, else empty). The arguments are recorded by
 length only, never as text or digest: an unkeyed digest of arguments
 that are not yet masked would confirm a guessed path or a short secret.
 A tier-3 tool that the gate allowed then writes its own decision on its
-command, as above. So each tool call through `run_tool` adds one trace
-event, and a tier-3 call one more. Calls that do not pass through
+command, as above.
+
+Volume: each tool call through `run_tool` adds one trace event
+(`policy.decided`), and a tier-3 call one more; a call refused for its
+name, its arguments or by the tool's prepare adds none. Calls that do
+not pass through
 `run_tool` write no tool-gate decision: the executor's own tier-2 file
 writes and MCP tool calls.
 
@@ -1220,9 +1224,10 @@ finished breaks its goal or its checks. It is written beside the step's
 result and changes nothing; the step's own result and the turn's
 verification still decide whether the step is done. Fields: `n` (int, the
 step as shown), `reviewer` (string), `path` (string, the reviewed file),
-`defects` (list of objects: `path` (string), `line` (int), `claim_digest`
-(string, SHA-256 of the claim's UTF-8 text)). The claim's text is not in
-the trace; it is shown in the session event `review.finished`
+`defects` (list of objects: `path` (string), `line` (int)). Nothing taken
+from the claim is in the trace, not even a digest, which would confirm a
+guess at a claim that quotes a secret. The claim is shown in the session
+event `review.finished`
 (`EVENTS_SESSION.md`), which is not part of the trace. If the trace
 cannot be written, the review stage prints why and carries on; the run
 then stops at its next model request or tool call.
@@ -1232,7 +1237,7 @@ then stops at its next model request or tool call.
   "n": 1,
   "reviewer": "reviewed by the same model",
   "path": "src/calc.py",
-  "defects": [{"path": "src/calc.py", "line": 2, "claim_digest": "9f2c..."}]
+  "defects": [{"path": "src/calc.py", "line": 2}]
 }
 ```
 

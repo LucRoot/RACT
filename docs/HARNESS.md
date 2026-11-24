@@ -169,8 +169,10 @@ refuses stops the call:
 6. approval: a tier-2 call runs only on the operator's own yes (an
    answer of `True`); no answer, a no, or any other value denies it;
 7. decision event: the gate's decision is written to the run's trace as
-   `policy.decided` before the tool runs, one extra trace event per call,
-   with the arguments recorded by length only; a trace that cannot be
+   `policy.decided` before the tool runs, with the arguments recorded by
+   length only. Each `run_tool` call adds one trace event, and a tier-3
+   call one more (its own command decision); a call refused for its
+   name, its arguments or by prepare adds none. A trace that cannot be
    written stops the call, so no tool `run_tool` runs goes without its
    decision on record. Calls that do not pass through `run_tool` write
    no such event: the executor's own tier-2 file writes and MCP tool
@@ -187,8 +189,10 @@ A tool that says it changes nothing (tier 0, or `mutates` false) may not
 take an argument the write tools use (`WRITE_FIELDS`); such a tool is
 refused when it is defined. The names checked are the ones a model is
 shown: aliases count, and so do the fields of nested models, at any
-depth. The rule covers the tools defined as a `ToolSpec` only; an MCP
-server's tools are governed by their own pins and approval. `schema_digest()` is the SHA-256 of what a
+depth. A name inside a default, an example or a const value is data, not
+a field, and does not count. The rule covers the tools defined as a
+`ToolSpec` only; an MCP server's tools are governed by their own pins
+and approval. `schema_digest()` is the SHA-256 of what a
 model is shown of the tools: each name and the JSON schema of its
 arguments. The command runner and the sandbox backend are not in it.
 No run step calls `schema_digest()` yet. It is not the

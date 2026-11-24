@@ -67,18 +67,40 @@ def _argument_names(model: type[BaseModel]) -> set[str]:
     names: set[str] = set(model.model_fields)
 
     def walk(node: Any) -> None:
-        if isinstance(node, dict):
-            props = node.get("properties")
-            if isinstance(props, dict):
-                names.update(str(key) for key in props)
-            for value in node.values():
-                walk(value)
-        elif isinstance(node, list):
+        # Only the keys that hold schemas are followed; a value such as a
+        # default, an example or a const is data, not a schema.
+        if isinstance(node, list):
             for value in node:
                 walk(value)
+            return
+        if not isinstance(node, dict):
+            return
+        props = node.get("properties")
+        if isinstance(props, dict):
+            names.update(str(key) for key in props)
+            for value in props.values():
+                walk(value)
+        defs = node.get("$defs")
+        if isinstance(defs, dict):
+            for value in defs.values():
+                walk(value)
+        for key in SCHEMA_KEYS:
+            walk(node.get(key))
 
     walk(model.model_json_schema())
     return names
+
+
+# The schema keys whose values are schemas themselves (``properties`` and
+# ``$defs`` map names to schemas and are followed apart from these).
+SCHEMA_KEYS = (
+    "items",
+    "prefixItems",
+    "additionalProperties",
+    "anyOf",
+    "oneOf",
+    "allOf",
+)
 
 
 class ToolRefused(Exception):
