@@ -156,6 +156,50 @@ def _artifact_of_sidecar(path: str) -> str:
     return f"{head}/{artifact}" if head else artifact
 
 
+def review_commit(repo: Path, before: str, after: str, reviewer: Any) -> str:
+    """Proposed -> reviewed (ADR-0047 D6) for one change: the commit to apply.
+
+    Each changed file is shown as ``diff.proposed`` and *reviewer* answers
+    per hunk; the kept contents become a commit on top of *after*. A Rootknot
+    sidecar is not reviewed: it follows its file, kept only when the operator
+    kept that file exactly as written. Raises ``WorktreeError`` when the
+    change cannot be listed or recorded, and ``ReviewStopped`` when the
+    review ends without an answer.
+    """
+    from ract.executor.worktree import proposed_changes, reviewed_commit
+
+    changes = proposed_changes(repo, before, after)
+    sidecars = [change for change in changes if _is_sidecar(change[0])]
+    changes = [change for change in changes if not _is_sidecar(change[0])]
+    kept: dict[str, bytes | None] = {}
+    from ract.review_hunks import proposed_hunks
+
+    for path, old, new in changes:
+        turn_context.report(
+            "diff.proposed",
+            {
+                "path": path,
+                "hunks": proposed_hunks(path, old, new),
+                # A control or executable-configuration file is tier 2 (D3).
+                "tier": _path_tier(repo, path),
+            },
+        )
+        decision = reviewer(path, old, new)
+        for hunk_id, answer in sorted(decision.answers.items()):
+            turn_context.report(
+                "diff.reviewed", {"path": path, "hunk": hunk_id, "decision": answer}
+            )
+        kept[path] = decision.content
+    step_after = {path: new for path, _old, new in changes}
+    for path, old, new in sidecars:
+        artifact = _artifact_of_sidecar(path)
+        # The step's knot attests the file as the step wrote it: kept only
+        # when the operator kept that file exactly, else left as it was.
+        as_written = artifact in kept and kept[artifact] == step_after[artifact]
+        kept[path] = new if as_written else old
+    return reviewed_commit(repo, after, kept)
+
+
 def _review_proposed(
     harness: Any, reviewer: Any, record: Any, index: int
 ) -> Rooted[str]:
@@ -168,52 +212,20 @@ def _review_proposed(
     that one. A rejected hunk never reaches the live tree. A review that ends
     without an answer applies nothing and names the branch the proposal is on.
     """
-    from ract.executor.worktree import proposed_changes, reviewed_commit
-    from ract.review_hunks import ReviewStopped, proposed_hunks
+    from ract.review_hunks import ReviewStopped
 
-    repo = harness.project_dir
     try:
-        changes = proposed_changes(
-            repo, record.parent_snapshot_before, record.parent_snapshot_after
-        )
-    except WorktreeError as exc:
         return Rooted(
-            value=None,
-            assumption=f"Step {index + 1}'s proposal can be listed.",
-            confidence=0.0,
+            value=review_commit(
+                harness.project_dir,
+                record.parent_snapshot_before,
+                record.parent_snapshot_after,
+                reviewer,
+            ),
+            assumption="The commit holds what the operator kept.",
+            confidence=1.0,
             provenance=["harness.substrate_adapter", f"step:{index + 1}", "review"],
-            error=f"Step {index + 1}'s changes were not applied: {exc}",
-            hint=f"see the step's commit on branch {record.branch}",
         )
-    # S-015b: a Rootknot sidecar is RACT's record of its file, not a change
-    # for the operator to review; it follows its file below.
-    sidecars = [change for change in changes if _is_sidecar(change[0])]
-    changes = [change for change in changes if not _is_sidecar(change[0])]
-    kept: dict[str, bytes | None] = {}
-    try:
-        for path, before, after in changes:
-            turn_context.report(
-                "diff.proposed",
-                {
-                    "path": path,
-                    "hunks": proposed_hunks(path, before, after),
-                    # A control or executable-configuration file is tier 2 (D3).
-                    "tier": _path_tier(repo, path),
-                },
-            )
-            decision = reviewer(path, before, after)
-            for hunk_id, answer in sorted(decision.answers.items()):
-                turn_context.report(
-                    "diff.reviewed", {"path": path, "hunk": hunk_id, "decision": answer}
-                )
-            kept[path] = decision.content
-        step_after = {path: after for path, _before, after in changes}
-        for path, before, after in sidecars:
-            artifact = _artifact_of_sidecar(path)
-            # The step's knot attests the file as the step wrote it: kept only
-            # when the operator kept that file exactly, else left as it was.
-            as_written = artifact in kept and kept[artifact] == step_after[artifact]
-            kept[path] = after if as_written else before
     except ReviewStopped:
         return Rooted(
             value=None,
@@ -226,17 +238,10 @@ def _review_proposed(
             ),
             hint="run the intent again to review it, or see that branch",
         )
-    try:
-        return Rooted(
-            value=reviewed_commit(repo, record.parent_snapshot_after, kept),
-            assumption="The commit holds what the operator kept.",
-            confidence=1.0,
-            provenance=["harness.substrate_adapter", f"step:{index + 1}", "review"],
-        )
     except WorktreeError as exc:
         return Rooted(
             value=None,
-            assumption=f"Step {index + 1}'s review can be recorded.",
+            assumption=f"Step {index + 1}'s proposal can be reviewed and recorded.",
             confidence=0.0,
             provenance=["harness.substrate_adapter", f"step:{index + 1}", "review"],
             error=f"Step {index + 1}'s changes were not applied: {exc}",
@@ -627,6 +632,30 @@ def _run_via_substrate_steps(
             )
 
         apply_to = record.parent_snapshot_after
+        held = getattr(harness.executor, "held_change", None)
+        if held is not None:
+            # A sketch (v0.7 WP10): the change is held, not applied. The
+            # step chain goes on from this commit, so the held change is
+            # the span from the first changing step's base to the last
+            # commit. The operator's files are not touched here; review
+            # and apply wait for ract promote.
+            if apply_to != record.parent_snapshot_before:
+                held.setdefault("before", record.parent_snapshot_before)
+                held["after"] = apply_to
+                turn_context.report(
+                    "notice",
+                    {
+                        "level": "warning",
+                        "text": (
+                            f"step {index + 1}: the change is held, not "
+                            "applied; it is unverified until ract promote"
+                        ),
+                    },
+                )
+            run_checkpoint.step_finished(index + 1)
+            per_step_reports.append(result.unwrap())
+            harness.executor.release_held_step("done")
+            continue
         reviewer = getattr(harness.executor, "proposed_reviewer", None)
         if reviewer is not None and apply_to != record.parent_snapshot_before:
             reviewed = _review_proposed(harness, reviewer, record, index)

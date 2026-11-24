@@ -578,6 +578,7 @@ def _run_ract(
     tier3_mode: str = "ask",
     tier3_session_approvals: Any = None,
     tier3_facts: str | None = None,
+    hold: dict[str, str] | None = None,
 ) -> Rooted[ExecutionReport | Plan]:
     """
     Run a complete RACT cycle for *intent* using the configuration at *config_path*.
@@ -614,6 +615,10 @@ def _run_ract(
     - *stream*: request a streaming completion from the provider.  The
       *stream_callback* receives each content delta; the aggregated content is
       still returned in the ExecutionReport.
+
+    With *hold* (a dict, from ``ract sketch``) each step's change is held in
+    it, never applied and never reviewed here; the run refuses to write in
+    place.
 
     With *run_id* the run keeps a checkpoint (ADR-0049 D13): which steps
     finished and which step is in progress. With *resume* and a checkpoint
@@ -882,6 +887,10 @@ def _run_ract(
     elif yolo:
         approval_callback = yolo_approval_callback
     executor = getattr(harness, "executor", None)
+    if hold is not None and executor is not None:
+        # A sketch (v0.7 WP10): hold the change; ract promote reviews it.
+        executor.held_change = hold
+        executor.proposed_reviewer = None
     if executor is not None:
         if terminal and not yolo and executor.tier_3_approver is None:
             # G-216 W4: auto-accept in a session at a terminal accepts file

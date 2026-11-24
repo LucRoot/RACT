@@ -110,6 +110,8 @@ VERB_DESCRIPTIONS: dict[str, str] = {
     "redo": "Reverse the last undo.",
     "setup": "Check this machine, choose a local or cloud model, and write a working ract.yaml.",
     "ship": "Run the gates in ract.ship.yaml (`check`), write the evidence `report`, record a person's `approve` at a terminal, and `verify` a report with or without its approval; never deploys, publishes or pushes.",
+    "sketch": "Make a change as a sketch: held, not applied, and labelled unverified until it is promoted.",
+    "promote": "Run the ship gates on a held sketch's changed files, then apply it through the review; --accept-unverified --reason works at a terminal only.",
     "trust": "Trust this repository's own commands and endpoints (hooks, MCP servers, gates), or list and remove trust.",
     "policy": "The operator key and the signed tier-3 grant: keygen, init --guided, add-rule, sign, status, revoke.",
     # Skills / marketplace

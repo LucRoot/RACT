@@ -1,0 +1,15 @@
+name: sketch
+purpose: >-
+  Make a first rough version of the change described, as a sketch.
+  The change is held for review, not applied, and stays unverified
+  until it is promoted through the ship gates.
+roles:
+  - intake
+  - planner
+  - editor
+acceptance:
+  - the change does what the description asks
+  - the change touches only the files it needs
+stop: the editor has written the change, or the step limit is reached
+asks:
+  - the description of the change

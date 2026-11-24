@@ -13,7 +13,7 @@ import pytest
 
 from ract.playbooks import loader
 
-PLAYBOOK_NAMES = ["explain_code", "fix_failing_test"]
+PLAYBOOK_NAMES = ["explain_code", "fix_failing_test", "sketch"]
 REQUIRED_KEYS = {"name", "purpose", "roles", "acceptance", "stop", "asks"}
 
 
@@ -36,7 +36,7 @@ def _minimal(extra: str = "", drop: str = "") -> str:
     return "\n".join(lines) + ("\n" + extra if extra else "") + "\n"
 
 
-def test_the_two_built_in_playbooks_load() -> None:
+def test_the_built_in_playbooks_load() -> None:
     playbooks = loader.load_builtin_playbooks()
     assert sorted(playbooks) == sorted(PLAYBOOK_NAMES)
 

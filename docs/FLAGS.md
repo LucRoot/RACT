@@ -7,6 +7,7 @@ Each flag is listed once, with the first command that accepts it and the first l
 | --- | --- | --- |
 | `--about` | `ract` | Print the RACT manifesto, authorship, and license summary. |
 | `--accept-edits` | `ract -p` | let this run change files; without it a step that changes a file is refused (exit 3), since a headless run cannot ask first |
+| `--accept-unverified` | `ract promote` | apply even when the gates did not pass; a terminal only, never with --yolo, and recorded |
 | `--accept-version-change` | `ract run` | With --resume: allow a version, provider or model change. A run that started on another minor or major version of RACT, or with another provider or model, is otherwise |
 | `--adapters` | `ract doctor` | Each verifier adapter: found on PATH or not, its version, its network need and its declared license. Installs nothing. |
 | `--add-provider` | `ract setup` | add one more provider to ract.yaml (the same questions; a diff first) |
@@ -124,7 +125,7 @@ Each flag is listed once, with the first command that accepts it and the first l
 | `--pubkey` | `ract receipt verify` | Public key PEM path |
 | `--question` | `ract operator-queue` | Question to raise to the operator. |
 | `--ract-dir` | `ract intent recompile` | Explicit path to the .ract directory holding operator.key. Default: walk up from the run directory. |
-| `--reason` | `ract ship approve` | why this is approved |
+| `--reason` | `ract promote` | why the change is accepted unverified (needed by --accept-unverified) |
 | `--receipts` | `ract cost summary` | - |
 | `--receipts-dir` | `ract calibrate` | Directory containing receipt JSON files. |
 | `--reconfigure` | `ract setup` | write ract.yaml.draft and show how it differs from ract.yaml |
@@ -167,4 +168,4 @@ Each flag is listed once, with the first command that accepts it and the first l
 | `--with` | `ract trace fork` | - |
 | `--workspace` | `ract provenance verify` | Workspace root (for SQLite index fallback). Inferred if omitted. |
 | `--wsl-distro` | `ract mutation` | WSL distro to use (defaults to a running Linux distro). |
-| `--yolo` | `ract run` | Execute all steps without approval prompts. |
+| `--yolo` | `ract promote` | apply without the per-hunk review; the gates still run |

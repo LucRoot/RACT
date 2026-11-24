@@ -242,6 +242,9 @@ class Executor:
     # substrate applies it; set by the runner in the asking mode with
     # step_tools on. None applies the step as it is (auto-accept, --yolo).
     proposed_reviewer: Any = None
+    # v0.7 WP10: a sketch's collector. When it is a dict, the substrate holds
+    # each step's change in it (keys before and after) instead of applying.
+    held_change: dict[str, str] | None = None
     # B-119: the files the whole plan writes, set by the harness before the
     # steps run (the substrate gives the executor one step at a time), so an
     # import of a module a later step creates is not refused.

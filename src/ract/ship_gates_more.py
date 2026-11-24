@@ -12,7 +12,6 @@ with a scrubbed environment; without a configuration they are ``not_run``.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import subprocess
@@ -192,11 +191,9 @@ def held_changes(root: Path) -> list[dict[str, Any]]:
     when the state file cannot be read (an unreadable state file is reported
     once by the caller, never silently ignored).
     """
-    from ract.core.keys import _default_state_dir
-    from ract.trust import repository_key
+    from ract.sketch import held_state_path
 
-    key = hashlib.sha256(repository_key(root).encode("utf-8")).hexdigest()[:16]
-    path = _default_state_dir() / "ship" / key / "held.json"
+    path = held_state_path(root)
     if not path.is_file():
         return []
     try:

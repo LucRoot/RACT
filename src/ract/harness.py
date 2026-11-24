@@ -1280,6 +1280,21 @@ class Harness:
                     if offered is not None:
                         return offered
                     substrate_ready = True
+        if getattr(self.executor, "held_change", None) is not None and not (
+            self.project_dir is not None and use_substrate and substrate_ready
+        ):
+            # v0.7 WP10: a sketch holds its change in step worktrees. Without
+            # them it would write into the operator's files, so it stops.
+            return Rooted(
+                value=None,
+                assumption="A sketch's steps run in their own worktrees.",
+                confidence=0.0,
+                provenance=["harness.run", "sketch"],
+                error=(
+                    f"refused: a sketch holds its change in a step worktree and "
+                    f"this run cannot make one ({legacy_reason}); nothing was written."
+                ),
+            )
         if self.project_dir is not None and not (use_substrate and substrate_ready):
             # LR:: The in-place path has no worktree, no step branch and no
             # rollback point. It used to be taken silently, including after

@@ -10,6 +10,38 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `ract sketch "<description>"` makes a change as a sketch.
+  It runs one turn with the purpose and checks of a new
+  built-in `sketch` playbook added to the description; the
+  playbook's roles are not routed yet. The steps run in their
+  own worktrees as in any run, but the change is held: it is
+  not reviewed or applied, the operator's files are not
+  touched, the commit is kept under `refs/ract/held/<id>`,
+  and the change is listed in the user state folder with the
+  label `unverified`, which the `unverified` ship gate reads.
+  Each held step says so with a `notice` event. Without a
+  terminal it is refused unless `--yolo` is given, and a run
+  that cannot use step worktrees (no git repository, or
+  `substrate_loop: false`) is refused before it writes. An
+  answer step in a sketch does not see the held change.
+- `ract promote <id>` runs the gates of the project's own
+  `ract.ship.yaml`, read from the live project and trusted,
+  on a temporary checkout of the held change. Only findings
+  in the files the change touches are counted; a gate result
+  with no finding (a failed command, a gate that did not run)
+  is kept as it is. The `unverified` gate is left out, since
+  the change being promoted is a held one. A change that
+  edits `ract.yaml` or `ract.ship.yaml` runs no gate. When
+  every blocking gate passes, the change goes through the
+  per-hunk review and the digest-checked apply of a normal
+  run; `--yolo` skips the review, never the gates. Without a
+  terminal it is refused unless `--yolo` is given. Nothing is
+  applied when a gate does not pass (exit 1). With
+  `--accept-unverified --reason "<text>"` a person at a
+  terminal may apply it anyway; this is refused headless and
+  under `--yolo` (exit 3), needs a reason (exit 2), and is
+  recorded in `promotions.jsonl` in the state folder. The
+  provenance sidecars do not carry the `unverified` label.
 - `ract release create` can require an approved ship report.
   `ract release create` publishes a release to GitHub when a
   person runs it; this check is opt-in and off by default. The
