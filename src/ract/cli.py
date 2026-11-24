@@ -3382,56 +3382,128 @@ def _release_say(text: str) -> None:
         print(line, file=sys.stderr)
 
 
-def _release_approval_refusal(config: dict[str, Any]) -> int | None:
-    """The exit code that stops ``ract release create``, or None to go on.
+_RELEASE_BAD_VALUE = (
+    "release refused: release in {where} must hold only "
+    "require_approval: true or false; nothing was sent."
+)
 
-    ``release.require_approval`` in ract.yaml is off unless it is
-    ``true``. When it is true, the newest ship report of this project
+# What a refusal says, by the exit code of the ship verify check.
+_RELEASE_CAUSES = {
+    1: "the ship report for this commit is stale, changed or made "
+    "from a dirty tree; run `ract ship report` again",
+    2: "there is no ship report for this commit that can be read; "
+    "run `ract ship report` first",
+    3: "the ship report has no signed approval that verifies; "
+    "a person runs `ract ship approve`",
+}
+
+
+def _project_release_setting(path: Path) -> bool | None:
+    """``release.require_approval`` in the ract.yaml at *path*.
+
+    False when it is absent; None when the file cannot be read or
+    parsed, or the value is not true or false.
+    """
+    from ract.bounded_parse import Unparsed, parse
+    from ract.policy.layers import release_setting
+    from ract.untrusted_file import UntrustedFileRefused, read_untrusted
+
+    try:
+        raw = read_untrusted(path, max_bytes=1024 * 1024)
+    except UntrustedFileRefused:
+        return None
+    if raw is None:
+        return False
+    try:
+        data = parse("yaml", raw.decode("utf-8", "replace"))
+    except Unparsed:
+        return None
+    if data is not None and not isinstance(data, dict):
+        return None
+    return release_setting((data or {}).get("release"))
+
+
+def _release_approval_gate(
+    config: dict[str, Any], config_path: Path
+) -> tuple[int | None, Path, str | None]:
+    """Decide whether ``ract release create`` may go on.
+
+    Returns (refusal exit code or None, project root, verified commit).
+    The project is the folder of the ract.yaml that was loaded. The
+    check is on when ``release.require_approval`` is true in that file
+    or in the user's own config.yaml; a repository can turn it on but
+    never off. When it is on, the newest ship report of that project
     is checked exactly as ``ract ship verify --require-approval``
-    checks it, and anything but a pass stops the release before a
-    client is made. A value that is not true or false also stops it.
+    checks it, against HEAD, and anything but a pass refuses. The
+    verified commit is returned so the release can be pinned to it.
     This check makes no network call and runs no git push or tag.
     """
-    section = config.get("release") if isinstance(config, dict) else None
-    if section is None:
-        return None
-    if not isinstance(section, dict):
-        _release_say(
-            "release refused: release in ract.yaml must be a "
-            "mapping of settings, such as require_approval: true; "
-            "nothing was sent."
-        )
-        return 2
-    if "require_approval" not in section:
-        return None
-    value = section["require_approval"]
-    if value is False:
-        return None
-    if value is not True:
-        _release_say(
-            "release refused: release.require_approval in ract.yaml "
-            "must be true or false; nothing was sent."
-        )
-        return 2
+    from ract import ship_cli
+    from ract.policy.layers import release_requires_approval, release_setting
+    from ract.ship_report import _head_commit
+
+    loaded = config_path.resolve()
+    root = loaded.parent
+    shown = ship_cli._shown(str(config_path))
+    project = release_setting(config.get("release"))
+    if project is None:
+        _release_say(_RELEASE_BAD_VALUE.format(where=shown))
+        return 2, root, None
+    user, user_refusal = release_requires_approval()
+    if user_refusal:
+        reason = ship_cli._shown(user_refusal)
+        _release_say(f"release refused: {reason}; nothing was sent.")
+        return 2, root, None
+    here = ship_cli._project_root(Path.cwd()) / "ract.yaml"
+    if here.is_file() and here.resolve() != loaded:
+        here_setting = _project_release_setting(here)
+        if here_setting is not False:
+            _release_say(
+                "release refused: the ract.yaml of the project in this "
+                f"folder ({ship_cli._shown(str(here))}) turns "
+                "release.require_approval on or cannot be read, and "
+                f"--config loaded another file ({shown}); run from "
+                "that file's project; nothing was sent."
+            )
+            return 2, root, None
+    if not (project or user):
+        return None, root, None
     import io
 
-    from ract.ship_cli import ship_command
-
+    commit = _head_commit(root)
+    argv = ["verify", "--require-approval"]
+    if commit:
+        argv += ["--commit", commit]
     buffer = io.StringIO()
-    code = ship_command(["verify", "--require-approval"], out=buffer)
+    try:
+        code = ship_cli.ship_command(argv, out=buffer, root=root)
+    except Exception as exc:  # noqa: BLE001 -- any failure to check refuses
+        _release_say(
+            "release refused: the approval could not be checked: "
+            f"{ship_cli._shown(str(exc))}; nothing was sent."
+        )
+        return 2, root, None
     for line in buffer.getvalue().splitlines():
         if line.strip():
             _release_say(line)
         else:
             print("", file=sys.stderr)
-    if code == 0:
-        return None
+    if code == 0 and commit:
+        return None, root, commit
+    if code not in _RELEASE_CAUSES:
+        code = 2
     _release_say(
-        "release refused: release.require_approval is on and the "
-        "ship report of this commit has no approval that verifies "
-        f"(exit {code}); nothing was sent."
+        "release refused: release.require_approval is on and "
+        f"{_RELEASE_CAUSES[code]} (exit {code}); nothing was sent."
     )
-    return code
+    return code, root, None
+
+
+def _release_tree_moved(root: Path, commit: str) -> bool:
+    """True when HEAD is not *commit* or the tree is not clean."""
+    from ract.ship_report import _head_commit, _tree_dirty
+
+    return _head_commit(root) != commit or _tree_dirty(root)
 
 
 def _release_command(args: list[str]) -> int:
@@ -3498,10 +3570,21 @@ def _release_command(args: list[str]) -> int:
         )
         return 1
 
+    root: Path | None = None
+    verified: str | None = None
     if parsed.action == "create":
-        refused = _release_approval_refusal(config)
+        refused, root, verified = _release_approval_gate(config, parsed.config)
         if refused is not None:
             return refused
+        # Right before the release is sent: the tree must still be the
+        # commit that was checked, with nothing changed or added.
+        if verified is not None and _release_tree_moved(root, verified):
+            _release_say(
+                "release refused: the working tree is not clean, or HEAD "
+                "moved, after the approval was checked (exit 1); "
+                "nothing was sent."
+            )
+            return 1
 
     try:
         client = GitHubReleaseClient(token, owner, repo)
@@ -3529,6 +3612,9 @@ def _release_command(args: list[str]) -> int:
             body=parsed.body,
             draft=parsed.draft,
             prerelease=parsed.prerelease,
+            # The checked commit, so a new tag is made on it and not
+            # on the default branch's tip (only when the check ran).
+            **({"target_commitish": verified} if verified else {}),
         )
         print(f"[ract] created release {release['tag_name']}: {release['html_url']}")
         for asset_path in parsed.asset:

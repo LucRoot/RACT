@@ -77,10 +77,18 @@ except for an adapter gate that declares it and runs with
 `command` gate is a program the operator allowed; RACT does not
 confine its network use, and the report says so for each command
 gate that ran. Under `--no-network`, command gates are
-`not_run`. `ract release create` consults an approval only when
-`release.require_approval: true` is set in `ract.yaml` (off by
-default): it then runs the `ract ship verify --require-approval`
-check and stops before any GitHub call unless it passes
+`not_run`.
+
+`ract release create` is a different command, and it does
+publish: when a person runs it, it sends a release, its notes
+and any asset files to GitHub. Nothing in ship runs it. Its
+approval check is opt-in and off by default: when
+`release.require_approval: true` is set in the project's
+`ract.yaml` or in the user's own `config.yaml`, it runs the
+`ract ship verify --require-approval` check on the loaded
+project's newest report and stops before any GitHub call unless
+it passes; it then pins the release to the checked commit. The
+approval covers the commit and the report, not the asset files
 (docs/GITHUB_RELEASE_SKILL.md).
 
 ## Alternatives Considered

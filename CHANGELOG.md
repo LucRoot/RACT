@@ -11,19 +11,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 
 - `ract release create` can require an approved ship report.
-  The setting is `release.require_approval` in `ract.yaml` and
-  it is off by default. When it is `true`, the command runs the
+  `ract release create` publishes a release to GitHub when a
+  person runs it; this check is opt-in and off by default. The
+  setting is `release.require_approval`, read from the loaded
+  project's `ract.yaml` and from the user's own `config.yaml`;
+  it is on when either says `true`, so a project can turn it on
+  but never off. When it is on, the command runs the
   `ract ship verify --require-approval` check on the newest
-  ship report for the project and stops before any GitHub call
-  unless the report is for the current commit, still holds, and
-  has a signed approval that verifies. It exits with that
-  check's code: 2 with no report, 1 when the report does not
-  hold, 3 when the approval is missing, unsigned or does not
-  verify. A value other than `true` or `false` stops it with
-  exit 2. The check makes no network call and runs no
-  `git push` or `git tag`; `ract release list` is not checked.
-  When the check passes, the release is sent to GitHub as
-  before.
+  ship report of the project whose `ract.yaml` was loaded,
+  against its HEAD, and stops before any GitHub call unless the
+  report holds and has a signed approval that verifies. It
+  exits 2 with no readable report or when the check fails, 1
+  when the report is stale, changed or made from a dirty tree,
+  and 3 without a signed approval that verifies; each refusal
+  names its cause. A bad value in either file, or a
+  `--config` that loads another file while the current
+  folder's project turns the check on, stops it with exit 2.
+  Right before the release is sent the tree is checked again,
+  and a moved HEAD or any changed or added file stops it with
+  exit 1. The release is sent with `target_commitish` set to
+  the checked commit. The approval covers the commit and the
+  report, not the asset files. The check makes no network call
+  and runs no `git push` or `git tag`; `ract release list` is
+  not checked.
 
 - Protected files and a locked check. Paths are judged the way the file system reads them (links,
   `.`, `..`, repeated slashes and, on Windows, trailing dots and spaces folded). Changing, moving or

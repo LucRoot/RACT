@@ -42,8 +42,68 @@ MAX_ARGV_PARTS = 32
 MAX_PART_CHARS = 512
 _MODES = ("ask", "allowlist")
 # Keys the user file may hold. ``operator_key`` is the pin written by
-# ``ract.policy.operator_key``; the rest are this layer's.
-_USER_KEYS = frozenset({"operator_key", "commands", "tier3", "max_mode"})
+# ``ract.policy.operator_key``; ``release`` is read by ``ract release``
+# (:func:`release_requires_approval`); the rest are this layer's.
+_USER_KEYS = frozenset(
+    {
+        "operator_key",
+        "commands",
+        "tier3",
+        "max_mode",
+        "release",
+    }
+)
+
+
+def release_setting(entry: Any) -> bool | None:
+    """``release.require_approval`` from a ``release`` entry.
+
+    True or False; False when the entry or the key is absent; None when
+    the entry is not a mapping of known keys or the value is not a
+    boolean (the caller refuses).
+    """
+    if entry is None:
+        return False
+    if not isinstance(entry, dict) or set(entry) - {"require_approval"}:
+        return None
+    value = entry.get("require_approval", False)
+    return value if isinstance(value, bool) else None
+
+
+def release_requires_approval(config: Path | None = None) -> tuple[bool, str]:
+    """The user layer's ``release.require_approval``: (on, refusal).
+
+    A missing file is off. A file that cannot be read or parsed, or a
+    value that is not true or false, gives a refusal (fail closed).
+    """
+    from ract.bounded_parse import Unparsed, parse  # noqa: PLC0415
+    from ract.untrusted_file import (  # noqa: PLC0415
+        UntrustedFileRefused,
+        read_untrusted,
+    )
+
+    path = user_config_file(config)
+    where = f"your user configuration {path}"
+    try:
+        raw = read_untrusted(path, max_bytes=MAX_USER_CONFIG_BYTES)
+    except UntrustedFileRefused as exc:
+        return False, f"{where} is not read ({exc.reason})"
+    if raw is None:
+        return False, ""
+    try:
+        data = parse("yaml", raw.decode("utf-8", "replace"))
+    except Unparsed as exc:
+        return False, f"{where} could not be parsed ({exc.reason})"
+    if data is not None and not isinstance(data, dict):
+        return False, f"{where} is not a mapping"
+    entry = data.get("release") if isinstance(data, dict) else None
+    setting = release_setting(entry)
+    if setting is None:
+        return False, (
+            f"release.require_approval in your user configuration {path} "
+            "must be true or false"
+        )
+    return setting, ""
 
 
 @dataclass(frozen=True)
@@ -125,6 +185,8 @@ def parse_user_rules(data: Any, source: str = "") -> UserRules:
             if argv is None:
                 return refused("has a deny rule that is not a list of plain words")
             deny.append(argv)
+    if release_setting(data.get("release")) is None:
+        return refused("has a release entry that is not true or false")
     tier3 = data.get("tier3", "enabled")
     if tier3 not in ("enabled", "disabled"):
         return refused("has tier3 set to something other than enabled or disabled")

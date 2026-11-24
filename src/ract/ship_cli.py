@@ -66,7 +66,10 @@ def _wrap(text: str, width: int) -> list[str]:
     return lines
 
 
-def ship_command(argv: list[str], *, out: TextIO | None = None) -> int:
+def ship_command(
+    argv: list[str], *, out: TextIO | None = None, root: Path | None = None
+) -> int:
+    """``ract ship``; *root* is the project (default: found from the cwd)."""
     stream = out or sys.stdout
     parser = argparse.ArgumentParser(
         prog="ract ship",
@@ -191,7 +194,7 @@ def ship_command(argv: list[str], *, out: TextIO | None = None) -> int:
         args = parser.parse_args(argv)
     except SystemExit as exc:
         return EXIT_INVALID if exc.code else 0
-    root = _project_root(Path.cwd())
+    root = _project_root(Path.cwd()) if root is None else Path(root).resolve()
     if args.verb == "check":
         if args.json_output:
             from ract.ship_json import check_json

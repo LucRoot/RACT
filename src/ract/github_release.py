@@ -67,21 +67,28 @@ class GitHubReleaseClient:
         body: str = "",
         draft: bool = False,
         prerelease: bool = False,
+        target_commitish: str | None = None,
     ) -> dict[str, Any]:
-        """Create a new release and return the release dict."""
+        """Create a new release and return the release dict.
+
+        With *target_commitish*, a tag that does not exist yet is made
+        on that commit instead of the default branch's tip.
+        """
         # B-044: the notes go to a public page; redact before they leave.
         name, redacted_name = egress_scan.scan_text(name)
         body, redacted = egress_scan.scan_text(body)
         for kind, n in redacted_name.items():
             redacted[kind] = redacted.get(kind, 0) + n
         egress_scan.notify(redacted, "GitHub (release notes)")
-        payload = {
+        payload: dict[str, Any] = {
             "tag_name": tag,
             "name": name,
             "body": body,
             "draft": draft,
             "prerelease": prerelease,
         }
+        if target_commitish:
+            payload["target_commitish"] = target_commitish
         with egress_ledger.client(
             "github", headers=self._headers(), timeout=30.0
         ) as client:

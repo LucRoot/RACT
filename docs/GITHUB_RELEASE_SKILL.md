@@ -59,31 +59,61 @@ ract release create \
   --asset dist/ract-0.1.2.tar.gz
 ```
 
+### This command publishes
+
+`ract release create` publishes a release on GitHub when you run
+it: it sends the notes and any `--asset` files to GitHub, and
+GitHub makes the tag if it does not exist. This is the one RACT
+command that publishes, and only because you run it. Nothing
+runs it on its own, and `ract ship` never does. The approval
+check below is opt-in.
+
 ### Require an approved ship report
 
-This setting is off by default. Turn it on in `ract.yaml`:
+This check is off by default. Turn it on in the project's
+`ract.yaml`, in your own `config.yaml` in the user config folder
+(`%APPDATA%\ract` on Windows, `~/.config/ract` elsewhere), or in
+both:
 
 ```yaml
 release:
   require_approval: true
 ```
 
-With it on, `ract release create` first runs the check that
-`ract ship verify --require-approval` runs, on the newest ship
-report for the project (the nearest folder above the current
-one that holds a `ract.yaml`). The report must be for the
-current commit, its digest must hold, the tree must have been
-clean, and a signed approval of it must verify. If any of that
-fails, the release stops before any GitHub call, with the exit
-code of that check: 2 when there is no report, 1 when the
-report does not hold, 3 when the approval is missing, unsigned
-or does not verify. A value other than `true` or `false`, or a
-`release` entry that is not a mapping, stops it with exit 2.
+It is on when either file says `true`. A project can turn it on
+but never off. A value other than `true` or `false`, an entry
+with other keys, or a user file that cannot be read stops the
+release with exit 2.
 
-The check itself makes no network call and runs no `git push`
-or `git tag`. `ract release list` is not checked. When the
-check passes, `ract release create` goes on as before and
-sends the release to GitHub.
+The project is the folder of the `ract.yaml` that was loaded
+(the one `--config` names, or `ract.yaml` in the current
+folder). If the project in the current folder turns the check
+on and `--config` loads a different file, the release stops
+with exit 2 and says why.
+
+With the check on, `ract release create` first runs the check
+that `ract ship verify --require-approval` runs, on the newest
+ship report of that project and against its HEAD. The report
+must be for that commit, its digest must hold, the tree must
+have been clean, and a signed approval of it must verify. If any
+of that fails, the release stops before any GitHub call:
+
+- exit 2: there is no ship report that can be read, or the check
+  itself failed;
+- exit 1: the report is stale, changed or made from a dirty tree;
+- exit 3: there is no signed approval that verifies.
+
+Right before the release is sent, the tree is checked again: if
+HEAD moved or any file is changed or added, the release stops
+with exit 1. The release is then sent with `target_commitish`
+set to the checked commit, so a new tag is made on that commit.
+
+The approval covers the commit and the ship report. It does not
+cover the `--asset` files: they are read from disk as they are
+when you run the command.
+
+The check makes no network call and runs no `git push` or
+`git tag`. `ract release list` is not checked.
 
 ## Error handling
 

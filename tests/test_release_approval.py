@@ -1,9 +1,11 @@
 """`ract release create` consults a verified ship approval.
 
-The key is `release.require_approval` in ract.yaml. It is off by
-default. When it is true, `ract release create` runs the same check
-as `ract ship verify --require-approval` on the newest ship report
-of this repository, and refuses before any GitHub call unless an
+The key is `release.require_approval`, read from the project's
+ract.yaml and from the user's own config.yaml; either one set to
+true turns the check on, and it is off by default. When it is on,
+`ract release create` runs the same check as `ract ship verify
+--require-approval` on the newest ship report of the project whose
+ract.yaml was loaded, and refuses before any GitHub call unless an
 approval of that report exists and verifies. A refusal starts no
 client, opens no connection, and runs no git push or git tag.
 """
@@ -64,8 +66,8 @@ def _git(root: Path, *args: str) -> None:
     )
 
 
-def _repo(tmp_path: Path, config: str) -> Path:
-    root = tmp_path / "proj"
+def _repo(tmp_path: Path, config: str, name: str = "proj") -> Path:
+    root = tmp_path / name
     root.mkdir()
     (root / "ract.yaml").write_text(config, encoding="utf-8", newline="\n")
     (root / MANIFEST_NAME).write_text(_MANIFEST, encoding="utf-8", newline="\n")
@@ -322,3 +324,346 @@ def test_the_refusal_fits_the_screen(
     assert "release refused" in err
     for line in err.splitlines():
         assert len(line) <= width, line
+
+
+# ------------------------------------------- which project is checked
+
+_ON = _GITHUB + "release:\n  require_approval: true\n"
+_OTHER_ON = "github:\n  owner: other\n  repo: other\n" + (
+    "release:\n  require_approval: true\n"
+)
+
+
+def _create_with(config: Path) -> int:
+    return cli._release_command(
+        ["create", "--config", str(config), "--tag", "v1.0.0", "--name", "One"]
+    )
+
+
+def _head(root: Path) -> str:
+    done = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=root,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return done.stdout.strip()
+
+
+def _said(capsys: pytest.CaptureFixture[str]) -> str:
+    return " ".join(capsys.readouterr().err.split())
+
+
+def test_another_projects_approval_does_not_release_this_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _signing_key(monkeypatch)
+    a = _repo(tmp_path, _ON, "a")
+    _approve(a, _report(a))
+    b = _repo(tmp_path, _OTHER_ON, "b")
+    monkeypatch.chdir(a)
+    watch = _Watch(monkeypatch)
+    assert _create_with(b / "ract.yaml") != 0
+    watch.client_cls.assert_not_called()
+
+
+def test_the_loaded_config_names_the_project_that_is_checked(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _signing_key(monkeypatch)
+    a = _repo(tmp_path, _GITHUB, "a")
+    _approve(a, _report(a))
+    b = _repo(tmp_path, _OTHER_ON, "b")
+    monkeypatch.chdir(a)
+    watch = _Watch(monkeypatch)
+    assert _create_with(b / "ract.yaml") == ship_report.EXIT_REFUSED
+    watch.client_cls.assert_not_called()
+    assert "no ship report" in _said(capsys)
+
+
+def test_config_cannot_skip_a_key_that_is_on_here(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    a = _repo(tmp_path, _ON, "a")
+    alt = tmp_path / "alt.yaml"
+    alt.write_text(_GITHUB, encoding="utf-8")
+    monkeypatch.chdir(a)
+    watch = _Watch(monkeypatch)
+    assert _create_with(alt) == 2
+    watch.client_cls.assert_not_called()
+    said = _said(capsys)
+    assert "release refused" in said
+    assert "--config" in said
+
+
+def test_running_from_another_folder_checks_the_config_project(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _signing_key(monkeypatch)
+    a = _repo(tmp_path, _ON, "a")
+    _approve(a, _report(a))
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    watch = _Watch(monkeypatch)
+    assert _create_with(a / "ract.yaml") == 0
+    watch.client.create_release.assert_called_once()
+
+
+# --------------------------------------- what the approval covers
+
+
+def test_the_release_targets_the_verified_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _signing_key(monkeypatch)
+    root = _repo(tmp_path, _ON)
+    _approve(root, _report(root))
+    monkeypatch.chdir(root)
+    watch = _Watch(monkeypatch)
+    assert _create() == 0
+    kwargs = watch.client.create_release.call_args.kwargs
+    assert kwargs["target_commitish"] == _head(root)
+
+
+def test_the_client_sends_the_target_commit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ract import egress_ledger, github_release
+
+    sent: list[dict[str, Any]] = []
+
+    class Fake:
+        def __enter__(self) -> "Fake":
+            return self
+
+        def __exit__(self, *exc: Any) -> None:
+            return None
+
+        def post(self, url: str, json: dict[str, Any]) -> Any:
+            sent.append(json)
+            response = MagicMock()
+            response.status_code = 201
+            response.json.return_value = {"id": 1, "tag_name": "v1"}
+            return response
+
+    monkeypatch.setattr(egress_ledger, "client", lambda kind, **k: Fake())
+    client = github_release.GitHubReleaseClient("t", "o", "r")
+    client.create_release("v1", "One", target_commitish="a" * 40)
+    assert sent[0]["target_commitish"] == "a" * 40
+
+
+def test_a_dirty_tree_after_the_approval_is_refused(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _signing_key(monkeypatch)
+    root = _repo(tmp_path, _ON)
+    _approve(root, _report(root))
+    (root / "dist.bin").write_text("built later", encoding="utf-8")
+    monkeypatch.chdir(root)
+    watch = _Watch(monkeypatch)
+    assert _create() == ship_report.EXIT_FAILED
+    watch.client_cls.assert_not_called()
+    assert "not clean" in _said(capsys)
+
+
+def test_a_tree_changed_during_the_check_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import ract.ship_cli as ship_cli
+
+    _signing_key(monkeypatch)
+    root = _repo(tmp_path, _ON)
+    _approve(root, _report(root))
+    monkeypatch.chdir(root)
+    real = ship_cli.ship_command
+
+    def then_dirty(argv: list[str], **kwargs: Any) -> int:
+        code = real(argv, **kwargs)
+        (root / "late.txt").write_text("late", encoding="utf-8")
+        return code
+
+    monkeypatch.setattr(ship_cli, "ship_command", then_dirty)
+    watch = _Watch(monkeypatch)
+    assert _create() == ship_report.EXIT_FAILED
+    watch.client.create_release.assert_not_called()
+
+
+# ----------------------------------------------------- the user layer
+
+
+def _user_config(text: str) -> None:
+    from ract.policy import config_dir
+
+    folder = config_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "config.yaml").write_text(text, encoding="utf-8")
+
+
+def test_user_on_and_project_missing_is_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _user_config("release:\n  require_approval: true\n")
+    root = _repo(tmp_path, _GITHUB)
+    monkeypatch.chdir(root)
+    watch = _Watch(monkeypatch)
+    assert _create() == ship_report.EXIT_REFUSED
+    watch.client_cls.assert_not_called()
+
+
+def test_user_on_and_project_false_is_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _user_config("release:\n  require_approval: true\n")
+    root = _repo(tmp_path, _GITHUB + "release:\n  require_approval: false\n")
+    monkeypatch.chdir(root)
+    watch = _Watch(monkeypatch)
+    assert _create() == ship_report.EXIT_REFUSED
+    watch.client_cls.assert_not_called()
+
+
+def test_user_off_and_project_on_is_on(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _user_config("release:\n  require_approval: false\n")
+    root = _repo(tmp_path, _ON)
+    monkeypatch.chdir(root)
+    watch = _Watch(monkeypatch)
+    assert _create() == ship_report.EXIT_REFUSED
+    watch.client_cls.assert_not_called()
+    assert "no ship report" in _said(capsys)
+
+
+def test_a_bad_user_value_refuses(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _user_config('release:\n  require_approval: "yes"\n')
+    root = _repo(tmp_path, _GITHUB)
+    monkeypatch.chdir(root)
+    watch = _Watch(monkeypatch)
+    assert _create() == 2
+    watch.client_cls.assert_not_called()
+    assert "true or false" in _said(capsys)
+
+
+def test_the_user_layer_accepts_the_release_entry() -> None:
+    from ract.policy.layers import parse_user_rules
+
+    good = parse_user_rules({"release": {"require_approval": True}})
+    assert good.refusal == ""
+    bad = parse_user_rules({"release": {"require_approval": "yes"}})
+    assert bad.refusal
+
+
+# ------------------------------------------- refusals by their cause
+
+
+def test_a_verify_that_raises_is_refused(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root = _repo(tmp_path, _ON)
+    _report(root)
+    monkeypatch.chdir(root)
+
+    def boom(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(ship_report, "verify", boom)
+    watch = _Watch(monkeypatch)
+    assert _create() == 2
+    watch.client_cls.assert_not_called()
+    assert (
+        "release refused: the approval could not be checked: boom; "
+        "nothing was sent." in _said(capsys)
+    )
+
+
+def test_an_unknown_verify_code_is_refused_with_2(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import ract.ship_cli as ship_cli
+
+    root = _repo(tmp_path, _ON)
+    monkeypatch.chdir(root)
+    monkeypatch.setattr(ship_cli, "ship_command", lambda argv, **k: -7)
+    watch = _Watch(monkeypatch)
+    assert _create() == 2
+    watch.client_cls.assert_not_called()
+
+
+def test_a_changed_report_is_refused_as_changed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _signing_key(monkeypatch)
+    root = _repo(tmp_path, _ON)
+    path = _report(root)
+    _approve(root, path)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["ract_version"] = "changed"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    monkeypatch.chdir(root)
+    watch = _Watch(monkeypatch)
+    assert _create() == ship_report.EXIT_FAILED
+    watch.client_cls.assert_not_called()
+    assert "stale, changed or made from a dirty tree" in _said(capsys)
+
+
+def test_a_report_from_a_dirty_tree_is_refused(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root = _repo(tmp_path, _ON)
+    (root / "ract.ship.yaml").write_text(
+        _MANIFEST + "# edited\n", encoding="utf-8", newline="\n"
+    )
+    _report(root)
+    _git(root, "checkout", "--", "ract.ship.yaml")
+    monkeypatch.chdir(root)
+    watch = _Watch(monkeypatch)
+    assert _create() == ship_report.EXIT_FAILED
+    watch.client_cls.assert_not_called()
+    assert "stale, changed or made from a dirty tree" in _said(capsys)
+
+
+def test_a_missing_approval_is_named(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root = _repo(tmp_path, _ON)
+    _report(root)
+    monkeypatch.chdir(root)
+    _Watch(monkeypatch)
+    assert _create() == ship_report.EXIT_NO_APPROVAL
+    assert "no signed approval that verifies" in _said(capsys)
+
+
+def test_the_refusal_is_plain_under_no_color(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("NO_COLOR", "1")
+    root = _repo(tmp_path, _ON)
+    monkeypatch.chdir(root)
+    _Watch(monkeypatch)
+    assert _create() == ship_report.EXIT_REFUSED
+    err = capsys.readouterr().err
+    assert "\x1b" not in err
+    assert "no ship report" in " ".join(err.split())
