@@ -1772,11 +1772,14 @@ def _doctor_extensions(config: Path, *, json_output: bool) -> int:
     return 0
 
 
-def _doctor_adapters(config: Path, *, json_output: bool) -> int:
+def _doctor_adapters(
+    config: Path, *, json_output: bool, allow_commands: bool = False
+) -> int:
     """`ract doctor --adapters` (V7-26): each verifier adapter, read only.
 
     A repository's definition is listed whether or not the repository is
-    trusted; its tool's version is probed only once it is trusted.
+    trusted; its tool is started to read its version only when the
+    repository is trusted and --allow-commands is given.
     """
     import shutil
 
@@ -1784,7 +1787,7 @@ def _doctor_adapters(config: Path, *, json_output: bool) -> int:
 
     root = Path(config).resolve().parent
     try:
-        rows = doctor_report(root)
+        rows = doctor_report(root, allow_commands=allow_commands)
     except AdapterError as exc:
         print(f"[ract] the adapters could not be read: {safe_text(str(exc))[:300]}")
         return 1
@@ -1973,9 +1976,20 @@ def _doctor_command(args: list[str]) -> int:
         help="Each verifier adapter: found on PATH or not, its version, its "
         "network need and its declared license. Installs nothing.",
     )
+    parser.add_argument(
+        "--allow-commands",
+        dest="allow_commands",
+        action="store_true",
+        help="With --adapters: start a trusted repository adapter's tool to read "
+        "its version (it is a command the repository chose).",
+    )
     parsed = parser.parse_args(args)
     if parsed.adapters:
-        return _doctor_adapters(parsed.config, json_output=parsed.json_output)
+        return _doctor_adapters(
+            parsed.config,
+            json_output=parsed.json_output,
+            allow_commands=parsed.allow_commands,
+        )
     if parsed.tier3:
         return _doctor_tier3(parsed.config, json_output=parsed.json_output)
     if parsed.extensions:

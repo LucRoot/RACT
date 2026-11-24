@@ -102,7 +102,11 @@ _DEVICE_NAMES = frozenset(
     ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"]
     + [f"COM{n}" for n in range(10)]
     + [f"LPT{n}" for n in range(10)]
+    # Windows also opens the ports for the superscript digits one to three.
+    + [f"{port}{digit}" for port in ("COM", "LPT") for digit in "\u00b9\u00b2\u00b3"]
 )
+# What the doctor and the trust prompt say about a repository adapter.
+NOT_PROBED = "not probed: a repository adapter runs only with --allow-commands"
 # The trust prompt indents an item's extra lines by six columns; 34 more fit 40.
 _TRUST_LINE = 34
 
@@ -211,6 +215,12 @@ class Adapter:
                 )
             )
         parts.append(("fail_at", self.field_map.fail_at))
+        parts.append(
+            (
+                "note:",
+                "a command the repository chose; it runs only with --allow-commands",
+            )
+        )
         lines: list[str] = []
         for label, text in parts:
             lines.extend(_wrap(f"{label} {text}", _TRUST_LINE))
@@ -827,19 +837,14 @@ def resolve_tool(tool: str, root: Path | str | None = None) -> list[str] | None:
     for folder in os.environ.get("PATH", "").split(os.pathsep):
         if not folder or not os.path.isabs(folder):
             continue
-        real = os.path.normcase(os.path.realpath(folder))
-        if project is not None:
-            try:
-                if os.path.commonpath([project, real]) == project:
-                    continue
-            except ValueError:
-                pass  # another drive: outside the project
         for suffix in suffixes:
             candidate = os.path.join(folder, tool + suffix)
             if not (os.path.isfile(candidate) and os.access(candidate, os.X_OK)):
                 continue
             if project is not None and _inside(project, candidate):
-                continue  # a link in a PATH folder that leads into the project
+                # The real path of the file itself: a PATH folder inside the project,
+                # or a folder or file link that leads into it.
+                continue
             if os.path.realpath(candidate).lower().endswith(_REFUSED_SUFFIXES):
                 continue
             return [candidate]
@@ -1277,34 +1282,46 @@ def run_adapter_gate(
 # ------------------------------------------------------------------ doctor
 
 
-def doctor_report(root: Path | str) -> list[dict[str, Any]]:
+def doctor_report(
+    root: Path | str, *, allow_commands: bool = False
+) -> list[dict[str, Any]]:
     """``ract doctor --adapters`` for *root*: the definitions are read once, trust is
     decided on those bytes, and only those bytes are probed."""
     from ract import trust
 
     adapters = load_adapters(root)
     trusted = trust.adapter_set_trusted(root, adapters)
-    return doctor_rows(root, trusted=trusted, adapters=adapters)
+    return doctor_rows(
+        root, trusted=trusted, adapters=adapters, allow_commands=allow_commands
+    )
 
 
 def doctor_rows(
-    root: Path | str, *, trusted: bool, adapters: AdapterSet | None = None
+    root: Path | str,
+    *,
+    trusted: bool,
+    adapters: AdapterSet | None = None,
+    allow_commands: bool = False,
 ) -> list[dict[str, Any]]:
     """``ract doctor --adapters``: name, found or not, version, network need and license.
 
-    The version is probed only for a built-in adapter or, when the repository is trusted,
-    for one of its definitions; an untrusted definition's tool is never started.
+    A built-in adapter's version is probed. A repository definition's tool is started
+    only when the repository is trusted and *allow_commands* is given (it is a command
+    the repository chose); otherwise its row says it was not probed.
     *adapters* is the set trust was decided on; without it the definitions are read here.
     """
     root = Path(root)
     if adapters is None:
         adapters = load_adapters(root)
     rows: list[dict[str, Any]] = []
-    entries: list[tuple[Adapter | None, str, bool, str | None]] = [
-        (a, a.origin, True, None) for a in adapters.builtin.values()
+    entries: list[tuple[Adapter | None, str, bool, str | None, bool]] = [
+        (a, a.origin, True, None, False) for a in adapters.builtin.values()
     ]
-    entries.extend((d.adapter, d.path, trusted, d.refusal) for d in adapters.repository)
-    for adapter, origin, may_probe, refusal in entries:
+    entries.extend(
+        (d.adapter, d.path, trusted and allow_commands, d.refusal, True)
+        for d in adapters.repository
+    )
+    for adapter, origin, may_probe, refusal, from_repository in entries:
         if adapter is None:
             rows.append(
                 {
@@ -1324,8 +1341,10 @@ def doctor_rows(
         note = ""
         if prefix is not None and may_probe:
             version = probe_version(adapter, prefix, root)
-        elif prefix is not None:
+        elif from_repository and not trusted:
             note = "the repository is not trusted, so the tool was not started"
+        elif from_repository:
+            note = NOT_PROBED
         rows.append(
             {
                 "name": adapter.name,

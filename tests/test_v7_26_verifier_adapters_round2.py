@@ -343,7 +343,14 @@ def test_doctor_probes_only_the_bytes_it_decided_trust_on(
     )
     assert (
         cli.main(
-            ["doctor", "--adapters", "--json", "--config", str(root / "ract.yaml")]
+            [
+                "doctor",
+                "--adapters",
+                "--allow-commands",
+                "--json",
+                "--config",
+                str(root / "ract.yaml"),
+            ]
         )
         == 0
     )

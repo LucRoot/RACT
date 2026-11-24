@@ -176,10 +176,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   past 32 levels of nesting, and every string is cleaned; labels match without case, and an unknown
   label is graded at the adapter's `fail_at` and says so. A tool not on `PATH`, a missing or old
   database, a findings place missing from the output, or a network need that was not allowed makes
-  the gate `not_run`, never `pass`; a non-zero exit is at least a warning. An interpreter or shell is
-  refused as the tool, the trust prompt shows every argv the definition runs, a repository's adapter
-  gate needs `--allow-commands`, and a database path on a share or device is refused before anything
-  looks at it. RACT never installs a tool or downloads a database. A required
+  the gate `not_run`, never `pass`; a non-zero exit is at least a warning. A repository adapter is a
+  command the repository chose: the trust prompt shows every argv it runs, and its gate (and the
+  doctor's version probe) runs only with `--allow-commands`. A short list of interpreter and shell
+  names is refused as the tool to catch obvious mistakes; it does not make an adapter safe. A
+  database path on a share or device is refused before anything looks at it. RACT never installs a tool or downloads a database. A required
   network runs only with `ract ship check --allow-network <adapter>`, `--no-network` wins, and the use
   is written into the findings, the report and the egress ledger. Definitions in `.ract/verifiers/*.yaml`
   are a new trust item kind, `adapter`, hashed byte for byte. `ract doctor --adapters` lists each

@@ -21,10 +21,13 @@ as instructions.
 - The trust prompt lists everything a repository definition runs or looks
   at: `run`, `version_probe`, `offline_run`, the `offline_data` path with its
   age limit, and `fail_at`.
-- A repository's adapter gate also needs `--allow-commands` on
-  `ract ship check` or `ract ship report`, like a command gate: it runs a
-  tool the repository chose, with arguments it chose. Without the flag the
-  gate is `not_run`. A built-in definition does not need it.
+- A repository adapter is a command the repository chose: the tool and
+  every argument come from the repository. Like a command gate, it runs only
+  with `--allow-commands` on `ract ship check` or `ract ship report`, and
+  `ract doctor --adapters` starts it to read its version only with
+  `--allow-commands` too. Without the flag the gate is `not_run` and the
+  doctor's row says it was not probed. A built-in definition does not need
+  the flag.
 
 Adding an adapter is one definition file plus a recorded sample of the
 tool's output for its test.
@@ -66,11 +69,11 @@ Rules:
 - Every argv is a list of words. The first word is a tool name looked up on
   `PATH`, never a path, and all argvs name the same tool. The one placeholder
   is `{project}` (the project root); any other brace is refused.
-- The tool cannot be an interpreter or a shell (python, py, node, deno, bun,
-  ruby, perl, php, lua, sh, bash, zsh, dash, fish, cmd, powershell, pwsh,
-  wscript, cscript, mshta, env, sudo and the like, in any case, with or
-  without `.exe` or a version number): those run whatever their arguments
-  say.
+- A short list of interpreter and shell names is refused as the tool (in
+  any case, with or without `.exe` or a version number), only to catch an
+  obvious mistake. It does not make an adapter safe: many other tools run
+  code their arguments name. Read what a repository adapter runs before you
+  trust the repository or pass `--allow-commands`.
 - `offline_data.path` is a local absolute path (a drive path or a POSIX
   path), or `~` or one of `${HOME}`, `${USERPROFILE}`, `${LOCALAPPDATA}`,
   `${APPDATA}`, `${XDG_CACHE_HOME}`, `${XDG_DATA_HOME}` followed by a
@@ -153,7 +156,9 @@ database; update it with the tool.
 `ract doctor --adapters` lists each adapter: found on `PATH` or not, its
 version, its network need and its declared license. A repository's
 definition is listed whether or not the repository is trusted; its tool's
-version is probed only once it is. The definitions are read once, trust is
+version is probed only when the repository is trusted and you pass
+`--allow-commands`; otherwise its row says "not probed: a repository adapter
+runs only with --allow-commands". The definitions are read once, trust is
 decided on those bytes, and only those bytes are probed.
 
 ## Licenses
