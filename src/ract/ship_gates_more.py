@@ -16,6 +16,7 @@ import hashlib
 import json
 import os
 import subprocess
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -279,12 +280,30 @@ def _run_bounded_command(root: Path, argv: list[str]) -> tuple[int, str, str]:
     """Run *argv* inside the project with a scrubbed environment, a time
     limit and an output cap. Returns (exit code, kept stdout, kept stderr).
     """
-    code, out_bytes, err_bytes = run_bounded_bytes(root, argv)
-    out = out_bytes.decode("utf-8", "replace")
-    err = err_bytes.decode("utf-8", "replace")
-    if code == 124:
+    done = run_bounded_bytes(root, argv)
+    out = done.out.decode("utf-8", "replace")
+    err = done.err.decode("utf-8", "replace")
+    if done.timed_out:
         err = f"timed out after {_COMMAND_SECONDS:.0f}s; the command's whole tree was stopped"
-    return code, out, err
+        return 124, out, err
+    if done.not_started:
+        return 126, out, err
+    return done.code, out, err
+
+
+@dataclass(frozen=True)
+class BoundedRun:
+    """One bounded run: the exit code, the kept output, and what RACT itself did.
+
+    ``timed_out`` and ``not_started`` are RACT's own flags; the exit code is
+    never read to decide either (a program may exit 124 or 126 itself).
+    """
+
+    code: int
+    out: bytes
+    err: bytes
+    timed_out: bool = False
+    not_started: bool = False
 
 
 def run_bounded_bytes(
@@ -293,12 +312,13 @@ def run_bounded_bytes(
     *,
     seconds: float = _COMMAND_SECONDS,
     cap: int = _COMMAND_OUTPUT_BYTES,
-) -> tuple[int, bytes, bytes]:
+) -> BoundedRun:
     """Run *argv* as :func:`_run_bounded_command` does; the output as bytes.
 
     At most *cap* + 1 bytes of each stream are kept, so a caller can tell an
     output that passed the cap from one that fit. A run past *seconds* is
-    stopped and exits 124; a program that could not start is 126.
+    stopped and marked ``timed_out``; a program that could not start is
+    marked ``not_started``.
 
     The command runs in its own process group (a Job Object on Windows), so a
     timeout stops the whole tree: a grandchild holding the output pipes cannot
@@ -316,7 +336,12 @@ def run_bounded_bytes(
             argv, cwd=str(root), env=env, stdin=subprocess.DEVNULL
         )
     except (OSError, ValueError) as exc:
-        return 126, b"", f"the command could not be started: {exc}".encode()
+        return BoundedRun(
+            126,
+            b"",
+            f"the command could not be started: {exc}".encode(),
+            not_started=True,
+        )
     proc = handle.popen
     kept: dict[str, bytearray] = {"out": bytearray(), "err": bytearray()}
     limit = cap + 1
@@ -339,11 +364,13 @@ def run_bounded_bytes(
     ]
     for reader in readers:
         reader.start()
+    timed_out = False
     try:
-        code = proc.wait(timeout=seconds)
+        code = proc.wait(timeout=max(seconds, 0.0))
     except subprocess.TimeoutExpired:
         process_group.stop_group(handle)
         code = 124
+        timed_out = True
     finally:
         process_group.stop_group(handle)
         for reader in readers:
@@ -354,7 +381,7 @@ def run_bounded_bytes(
                     stream.close()
                 except OSError:
                     pass
-    return code, bytes(kept["out"]), bytes(kept["err"])
+    return BoundedRun(code, bytes(kept["out"]), bytes(kept["err"]), timed_out=timed_out)
 
 
 def _command_gate(key: str, label: str):

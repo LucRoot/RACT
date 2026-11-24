@@ -301,7 +301,10 @@ def _gate_network(r: Any) -> str:
         return {
             "used": "used: the operator allowed it with --allow-network",
             "refused": "refused: the adapter needs the network and it was not allowed",
-        }.get(r.network, "none: the adapter ran offline or did not run")
+        }.get(
+            r.network,
+            "network declared none or not allowed this run (not confined by RACT)",
+        )
     if r.gate.kind == "command" or r.gate.id in ("coverage", "mutation"):
         return "not confined: this gate runs the project's own program"
     return "none: the gate reads local files only"

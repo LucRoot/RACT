@@ -129,6 +129,18 @@ def run_check(
                     "--allow-commands to run it"
                 ),
             )
+        elif (
+            gate.kind == "adapter"
+            and not allow_commands
+            and _from_repository(gate, adapters)
+        ):
+            outcome = GateOutcome(
+                "not_run",
+                note=(
+                    f"the gate {gate.id!r} runs a tool the repository's adapter "
+                    "definition names; pass --allow-commands to run it"
+                ),
+            )
         elif gate.kind == "adapter":
             outcome = _run_adapter(Path(root), gate, adapters, allowed_network)
         else:
@@ -144,6 +156,20 @@ def run_check(
             )
         )
     return result
+
+
+def _from_repository(gate: Gate, adapters: Any) -> bool:
+    """True unless the adapter gate's id is a built-in definition (package data).
+
+    A repository's definition runs a tool the repository chose, with
+    arguments it chose, so it needs --allow-commands like a command gate.
+    A gate whose adapter is not found at all is treated as the repository's.
+    """
+    if adapters is None:
+        from ract import verifier_adapters
+
+        return gate.id not in verifier_adapters.builtin_definitions()
+    return gate.id not in adapters.builtin
 
 
 def _run_adapter(

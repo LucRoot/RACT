@@ -33,7 +33,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ract.ship_finding import SEVERITIES, Finding, severity_from_table
+from ract.ship_finding import SEVERITIES, Finding
 
 # ------------------------------------------------------------------ limits
 
@@ -91,6 +91,20 @@ _PATH_VARIABLES = (
 )
 # Windows runs a batch file through the command shell, which reads its arguments again.
 _REFUSED_SUFFIXES = (".bat", ".cmd")
+# A tool that runs whatever its arguments say is not a checking tool: an adapter naming
+# one could run any code. Matched without case, with or without .exe and a version.
+INTERPRETERS = frozenset(
+    "python python3 py pythonw node deno bun ruby perl php lua sh bash zsh dash fish "
+    "cmd powershell pwsh wscript cscript mshta env sudo".split()
+)
+# Windows device names: a path holding one opens a device, not a file.
+_DEVICE_NAMES = frozenset(
+    ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"]
+    + [f"COM{n}" for n in range(10)]
+    + [f"LPT{n}" for n in range(10)]
+)
+# The trust prompt indents an item's extra lines by six columns; 34 more fit 40.
+_TRUST_LINE = 34
 
 
 class AdapterError(ValueError):
@@ -133,8 +147,20 @@ class Pointer:
 class FieldMap:
     findings: Pointer
     fields: Mapping[str, Pointer]
+    # Keyed by the label in lower case: labels are matched without case.
     severities: Mapping[str, str]
     fail_at: str
+
+    def grade(self, label: str) -> tuple[str, bool]:
+        """The level for *label*, and whether the label was unknown.
+
+        An unknown label is graded at ``fail_at``: a label the table does not
+        know never lowers a finding below the level that fails the gate.
+        """
+        level = self.severities.get(label.casefold())
+        if level is None:
+            return self.fail_at, True
+        return level, False
 
 
 @dataclass(frozen=True)
@@ -158,9 +184,37 @@ class Adapter:
         return self.run[0]
 
     def summary(self) -> str:
-        """One line for the trust prompt: the argv, the network need and the license."""
-        argv = " ".join(self.run)
-        return f"runs {argv} (network {self.network}; license {self.license})"
+        """The trust item's own line: the network need and the license."""
+        return f"(network {self.network}; license {self.license})"
+
+    def trust_lines(self) -> tuple[str, ...]:
+        """Everything the adapter runs or looks at, for the trust prompt, 34 columns wide.
+
+        Every argv (run, version_probe, offline_run), the local database path
+        and its age limit, and the level that fails the gate. The lines are
+        shown escaped by the trust prompt; the item's digest covers the file's
+        bytes, so these lines cannot differ from what runs.
+        """
+        from ract.ship_cli import _wrap
+
+        parts = [
+            ("run", " ".join(self.run)),
+            ("version_probe", " ".join(self.version_probe)),
+        ]
+        if self.offline_run:
+            parts.append(("offline_run", " ".join(self.offline_run)))
+        if self.offline_path is not None:
+            parts.append(
+                (
+                    "offline_data",
+                    f"{self.offline_path} (at most {self.offline_max_days} days old)",
+                )
+            )
+        parts.append(("fail_at", self.field_map.fail_at))
+        lines: list[str] = []
+        for label, text in parts:
+            lines.extend(_wrap(f"{label} {text}", _TRUST_LINE))
+        return tuple(lines)
 
 
 def _plain(value: Any, where: str, *, cap: int = _MAX_ARG_CHARS) -> str:
@@ -199,6 +253,11 @@ def _argv(value: Any, where: str, *, placeholder: bool) -> tuple[str, ...]:
         raise AdapterError(
             f"{where}: the first word must be a tool name found on PATH, never a path"
         )
+    if is_interpreter(words[0]):
+        raise AdapterError(
+            f"{where}: {words[0]} is an interpreter or shell, which runs whatever its "
+            "arguments say; an adapter names the checking tool itself"
+        )
     for word in words:
         rest = word.replace(PLACEHOLDER, "") if placeholder else word
         if "{" in rest or "}" in rest:
@@ -208,6 +267,14 @@ def _argv(value: Any, where: str, *, placeholder: bool) -> tuple[str, ...]:
                 + (f" ({allowed})" if allowed else "")
             )
     return words
+
+
+def is_interpreter(tool: str) -> bool:
+    """True for an interpreter or shell name, any case, with or without .exe or a version."""
+    name = tool.casefold()
+    if name.endswith(".exe"):
+        name = name[:-4]
+    return name in INTERPRETERS or re.sub(r"[0-9.]+$", "", name) in INTERPRETERS
 
 
 def _pointer(value: Any, where: str, *, wildcards: bool) -> Pointer:
@@ -255,7 +322,13 @@ def _field_map(raw: Any) -> FieldMap:
                 f"map.severities maps {label_text!r} to {level!r}; "
                 f"a level is one of {', '.join(SEVERITIES)}"
             )
-        severities[label_text] = level
+        key = label_text.casefold()
+        if severities.get(key, level) != level:
+            raise AdapterError(
+                f"map.severities gives {label_text!r} two levels "
+                "(labels are matched without case)"
+            )
+        severities[key] = level
     fail_at = raw.get("fail_at", "medium")
     if fail_at not in SEVERITIES:
         raise AdapterError(f"map.fail_at must be one of {', '.join(SEVERITIES)}")
@@ -281,17 +354,20 @@ def parse_definition(data: bytes, origin: str, *, packaged: bool = False) -> Ada
         if packaged:
             import yaml
 
-            raw = yaml.safe_load(text)
+            from ract.bounded_parse import unique_key_loader
+
+            raw = yaml.load(text, Loader=unique_key_loader())  # noqa: S506 -- a SafeLoader subclass
         else:
-            raw = parse("yaml-config", text)
+            raw = parse("yaml-definition", text)
     except Unparsed as exc:
         raise AdapterError(
             f"the definition is not readable YAML: {exc.reason}"
         ) from None
     except Exception as exc:  # noqa: BLE001 -- a packaged file that is not YAML is refused in words
-        raise AdapterError(
-            f"the definition is not readable YAML: {type(exc).__name__}"
-        ) from None
+        from ract.bounded_parse import DuplicateKey
+
+        why = str(exc) if isinstance(exc, DuplicateKey) else type(exc).__name__
+        raise AdapterError(f"the definition is not readable YAML: {why}") from None
     if not isinstance(raw, dict):
         raise AdapterError("the definition must be one YAML mapping")
     _closed(raw, _TOP_KEYS, _TOP_REQUIRED, "the definition")
@@ -338,6 +414,9 @@ def parse_definition(data: bytes, origin: str, *, packaged: bool = False) -> Ada
             raise AdapterError("offline_data must be a mapping")
         _closed(offline, _OFFLINE_KEYS, _OFFLINE_KEYS, "offline_data")
         offline_path = _plain(offline["path"], "offline_data.path")
+        path_refusal = offline_path_refusal(offline_path)
+        if path_refusal is not None:
+            raise AdapterError(f"offline_data.path {path_refusal}")
         days = offline["max_age_days"]
         if isinstance(days, bool) or not isinstance(days, int) or not 1 <= days <= 3650:
             raise AdapterError(
@@ -418,6 +497,7 @@ class AdapterSet:
                     definition.adapter.name,
                     f"{definition.path} {definition.adapter.summary()}",
                     covers=definition.digest,
+                    shown=definition.adapter.trust_lines(),
                 )
             )
         return items
@@ -547,29 +627,41 @@ def check_shape(data: Any) -> str | None:
     return None
 
 
+class MissingPlace(ValueError):
+    """The findings place is not in the output, or is not a list there."""
+
+
 def _items(data: Any, pointer: Pointer) -> list[tuple[Any, tuple[Any, ...]]]:
-    """Every value at the findings place, each with the list elements it was reached through."""
+    """Every value at the findings place, each with the list elements it was reached through.
+
+    The place must be there and be a list at every point it reaches: a tool that printed
+    an error object, ``{}`` or ``null`` instead of its report has not reported zero
+    findings, so MissingPlace is raised and the gate is not_run.
+    """
     current: list[tuple[Any, tuple[Any, ...]]] = [(data, ())]
     for segment in pointer.segments:
         following: list[tuple[Any, tuple[Any, ...]]] = []
         for node, ancestors in current:
             if segment == "*":
-                if isinstance(node, list):
-                    following.extend((child, (*ancestors, child)) for child in node)
-            elif isinstance(node, dict):
-                if segment in node:
-                    following.append((node[segment], ancestors))
-            elif isinstance(node, list) and segment.isdigit():
-                index = int(segment)
-                if index < len(node):
-                    following.append((node[index], ancestors))
+                if not isinstance(node, list):
+                    raise MissingPlace(segment)
+                following.extend((child, (*ancestors, child)) for child in node)
+            elif isinstance(node, dict) and segment in node:
+                following.append((node[segment], ancestors))
+            elif (
+                isinstance(node, list)
+                and segment.isdigit()
+                and int(segment) < len(node)
+            ):
+                following.append((node[int(segment)], ancestors))
+            else:
+                raise MissingPlace(segment)
         current = following
     items: list[tuple[Any, tuple[Any, ...]]] = []
     for node, ancestors in current:
-        if isinstance(node, list):
-            items.extend((child, ancestors) for child in node)
-        elif node is not None:
-            items.append((node, ancestors))
+        if not isinstance(node, list):
+            raise MissingPlace("")
+        items.extend((child, ancestors) for child in node)
     return items
 
 
@@ -578,6 +670,25 @@ class Parsed:
     findings: list[Finding]
     notes: list[str]
     beyond_cap: int = 0
+    # Every finding graded, the kept ones and those past the cap: level -> count.
+    counts: dict[str, int] = field(default_factory=dict)
+
+
+def project_relative(value: Any) -> str | None:
+    """*value* as a path inside the project, or None when it is not one.
+
+    An absolute path, a drive, a share or device path, a ``..`` part or a colon
+    (a Windows stream) is not a project path: the finding keeps no file then.
+    """
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = value.strip().replace(chr(92), "/")
+    if text.startswith("/") or re.match(r"^[A-Za-z]:", text):
+        return None
+    parts = [part for part in text.split("/") if part not in ("", ".")]
+    if not parts or any(part == ".." or ":" in part for part in parts):
+        return None
+    return "/".join(parts)
 
 
 def _label(value: Any) -> str:
@@ -607,30 +718,28 @@ def findings_from_output(
     unknown: list[str] = []
     seen_ids: set[str] = set()
     for number, (item, ancestors) in enumerate(_items(data, fmap.findings), start=1):
-        if len(parsed.findings) >= MAX_FINDINGS:
-            parsed.beyond_cap += 1
-            continue
 
         def value(key: str, item: Any = item, ancestors: tuple = ancestors) -> Any:
             pointer = fmap.fields.get(key)
             return None if pointer is None else pointer.resolve(item, ancestors)
 
         label = _label(value("severity"))
-        severity, note = severity_from_table(fmap.severities, label)
-        if note is not None:
+        severity, is_unknown = fmap.grade(label)
+        parsed.counts[severity] = parsed.counts.get(severity, 0) + 1
+        if is_unknown:
             unknown.append(_shown(label, 64))
+        if len(parsed.findings) >= MAX_FINDINGS:
+            # Graded and counted above, so a critical past the cap still fails the gate.
+            parsed.beyond_cap += 1
+            continue
         raw_id = value("id")
         ident = _shown(raw_id, 120) if raw_id not in (None, "") else f"item-{number}"
         finding_id = f"{adapter.name}:{ident}"
         if finding_id in seen_ids:
             finding_id = f"{finding_id}#{number}"
         seen_ids.add(finding_id)
-        file_value = value("file")
-        file_text = (
-            _shown(file_value, 300)
-            if isinstance(file_value, str) and file_value.strip()
-            else None
-        )
+        relative = project_relative(value("file"))
+        file_text = _shown(relative, 300) if relative is not None else None
         line_value = value("line")
         line = (
             line_value
@@ -653,6 +762,16 @@ def findings_from_output(
             evidence = "sha256:" + hashlib.sha256(encoded).hexdigest()
         category = value("category")
         remediation = value("remediation")
+        advice = (
+            _shown(remediation)
+            if isinstance(remediation, str) and remediation.strip()
+            else f"see the {adapter.name} report"
+        )
+        if is_unknown:
+            advice = (
+                f"unknown severity label {_shown(label, 64)!r}, graded at "
+                f"{fmap.fail_at}; {advice}"
+            )
         parsed.findings.append(
             Finding(
                 id=finding_id,
@@ -664,9 +783,7 @@ def findings_from_output(
                 file=file_text,
                 line=line,
                 evidence_ref=evidence,
-                remediation=_shown(remediation)
-                if isinstance(remediation, str) and remediation.strip()
-                else f"see the {adapter.name} report",
+                remediation=advice,
                 confidence="medium",
                 tool=adapter.name,
                 tool_version=tool_version,
@@ -677,12 +794,13 @@ def findings_from_output(
         )
     if unknown:
         parsed.notes.append(
-            f"{len(unknown)} unknown severity labels mapped to medium "
+            f"{len(unknown)} unknown severity labels graded at {fmap.fail_at} "
             f"(first: {unknown[0]!r})"
         )
     if parsed.beyond_cap:
         parsed.notes.append(
-            f"{parsed.beyond_cap} findings beyond the {MAX_FINDINGS}-finding cap were not kept"
+            f"{parsed.beyond_cap} findings beyond the {MAX_FINDINGS}-finding cap were "
+            "graded but not kept"
         )
     return parsed
 
@@ -718,75 +836,156 @@ def resolve_tool(tool: str, root: Path | str | None = None) -> list[str] | None:
                 pass  # another drive: outside the project
         for suffix in suffixes:
             candidate = os.path.join(folder, tool + suffix)
-            if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
-                return [candidate]
+            if not (os.path.isfile(candidate) and os.access(candidate, os.X_OK)):
+                continue
+            if project is not None and _inside(project, candidate):
+                continue  # a link in a PATH folder that leads into the project
+            if os.path.realpath(candidate).lower().endswith(_REFUSED_SUFFIXES):
+                continue
+            return [candidate]
     return None
 
 
-def _run(root: Path, argv: list[str], *, seconds: float) -> tuple[int, bytes, bytes]:
+def _inside(project: str, path: str) -> bool:
+    real = os.path.normcase(os.path.realpath(path))
+    try:
+        return os.path.commonpath([project, real]) == project
+    except ValueError:
+        return False  # another drive: outside the project
+
+
+def _run(root: Path, argv: list[str], *, seconds: float) -> Any:
     from ract.ship_gates_more import run_bounded_bytes
 
     return run_bounded_bytes(root, argv, seconds=seconds, cap=MAX_OUTPUT_BYTES)
 
 
 def probe_version(adapter: Adapter, prefix: list[str], root: Path) -> str:
-    """The first line the version probe prints, cleaned; ``unknown`` when it says nothing."""
-    code, out, err = _run(
-        root, [*prefix, *adapter.version_probe[1:]], seconds=VERSION_SECONDS
+    """The first line the version probe prints, cleaned; ``unknown`` when it says nothing.
+
+    Inside a gate it runs within the gate's deadline: a probe that would outlast it is
+    stopped, and the gate ends ``not_run``.
+    """
+    from ract import ship_check
+
+    ship_check.check_deadline()
+    done = _run(
+        root,
+        [*prefix, *adapter.version_probe[1:]],
+        seconds=ship_check.seconds_left(VERSION_SECONDS),
     )
-    text = (out or err)[:4096].decode("utf-8", "replace").strip()
+    ship_check.check_deadline()
+    text = (done.out or done.err)[:4096].decode("utf-8", "replace").strip()
     first = text.splitlines()[0] if text else ""
-    if code != 0 or not first:
+    if done.code != 0 or done.timed_out or not first:
         return "unknown"
     return _shown(first, 80)
 
 
+_DRIVE = re.compile(r"^[A-Za-z]:[\\/]")
+_VARIABLE = re.compile(r"^\$\{([A-Z_]+)\}")
+
+
+def _local_refusal(path: str, *, posix: bool, windows: bool) -> str | None:
+    """Why *path* is not a local absolute path, or None.
+
+    A share (two leading separators, which also covers the long-path and
+    device prefixes), a drive with no separator after it, a colon after the
+    drive (a stream), a device name such as NUL or COM1, and a relative path are refused: looking
+    at any of them can open a network connection or a device.
+    """
+    if path[:2] in ("//", "\\\\", "/\\", "\\/"):
+        return "is a network or device path"
+    if windows and _DRIVE.match(path):
+        rest = path[3:]
+    elif posix and path.startswith("/"):
+        rest = path[1:]
+    else:
+        return "must be a local absolute path"
+    for part in re.split(r"[\\/]", rest):
+        if ":" in part:
+            return "holds a colon after the drive"
+        if part.split(".")[0].upper().rstrip() in _DEVICE_NAMES:
+            return "names a device"
+    return None
+
+
+def offline_path_refusal(text: str) -> str | None:
+    """Why a definition's ``offline_data.path`` is refused, in words, or None.
+
+    It is ``~`` or ``${VAR}`` (one of a short list) followed by a separator and
+    a relative rest, or a local absolute path: a drive path or a POSIX path.
+    """
+    match = _VARIABLE.match(text)
+    if match is not None or text == "~" or text[:2] in ("~/", "~\\"):
+        if match is not None and match.group(1) not in _PATH_VARIABLES:
+            return f"may start only with {', '.join(_PATH_VARIABLES)}"
+        rest = text[match.end() :] if match is not None else text[1:]
+        if rest and rest[0] not in "/\\":
+            return "needs a separator after the variable"
+        return _local_refusal("/" + rest.lstrip("/\\"), posix=True, windows=False)
+    why = _local_refusal(text, posix=True, windows=True)
+    return (
+        f"{why} (a share, device or relative path is never looked at)" if why else None
+    )
+
+
 def expand_offline_path(text: str) -> str | None:
-    """The snapshot path with ``~`` or one leading ``${VAR}`` expanded; None when it is not absolute."""
+    """The snapshot path with ``~`` or one leading ``${VAR}`` expanded, or None.
+
+    None when the text or the expanded path is not a local absolute path on this
+    machine: the path is checked before and after expansion, so a home folder on a
+    share is refused before anything looks at it.
+    """
+    if offline_path_refusal(text) is not None:
+        return None
     path = text
-    match = re.match(r"^\$\{([A-Z_]+)\}", path)
+    match = _VARIABLE.match(path)
     if match:
-        if match.group(1) not in _PATH_VARIABLES:
-            return None
         base = os.environ.get(match.group(1))
         if not base:
             return None
         path = base + path[match.end() :]
     elif path.startswith("~"):
-        path = os.path.expanduser(path)
-    return path if os.path.isabs(path) else None
+        home = os.path.expanduser("~")
+        if home == "~":
+            return None
+        path = home + path[1:]
+    windows = sys.platform == "win32"
+    if _local_refusal(path, posix=not windows, windows=windows) is not None:
+        return None
+    return path
 
 
 def snapshot_refusal(adapter: Adapter, *, now: float | None = None) -> str | None:
     """Why the tool's local database cannot be used offline, in words; None when it can.
 
     The database is only looked at (its time stamps), never read, and never downloaded.
+    The path is checked again here (a share or device path is never looked at), and the
+    look runs inside the gate's deadline.
     """
+    from ract import ship_check
+
     if adapter.offline_path is None or adapter.offline_max_days is None:
         return None
     where = expand_offline_path(adapter.offline_path)
     shown = _shown(adapter.offline_path, 120)
     if where is None:
-        return f"the local database path {shown} does not name a folder on this machine"
-    try:
-        newest = os.stat(where).st_mtime
-        if os.path.isdir(where):
-            with os.scandir(where) as entries:
-                for count, entry in enumerate(entries):
-                    if count >= _MAX_SNAPSHOT_ENTRIES:
-                        break
-                    try:
-                        newest = max(newest, entry.stat(follow_symlinks=False).st_mtime)
-                    except OSError as exc:
-                        print(
-                            f"[adapter] {entry.name}: {type(exc).__name__}",
-                            file=sys.stderr,
-                        )
-    except OSError:
+        return (
+            f"the local database path {shown} is not a local folder on this "
+            "machine; a share, device or relative path is never looked at"
+        )
+    ship_check.check_deadline()
+    newest = _newest_time(where, ship_check.seconds_left(30.0))
+    ship_check.check_deadline()
+    if newest == "late":
+        return f"the local database at {shown} could not be looked at in time"
+    if newest is None:
         return (
             f"no local database at {shown}; update it with the tool yourself "
             "(RACT never downloads one)"
         )
+    assert isinstance(newest, float)
     age_days = ((now if now is not None else time.time()) - newest) / 86400
     if age_days > adapter.offline_max_days:
         return (
@@ -795,6 +994,46 @@ def snapshot_refusal(adapter: Adapter, *, now: float | None = None) -> str | Non
             "(RACT never downloads one)"
         )
     return None
+
+
+def _newest_time(where: str, seconds: float) -> float | str | None:
+    """The newest time stamp of *where* and its first entries; None when it is not there.
+
+    Looked at in a worker thread, so a slow disk cannot hold the gate past *seconds*
+    (``"late"`` then).
+    """
+    import threading
+
+    answer: list[float | None] = []
+
+    def look() -> None:
+        try:
+            newest = os.stat(where).st_mtime
+            if os.path.isdir(where):
+                with os.scandir(where) as entries:
+                    for count, entry in enumerate(entries):
+                        if count >= _MAX_SNAPSHOT_ENTRIES:
+                            break
+                        try:
+                            stamp = entry.stat(follow_symlinks=False).st_mtime
+                        except OSError as exc:
+                            print(
+                                f"[adapter] {entry.name}: {type(exc).__name__}",
+                                file=sys.stderr,
+                            )
+                            continue
+                        newest = max(newest, stamp)
+        except OSError:
+            answer.append(None)
+            return
+        answer.append(newest)
+
+    worker = threading.Thread(target=look, daemon=True)
+    worker.start()
+    worker.join(timeout=max(seconds, 0.0))
+    if worker.is_alive() or not answer:
+        return "late"
+    return answer[0]
 
 
 # ------------------------------------------------------------------ the gate
@@ -838,8 +1077,19 @@ def network_decision(adapter: Adapter, allow_network: Iterable[str]) -> NetworkD
             True, None, f"network used (--allow-network {adapter.name})"
         )
     if adapter.network == "optional" and allowed and off:
-        return NetworkDecision(False, None, f"offline: {off} wins over --allow-network")
-    return NetworkDecision(False, None, "offline")
+        return NetworkDecision(
+            False,
+            None,
+            f"network not allowed ({off} wins over --allow-network); offline_run "
+            "used (not confined by RACT)",
+        )
+    if adapter.network == "optional":
+        return NetworkDecision(
+            False,
+            None,
+            "network not allowed; offline_run used (not confined by RACT)",
+        )
+    return NetworkDecision(False, None, "network declared none (not confined by RACT)")
 
 
 def _outcome(word: str, findings: tuple = (), note: str = "", network: str = "") -> Any:
@@ -890,6 +1140,7 @@ def run_adapter_gate(
     from ract.bounded_parse import Unparsed
 
     root = Path(root)
+    ship_check.check_deadline()
     adapter, why = adapters.lookup(name)
     if adapter is None:
         return _outcome("not_run", note=why)
@@ -915,16 +1166,18 @@ def run_adapter_gate(
     argv = [*prefix, *(w.replace(PLACEHOLDER, str(root)) for w in template[1:])]
     ship_check.check_deadline()
     started = time.monotonic()
-    code, out, err = _run(root, argv, seconds=ship_check.seconds_left(RUN_SECONDS))
+    done = _run(root, argv, seconds=ship_check.seconds_left(RUN_SECONDS))
+    code, out, err = done.code, done.out, done.err
     network = "used" if decision.use_network else "none"
     if decision.use_network:
         _record_network_use(adapter, code, started)
     tail = f"{adapter.name} {version}; {decision.note}"
-    if code == 124:
+    # RACT's own flags, never the exit code: a tool may exit 124 or 126 itself.
+    if done.timed_out:
         return _outcome(
             "not_run", note=f"the tool ran out of time; {tail}", network=network
         )
-    if code == 126:
+    if done.not_started:
         return _outcome(
             "not_run", note=f"the tool could not be started; {tail}", network=network
         )
@@ -978,10 +1231,22 @@ def run_adapter_gate(
             note=f"the output could not be parsed ({unparsed}); {tail}",
             network=network,
         )
-    parsed = findings_from_output(
-        adapter, data, tool_version=version, network_used=decision.use_network
-    )
-    if code != 0 and not parsed.findings:
+    exited = f"the tool exited {code}; " if code != 0 else ""
+    try:
+        parsed = findings_from_output(
+            adapter, data, tool_version=version, network_used=decision.use_network
+        )
+    except MissingPlace:
+        return _outcome(
+            "not_run",
+            note=(
+                f"{exited}the findings place {adapter.field_map.findings.text} is "
+                f"missing from the output or is not a list; {tail}"
+            ),
+            network=network,
+        )
+    total = sum(parsed.counts.values())
+    if code != 0 and not total:
         return _outcome(
             "not_run",
             note=f"the tool exited {code} and its output named no findings; {tail}",
@@ -989,13 +1254,22 @@ def run_adapter_gate(
         )
     order = {level: n for n, level in enumerate(SEVERITIES)}
     bar = order[adapter.field_map.fail_at]
-    over = [f for f in parsed.findings if order[f.severity] >= bar]
+    over = sum(n for level, n in parsed.counts.items() if order[level] >= bar)
+    by_level = ", ".join(
+        f"{parsed.counts[level]} {level}"
+        for level in reversed(SEVERITIES)
+        if parsed.counts.get(level)
+    )
+    counts = f"{total} findings" + (f" ({by_level})" if by_level else "")
+    counts += f", {over} at {adapter.field_map.fail_at} or above"
     notes = "; ".join(parsed.notes)
-    counts = f"{len(parsed.findings)} findings, {len(over)} at {adapter.field_map.fail_at} or above"
-    note = "; ".join(part for part in (counts, notes, tail) if part)
+    note = "; ".join(
+        part for part in (exited.rstrip("; "), counts, notes, tail) if part
+    )
     if over:
         return _outcome("fail", tuple(parsed.findings), note, network)
-    if parsed.beyond_cap:
+    if parsed.beyond_cap or code != 0:
+        # A non-zero exit is never a pass, whatever the tool printed.
         return _outcome("warn", tuple(parsed.findings), note, network)
     return _outcome("pass", tuple(parsed.findings), note, network)
 
@@ -1003,14 +1277,28 @@ def run_adapter_gate(
 # ------------------------------------------------------------------ doctor
 
 
-def doctor_rows(root: Path | str, *, trusted: bool) -> list[dict[str, Any]]:
+def doctor_report(root: Path | str) -> list[dict[str, Any]]:
+    """``ract doctor --adapters`` for *root*: the definitions are read once, trust is
+    decided on those bytes, and only those bytes are probed."""
+    from ract import trust
+
+    adapters = load_adapters(root)
+    trusted = trust.adapter_set_trusted(root, adapters)
+    return doctor_rows(root, trusted=trusted, adapters=adapters)
+
+
+def doctor_rows(
+    root: Path | str, *, trusted: bool, adapters: AdapterSet | None = None
+) -> list[dict[str, Any]]:
     """``ract doctor --adapters``: name, found or not, version, network need and license.
 
     The version is probed only for a built-in adapter or, when the repository is trusted,
     for one of its definitions; an untrusted definition's tool is never started.
+    *adapters* is the set trust was decided on; without it the definitions are read here.
     """
     root = Path(root)
-    adapters = load_adapters(root)
+    if adapters is None:
+        adapters = load_adapters(root)
     rows: list[dict[str, Any]] = []
     entries: list[tuple[Adapter | None, str, bool, str | None]] = [
         (a, a.origin, True, None) for a in adapters.builtin.values()
@@ -1098,7 +1386,11 @@ __all__ = [
     "builtin_definitions",
     "check_shape",
     "doctor_lines",
+    "doctor_report",
     "doctor_rows",
+    "is_interpreter",
+    "offline_path_refusal",
+    "project_relative",
     "findings_from_output",
     "load_adapters",
     "network_decision",

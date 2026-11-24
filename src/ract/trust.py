@@ -665,6 +665,24 @@ def ship_check_allowed(root: Path | str, manifest_sha256: str) -> tuple[bool, An
     return allowed_with(root, [*items, ship_item(manifest_sha256)]), adapters
 
 
+def adapter_set_trusted(root: Path | str, adapters: Any) -> bool:
+    """Whether the repository is trusted with exactly these adapter definitions.
+
+    *adapters* is the set the caller read once; its items take the place of
+    the definitions on disk, so the caller probes the bytes trust was decided
+    on, never a file swapped in after the decision.
+    """
+    every = trust_items(root)
+    rest = [i for i in every if i.kind not in ("adapter", "ship")]
+    ship = [i for i in every if i.kind == "ship"]
+    items = [*rest, *(_hidden_refused(i) for i in adapters.trust_items()), *ship]
+    if not items:
+        return True
+    if refused_items(items):
+        return False
+    return _read_store().get(_store_key(root)) == digest(root, items)
+
+
 def ship_item(manifest_sha256: str) -> TrustItem:
     """The trust item of a ship manifest with this digest."""
     from ract.ship_manifest import MANIFEST_NAME

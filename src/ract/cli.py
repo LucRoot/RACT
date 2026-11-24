@@ -1780,12 +1780,11 @@ def _doctor_adapters(config: Path, *, json_output: bool) -> int:
     """
     import shutil
 
-    from ract import trust
-    from ract.verifier_adapters import AdapterError, doctor_lines, doctor_rows
+    from ract.verifier_adapters import AdapterError, doctor_lines, doctor_report
 
     root = Path(config).resolve().parent
     try:
-        rows = doctor_rows(root, trusted=trust.is_trusted(root))
+        rows = doctor_report(root)
     except AdapterError as exc:
         print(f"[ract] the adapters could not be read: {safe_text(str(exc))[:300]}")
         return 1

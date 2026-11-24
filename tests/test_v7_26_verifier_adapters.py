@@ -197,8 +197,10 @@ def test_unknown_severity_maps_to_medium_with_a_note(
     by_id = {f.id: f for f in outcome.findings}
     assert by_id["contract-fixture:A-1"].severity == "medium"
     assert by_id["contract-fixture:A-2"].severity == "low"
-    assert "1 unknown severity labels mapped to medium (first: 'SPICY')" in outcome.note
-    assert outcome.word == "fail"  # medium is at the fixture's fail_at
+    # The fixture's fail_at is medium: an unknown label is graded at fail_at.
+    assert "1 unknown severity labels graded at medium (first: 'SPICY')" in outcome.note
+    assert "unknown severity label 'SPICY'" in by_id["contract-fixture:A-1"].remediation
+    assert outcome.word == "fail"
 
 
 def test_findings_go_through_the_finding_schema_and_strings_are_cleaned(
