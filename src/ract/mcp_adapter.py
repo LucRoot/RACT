@@ -108,7 +108,7 @@ def _run_server(
         cwd=cwd,
     )
     if over:
-        raise _ServerOverCap()
+        raise _ServerOverCap(over)
     return subprocess.CompletedProcess(argv, returncode, stdout, stderr)
 
 
@@ -277,13 +277,20 @@ class StdioMcpClient(McpAdapter):
                 "MCP server process answers in time.",
                 f"the MCP server timed out after {self.timeout_seconds:g}s and was stopped",
             )
-        except _ServerOverCap:
+        except _ServerOverCap as over:
+            stream = over.args[0] if over.args else "out"
             return _rpc_failure(
                 "mcp_adapter.stdio",
                 "MCP server returns valid JSON-RPC.",
-                f"the MCP server's answer is larger than {MAX_MCP_REPLY_CHARS} "
-                f"characters (or its errors than {MAX_MCP_STDERR_BYTES} bytes), "
-                "so it was stopped",
+                (
+                    f"the MCP server printed more than {MAX_MCP_STDERR_BYTES} bytes "
+                    "of errors, so it was stopped"
+                )
+                if stream == "err"
+                else (
+                    f"the MCP server's output is larger than {MAX_MCP_REPLY_CHARS} bytes, "
+                    "so it was stopped"
+                ),
             )
         except HookInterrupted:
             return _rpc_failure(

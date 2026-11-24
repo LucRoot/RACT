@@ -112,7 +112,9 @@ Every harness operation returns a `Rooted` result. Common failure modes:
   `before-request` hook with `"can_block": true` is a policy hook and can deny the request (or ask)
   under the rule above. A hook that is still running when the turn is interrupted is stopped and
   the request denied. Any other model-request hook is an observer and is stopped after 5 seconds, so
-  it cannot stall a run. Each hook's verdict is recorded (`model.hook`), never its output. With no such file, nothing
+  it cannot stall a run. Each hook's verdict is recorded (`model.hook`), never its output. A run's requests, and those of
+  the threads it starts, meet only that run's hooks; a request made outside its run's context
+  while a run is open is denied and recorded. With no such file, nothing
   runs.
 - Wrap `Harness` in a UI, scheduler, or CI step.
 

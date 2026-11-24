@@ -276,8 +276,11 @@ def _run_bounded(
     err_limit: int | None = None,
     cwd: Any = None,
     cancelled: Any = _turn_cancelled,
-) -> tuple[int, str, str, bool]:
+) -> tuple[int, str, str, str]:
     """Run *command* keeping at most the output cap of each stream (P2: bounded memory).
+
+    The last item names the stream that went past its cap (``out`` or
+    ``err``), or is empty when neither did.
 
     The hook gets no terminal: stdin is empty (or *stdin_bytes*, after which it
     is closed), and it runs in a session of its own (POSIX) or with no console
@@ -328,6 +331,7 @@ def _run_bounded(
         threading.Thread(target=feed, daemon=True).start()
     kept: Dict[str, bytearray] = {"out": bytearray(), "err": bytearray()}
     over = threading.Event()
+    overflowed: List[str] = []
     stopping = threading.Lock()
 
     def stop_tree() -> None:
@@ -349,6 +353,7 @@ def _run_bounded(
             if room > 0:
                 kept[key] += chunk[:room]
             if len(chunk) > room:
+                overflowed.append(key)
                 over.set()
                 stop_tree()
                 return
@@ -388,8 +393,9 @@ def _run_bounded(
     stdout = kept["out"].decode("utf-8", errors="replace")
     stderr = kept["err"].decode("utf-8", errors="replace")
     if over.is_set():
-        return (returncode if returncode != 0 else -3), stdout, stderr, True
-    return returncode, stdout, stderr, False
+        which = overflowed[0] if overflowed else "out"
+        return (returncode if returncode != 0 else -3), stdout, stderr, which
+    return returncode, stdout, stderr, ""
 
 
 def policy_decision(results: List[Dict[str, Any]]) -> tuple[str, str]:
@@ -577,7 +583,7 @@ class HookManager:
                 result["body_given"] = "body" in given
                 stdin_bytes = json.dumps(given).encode("utf-8")
             stdout = ""
-            over = False
+            over = ""
             interrupted = False
             observer = not policy and phase in MODEL_PHASES
             limit = self.observer_timeout if observer else HOOK_TIMEOUT_SECONDS

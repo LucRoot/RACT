@@ -146,7 +146,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   trace, the request or the reply; a before-request hook with `can_block` can deny the request (an
   allow changes nothing, an error denies, an interrupted turn stops it and denies), other hooks
   are observers stopped after 5 seconds, and each verdict is recorded as `model.hook`, never the
-  hook's output. Runs that overlap keep their own hooks. With no
+  hook's output. A run's requests, and those of the threads it starts, meet only that run's
+  hooks; a request made outside its run's context while a run is open is denied. With no
   such hook nothing runs, so a run without hooks is unchanged.
 - A destructive-command floor (V7-R07): for the programs `docs/SECURITY.md` lists (delete, wipe,
   move, overwrite, download, extract and permission programs, also through `busybox` or `npx`),

@@ -104,39 +104,72 @@ def test_overlapping_runs_keep_their_own_binding(tmp_path: Path) -> None:
     _request()  # both runs ended: nothing stays bound
 
 
-def test_a_worker_thread_of_a_run_meets_its_hooks(tmp_path: Path) -> None:
-    """A request from a thread that did not copy the run's context is still guarded."""
-    _hook(tmp_path / "hooks", "before-request", "guard", _DENY)
+def test_a_worker_thread_of_a_run_meets_its_hooks(
+    tmp_path: Path, events: list[tuple[str, dict[str, Any]]]
+) -> None:
+    """A request from a thread that did not copy a run's context is denied, never routed."""
+    allow = 'print(\'{"decision": "allow"}\')'
+    _hook(tmp_path / "hooks", "before-request", "guard", allow)
     outcome: list[str] = []
 
     def worker() -> None:
         try:
             _request()
             outcome.append("sent")
-        except RequestDenied:
-            outcome.append("denied")
+        except RequestDenied as exc:
+            outcome.append(str(exc))
 
     with model_hooks.bound(HookManager(tmp_path / "hooks")):
         thread = threading.Thread(target=worker)
         thread.start()
         thread.join(30)
-    assert outcome == ["denied"]
+    assert len(outcome) == 1 and "outside its run's context" in outcome[0]
+    [verdict] = _of(events, "model.hook")
+    assert verdict["verdict"] == "deny" and "outside" in verdict["failure"]
 
 
 # ------------------------------------------------------ stdio MCP (P1-a, c)
 
-_GRANDCHILD = (
-    "import subprocess, sys, time; "
-    "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); "
-    "time.sleep(60)"
-)
+
+def _grandchild(pid_file: Path) -> str:
+    """A server that starts a grandchild, writes its pid, and hangs."""
+    return (
+        "import pathlib, subprocess, sys, time; "
+        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); "
+        f"pathlib.Path({str(pid_file)!r}).write_text(str(child.pid)); "
+        "time.sleep(60)"
+    )
+
+
+def _alive(pid: int) -> bool:
+    if sys.platform == "win32":
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(0x1000, False, pid)  # query limited information
+        if not handle:
+            return False
+        try:
+            code = ctypes.c_ulong()
+            kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
+            return code.value == 259  # still active
+        finally:
+            kernel32.CloseHandle(handle)
+    import os
+
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
 
 
 def test_a_stdio_mcp_timeout_stops_the_whole_tree(
-    events: list[tuple[str, dict[str, Any]]],
+    tmp_path: Path, events: list[tuple[str, dict[str, Any]]]
 ) -> None:
-    client = StdioMcpClient(sys.executable, ["-c", _GRANDCHILD])
-    client.timeout_seconds = 2
+    pid_file = tmp_path / "grandchild.pid"
+    client = StdioMcpClient(sys.executable, ["-c", _grandchild(pid_file)])
+    client.timeout_seconds = 3
     registry = McpToolRegistry()
     registry.register("srv", client)
     started = time.monotonic()
@@ -144,6 +177,29 @@ def test_a_stdio_mcp_timeout_stops_the_whole_tree(
     assert time.monotonic() - started < 15
     assert not result.is_ok() and "timed out" in (result.error or "")
     assert len(_of(events, "extension.denied")) == 1
+    grandchild = int(pid_file.read_text())
+    deadline = time.monotonic() + 5
+    while _alive(grandchild) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    assert not _alive(grandchild)
+
+
+def test_a_stdio_mcp_error_flood_is_stopped_and_named(
+    events: list[tuple[str, dict[str, Any]]],
+) -> None:
+    flood = (
+        "import sys, time; "
+        "sys.stderr.write('e' * (200 * 1024)); sys.stderr.flush(); time.sleep(60)"
+    )
+    registry = McpToolRegistry()
+    registry.register("srv", StdioMcpClient(sys.executable, ["-c", flood]))
+    started = time.monotonic()
+    result = registry.call_tool("srv/echo", {})
+    assert time.monotonic() - started < 20
+    error = result.error or ""
+    assert not result.is_ok()
+    assert "errors" in error and "65536 bytes" in error
+    assert "answer is larger" not in error
 
 
 def test_a_stdio_mcp_answer_past_the_cap_stops_the_server(

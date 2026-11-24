@@ -1232,7 +1232,12 @@ that runs past 5 seconds is stopped and recorded as timed out),
 `body_given` (bool; true only when the hook declared `model_body: true`
 and was given the request or reply text). A denied request writes no
 `model.request` (nothing was sent); its `model.hook` carries the digest it
-would have had.
+would have had. A request made on a thread that carries no run's binding
+while a run is open is denied and recorded as one `model.hook` with an
+empty `hook`, `verdict` `deny` and `failure` "the model request was made
+outside its run's context". A policy hook's own reason is shown to the
+operator in the denial with hidden characters escaped, cut short and
+marked as its words; it is never written to the trace.
 
 ### `tool.invocation.pre`: `repairs` (schema_version 12)
 
