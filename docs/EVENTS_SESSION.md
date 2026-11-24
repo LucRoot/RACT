@@ -306,6 +306,27 @@ sequences, so `ract -p "..." > out.txt` gives a clean file.
 | 6 | the provider was unavailable |
 | 143 | terminated by SIGTERM (Ctrl-Break on Windows) |
 
+An exit code 0 means the run finished, not that the work is correct. The
+result says what was checked (`verification`) and what was refused
+(`denials`); a script that needs the work checked reads those.
+
+### Nobody is asked
+
+A headless run never waits for an answer. Every action that would ask a
+person for approval resolves at once as `denied` (`by: unattended`) and
+is listed in the result's `denials`. That includes a change the
+`default` mode refused because the run has no terminal to ask: a refused
+plan is listed with rule `default-mode plan`, a refused step with rule
+`default-mode change`, both as tier `T2`. The action text is masked for
+secrets, then cut to 200 characters.
+
+`--no-prompt` states this mode. It cannot be combined with
+`--accept-edits` or `--trust-project`, which approve in advance what a
+person would be asked: the run ends before any turn with exit code 2
+(`error.kind` `usage`). Without those two flags `ract -p` already works
+this way. `--fail-on-denial` still ends the run at the first denial with
+exit code 3.
+
 ### The result object: `ract.result/1`
 
 | Field | Type | Meaning |

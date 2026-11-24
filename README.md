@@ -145,8 +145,14 @@ ract -p --accept-edits "fix the failing test" --output-format stream-json   # ev
 Exit codes: 0 done, 1 the task failed, 2 usage or configuration error, 3
 refused, 4 a budget was used up, 5 interrupted (one Ctrl-C stops at
 the next checkpoint, a second at once), 6 the provider was
-unavailable, 143 terminated. The
-JSON schema is in `docs/EVENTS_SESSION.md`.
+unavailable, 143 terminated. Exit 0 means the run finished, not that
+the work is correct: read `verification` and `denials` in the result.
+The JSON schema is in `docs/EVENTS_SESSION.md`.
+
+Nobody is asked in a headless run. An action that would ask a person
+is denied and listed in the result's `denials`. `--no-prompt` names
+this mode; with `--accept-edits` or `--trust-project` it stops with
+exit 2.
 
 A headless run does not run the repository's own commands (hooks, MCP
 servers, test gates) unless the repository is trusted: run `ract trust` as an

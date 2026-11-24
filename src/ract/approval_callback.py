@@ -598,7 +598,37 @@ def refuse_plan_needing_approval(plan: Plan):
     sentence = plan_gate.headless_refusal(_plan_steps(plan), mode="default")
     if sentence is None:
         return None
+    # The refused plan is a denial the result lists, as every approval
+    # nobody could answer is.
+    targets = [
+        step.expected_artifact
+        for step in plan.steps
+        if step.expected_artifact and not getattr(step, "agent", False)
+    ]
+    n = len(plan.steps)
+    _record_unattended_denial(
+        f"a plan of {n} step{'s' if n != 1 else ''} that changes "
+        + (", ".join(targets) if targets else "files"),
+        rule="default-mode plan",
+    )
     return plan_gate.Resolution("refused", error=sentence)
+
+
+# The longest denied action kept in the record; it is masked first.
+_DENIED_ACTION_LIMIT = 200
+
+
+def _record_unattended_denial(action: str, *, rule: str) -> None:
+    """A change nobody could approve, recorded as a tier-2 denial.
+
+    The text comes from the plan, so known secrets and secret shapes are
+    masked over the whole text before it is cut: cut first, a value at the
+    cut would pass half masked.
+    """
+    from ract import redaction, turn_context
+
+    shown = redaction.body(" ".join(action.split()), _DENIED_ACTION_LIMIT)
+    turn_context.record_denial("T2", shown, rule=rule)
 
 
 def auto_approval_callback(step: Step) -> bool:
@@ -624,8 +654,18 @@ def refuse_changes_callback(step: Step) -> bool:
     only at plan approval, which a replayed plan skips.
     """
     if getattr(step, "agent", False):
-        return False
-    return not step.expected_artifact and step.tool_call is None
+        allowed = False
+    else:
+        allowed = not step.expected_artifact and step.tool_call is None
+    if not allowed:
+        # The refusal is listed in the result's denials (headless contract).
+        target = "" if getattr(step, "agent", False) else step.expected_artifact
+        # The file first, so the cut never takes it.
+        _record_unattended_denial(
+            (f"{target}: " if target else "") + step.action,
+            rule="default-mode change",
+        )
+    return allowed
 
 
 def yolo_approval_callback(_step: Step) -> bool:

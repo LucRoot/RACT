@@ -102,6 +102,7 @@ Each flag is listed once, with the first command that accepts it and the first l
 | `--no-color` | `ract` | Print without color (NO_COLOR=1 too). |
 | `--no-disk-check` | `ract memory verify-consistency` | Skip the missing-symbol-file check (only useful in CI where paths are synthetic). |
 | `--no-network` | `ract` | Send nothing over the network; a step that would is refused. |
+| `--no-prompt` | `ract -p` | deny and list every action that would ask a person; exit 2 with --accept-edits or --trust-project |
 | `--no-stdin` | `ract -p` | Do not read stdin (for a parent that leaves it open). |
 | `--old` | `ract refactor` | Current symbol name. |
 | `--out` | `ract ship report` | also write the report to this path (the state folder copy is always written) |

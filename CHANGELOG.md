@@ -487,6 +487,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- `ract -p` takes `--no-prompt`: every action that would
+  ask a person is denied and listed in the result's
+  `denials`, and nothing is approved for the run. With
+  `--accept-edits` or `--trust-project`, which approve in
+  advance, it ends before any turn with exit code 2.
+  Without those two flags `ract -p` already works this
+  way.
+- A change the headless `default` mode refuses is now
+  listed in `denials` (it was not): a refused plan with
+  rule `default-mode plan`, a refused step with rule
+  `default-mode change`, both tier `T2`. The action text
+  is masked for secrets, then cut to 200 characters. The
+  `ract.result/1` schema is unchanged.
+- `ract -p --help` and docs/EVENTS_SESSION.md say that
+  exit 0 means the run finished, not that the work is
+  correct.
 - A step request now puts the project context and the
   target file before the operator's notes typed during the
   turn, and the notes just before the task, so the part
