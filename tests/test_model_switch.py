@@ -195,7 +195,7 @@ def test_a_trusted_repository_lets_the_switch_through(
     monkeypatch.setattr(
         trust, "repository_named_host", lambda url: "models.example.invalid"
     )
-    monkeypatch.setattr(trust, "is_trusted", lambda root: True)
+    monkeypatch.setattr(trust, "is_trusted", lambda root, **kw: True)
     session, _ = _session(config)
     session.handle("/model second")
     assert config_check.session_manager() == "second"
@@ -210,7 +210,7 @@ def test_an_untrusted_repository_refuses_the_named_host(
     monkeypatch.setattr(
         trust, "repository_named_host", lambda url: "models.example.invalid"
     )
-    monkeypatch.setattr(trust, "is_trusted", lambda root: False)
+    monkeypatch.setattr(trust, "is_trusted", lambda root, **kw: False)
     session, console = _session(config)
     session.handle("/model second")
     assert config_check.session_manager() is None
