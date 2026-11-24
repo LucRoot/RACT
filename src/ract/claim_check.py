@@ -254,8 +254,9 @@ def accept_step(root: Path | None) -> Acceptance:
     asked like any tier-3 command (``rerun``), in the read-only copy with
     the project's held-out checks. The result decides the step: ``failed``
     fails it and nothing is applied; ``not_run`` (tier 3 off, no test rule,
-    declined, nobody to ask, no copy, the scripted runner) leaves it
-    unverified, with the reason. It never raises.
+    declined, nobody to ask, no copy, the scripted runner, or a pytest run
+    that collected no tests) leaves it unverified, with the reason. It never
+    raises.
     """
     if root is None:
         return Acceptance("not_run", "the step has no folder")
@@ -274,6 +275,11 @@ def accept_step(root: Path | None) -> Acceptance:
             return Acceptance("not_run", "the scripted runner answered; no command ran")
         if _passed(run):
             return Acceptance("passed")
+        if getattr(run, "exit_code", None) == 5 and "no tests ran" in str(
+            getattr(run, "stdout", "") or ""
+        ):
+            # pytest's "no tests ran": nothing was checked, so nothing failed.
+            return Acceptance("not_run", "the test rule ran and collected no tests")
         killed = getattr(run, "killed_by", None)
         ended = (
             f"was stopped ({killed})"

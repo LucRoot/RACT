@@ -31,7 +31,6 @@ is shown.
 from __future__ import annotations
 
 import os
-import posixpath
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -56,6 +55,22 @@ class HeldOutConfigError(ValueError):
     """The verify settings cannot be read as they must be: nothing runs."""
 
 
+def _folded(text: str) -> list[str]:
+    """The parts of *text* with ``.``, repeated slashes and ``a/..`` folded.
+
+    A leading ``..`` that cannot fold is kept (the path leaves its base).
+    """
+    parts: list[str] = []
+    for part in text.split("/"):
+        if part in ("", "."):
+            continue
+        if part == ".." and parts and parts[-1] != "..":
+            parts.pop()
+            continue
+        parts.append(part)
+    return parts
+
+
 def path_key(rel: str, root: Path | str | None = None) -> str:
     """*rel* as the file system reads it, relative to *root*, posix, case kept.
 
@@ -72,8 +87,7 @@ def path_key(rel: str, root: Path | str | None = None) -> str:
             text = os.path.relpath(full, base).replace(os.sep, "/")
         except ValueError:
             return "../" + text  # another drive: outside
-    text = posixpath.normpath(text) if text.strip() else "."
-    parts = text.split("/")
+    parts = _folded(text)
     if os.name == "nt":
         parts = [p if p in (".", "..") else p.rstrip(". ") for p in parts]
     return "/".join(p for p in parts if p not in ("", "."))
