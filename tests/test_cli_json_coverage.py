@@ -43,6 +43,8 @@ EXEMPT: dict[str, str] = {
     "setup": "interactive setup that writes ract.yaml; it asks questions, it does not report a result",
     "undo": "changes files (restores them); its output is a status line",
     "redo": "changes files (reapplies an undo); its output is a status line",
+    "sketch": "runs a model turn and holds its change; its output is the run's screen and the held id",
+    "promote": "changes files (applies a held change after its gates and review); its output is for people",
     "trust": "changes the trust store (adds or removes trust); its output is a list for people",
     "rename": "changes files (a project-wide rename); its preview output is a diff for people",
     "docs": "writes documentation files into the workspace",

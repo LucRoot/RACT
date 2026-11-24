@@ -10,6 +10,67 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `ract sketch "<description>"` makes a change as a sketch.
+  It runs one turn with the purpose and checks of a new
+  built-in `sketch` playbook added to the description; the
+  playbook's roles are not routed yet. The steps run in their
+  own worktrees as in any run, but the change is held: it is
+  not reviewed or applied, the operator's files are not
+  touched, the commit is kept under `refs/ract/held/<id>`,
+  and the change is listed in the user state folder with the
+  label `unverified`, which the `unverified` ship gate reads.
+  Each held step says so with a `notice` event. Without a
+  terminal it is refused unless `--yolo` is given, and a run
+  that cannot use step worktrees (no git repository, or
+  `substrate_loop: false`) is refused before it writes. An
+  answer step in a sketch does not see the held change.
+- `ract promote <id>` takes the gates of the project's own
+  `ract.ship.yaml`, read from the live project and trusted.
+  It refuses (exit 1) when a file the held change touches is
+  no longer as it was at the change's base, so a change is
+  never applied onto a different version of its files; an
+  edit to another file does not block it. It runs the
+  built-in gates on a full local clone of the repository,
+  made for each promote with
+  `git clone --no-local --no-hardlinks` and removed after,
+  which may be slow on a large repository. The clone's
+  remote is removed, so it has no link back to the live
+  `.git`, and every git call on it runs without the user's
+  or the system's git configuration and with LFS smudging
+  off, so a held `.gitattributes` cannot start a filter
+  driver. The gates run once on the held change and once on
+  its base. A finding counts unless the base has the same
+  finding (the same id, severity, category, evidence and
+  every other field), and a gate that newly fails or newly
+  does not run counts. A held change is not run before
+  review: command gates, repository adapter gates and the
+  coverage and mutation gates are not run, which leaves the
+  change unverified. The `unverified` gate is left out and
+  named, since the change being promoted is a held one. A
+  change that edits `ract.yaml`, `ract.ship.yaml` or a
+  `.gitattributes` file runs no gate and stays unverified,
+  since those choose what runs. When every blocking gate passes, the change goes
+  through the per-hunk review and the digest-checked apply
+  of a normal run; `--yolo` skips the review, never the
+  gates. The gates judge the whole change: when the review
+  keeps only part of it, that part is not gated on its own,
+  the screen says so, and the record keeps each hunk's
+  answer. When the review keeps nothing, or nothing can be
+  applied, the change stays held (exit 1). Without a
+  terminal it is refused unless `--yolo` is given. A change
+  whose blocking gates did not pass is applied only with
+  `--accept-unverified --reason "<text>"`, by a person at a
+  terminal; this is refused headless and under `--yolo`
+  (exit 3), needs a reason (exit 2), and is recorded in
+  `promotions.jsonl` in the state folder before anything is
+  applied. A promote claims the held change under a lock
+  first, so two promotes of one change cannot both go
+  through. `ract promote <id> --drop` removes a held change,
+  its ref and any claim on it, records `dropped` in
+  `promotions.jsonl`, and applies nothing; it works without
+  a terminal. The `unverified` gate's hint names both
+  commands. The provenance sidecars do not carry the
+  `unverified` label.
 - `ract release create` can require an approved ship report.
   `ract release create` publishes a release to GitHub when a
   person runs it; this check is opt-in and off by default. The
