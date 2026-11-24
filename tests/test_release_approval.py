@@ -132,6 +132,8 @@ class _Watch:
             "tag_name": "v1.0.0",
             "html_url": "https://example.invalid/r/1",
         }
+        # No tag of that name on GitHub unless a test says so.
+        self.client.tag_commit.return_value = None
         self.client_cls = MagicMock(return_value=self.client)
         monkeypatch.setattr(cli, "GitHubReleaseClient", self.client_cls)
         self.network: list[str] = []
@@ -667,3 +669,185 @@ def test_the_refusal_is_plain_under_no_color(
     err = capsys.readouterr().err
     assert "\x1b" not in err
     assert "no ship report" in " ".join(err.split())
+
+
+# ------------------------------------------------- an existing tag
+
+
+def _approved_with_old_tag(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> Path:
+    """An approved second commit, with v1.0.0 already on the first."""
+    _signing_key(monkeypatch)
+    root = _repo(tmp_path, _ON)
+    _git(root, "tag", "v1.0.0")
+    (root / "more.txt").write_text("more", encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "second")
+    _approve(root, _report(root))
+    return root
+
+
+def test_a_local_tag_on_another_commit_is_refused(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root = _approved_with_old_tag(tmp_path, monkeypatch)
+    monkeypatch.chdir(root)
+    watch = _Watch(monkeypatch)
+    assert _create() == ship_report.EXIT_FAILED
+    watch.client.create_release.assert_not_called()
+    assert "already names another commit" in _said(capsys)
+
+
+def test_a_github_tag_on_another_commit_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _signing_key(monkeypatch)
+    root = _repo(tmp_path, _ON)
+    _approve(root, _report(root))
+    monkeypatch.chdir(root)
+    watch = _Watch(monkeypatch)
+    watch.client.tag_commit.return_value = "b" * 40
+    assert _create() == ship_report.EXIT_FAILED
+    watch.client.tag_commit.assert_called_once_with("v1.0.0")
+    watch.client.create_release.assert_not_called()
+
+
+def test_a_github_tag_on_the_checked_commit_is_released(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _signing_key(monkeypatch)
+    root = _repo(tmp_path, _ON)
+    _approve(root, _report(root))
+    monkeypatch.chdir(root)
+    watch = _Watch(monkeypatch)
+    watch.client.tag_commit.return_value = _head(root)
+    assert _create() == 0
+    watch.client.tag_commit.assert_called_once_with("v1.0.0")
+    watch.client.create_release.assert_called_once()
+
+
+def test_a_failed_tag_read_is_refused(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from ract.github_release import GitHubReleaseError
+
+    _signing_key(monkeypatch)
+    root = _repo(tmp_path, _ON)
+    _approve(root, _report(root))
+    monkeypatch.chdir(root)
+    watch = _Watch(monkeypatch)
+    watch.client.tag_commit.side_effect = GitHubReleaseError("down", 500)
+    assert _create() == 2
+    watch.client.create_release.assert_not_called()
+    assert "the tag could not be checked" in _said(capsys)
+
+
+def test_the_existing_tag_refusal_is_plain_under_no_color(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("NO_COLOR", "1")
+    root = _approved_with_old_tag(tmp_path, monkeypatch)
+    monkeypatch.chdir(root)
+    _Watch(monkeypatch)
+    assert _create() == ship_report.EXIT_FAILED
+    err = capsys.readouterr().err
+    assert "\x1b" not in err
+    assert "already names another commit" in " ".join(err.split())
+
+
+class _Reply:
+    def __init__(self, status: int, body: Any) -> None:
+        self.status_code = status
+        self._body = body
+        self.text = json.dumps(body)
+
+    def json(self) -> Any:
+        return self._body
+
+
+def _fake_github(
+    monkeypatch: pytest.MonkeyPatch, replies: dict[str, _Reply]
+) -> list[str]:
+    from ract import egress_ledger
+
+    asked: list[str] = []
+
+    class Fake:
+        def __enter__(self) -> "Fake":
+            return self
+
+        def __exit__(self, *exc: Any) -> None:
+            return None
+
+        def get(self, url: str) -> _Reply:
+            asked.append(url)
+            for tail, reply in replies.items():
+                if url.endswith(tail):
+                    return reply
+            return _Reply(404, {})
+
+    monkeypatch.setattr(egress_ledger, "client", lambda kind, **k: Fake())
+    return asked
+
+
+def test_the_client_reads_a_lightweight_tag(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ract.github_release import GitHubReleaseClient
+
+    body = {"object": {"type": "commit", "sha": "c" * 40}}
+    asked = _fake_github(monkeypatch, {"/git/ref/tags/v1": _Reply(200, body)})
+    assert GitHubReleaseClient("t", "o", "r").tag_commit("v1") == "c" * 40
+    assert len(asked) == 1
+
+
+def test_the_client_follows_an_annotated_tag(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ract.github_release import GitHubReleaseClient
+
+    ref = {"object": {"type": "tag", "sha": "d" * 40}}
+    tag = {"object": {"type": "commit", "sha": "e" * 40}}
+    _fake_github(
+        monkeypatch,
+        {
+            "/git/ref/tags/v1": _Reply(200, ref),
+            "/git/tags/" + "d" * 40: _Reply(200, tag),
+        },
+    )
+    assert GitHubReleaseClient("t", "o", "r").tag_commit("v1") == "e" * 40
+
+
+def test_the_client_says_none_for_a_missing_tag(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ract.github_release import GitHubReleaseClient
+
+    _fake_github(monkeypatch, {})
+    assert GitHubReleaseClient("t", "o", "r").tag_commit("v1") is None
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        _Reply(500, {"message": "down"}),
+        _Reply(200, {"object": "not a mapping"}),
+        _Reply(200, [{"ref": "refs/tags/v1x"}]),
+    ],
+)
+def test_the_client_refuses_a_tag_read_it_cannot_trust(
+    monkeypatch: pytest.MonkeyPatch, reply: _Reply
+) -> None:
+    from ract.github_release import GitHubReleaseClient, GitHubReleaseError
+
+    _fake_github(monkeypatch, {"/git/ref/tags/v1": reply})
+    with pytest.raises(GitHubReleaseError):
+        GitHubReleaseClient("t", "o", "r").tag_commit("v1")

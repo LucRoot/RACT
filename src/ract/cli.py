@@ -3506,6 +3506,46 @@ def _release_tree_moved(root: Path, commit: str) -> bool:
     return _head_commit(root) != commit or _tree_dirty(root)
 
 
+def _release_local_tag(root: Path, tag: str) -> str | None:
+    """The commit a local ``refs/tags/<tag>`` names, "" when git cannot
+    say, or None when there is no such tag."""
+    import subprocess
+
+    from ract.ship_report import _git
+
+    ref = f"refs/tags/{tag}^{{commit}}"
+    try:
+        done = _git(root, "rev-parse", "-q", "--verify", ref)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    if done.returncode == 1 and not done.stdout.strip():
+        return None
+    if done.returncode != 0:
+        return ""
+    return done.stdout.decode("ascii", "replace").strip()
+
+
+def _release_moved_refusal() -> int:
+    _release_say(
+        "release refused: the working tree is not clean, or HEAD "
+        "moved, after the approval was checked (exit 1); "
+        "nothing was sent."
+    )
+    return 1
+
+
+def _release_tag_refusal(tag: str, where: str) -> int:
+    from ract.ship_cli import _shown
+
+    _release_say(
+        f"release refused: the tag {_shown(tag)} already names another "
+        f"commit {where}, and a release of an existing tag is made on "
+        "that commit, not the one that was approved (exit 1); "
+        "nothing was sent."
+    )
+    return 1
+
+
 def _release_command(args: list[str]) -> int:
     """Handle 'ract release list' and 'ract release create ...'.
 
@@ -3570,24 +3610,48 @@ def _release_command(args: list[str]) -> int:
         )
         return 1
 
-    root: Path | None = None
+    from ract.ship_cli import _shown
+
+    checked = Path.cwd()
     verified: str | None = None
     if parsed.action == "create":
         refused, root, verified = _release_approval_gate(config, parsed.config)
         if refused is not None:
             return refused
-        # Right before the release is sent: the tree must still be the
-        # commit that was checked, with nothing changed or added.
-        if verified is not None and _release_tree_moved(root, verified):
-            _release_say(
-                "release refused: the working tree is not clean, or HEAD "
-                "moved, after the approval was checked (exit 1); "
-                "nothing was sent."
-            )
-            return 1
+        if verified is not None:
+            local = _release_local_tag(root, parsed.tag)
+            if local == "":
+                _release_say(
+                    "release refused: the tag could not be checked in "
+                    "this repository (exit 2); nothing was sent."
+                )
+                return 2
+            if local is not None and local != verified:
+                return _release_tag_refusal(parsed.tag, "in this repository")
+            if _release_tree_moved(root, verified):
+                return _release_moved_refusal()
+            checked = root
 
     try:
         client = GitHubReleaseClient(token, owner, repo)
+        if verified is not None:
+            # A tag GitHub already has keeps its commit, whatever
+            # target_commitish says; one read, refused if it fails.
+            try:
+                remote = client.tag_commit(parsed.tag)
+            except GitHubReleaseError as exc:
+                _release_say(
+                    "release refused: the tag could not be checked on "
+                    f"GitHub: {_shown(exc.message)} (exit 2); "
+                    "nothing was sent."
+                )
+                return 2
+            if remote is not None and remote != verified:
+                return _release_tag_refusal(parsed.tag, "on GitHub")
+            # Right before the release is sent: the tree must still be
+            # the commit that was checked, with nothing changed or added.
+            if _release_tree_moved(checked, verified):
+                return _release_moved_refusal()
         if parsed.action == "list":
             releases = client.list_releases()
             if not releases:

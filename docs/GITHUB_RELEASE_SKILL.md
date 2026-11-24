@@ -85,6 +85,16 @@ but never off. A value other than `true` or `false`, an entry
 with other keys, or a user file that cannot be read stops the
 release with exit 2.
 
+The user setting is the control; the project setting is
+advisory. A config file outside the project can name the same
+repository with `--config`, and then the project's setting is
+not read, so only the user setting holds in every case. The user
+setting is read from the user config folder that the
+environment names (`APPDATA` on Windows, `XDG_CONFIG_HOME`
+elsewhere). RACT trusts the environment it runs in, as it does
+for the tier-3 user rules in the same file: whoever can change
+that environment can point RACT at another folder.
+
 The project is the folder of the `ract.yaml` that was loaded
 (the one `--config` names, or `ract.yaml` in the current
 folder). If the project in the current folder turns the check
@@ -103,6 +113,13 @@ of that fails, the release stops before any GitHub call:
 - exit 1: the report is stale, changed or made from a dirty tree;
 - exit 3: there is no signed approval that verifies.
 
+GitHub keeps the commit of a tag that already exists, so the
+tag is checked too. If the tag exists in this repository, or on
+GitHub (one read through the same client), on a commit other
+than the checked one, the release stops with exit 1. If that
+read fails, the release stops with exit 2; a failed read is
+never taken to mean the tag is absent.
+
 Right before the release is sent, the tree is checked again: if
 HEAD moved or any file is changed or added, the release stops
 with exit 1. The release is then sent with `target_commitish`
@@ -112,8 +129,10 @@ The approval covers the commit and the ship report. It does not
 cover the `--asset` files: they are read from disk as they are
 when you run the command.
 
-The check makes no network call and runs no `git push` or
-`git tag`. `ract release list` is not checked.
+The approval check makes no network call; the tag read above is
+the only GitHub call before the release is sent. Nothing here
+runs `git push` or `git tag`. `ract release list` is not
+checked.
 
 ## Error handling
 

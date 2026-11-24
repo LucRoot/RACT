@@ -87,8 +87,15 @@ approval check is opt-in and off by default: when
 `ract.yaml` or in the user's own `config.yaml`, it runs the
 `ract ship verify --require-approval` check on the loaded
 project's newest report and stops before any GitHub call unless
-it passes; it then pins the release to the checked commit. The
-approval covers the commit and the report, not the asset files
+it passes; it then pins the release to the checked commit and
+refuses a tag that already names another commit, here or on
+GitHub. The approval covers the commit and the report, not the
+asset files. The user setting is the control and the project
+setting is advisory, since a config file outside the project
+can name the same repository. The user setting is read from the
+user config folder that the environment names (`APPDATA` or
+`XDG_CONFIG_HOME`); RACT trusts the environment it runs in, the
+same boundary as the tier-3 user rules
 (docs/GITHUB_RELEASE_SKILL.md).
 
 ## Alternatives Considered

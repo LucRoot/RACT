@@ -30,9 +30,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   Right before the release is sent the tree is checked again,
   and a moved HEAD or any changed or added file stops it with
   exit 1. The release is sent with `target_commitish` set to
-  the checked commit. The approval covers the commit and the
-  report, not the asset files. The check makes no network call
-  and runs no `git push` or `git tag`; `ract release list` is
+  the checked commit, and a tag that already names another
+  commit, in the repository or on GitHub (one read through the
+  same client), stops it with exit 1; a failed read stops it
+  with exit 2. The approval covers the commit and the report,
+  not the asset files. The user setting is the control and the
+  project setting is advisory; the user setting is read from
+  the folder the environment names, and RACT trusts its
+  environment. The approval check makes no network call, and
+  nothing runs `git push` or `git tag`; `ract release list` is
   not checked.
 
 - Protected files and a locked check. Paths are judged the way the file system reads them (links,
