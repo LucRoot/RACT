@@ -249,9 +249,14 @@ def before_request(
             "so the model request was denied; nothing was sent"
         ) from exc
     _record(BEFORE_REQUEST, event, results)
-    ask = question or hook_system.ask_operator
+    ask = question or hook_system.operator_ask("model_request_ask")
     action = f"model request {request['request_id']} (attempt {attempt})"
-    settled = settle_failures(results, kind=MODEL_HOOK, action=action, ask=ask)
+    settled = settle_failures(
+        results,
+        kind=MODEL_HOOK,
+        action=action,
+        ask=question or hook_system.operator_ask("allow_once"),
+    )
     decision, reason = hook_system.policy_decision(settled)
     if decision == "allow":
         return

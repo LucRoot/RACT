@@ -61,6 +61,14 @@ makes it inert until the operator approves it again.
   repository chose, and the sandbox allowlist are trust items. A change to any
   of them makes the repository untrusted until `ract trust` or a "run once"
   answer at a terminal; the prompt lists every item, escaped.
+- **Notify hooks at the terminal.** A notify hook on `approval.requested`
+  runs just before RACT asks you for an approval. RACT never takes a
+  hook's output as an answer; before each question it stops the hook's
+  own process tree and clears the input waiting at the console. A hook is
+  a program you trusted, running as you: a process it starts outside
+  RACT's control, such as through the system's own services, can still
+  act on the console, including typing an answer, and RACT cannot prevent
+  that. Only trust notify hooks you would trust to type at your terminal.
 - **Instruction files.** RACT puts two kinds of repository file in front of
   the model as instructions: the planning prompt (`<prompts_dir>/manager.txt`)
   and the skill the config names (`.ract/skills/<name>.json`). A planning

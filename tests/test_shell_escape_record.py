@@ -482,7 +482,7 @@ def test_the_paste_flag_is_cleared_by_a_policy_hook_flush(
     monkeypatch.setattr(sys.stdout, "isatty", lambda: True, raising=False)
     replies = iter(["y"])
     monkeypatch.setattr(console_interrupt, "read_line", lambda prompt="": next(replies))
-    assert hook_system.ask_operator("Allow? [y/N]: ") is True
+    assert hook_system.ask_operator("Allow? [y/N]: ", kind="policy_ask") is True
     session.run()
     assert session._burst_open is False, "the paste flag outlived the flush"
     records = _records(tmp_path)

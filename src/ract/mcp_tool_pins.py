@@ -645,6 +645,9 @@ class ToolPins:
         )
         answer = None
         if self.ask is not None and _can_ask(self.ask):
+            from ract import approval_notice  # noqa: PLC0415
+
+            approval_notice.requested("mcp_tools")
             width = _width()
             out = _paragraph(self._intro(server, first), width)
             if total > 1:

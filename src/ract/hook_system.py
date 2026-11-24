@@ -5,9 +5,10 @@ import json
 import os
 import re
 import subprocess
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Callable, Dict, List
 
 from ract.manager import Plan, Step
 
@@ -254,28 +255,40 @@ def _drop_typed_ahead() -> None:
         print(f"[hooks] could not drop typed-ahead input: {exc}", flush=True)
 
 
-def ask_operator(question: str) -> bool | None:
+def ask_operator(question: str, *, kind: str) -> bool | None:
     """A policy hook's ask, put to the operator at a real terminal (V7-17).
 
     Returns the answer, or None when no one can be asked (no terminal, or a run
     that reports to a caller: headless, a session's event stream). It never reads
     a mode, a plan approval or an earlier answer: an ask is a question of its own,
-    and keys typed before it is shown are dropped.
+    and keys typed before it is shown are dropped. When it is asked, the run's
+    notify hooks hear ``approval.requested`` with *kind* first.
     """
     import sys  # noqa: PLC0415
 
-    from ract import turn_context  # noqa: PLC0415
+    from ract import approval_notice, turn_context  # noqa: PLC0415
 
     if turn_context.has_reporter() or not (sys.stdin.isatty() and sys.stdout.isatty()):
         return None
-    from ract.console_interrupt import read_answer  # noqa: PLC0415
+    from ract import console_interrupt  # noqa: PLC0415
 
+    approval_notice.requested(kind)
+    read_answer = console_interrupt.read_answer
     _drop_typed_ahead()
     try:
         # The one question reader: a first Ctrl-C never answers for the operator.
         return read_answer(question).strip().lower() in ("y", "yes")
     except EOFError:
         return False
+
+
+def operator_ask(kind: str) -> Callable[[str], bool | None]:
+    """``ask_operator`` for one kind of question, as a one-argument ask."""
+
+    def ask(question: str) -> bool | None:
+        return ask_operator(question, kind=kind)
+
+    return ask
 
 
 def _turn_cancelled() -> bool:
@@ -296,15 +309,25 @@ def _run_bounded(
     cwd: Any = None,
     cancelled: Any = _turn_cancelled,
     on_start: Any = None,
+    deadline: float | None = None,
 ) -> tuple[int, str, str, str]:
     """Run *command* keeping at most the output cap of each stream (P2: bounded memory).
 
     The last item names the stream that went past its cap (``out`` or
     ``err``), or is empty when neither did.
 
+    *deadline* (a ``time.monotonic`` value) bounds the whole call: the wait
+    for the process and the wait for its output after it is stopped. Output
+    still open at the deadline (a process outside the tree holding the
+    pipe) is not waited for.
+
     The hook gets no terminal: stdin is empty (or *stdin_bytes*, after which it
-    is closed), and it runs in a session of its own (POSIX) or with no console
-    (Windows), so it cannot type into a later prompt. A process that prints
+    is closed), and it runs in a session of its own (POSIX) or in a console of
+    its own that has no window (Windows), not RACT's. (With no console at all,
+    each console program it started would open a visible window of its own.)
+    A program that reaches for RACT's console on its own (it
+    can attach to it on Windows) is not stopped by this; a caller that asks
+    a question after a hook drops the pending input first. A process that prints
     past the cap (*out_limit* and *err_limit* bytes, by default the hook output
     cap) is stopped and the result says so. When it ends, is stopped, times out
     (*timeout* seconds, ``TimeoutExpired``) or its turn is cancelled
@@ -314,7 +337,6 @@ def _run_bounded(
     when given, is called once the process exists (it must not raise).
     """
     import threading  # noqa: PLC0415
-    import time  # noqa: PLC0415
 
     from ract.executor import process_group  # noqa: PLC0415
 
@@ -387,10 +409,19 @@ def _run_bounded(
     ]
     for reader in readers:
         reader.start()
-    deadline = time.monotonic() + wait_for
+    until = time.monotonic() + wait_for
+    if deadline is not None:
+        until = min(until, deadline)
+
+    def join_wait(cap: float) -> float:
+        """At most *cap* seconds, and never past the caller's deadline."""
+        if deadline is None:
+            return cap
+        return max(0.0, min(cap, deadline - time.monotonic()))
+
     try:
         while True:
-            remaining = deadline - time.monotonic()
+            remaining = until - time.monotonic()
             try:
                 returncode = proc.wait(
                     timeout=max(0.0, min(_CANCEL_POLL_SECONDS, remaining))
@@ -400,15 +431,15 @@ def _run_bounded(
                 if cancelled is not None and cancelled():
                     stop_tree()
                     raise HookInterrupted() from None
-                if time.monotonic() >= deadline:
+                if time.monotonic() >= until:
                     stop_tree()
                     raise
     finally:
         for reader in readers:
-            reader.join(timeout=1)
+            reader.join(timeout=join_wait(1))
         stop_tree()
         for reader in readers:
-            reader.join(timeout=5)
+            reader.join(timeout=join_wait(5))
         if not any(reader.is_alive() for reader in readers):
             for stream in (proc.stdout, proc.stderr):
                 if stream is not None:
@@ -537,11 +568,17 @@ class HookManager:
         event: Dict[str, Any] | None = None,
         body: str | None = None,
         on: str | None = None,
+        budget: float | None = None,
     ) -> List[Dict[str, Any]]:
         """Execute every hook for the given phase.
 
         In the notify phase only the hooks whose ``on`` key is *on* run; a
         refused notify file is still reported, since its event cannot be read.
+
+        With *budget* (seconds), all the hooks of this call share that much
+        time, the wait for each hook's output after it is stopped included:
+        each is stopped when it runs out, and a hook not started by then is
+        skipped, with a result that says so.
 
         Each result has the exit code and the kept output (capped and redacted). A
         refused hook file is a result with ``returncode`` -2 and the reason, and is
@@ -559,6 +596,7 @@ class HookManager:
 
         results: List[Dict[str, Any]] = []
         host_env = dict(os.environ)
+        deadline = None if budget is None else time.monotonic() + max(0.0, budget)
 
         for hook in self._load_hooks(phase):
             if phase == NOTIFY and "refused" not in hook and hook.get("on") != on:
@@ -616,9 +654,26 @@ class HookManager:
             interrupted = False
             observer = not policy and phase in OBSERVER_PHASES
             limit = self.observer_timeout if observer else HOOK_TIMEOUT_SECONDS
+            if deadline is not None:
+                # One time budget for every hook of this call: what is left.
+                left = deadline - time.monotonic()
+                if left <= 0.05:
+                    result.update(
+                        returncode=-2,
+                        stdout="",
+                        stderr="not run: skipped, the time for these hooks was used up",
+                        failure="skipped: the time for these hooks was used up",
+                    )
+                    results.append(result)
+                    continue
+                limit = min(limit, left)
             try:
                 returncode, stdout, stderr, over = _run_bounded(
-                    hook["command"], hook_env, stdin_bytes=stdin_bytes, timeout=limit
+                    hook["command"],
+                    hook_env,
+                    stdin_bytes=stdin_bytes,
+                    timeout=limit,
+                    deadline=deadline,
                 )
             except subprocess.TimeoutExpired:
                 returncode, stderr = -1, f"timed out after {limit:g}s"

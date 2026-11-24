@@ -235,7 +235,10 @@ def test_the_override_is_terminal_only_and_refused_headless(
 
     # No terminal (pytest has none): the default question asks no one, and
     # --yolo's approval does not answer it.
-    assert hook_system.ask_operator("Allow it this once? [y/N] ") is None
+    assert (
+        hook_system.ask_operator("Allow it this once? [y/N] ", kind="allow_once")
+        is None
+    )
     headless = _execute(hooks, approval=always_yes)
     assert not headless.is_ok() and "exited 3" in (headless.error or "")
     assert _kinds(events, "extension.allowed_once") == []
