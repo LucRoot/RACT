@@ -49,6 +49,72 @@ PROTOCOL_VERSION = "2026-07-28"
 MAX_REPLY_BYTES = 8 * 1024 * 1024
 # How much of a server's own error message is kept.
 MAX_SERVER_MESSAGE_CHARS = 500
+# V7-R02: what is kept of a stdio server's stderr; past it the server is stopped.
+MAX_MCP_STDERR_BYTES = 64 * 1024
+# A stdio server gets this long per call before its whole process tree is stopped.
+MCP_STDIO_TIMEOUT_SECONDS = 60.0
+
+
+class _ServerOverCap(Exception):
+    """A stdio server printed past a cap and was stopped; args[0] names the stream."""
+
+
+def _run_server(
+    argv: list[str],
+    *,
+    input: str,
+    env: dict[str, str],
+    cwd: Path | None,
+    timeout: float,
+) -> subprocess.CompletedProcess[str]:
+    """Run one stdio server call, bounded in time and size (V7-R02).
+
+    The server is started as a process group (a job on Windows), its output
+    is read with a cap (``MAX_REPLY_BYTES`` of output, ``MAX_MCP_STDERR_BYTES``
+    of errors), and it is stopped, with every process it started, when it
+    ends, times out (``TimeoutExpired``), is interrupted with its turn
+    (``HookInterrupted``) or prints past a cap (``_ServerOverCap``).
+    """
+    from ract.hook_system import _run_bounded  # noqa: PLC0415
+
+    returncode, stdout, stderr, over = _run_bounded(
+        argv,
+        env,
+        stdin_bytes=input.encode("utf-8"),
+        timeout=timeout,
+        out_limit=MAX_REPLY_BYTES,
+        err_limit=MAX_MCP_STDERR_BYTES,
+        cwd=cwd,
+    )
+    if over:
+        raise _ServerOverCap(over)
+    return subprocess.CompletedProcess(argv, returncode, stdout, stderr)
+
+
+def _bounded_lines(chunks: Any) -> Any:
+    """Text lines of a byte stream, reading at most ``MAX_REPLY_BYTES``; None once past it."""
+    received = 0
+    buffer = bytearray()
+    for chunk in chunks:
+        received += len(chunk)
+        if received > MAX_REPLY_BYTES:
+            yield None
+            return
+        buffer += chunk
+        while True:
+            end = buffer.find(b"\n")
+            if end < 0:
+                break
+            line = bytes(buffer[:end])
+            del buffer[: end + 1]
+            yield line.decode("utf-8", errors="replace").rstrip("\r")
+    if buffer:
+        yield bytes(buffer).decode("utf-8", errors="replace")
+
+
+def _over_cap() -> str:
+    return f"the MCP server's reply is over {MAX_REPLY_BYTES} bytes and is not read"
+
 
 _CREDENTIAL_NAME = (
     "key",
@@ -201,14 +267,22 @@ def input_request_refusal(result: dict[str, Any]) -> str:
     )
 
 
+def _same_id(answered: Any, request_id: Any) -> bool:
+    """True only for the very id sent: same type and value (1.0 and True are not 1)."""
+    return type(answered) is type(request_id) and answered == request_id
+
+
 def interpret_reply(messages: list[Any], request_id: int) -> tuple[Any, str | None]:
     """The result of request *request_id* among a server's reply messages.
 
     ``(result, None)`` on success, ``(None, reason)`` otherwise. A
     notification is skipped. A request the server sends to RACT (other than
-    ``ping``) ends the call: RACT answers none. A result whose ``resultType``
-    is ``input_required`` is refused with the reason; an unknown result type
-    is refused as invalid; no ``resultType`` counts as complete.
+    ``ping``) ends the call: RACT answers none. A response whose id is not
+    exactly the one sent (V7-R02: same type and value, so ``1.0`` and
+    ``true`` never match ``1``) ends the call too. A result whose
+    ``resultType`` is ``input_required`` is refused with the reason; an
+    unknown result type is refused as invalid; no ``resultType`` counts as
+    complete.
     """
     for message in messages:
         if not isinstance(message, dict):
@@ -221,7 +295,12 @@ def interpret_reply(messages: list[Any], request_id: int) -> tuple[Any, str | No
                     "RACT answers no request from a server, so the call is refused"
                 )
             continue
-        if message.get("id") != request_id:
+        if not _same_id(message.get("id"), request_id):
+            if "result" in message or "error" in message:
+                return None, (
+                    "the MCP server sent no response to the request: its answer "
+                    "is for another request id"
+                )
             continue
         if "error" in message:
             error = message.get("error")
@@ -487,7 +566,11 @@ class McpAdapter:
         data = result.unwrap()
         content = data.get("content", [])
         if not isinstance(content, list):
-            content = []
+            return _failed(
+                "the MCP server's content is not a list of objects",
+                "MCP tool call returns content.",
+                "mcp_adapter.call_tool",
+            )
         return Rooted(
             value=McpToolResult(
                 tool=name,
@@ -529,6 +612,7 @@ class StdioMcpClient(McpAdapter):
             else cut_env_to_declaration(dict(os.environ), Permissions(), {})
         )
         self.cwd = Path(cwd) if cwd else None
+        self.timeout_seconds = MCP_STDIO_TIMEOUT_SECONDS
         self._request_id = 0
 
     def _next_id(self) -> int:
@@ -538,6 +622,8 @@ class StdioMcpClient(McpAdapter):
     def _rpc(
         self, method: str, params: dict[str, Any] | None = None
     ) -> Rooted[dict[str, Any]]:
+        from ract.hook_system import HookInterrupted  # noqa: PLC0415
+
         request_id = self._next_id()
         payload = {
             "jsonrpc": "2.0",
@@ -547,16 +633,38 @@ class StdioMcpClient(McpAdapter):
         }
         where = "mcp_adapter.stdio"
         try:
-            proc = subprocess.run(
+            proc = _run_server(
                 [self.command, *self.args],
                 input=json.dumps(payload) + "\n",
-                capture_output=True,
-                text=True,
                 env=self.env,
                 cwd=self.cwd,
-                timeout=60,
+                timeout=self.timeout_seconds,
             )
-        except (subprocess.TimeoutExpired, FileNotFoundError, OSError) as exc:
+        except subprocess.TimeoutExpired:
+            return _failed(
+                f"the MCP server timed out after {self.timeout_seconds:g}s and was "
+                "stopped with every process it started",
+                "MCP server process answers in time.",
+                where,
+            )
+        except _ServerOverCap as over:
+            stream = over.args[0] if over.args else "out"
+            return _failed(
+                f"the MCP server printed more than {MAX_MCP_STDERR_BYTES} bytes of "
+                "errors, so it was stopped"
+                if stream == "err"
+                else f"the MCP server's output is over {MAX_REPLY_BYTES} bytes and "
+                "is not read; it was stopped",
+                "MCP server returns valid JSON-RPC.",
+                where,
+            )
+        except HookInterrupted:
+            return _failed(
+                "the MCP server was stopped because the turn was interrupted",
+                "MCP server process answers in time.",
+                where,
+            )
+        except (OSError, ValueError) as exc:
             return _failed(str(exc), "MCP server process is reachable.", where)
         if proc.returncode != 0:
             return _failed(
@@ -567,12 +675,8 @@ class StdioMcpClient(McpAdapter):
                 where,
             )
         out = proc.stdout or ""
-        if len(out) > MAX_REPLY_BYTES:
-            return _failed(
-                f"the MCP server's reply is over {MAX_REPLY_BYTES} bytes and is not read",
-                "MCP server returns valid JSON-RPC.",
-                where,
-            )
+        if len(out.encode("utf-8", errors="replace")) > MAX_REPLY_BYTES:
+            return _failed(_over_cap(), "MCP server returns valid JSON-RPC.", where)
         messages: list[Any] = []
         for line in out.splitlines():
             line = line.strip()
@@ -744,16 +848,11 @@ class SseMcpClient(McpAdapter):
             response.raise_for_status()
             return [], f"the MCP server answered HTTP {status}"
         messages: list[Any] = []
-        size = 0
         if "application/json" in content_type:
             chunks: list[str] = []
-            for line in response.iter_lines():
-                size += len(line) + 1
-                if size > MAX_REPLY_BYTES:
-                    return (
-                        [],
-                        f"the MCP server's reply is over {MAX_REPLY_BYTES} bytes and is not read",
-                    )
+            for line in _bounded_lines(response.iter_bytes()):
+                if line is None:
+                    return [], _over_cap()
                 chunks.append(line)
             try:
                 messages.append(json.loads("\n".join(chunks)))
@@ -762,13 +861,9 @@ class SseMcpClient(McpAdapter):
         else:
             if hasattr(response, "raise_for_status"):
                 response.raise_for_status()
-            for line in response.iter_lines():
-                size += len(line) + 1
-                if size > MAX_REPLY_BYTES:
-                    return (
-                        [],
-                        f"the MCP server's reply is over {MAX_REPLY_BYTES} bytes and is not read",
-                    )
+            for line in _bounded_lines(response.iter_bytes()):
+                if line is None:
+                    return [], _over_cap()
                 line = line.strip()
                 if not line.startswith("data:"):
                     continue
@@ -1091,7 +1186,46 @@ class McpToolRegistry:
                         "at a terminal to review it"
                     ),
                 )
-        return adapter.call_tool(tool_name, arguments)
+        # V7-R02: a server that crashes, times out, cannot be reached or gives
+        # a malformed, oversized or misaddressed answer denies the call, and
+        # the denial is recorded. A tool that answers with isError is not a
+        # failure of the server: the model sees that answer.
+        try:
+            result: Any = adapter.call_tool(tool_name, arguments)
+        except Exception as exc:  # noqa: BLE001 -- an adapter that raises is a failure
+            result = _failed(
+                f"the MCP server's client failed ({type(exc).__name__})",
+                f"MCP server '{server_name}' answers the call.",
+                "mcp_tool_registry.call_tool",
+            )
+        if not isinstance(result, Rooted):
+            result = _failed(
+                "the MCP server's client gave no result",
+                f"MCP server '{server_name}' answers the call.",
+                "mcp_tool_registry.call_tool",
+            )
+        elif result.is_ok() and not isinstance(result.value, McpToolResult):
+            result = _failed(
+                "the MCP server's client gave a result that is not a tool result",
+                f"MCP server '{server_name}' answers the call.",
+                "mcp_tool_registry.call_tool",
+            )
+        if not result.is_ok():
+            from ract.extension_failure import MCP_SERVER, record_denied  # noqa: PLC0415
+
+            failure = str(result.error or "the MCP server failed")
+            record_denied(MCP_SERVER, server_name, failure, f"tool call {tool_name}")
+            return Rooted(
+                value=None,
+                assumption=result.assumption,
+                confidence=0.0,
+                provenance=list(result.provenance),
+                error=(
+                    f"MCP server '{server_name}' failed, so the call to "
+                    f"{tool_name} was denied: {failure}"
+                ),
+            )
+        return result
 
 
 def health_check(adapter: McpAdapter) -> dict[str, Any]:

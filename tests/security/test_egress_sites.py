@@ -58,7 +58,7 @@ def test_mcp_stdio_tool_arguments_are_scanned(monkeypatch: pytest.MonkeyPatch) -
         out = json.dumps({"jsonrpc": "2.0", "id": 1, "result": {"content": []}})
         return subprocess.CompletedProcess(cmd, 0, stdout=out + "\n", stderr="")
 
-    monkeypatch.setattr(mcp_adapter.subprocess, "run", run)
+    monkeypatch.setattr(mcp_adapter, "_run_server", run)
     client = mcp_adapter.StdioMcpClient("some-server")
 
     client.call_tool("write", {"content": f"token = {KEY}"})

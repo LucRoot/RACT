@@ -101,7 +101,7 @@ def test_a_stdio_mcp_call_is_recorded() -> None:
     }
     with egress_ledger.collecting() as records:
         with patch(
-            "ract.mcp_adapter.subprocess.run",
+            "ract.mcp_adapter._run_server",
             return_value=subprocess.CompletedProcess(
                 args=["echo"],
                 returncode=0,

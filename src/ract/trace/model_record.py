@@ -61,6 +61,15 @@ class RequestRefused(ValueError):
     """
 
 
+class RequestDenied(RequestRefused):
+    """A request a before-request hook denied, or whose hooks failed (V7-R22, V7-R02).
+
+    A refusal in words like :class:`RequestRefused`, so every provider path
+    that turns a refusal into an error turns this one too; unlike it, the
+    trace has not failed: the denial is recorded and the run goes on.
+    """
+
+
 def hostile_value_reason(value: Any) -> str | None:
     """Why *value* cannot be canonically encoded, in words; None when it can.
 
@@ -295,6 +304,20 @@ MODEL_EVENT_KEYS = {
         }
     ),
     "model.response": frozenset({"finish_reason", "usage", "response_digest"}),
+    "model.hook": frozenset(
+        {
+            "phase",
+            "hook",
+            "request_id",
+            "attempt",
+            "request_digest",
+            "response_digest",
+            "verdict",
+            "reason",
+            "failure",
+            "body_given",
+        }
+    ),
 }
 
 
@@ -412,6 +435,17 @@ def record_request(
             writer.failure = f"the request could not be recorded: {exc}"
         raise
     digest = _sha256(body)
+    # V7-R22: the before-request hooks see a copy, after the digest is taken;
+    # a denial (RequestDenied) stops here, before anything is kept or sent.
+    from ract import model_hooks  # noqa: PLC0415
+
+    model_hooks.before_request(
+        provider=provider,
+        model=model,
+        attempt=attempt,
+        request_digest=digest,
+        body=body,
+    )
     kept, ref, reason, body_digest = _keep_body(body, digest)
     try:
         sink.emit(
@@ -458,15 +492,21 @@ def record_response(raw: bytes, parsed: Any) -> None:
     if not body:
         finish = "error"
     usage = _usage(body)
+    counts = {
+        "input_tokens": usage.input_tokens,
+        "output_tokens": usage.output_tokens,
+        "reported": usage.reported,
+    }
+    response_digest = _sha256(raw)
     sink.emit(
         "model.response",
         {
             "finish_reason": finish,
-            "usage": {
-                "input_tokens": usage.input_tokens,
-                "output_tokens": usage.output_tokens,
-                "reported": usage.reported,
-            },
-            "response_digest": _sha256(raw),
+            "usage": dict(counts),
+            "response_digest": response_digest,
         },
     )
+    # V7-R22: the after-request hooks observe a copy, after the record is written.
+    from ract import model_hooks  # noqa: PLC0415
+
+    model_hooks.after_request(response_digest=response_digest, usage=counts, raw=raw)

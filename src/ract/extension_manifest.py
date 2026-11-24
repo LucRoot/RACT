@@ -12,6 +12,10 @@ later. A declaration is a ``permissions`` object with five closed keys:
   environment.
 - ``executes``: whether the extension runs anything (a hook or a command
   always does; this records it).
+- ``model_body``: a before-request or after-request hook only: true when
+  it asks to receive the model request or reply text. Without it such a
+  hook gets digests, counts and names, never the text. Any other
+  extension that declares it is refused.
 
 What RACT enforces is the environment. When it starts a declared hook or
 MCP server it builds the child's environment from nothing: the names in
@@ -39,7 +43,7 @@ from typing import Any
 # A declaration is data from a repository: closed keys, short values.
 _MAX_LIST_ENTRIES = 16
 _MAX_ENTRY_CHARS = 256
-_KEYS = frozenset({"read", "write", "network", "env", "executes"})
+_KEYS = frozenset({"read", "write", "network", "env", "executes", "model_body"})
 _LIST_KEYS = frozenset({"read", "write", "network", "env"})
 _NAME = re.compile(r"^[A-Za-z0-9_.:+/*?\[\]-]{1,256}$")
 _ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
@@ -164,6 +168,8 @@ class Permissions:
     network: tuple[str, ...] = ()
     env: tuple[str, ...] = ()
     executes: bool | None = None
+    # A model-request hook asks for the request or reply text (V7-R22).
+    model_body: bool = False
 
     def summary(self) -> str:
         """The declaration in plain words, for the trust prompt and the report."""
@@ -176,6 +182,8 @@ class Permissions:
             parts.append(f"contacts {', '.join(self.network)}")
         if self.env:
             parts.append(f"receives {', '.join(self.env)}")
+        if self.model_body:
+            parts.append("receives the model request and reply text")
         if self.executes:
             parts.append("executes its command")
         elif self.executes is False:
@@ -224,6 +232,14 @@ def parse_permissions(raw: Any, *, kind: str) -> tuple[Permissions | None, str |
         values[key] = tuple(entries)
     if "executes" in raw and not isinstance(raw["executes"], bool):
         return None, f"the {kind} permissions executes is not true or false"
+    if "model_body" in raw and not isinstance(raw["model_body"], bool):
+        return None, f"the {kind} permissions model_body is not true or false"
+    if raw.get("model_body") and kind != "hook":
+        return (
+            None,
+            f"the {kind} permissions model_body is refused: only a model-request "
+            "hook can receive the model's text",
+        )
     return (
         Permissions(
             read=values.get("read", ()),
@@ -231,6 +247,7 @@ def parse_permissions(raw: Any, *, kind: str) -> tuple[Permissions | None, str |
             network=values.get("network", ()),
             env=values.get("env", ()),
             executes=raw.get("executes"),
+            model_body=bool(raw.get("model_body", False)),
         ),
         None,
     )
@@ -514,6 +531,8 @@ def state_for(
 def _hook_record(path: Path) -> dict[str, Any]:
     from ract.hook_system import HookFileRefused, read_hook_file  # noqa: PLC0415
 
+    from ract.hook_system import PHASES  # noqa: PLC0415
+
     phase = path.stem.partition("_")[0]
     record: dict[str, Any] = {
         "kind": "hook",
@@ -523,8 +542,11 @@ def _hook_record(path: Path) -> dict[str, Any]:
         "declaration": "",
         "refused": "",
     }
-    if phase not in ("pre", "post"):
-        record["refused"] = "the file name does not start with pre_ or post_"
+    if phase not in PHASES:
+        record["refused"] = (
+            "the file name does not start with pre_, post_, "
+            "before-request_ or after-request_"
+        )
         return record
     try:
         hook = read_hook_file(path, phase)

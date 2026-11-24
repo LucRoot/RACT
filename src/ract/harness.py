@@ -948,6 +948,47 @@ class Harness:
         skipped_steps: frozenset[int] = frozenset(),
         tier3_facts: str | None = None,
     ) -> Rooted[ExecutionReport]:
+        """Plan and execute the intent (see :meth:`_run`).
+
+        V7-R22: the run's model-request hooks are bound for the length of the
+        run, so every model request it makes meets them; with no hooks folder read
+        (an untrusted or minimal run) none is bound.
+        """
+        from ract import model_hooks  # noqa: PLC0415
+
+        question = getattr(getattr(self, "executor", None), "policy_question", None)
+        with model_hooks.bound(getattr(self, "hook_manager", None), question):
+            return self._run(
+                intent,
+                mode=mode,
+                pre_execute_callback=pre_execute_callback,
+                approval_callback=approval_callback,
+                memory_arena=memory_arena,
+                stream=stream,
+                stream_callback=stream_callback,
+                ask=ask,
+                plan_override=plan_override,
+                plan_approval=plan_approval,
+                skipped_steps=skipped_steps,
+                tier3_facts=tier3_facts,
+            )
+
+    def _run(
+        self,
+        intent: str,
+        *,
+        mode: str | None = None,
+        pre_execute_callback: Callable[["Plan"], None] | None = None,
+        approval_callback: Callable[["Step"], bool] | None = None,
+        memory_arena: MemoryArena | None = None,
+        stream: bool = False,
+        stream_callback: Callable[[str], None] | None = None,
+        ask: bool = False,
+        plan_override: Plan | None = None,
+        plan_approval: Callable[["Plan"], Any] | None = None,
+        skipped_steps: frozenset[int] = frozenset(),
+        tier3_facts: str | None = None,
+    ) -> Rooted[ExecutionReport]:
         """Plan and execute the intent.
 
         With *ask* the planner is skipped: the intent is one answer step,

@@ -20,10 +20,30 @@ MAX_HOOK_FILE_BYTES = 16 * 1024
 # whose stdout is longer is a denial.
 MAX_HOOK_OUTPUT_CHARS = 16 * 1024
 HOOK_TIMEOUT_SECONDS = 30
+# V7-R02, V7-R22: a model-request observer hook gets at most this long, so an
+# observer cannot stall a run (a policy hook keeps HOOK_TIMEOUT_SECONDS). A
+# hooks folder can be given a shorter limit, never a longer one.
+OBSERVER_TIMEOUT_SECONDS = 5.0
+# How often a running hook checks whether its turn was cancelled.
+_CANCEL_POLL_SECONDS = 0.2
+
+
+class HookInterrupted(Exception):
+    """A hook stopped because its turn was cancelled; the action it guarded is denied."""
+
+
 _REQUIRED_KEYS = frozenset({"phase", "name", "command"})
 _OPTIONAL_KEYS = frozenset({"can_block", "permissions"})
 _HOOK_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 DECISIONS = ("allow", "deny", "ask")
+# The hook phases. ``pre`` and ``post`` run around each step; ``before-request``
+# and ``after-request`` run around each model request (V7-R22). A hook with
+# ``can_block`` is a policy hook only in a blocking phase; elsewhere it observes.
+BEFORE_REQUEST = "before-request"
+AFTER_REQUEST = "after-request"
+PHASES = ("pre", "post", BEFORE_REQUEST, AFTER_REQUEST)
+BLOCKING_PHASES = frozenset({"pre", BEFORE_REQUEST})
+MODEL_PHASES = frozenset({BEFORE_REQUEST, AFTER_REQUEST})
 
 
 class HookFileRefused(ValueError):
@@ -127,6 +147,11 @@ def read_hook_file(path: Path, phase: str) -> Dict[str, Any]:
         permissions, refusal = parse_permissions(data["permissions"], kind="hook")
         if permissions is None:
             raise HookFileRefused(f"the hook's permissions are not readable: {refusal}")
+        if permissions.model_body and phase not in MODEL_PHASES:
+            raise HookFileRefused(
+                "the hook declares model_body, which only a before-request or "
+                "after-request hook can declare"
+            )
     return {
         "phase": phase,
         "name": name,
@@ -146,18 +171,34 @@ def _kept(text: str) -> str:
     return text
 
 
-def _decision_from(stdout: str, returncode: int) -> tuple[str, str]:
-    """A policy hook's decision and reason; anything but a clean answer is a denial."""
+def _failure_of(stdout: str, returncode: int) -> str:
+    """Why a policy hook gave no clean answer, in words; empty when it gave one.
+
+    A crash or any other non-zero exit, a timeout (exit -1), a command that
+    could not start, output past the cap, output that is not one JSON object
+    and an unknown decision are each a failure, and a failure is a denial.
+    """
+    if returncode == -1:
+        return f"the policy hook timed out after {HOOK_TIMEOUT_SECONDS}s"
     if returncode != 0:
-        return "deny", f"the policy hook exited {returncode}"
+        return f"the policy hook exited {returncode}"
     if len(stdout) > MAX_HOOK_OUTPUT_CHARS:
-        return "deny", "the policy hook printed more than the output cap"
+        return "the policy hook printed more than the output cap"
     try:
         answer = json.loads(stdout)
     except (ValueError, RecursionError):
-        return "deny", "the policy hook did not print one JSON object"
+        return "the policy hook did not print one JSON object"
     if not isinstance(answer, dict) or answer.get("decision") not in DECISIONS:
-        return "deny", "the policy hook printed no allow, deny or ask decision"
+        return "the policy hook printed no allow, deny or ask decision"
+    return ""
+
+
+def _decision_from(stdout: str, returncode: int) -> tuple[str, str]:
+    """A policy hook's decision and reason; anything but a clean answer is a denial."""
+    failure = _failure_of(stdout, returncode)
+    if failure:
+        return "deny", failure
+    answer = json.loads(stdout)
     reason = answer.get("reason", "")
     if not isinstance(reason, str):
         reason = ""
@@ -218,30 +259,79 @@ def ask_operator(question: str) -> bool | None:
         return False
 
 
-def _run_bounded(command: List[str], env: Dict[str, str]) -> tuple[int, str, str, bool]:
+def _turn_cancelled() -> bool:
+    """True once the turn this runs in was interrupted (Ctrl-C) or cancelled."""
+    from ract import turn_context  # noqa: PLC0415
+
+    return turn_context.cancelled() or turn_context.stop_requested()
+
+
+def _run_bounded(
+    command: List[str],
+    env: Dict[str, str],
+    stdin_bytes: bytes | None = None,
+    *,
+    timeout: float | None = None,
+    out_limit: int | None = None,
+    err_limit: int | None = None,
+    cwd: Any = None,
+    cancelled: Any = _turn_cancelled,
+) -> tuple[int, str, str, str]:
     """Run *command* keeping at most the output cap of each stream (P2: bounded memory).
 
-    The hook gets no terminal: stdin is empty, and it runs in a session of its own
-    (POSIX) or with no console (Windows), so it cannot type into a later prompt. A
-    hook that prints past the cap is stopped and its result says so. When it ends,
-    is stopped or times out, its whole process tree is stopped, so a child it left
-    behind neither holds the output pipes nor outlives it. Undecodable bytes are
-    replaced, never raised. A flood on stderr stops the hook as stdout would.
+    The last item names the stream that went past its cap (``out`` or
+    ``err``), or is empty when neither did.
+
+    The hook gets no terminal: stdin is empty (or *stdin_bytes*, after which it
+    is closed), and it runs in a session of its own (POSIX) or with no console
+    (Windows), so it cannot type into a later prompt. A process that prints
+    past the cap (*out_limit* and *err_limit* bytes, by default the hook output
+    cap) is stopped and the result says so. When it ends, is stopped, times out
+    (*timeout* seconds, ``TimeoutExpired``) or its turn is cancelled
+    (*cancelled* returns True, ``HookInterrupted``), its whole process tree is
+    stopped, so a child it left behind neither holds the output pipes nor
+    outlives it. Undecodable bytes are replaced, never raised.
     """
     import threading  # noqa: PLC0415
+    import time  # noqa: PLC0415
 
     from ract.executor import process_group  # noqa: PLC0415
 
-    limit = MAX_HOOK_OUTPUT_CHARS * 4 + 1  # bytes; enough for the cap in any encoding
+    default_limit = MAX_HOOK_OUTPUT_CHARS * 4 + 1  # bytes; the cap in any encoding
+    limits = {
+        "out": default_limit if out_limit is None else out_limit,
+        "err": default_limit if err_limit is None else err_limit,
+    }
+    wait_for = HOOK_TIMEOUT_SECONDS if timeout is None else timeout
     handle = process_group.spawn(
         command,
         env=env,
-        stdin=subprocess.DEVNULL,
+        cwd=cwd,
+        stdin=subprocess.DEVNULL if stdin_bytes is None else subprocess.PIPE,
         extra_creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     proc = handle.popen
+    if stdin_bytes is not None:
+        stdin_stream = proc.stdin
+
+        def feed() -> None:
+            if stdin_stream is None:
+                return
+            try:
+                stdin_stream.write(stdin_bytes)
+            except (OSError, ValueError) as exc:
+                # A hook that exits without reading its input is not a crash here.
+                print(f"[hooks] a hook did not take its input: {exc}", flush=True)
+            finally:
+                try:
+                    stdin_stream.close()
+                except (OSError, ValueError) as exc:
+                    print(f"[hooks] a hook's input did not close: {exc}", flush=True)
+
+        threading.Thread(target=feed, daemon=True).start()
     kept: Dict[str, bytearray] = {"out": bytearray(), "err": bytearray()}
     over = threading.Event()
+    overflowed: List[str] = []
     stopping = threading.Lock()
 
     def stop_tree() -> None:
@@ -259,10 +349,11 @@ def _run_bounded(command: List[str], env: Dict[str, str]) -> tuple[int, str, str
                 return
             if not chunk:
                 return
-            room = limit - len(kept[key])
+            room = limits[key] - len(kept[key])
             if room > 0:
                 kept[key] += chunk[:room]
             if len(chunk) > room:
+                overflowed.append(key)
                 over.set()
                 stop_tree()
                 return
@@ -273,11 +364,22 @@ def _run_bounded(command: List[str], env: Dict[str, str]) -> tuple[int, str, str
     ]
     for reader in readers:
         reader.start()
+    deadline = time.monotonic() + wait_for
     try:
-        returncode = proc.wait(timeout=HOOK_TIMEOUT_SECONDS)
-    except subprocess.TimeoutExpired:
-        stop_tree()
-        raise
+        while True:
+            remaining = deadline - time.monotonic()
+            try:
+                returncode = proc.wait(
+                    timeout=max(0.0, min(_CANCEL_POLL_SECONDS, remaining))
+                )
+                break
+            except subprocess.TimeoutExpired:
+                if cancelled is not None and cancelled():
+                    stop_tree()
+                    raise HookInterrupted() from None
+                if time.monotonic() >= deadline:
+                    stop_tree()
+                    raise
     finally:
         for reader in readers:
             reader.join(timeout=1)
@@ -291,8 +393,9 @@ def _run_bounded(command: List[str], env: Dict[str, str]) -> tuple[int, str, str
     stdout = kept["out"].decode("utf-8", errors="replace")
     stderr = kept["err"].decode("utf-8", errors="replace")
     if over.is_set():
-        return (returncode if returncode != 0 else -3), stdout, stderr, True
-    return returncode, stdout, stderr, False
+        which = overflowed[0] if overflowed else "out"
+        return (returncode if returncode != 0 else -3), stdout, stderr, which
+    return returncode, stdout, stderr, ""
 
 
 def policy_decision(results: List[Dict[str, Any]]) -> tuple[str, str]:
@@ -325,10 +428,19 @@ class HookManager:
     """
 
     base_dir: Path = field(default_factory=lambda: Path(".ract/hooks"))
+    # Seconds a model-request observer hook may run; never above the default.
+    observer_timeout: float = OBSERVER_TIMEOUT_SECONDS
 
     def __post_init__(self) -> None:
         self.base_dir = Path(self.base_dir)
         self.base_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            wanted = float(self.observer_timeout)
+        except (TypeError, ValueError):
+            wanted = OBSERVER_TIMEOUT_SECONDS
+        if not wanted > 0:
+            wanted = OBSERVER_TIMEOUT_SECONDS
+        self.observer_timeout = min(wanted, OBSERVER_TIMEOUT_SECONDS)
 
     def _hook_path(self, phase: str, name: str) -> Path:
         return self.base_dir / f"{phase}_{name}.json"
@@ -361,7 +473,7 @@ class HookManager:
                     "phase": phase,
                     "name": "hooks-folder",
                     "refused": "the hooks folder is a link",
-                    "policy_file": phase == "pre",
+                    "policy_file": phase in BLOCKING_PHASES,
                 }
             ]
         for path in sorted(self.base_dir.glob(f"{phase}_*.json")):
@@ -373,19 +485,48 @@ class HookManager:
                         "phase": phase,
                         "name": path.stem[:64],
                         "refused": str(exc),
-                        "policy_file": phase == "pre" and _may_block(path),
+                        "policy_file": phase in BLOCKING_PHASES and _may_block(path),
                     }
                 )
         return hooks
 
-    def run_hooks(self, phase: str, context: Dict[str, str]) -> List[Dict[str, Any]]:
+    def has_hooks(self, phase: str) -> bool:
+        """True when any file of *phase* is in the hooks folder (cheap: no file is read).
+
+        A hooks folder that is a link counts as having hooks, so that
+        :meth:`run_hooks` refuses it (and a blocking phase denies).
+        """
+        if not self.base_dir.exists():
+            return False
+        if self.base_dir.is_symlink() or os.path.normcase(
+            os.path.realpath(self.base_dir)
+        ) != os.path.normcase(
+            os.path.join(os.path.realpath(self.base_dir.parent), self.base_dir.name)
+        ):
+            return True
+        return any(self.base_dir.glob(f"{phase}_*.json"))
+
+    def run_hooks(
+        self,
+        phase: str,
+        context: Dict[str, str],
+        *,
+        event: Dict[str, Any] | None = None,
+        body: str | None = None,
+    ) -> List[Dict[str, Any]]:
         """Execute every hook for the given phase.
 
         Each result has the exit code and the kept output (capped and redacted). A
         refused hook file is a result with ``returncode`` -2 and the reason, and is
         not run, and so is a hook that declares no permissions. A policy
-        hook (``can_block``, pre phase only) also has its
-        ``decision`` and ``reason``; anything but a clean answer is ``deny``.
+        hook (``can_block``, pre or before-request phase only) also has its
+        ``decision`` and ``reason``; anything but a clean answer is ``deny``,
+        and then ``failure`` says what went wrong (V7-R02).
+
+        For a model-request hook (V7-R22) *event* is written to its stdin as
+        one JSON object, a copy; *body* is added as ``body`` only when the
+        hook's own declaration says ``model_body: true``. The result says
+        whether it was given (``body_given``).
         """
         from ract.extension_manifest import cut_env_to_declaration  # noqa: PLC0415
 
@@ -393,7 +534,7 @@ class HookManager:
         host_env = dict(os.environ)
 
         for hook in self._load_hooks(phase):
-            policy = bool(hook.get("can_block")) and phase == "pre"
+            policy = bool(hook.get("can_block")) and phase in BLOCKING_PHASES
             result: Dict[str, Any] = {"phase": phase, "name": hook["name"]}
             if "refused" in hook:
                 result.update(
@@ -434,14 +575,27 @@ class HookManager:
             # repository's sandbox_env.allowlist is not read: a repository
             # cannot widen what its own hooks receive.
             hook_env = cut_env_to_declaration(host_env, declared, context)
+            stdin_bytes: bytes | None = None
+            if event is not None:
+                given = dict(event)
+                if body is not None and declared.model_body:
+                    given["body"] = body
+                result["body_given"] = "body" in given
+                stdin_bytes = json.dumps(given).encode("utf-8")
             stdout = ""
-            over = False
+            over = ""
+            interrupted = False
+            observer = not policy and phase in MODEL_PHASES
+            limit = self.observer_timeout if observer else HOOK_TIMEOUT_SECONDS
             try:
                 returncode, stdout, stderr, over = _run_bounded(
-                    hook["command"], hook_env
+                    hook["command"], hook_env, stdin_bytes=stdin_bytes, timeout=limit
                 )
             except subprocess.TimeoutExpired:
-                returncode, stderr = -1, f"timed out after {HOOK_TIMEOUT_SECONDS}s"
+                returncode, stderr = -1, f"timed out after {limit:g}s"
+            except HookInterrupted:
+                interrupted = True
+                returncode, stderr = -4, "stopped: the turn was interrupted"
             except FileNotFoundError as exc:
                 returncode, stderr = 127, str(exc)
             except (OSError, ValueError) as exc:
@@ -455,10 +609,30 @@ class HookManager:
                 result["stdout"] += (
                     "\n[the hook printed more than the output cap and was stopped]"
                 )
+            failure = _failure_of(stdout, returncode)
+            if over:
+                failure = "the hook printed more than the output cap and was stopped"
+            elif interrupted:
+                failure = "the hook was stopped because the turn was interrupted"
+            elif returncode == -1:
+                failure = f"the hook timed out after {limit:g}s"
             if policy:
                 decision, reason = _decision_from(stdout, returncode)
+                if failure:
+                    decision, reason = "deny", failure
                 result.update(
                     can_block=True, decision=decision, reason=_kept(reason)[:500]
+                )
+                if failure:
+                    result["failure"] = failure
+                if interrupted:
+                    result["interrupted"] = True
+            elif observer and (over or interrupted or returncode != 0):
+                # Recorded, never acted on: an observer cannot deny.
+                result["failure"] = (
+                    failure
+                    if over or interrupted or returncode == -1
+                    else f"the hook exited {returncode}"
                 )
             results.append(result)
 

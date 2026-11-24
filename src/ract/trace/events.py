@@ -406,6 +406,15 @@ EventKind = Literal[
     # v0.7 (V7-R14): the loop detector stopped an agent loop. Producer:
     # :func:`ract.tools.loop._record_loop_stop`.
     "loop.stopped",
+    # v0.7 (V7-R02): an extension (a policy hook, a model hook, an MCP
+    # server) failed, so the action it guarded was denied; and an operator
+    # at a terminal allowed one such action anyway. Producer:
+    # :mod:`ract.extension_failure`.
+    "extension.denied",
+    "extension.allowed_once",
+    # v0.7 (V7-R22): one hook's verdict before or after a model request.
+    # Producer: :mod:`ract.model_hooks`.
+    "model.hook",
     # ``compensator.installed|discarded|applied|refused`` -- commit
     # compensators installed on a commit that moved HEAD and drained on a
     # non-T1 exit. Producer:

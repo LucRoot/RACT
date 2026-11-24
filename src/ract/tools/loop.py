@@ -37,7 +37,6 @@ import json
 import os
 import re
 import time
-import weakref
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -556,7 +555,8 @@ def _edit_paths(
     return tuple(dict.fromkeys(names))
 
 
-_RUN_DENIALS: weakref.WeakKeyDictionary[Any, int] = weakref.WeakKeyDictionary()
+# The attribute the count is kept in, on the run's trace writer.
+_RUN_DENIALS_ATTRIBUTE = "_ract_run_denials"
 
 
 def _denied_action(call: ToolCall) -> str:
@@ -588,10 +588,12 @@ def _count_run_denial() -> int | None:
     if writer is None:
         return None
     try:
-        _RUN_DENIALS[writer] = _RUN_DENIALS.get(writer, 0) + 1
-        return _RUN_DENIALS[writer]
-    except TypeError:
+        count = int(getattr(writer, _RUN_DENIALS_ATTRIBUTE, 0)) + 1
+        setattr(writer, _RUN_DENIALS_ATTRIBUTE, count)
+    except (AttributeError, TypeError, ValueError):
+        # A writer that takes no attribute (slots, a frozen object) keeps no count.
         return None
+    return count
 
 
 def _stopped(why: str, hint: str) -> Rooted[str]:

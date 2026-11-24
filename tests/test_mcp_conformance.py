@@ -42,7 +42,8 @@ def _stdio(
             cmd, 0, stdout="\n".join(lines) + "\n", stderr=""
         )
 
-    monkeypatch.setattr(mcp_adapter.subprocess, "run", run)
+    # V7-R02: a stdio call runs through the bounded runner (_run_server).
+    monkeypatch.setattr(mcp_adapter, "_run_server", run)
     return sent
 
 

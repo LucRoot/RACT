@@ -2567,10 +2567,21 @@ class Executor:
                 # approval; it never approves. Approval and the threat-model check ran
                 # above and are not skipped by an allow.
                 from ract import hook_system
+                from ract.extension_failure import POLICY_HOOK, settle_failures
                 from ract.hook_system import policy_decision
                 from ract.session_events import safe_text
 
-                decision, reason = policy_decision(pre_results)
+                ask = self.policy_question or hook_system.ask_operator
+                # V7-R02: a policy hook that failed denies the step; the denial
+                # is recorded, and an operator at a terminal may allow this one
+                # step (a human act, recorded, never kept for the next step).
+                settled = settle_failures(
+                    pre_results,
+                    kind=POLICY_HOOK,
+                    action=f"step {self._shown(index)}",
+                    ask=ask,
+                )
+                decision, reason = policy_decision(settled)
                 if decision == "deny":
                     return Rooted(
                         value=None,
@@ -2580,7 +2591,6 @@ class Executor:
                         error=f"Step {self._shown(index)} refused by {safe_text(reason)}",
                         hint="policy",
                     )
-                ask = self.policy_question or hook_system.ask_operator
                 if decision == "ask" and (
                     ask(
                         f"{safe_text(reason)}. Run step {self._shown(index)} anyway? [y/N] "
