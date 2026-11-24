@@ -59,9 +59,11 @@ field map and nothing in it is evaluated.
 
 Built-in definitions ship as package data under
 `src/ract/verifier_definitions/` and are covered by the source digest.
-This build ships one: `contract-fixture`, used only by RACT's own
-contract tests. Its tool name belongs to no real tool, so on a user's
-machine its gate is `not_run`.
+This build ships three: `contract-fixture`, used only by RACT's own
+contract tests, and two definitions for third-party tools, listed with
+their licenses in `docs/VERIFIER_ADAPTERS.md`. The fixture's tool name
+belongs to no real tool, so on a user's machine its gate is `not_run`.
+A tool that is not on `PATH` makes its gate `not_run` too.
 
 ### D3. A repository adapter is a command the repository chose
 
@@ -96,7 +98,16 @@ was shown is what runs.
 
 Every argv is a list of words. The first word is a tool name looked up
 on `PATH`, never a path, and all argvs in one definition name the same
-tool. The one placeholder is `{project}`; any other brace is refused.
+tool. `run` and `offline_run` have two placeholders: `{project}` and
+`{empty_file}`, an empty file RACT writes outside the project for one
+run and removes after. Any other brace is refused.
+
+A built-in definition runs without `--allow-commands`, so its argv must
+cut off every config file through which the repository could steer the
+tool (for example by pointing the tool's config option at
+`{empty_file}`). Ignore comments written inline next to the line they
+quiet are reviewable content; they stay honoured, and the user guide
+says so for each built-in tool.
 Folders on `PATH` that lie inside the project, relative folders and the
 current folder are never searched, and on Windows a batch file is never
 run.
@@ -135,7 +146,9 @@ every string is cleaned and cut. A missing findings place, a time-out,
 or a tool that exits 0 with no output is `not_run`. A non-zero exit with
 no parsable output fails with one finding, "tool exited N", carrying
 the digest of what was printed. A severity label the table does not
-know is graded at the definition's `fail_at` level, with a note.
+know is graded at the definition's `fail_at` level, with a note. When a
+definition names `map.incomplete`, a non-empty list there, or a value
+there that is missing or not a list, keeps the gate from a pass.
 
 ## License reading (awaits the operator's confirmation)
 
@@ -152,9 +165,12 @@ conclusion RACT cannot make.
    tool's terms when they install it.
 2. **RACT ships only data-only definitions.** A packaged definition
    holds a tool's name, its argument lists, a field map and a short
-   license id. It holds none of the tool's code, data or text. Today
-   the only packaged definition is the contract-test fixture, which
-   names no real tool and is under RACT's own terms.
+   license id. It holds none of the tool's code, data or text. This
+   build packages the contract-test fixture, which names no real tool
+   and is under RACT's own terms, and two definitions for third-party
+   tools. One declares MIT and one Apache-2.0, each as the tool's own
+   package metadata states it. Neither tool has a database. Both
+   licenses await the operator's confirmation.
 3. **The `license` field is a declaration, not a check.** It records
    what the definition's author declared; for a packaged definition
    the operator confirms it (see Consequences). The doctor shows it as
@@ -216,3 +232,5 @@ ships with RACT, or before a guide recommends one:
 1. Confirm or correct points 1 to 3 of the license reading.
 2. Confirm the list of license kinds that need care, and whether any
    kind should be refused outright for a packaged definition.
+3. Confirm the declared license and the offline behavior of the two
+   packaged tool definitions listed in `docs/VERIFIER_ADAPTERS.md`.
