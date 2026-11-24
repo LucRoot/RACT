@@ -832,3 +832,83 @@ def test_the_untrusted_note_names_what_runs_them(tmp_path: Path) -> None:
     assert code == 0
     words = _words(err)
     assert "--trust-project" in words and "asks" in words
+
+
+# ------------------------------------------------------------ third reading
+
+
+def test_the_diff_masks_an_existing_value_by_its_name(tmp_path: Path) -> None:
+    text = (
+        "mcp_servers:\n"
+        "  a:\n"
+        "    command: old\n"
+        "    env:\n"
+        '      PGPASSWORD: "Sup3rS3cretValue99"\n'
+        "      Cookie: plainvalue\n"
+        "      LOG_LEVEL: debug\n"
+    )
+    project = _project(tmp_path, text)
+    source = _editor_file(project / ".mcp.json", {"mcpServers": {"a": _stdio()}})
+    _code, out, err = _run(project, source, _Answers(), interactive=False)
+    assert "PGPASSWORD" in out and "Cookie" in out
+    assert "Sup3rS3cretValue99" not in out + err
+    assert "plainvalue" not in out + err
+    assert "debug" in out
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        _stdio("mysql", "-pHunter2Secretx"),
+        _stdio("x", "-HAuthorization: Token abcdefghij"),
+        _stdio("x", "-HCookie: abcdefghij"),
+        {
+            "type": "sse",
+            "url": SSE,
+            "headers": {"\u0410uthorization": "Token abcdefghij"},
+        },
+        {"type": "sse", "url": SSE + "#access_token=abcdefghij"},
+        _stdio("x", env={"PGOPTS": "password=hunter2"}),
+        _stdio("x", env={"DATABASE_DSN": "host=db user=u password=hunter2"}),
+        _stdio("x", "Server=db;User Id=u;Password=hunter2;"),
+        {
+            "type": "sse",
+            "url": SSE,
+            "headers": {"X-Client": "id=7; session=hunter2"},
+        },
+    ],
+)
+def test_the_slips_of_the_second_reading_are_refused(entry: dict[str, Any]) -> None:
+    from ract.mcp_import import map_entry
+
+    refused = map_entry("s", entry)
+    assert refused.mapping is None
+    assert "hunter2" not in refused.reason.lower()
+    assert "abcdefghij" not in refused.reason
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        _stdio("x", env={"TOKENIZERS_PARALLELISM": "false"}),
+        _stdio("x", env={"GIT_AUTHOR_NAME": "Lu"}),
+        _stdio("x", env={"SESSION_DIR": "/tmp/s"}),
+        _stdio("x", "--key-file", "/home/u/k.pem"),
+        _stdio("docker", "run", "-p", "8080:80", "img"),
+        _stdio("x", "-p8080"),
+    ],
+)
+def test_names_that_only_mention_a_secret_word_import(entry: dict[str, Any]) -> None:
+    from ract.mcp_import import map_entry
+
+    assert map_entry("s", entry).mapping is not None
+
+
+@pytest.mark.parametrize(
+    "name", ["PGPASSWORD", "DB_PASSWORD", "API_KEY", "AUTH_TOKEN", "SESSION_SECRET"]
+)
+def test_the_name_rule_still_refuses_credential_names(name: str) -> None:
+    from ract.mcp_import import map_entry, secret_name
+
+    assert secret_name(name)
+    assert map_entry("s", _stdio("x", env={name: "plainvalue"})).mapping is None

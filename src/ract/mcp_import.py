@@ -53,7 +53,7 @@ from ract.extension_manifest import (
     check_mcp_server,
     env_name_refusal,
 )
-from ract.redaction import redact, redact_report
+from ract.redaction import _REFERENCE_SUFFIXES, redact, redact_report
 from ract.session_events import visible_text as visible
 from ract.untrusted_file import UntrustedFileRefused, read_untrusted
 
@@ -222,10 +222,17 @@ def _hidden(text: str) -> bool:
     return next(hidden_text.scan(text, tabs=False), None) is not None
 
 
-# A name that says its value is a credential: any of these, in any case,
-# anywhere in the name ("PGPASSWORD", "X-API-KEY", "sessionId").
+# The name rule. A name is split into word segments (on punctuation and
+# case changes), and it names a credential when a segment is, or ends in,
+# one of these words, singular or plural: "PGPASSWORD", "X-API-KEY",
+# "authToken". A name whose last segment says it holds a reference, not
+# the value ("SESSION_DIR", "GIT_AUTHOR_NAME", "--key-file"), does not.
 _SECRET_WORDS = (
     "pass",
+    "passwd",
+    "password",
+    "passphrase",
+    "passcode",
     "pwd",
     "secret",
     "token",
@@ -235,20 +242,32 @@ _SECRET_WORDS = (
     "credential",
     "session",
 )
+_REFERENCE_LAST = frozenset(
+    {"name", "file", "path", "dir", "parallelism", *_REFERENCE_SUFFIXES}
+)
+_SEGMENT = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+")
 # Headers whose value is a credential whatever it looks like.
 _CREDENTIAL_HEADERS = frozenset({"authorization", "proxy-authorization", "cookie"})
-# Short options that take a password ("mysql -p x").
-_SECRET_SHORT_OPTIONS = frozenset({"p"})
 _HEADER_OPTIONS = frozenset({"header", "h"})
 # ``user:password@`` anywhere in a word, with or without a scheme.
 _USERINFO = re.compile(r"[^\s/:@]+:[^\s/@]+@")
 _SHORT_OPTION = re.compile(r"^-[A-Za-z]$")
+# "-p" takes a password ("mysql -p x"), unless its value is a port.
+_PORTS = re.compile(r"^\d+(:\d+)*$")
+# name=value inside a value: a connection string, an options string.
+_PAIR = re.compile(r"(?<![\w.-])([A-Za-z][\w.-]*)[ \t]*=[ \t]*([^;&\s,'\"]+)")
 
 
 def secret_name(name: str) -> bool:
-    """True when *name* says its value is a credential (``_SECRET_WORDS``)."""
-    lower = name.lower()
-    return any(word in lower for word in _SECRET_WORDS)
+    """True when *name* names a credential by the name rule above."""
+    segments = [part.lower() for part in _SEGMENT.findall(name)]
+    if not segments or segments[-1] in _REFERENCE_LAST:
+        return False
+    return any(
+        segment.endswith(word) or segment.endswith(word + "s")
+        for segment in segments
+        for word in _SECRET_WORDS
+    )
 
 
 def _pattern_names(*texts: str) -> set[str]:
@@ -263,6 +282,14 @@ def _literal(value: Any) -> bool:
     return isinstance(value, str) and value != "" and "${" not in value
 
 
+def _pair_refused(text: str) -> bool:
+    """True when *text* holds ``name=value`` whose name is a credential."""
+    return any(
+        secret_name(name) and not value.startswith("$")
+        for name, value in _PAIR.findall(text)
+    )
+
+
 def _is_value(word: str) -> bool:
     """True when *word*, after an option, is that option's value."""
     return not word.startswith("--") and not _SHORT_OPTION.match(word)
@@ -270,7 +297,9 @@ def _is_value(word: str) -> bool:
 
 def _header_refused(header: str) -> bool:
     name = header.partition(":")[0].strip()
-    return name.lower() in _CREDENTIAL_HEADERS or secret_name(name)
+    return (
+        name.lower() in _CREDENTIAL_HEADERS or not name.isascii() or secret_name(name)
+    )
 
 
 def _arg_refusal(words: list[str]) -> str | None:
@@ -279,15 +308,26 @@ def _arg_refusal(words: list[str]) -> str | None:
         following = words[n + 1] if n + 1 < len(words) else None
         if _USERINFO.search(word):
             return "a user and password before an @"
-        if word.startswith("-") and len(word) > 1:
+        if _pair_refused(word):
+            return "a name=value pair by its name"
+        short = word.startswith("-") and not word.startswith("--")
+        if short and len(word) > 2:
+            # A joined short option: "-pSECRET", "-HAuthorization: ...".
+            flag, rest = word[1], word[2:]
+            if flag == "p" and not _PORTS.match(rest):
+                return "the value of the option -p"
+            if flag == "H" and _header_refused(rest):
+                return "a credential header"
+        elif word.startswith("-") and len(word) > 1:
             option, equals, given = word.lstrip("-").partition("=")
             value = given if equals else None
             if value is None and following is not None and _is_value(following):
                 value = following
-            short = not word.startswith("--")
             if value is not None and value != "":
-                if secret_name(option) or (short and option in _SECRET_SHORT_OPTIONS):
+                if secret_name(option):
                     return f"the value of the option {visible(word.partition('=')[0])}"
+                if short and option == "p" and not _PORTS.match(value):
+                    return "the value of the option -p"
                 if option.lower() in _HEADER_OPTIONS and _header_refused(value):
                     return "a credential header"
         joined = [word] if following is None else [word, word + following]
@@ -335,10 +375,15 @@ def _secret_refusal(raw: dict[str, Any]) -> str | None:
         for key, item in mapping.items():
             if not isinstance(key, str) or not isinstance(item, str):
                 continue
-            if field_name == "headers" and key.lower() in _CREDENTIAL_HEADERS:
-                return _refusal(field_name, "a credential header", key)
+            if field_name == "headers":
+                if not key.isascii():
+                    return _refusal(field_name, "a header name that is not ASCII", key)
+                if key.strip().lower() in _CREDENTIAL_HEADERS:
+                    return _refusal(field_name, "a credential header", key)
             if _literal(item) and secret_name(key):
                 return _refusal(field_name, "by its name", key)
+            if _pair_refused(item):
+                return _refusal(field_name, "a name=value pair by its name", key)
             names = _pattern_names(
                 item, f'{key}="{item}"', f"{key}={item}", f"{key}: {item}"
             )
@@ -357,18 +402,23 @@ def _secret_refusal(raw: dict[str, Any]) -> str | None:
             parts = urlsplit(url)
             userinfo = parts.username is not None or parts.password is not None
             query = bool(parts.query)
+            fragment = bool(parts.fragment) or "#" in url
         except ValueError:
-            userinfo = query = False
+            userinfo = query = fragment = False
         if userinfo or "@" in url.partition("?")[0].partition("#")[0]:
             return _refusal("url", "a user part")
         if query:
             return _refusal("url", "a query string")
+        if fragment:
+            return _refusal("url", "a fragment")
     for field_name in ("command", "cwd", "url"):
         value = raw.get(field_name)
         if isinstance(value, str):
             names = _pattern_names(value)
             if names:
                 return _refusal(field_name, ", ".join(sorted(names)))
+            if field_name != "url" and _pair_refused(value):
+                return _refusal(field_name, "a name=value pair by its name")
     return None
 
 
@@ -771,8 +821,24 @@ def _answer(ask: Ask, prompt: str) -> str:
         return ""
 
 
+_KEY_VALUE = re.compile(
+    r"^(?P<head>\s*(?:-\s+)?(?P<q>[\"']?)(?P<key>[^\"'#:\s][^\"'#:]*?)(?P=q)\s*:\s+)"
+    r"(?P<value>\S.*)$"
+)
+
+
 def _shown(text: str) -> str:
-    """Text from a file as the diff shows it: secrets masked, hidden characters escaped."""
+    """Text from a file as the diff shows it: secrets masked, hidden characters escaped.
+
+    The value of a ``key: value`` line whose key passes the name rule, or
+    is a credential header, is masked whatever it looks like; then the
+    secret patterns of ``ract.redaction`` run on the whole line.
+    """
+    match = _KEY_VALUE.match(text)
+    if match:
+        key = match.group("key").strip()
+        if secret_name(key) or key.lower() in _CREDENTIAL_HEADERS:
+            text = f"{match.group('head')}[redacted]"
     return visible(redact(text))
 
 

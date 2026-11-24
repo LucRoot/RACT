@@ -68,10 +68,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   has a key or type RACT does not read, is an sse server whose
   address is not http or https with a host, or fails the
   `mcp_servers` check. It refuses values that look like secrets
-  by name or by pattern; it cannot catch every secret. The diff
-  masks secrets already in ract.yaml and shows the exact blocks
-  before the last question. Nothing is written without a person
-  at a terminal; headless it exits 1 and says why. Replacing a
+  by name or by pattern; it cannot catch every secret. The name
+  rule reads word segments, so `TOKENIZERS_PARALLELISM` or
+  `SESSION_DIR` imports and `PGPASSWORD` does not. The diff masks
+  secrets already in ract.yaml by the same name rule and by
+  pattern, and shows the exact blocks before the last question.
+  Nothing is written without a person at a terminal; headless it exits 1 and says why. Replacing a
   server needs its name typed. A minimal `permissions`
   declaration is written only on a yes; without one the server
   is not started. The rest of ract.yaml keeps its bytes, or
