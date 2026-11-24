@@ -1121,7 +1121,10 @@ number that is not finite, a nesting too deep) refuses the whole model
 request: nothing is kept, no event is written, and the provider adapters
 return the refusal in words instead of sending it. A conversation that only
 appends messages keeps it; a changed system text or a reordered tool list
-changes it. Logs written before the field was added do not carry it.
+changes it. Logs written before the field was added do not carry it. No
+request puts the user's own text into a system message; the tool
+descriptions of configured MCP servers (text from those servers) do reach
+the plan request's system message, so they are in this digest.
 
 ```json
 {

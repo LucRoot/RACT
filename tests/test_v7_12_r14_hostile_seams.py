@@ -192,11 +192,22 @@ def test_a_large_trace_is_assembled_and_drawn_in_linear_time() -> None:
 
     n = 40_000
     events = []
+    digests = ["\x1b[2J" + "a" * 5000, 123, ["x"], None, "", "f" * 64, "e" * 64]
     for i in range(n):
         events.append(_event("step.started", {}))
+        # V7-R18: a prefix digest of every shape, and many models.
+        events.append(
+            _event("context.assembled", {"prefix_digest": digests[i % len(digests)]})
+        )
         events.append(
             _event(
-                "model.request", {"purpose": f"p{i % 500}", "request_digest": "0" * 64}
+                "model.request",
+                {
+                    "purpose": f"p{i % 500}",
+                    "request_digest": "0" * 64,
+                    "provider": ["a"] * 100 if i % 7 == 0 else "p",
+                    "model": f"m{i % 30}",
+                },
             )
         )
         events.append(
@@ -207,14 +218,45 @@ def test_a_large_trace_is_assembled_and_drawn_in_linear_time() -> None:
         events.append(_event("step.committed", {}))
     started = time.monotonic()
     view = view_from_events(events)
-    lines = render_timeline(view, 80)
+    screens = {width: render_timeline(view, width) for width in (80, 60, 40)}
     elapsed = time.monotonic() - started
     assert elapsed < 20, elapsed
     assert len(view.steps) == n
-    # Capped: every section shows at most the row limit and says how many it left out.
-    assert len(lines) < 3 * MAX_SCREEN_ROWS + 100
-    assert any(f"{n - MAX_SCREEN_ROWS:,} more steps" in line for line in lines)
-    assert any("more gate decisions" in line for line in lines)
+    headings = [
+        "steps",
+        "requests by purpose",
+        "prompt prefix",
+        "gate decisions",
+        "halt cause",
+    ]
+    # The lines one row of each section takes at 80, 60 and 40 columns, from
+    # its layout (V7-R18): a step is one line, then two (tokens below), then
+    # three labelled lines; a purpose is one line; a prompt prefix row is one,
+    # then two (state below), then three; a gate is one, then two. Every value
+    # shown is capped, so the bound never grows with n. The slack covers the
+    # heading, the blank line, the "more ... not shown" line and the note.
+    per_row = {
+        "steps": {80: 1, 60: 2, 40: 3},
+        "requests by purpose": {80: 1, 60: 1, 40: 1},
+        "prompt prefix": {80: 1, 60: 2, 40: 3},
+        "gate decisions": {80: 1, 60: 2, 40: 2},
+        "halt cause": {80: 0, 60: 0, 40: 0},
+    }
+    slack = 15
+    for width, lines in screens.items():
+        starts = [lines.index(h) for h in headings]
+        for name, start, end in zip(headings, starts, starts[1:] + [len(lines)]):
+            size = end - start
+            bound = per_row[name][width] * MAX_SCREEN_ROWS + slack
+            assert size <= bound, (width, name, size, bound)
+        # Capped: every section says how many rows it left out.
+        assert any(f"{n - MAX_SCREEN_ROWS:,} more steps" in line for line in lines)
+        assert any(f"{n - MAX_SCREEN_ROWS:,} more requests" in line for line in lines)
+        assert any("more gate decisions" in line for line in lines)
+        assert all(len(line) <= width for line in lines)
+        assert not any("\x1b" in line for line in lines)
+        flat = " ".join(" ".join(lines).split())
+        assert "system and tools changed" in flat
 
 
 def test_json_lists_are_capped_and_the_omitted_counts_said() -> None:

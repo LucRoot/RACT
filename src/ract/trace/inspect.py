@@ -22,6 +22,17 @@ shown through the one printer (:func:`ract.trace.shown.shown_line`); every
 number is converted without trusting its type; ``--json`` is exactly one
 document written by :func:`ract.trace.shown.machine_json`.
 
+The ``prompt prefix`` section (V7-R18) shows, for each request, the first 12
+characters of the ``prefix_digest`` recorded by the ``context.assembled``
+just before it (a digest left waiting is dropped at a step or run event), and
+whether it is the same as the last request's to the same provider and model:
+``first_for_this_model``, ``system_and_tools_unchanged``,
+``system_and_tools_changed``, or ``not_recorded`` for a request with no
+digest (a log written before the field). The digest covers only the system
+text and the tool schemas, so the words name that, never the whole prompt;
+and never "cached": the trace holds no provider cache counts, so it cannot
+see a cache hit.
+
 Requests are matched to steps by their place in the log: a request belongs to
 the step that was open when it was recorded (the recording path does not put
 a step id on a request). A request recorded while no step was open belongs to
@@ -120,6 +131,48 @@ class RequestRow:
     tokens_in: int = 0
     tokens_out: int = 0
     answered: bool = False
+    provider: str = ""
+    model: str = ""
+    # V7-R18: the prefix digest of the ``context.assembled`` recorded just
+    # before this request ("" when none was), and how it compares with the
+    # last request to the same provider and model (one of PREFIX_STATES).
+    prefix_digest: str = ""
+    prefix: str = "not_recorded"
+
+
+# V7-R18: how a request's system text and tool schemas (all the prefix digest
+# covers) compare with the last request to the same provider and model. None
+# of them says a cache was used: the trace holds no provider cache counts.
+PREFIX_STATES = (
+    "first_for_this_model",
+    "system_and_tools_unchanged",
+    "system_and_tools_changed",
+    "not_recorded",
+)
+_PREFIX_WORDS = {
+    "first_for_this_model": "first for this model",
+    "system_and_tools_unchanged": "system and tools unchanged",
+    "system_and_tools_changed": "system and tools changed",
+    "not_recorded": "not recorded",
+}
+_PREFIX_NOTE = (
+    "The digest covers only the system text and the tool schemas, not the "
+    "context, the files or the task; each request is compared with the last "
+    "one to the same provider and model. The trace holds no provider cache "
+    "counts, so a cache hit is not shown."
+)
+# V7-R18: a prefix digest belongs to the request recorded right after it; one
+# left waiting is dropped at any of these, so it never crosses a boundary.
+_PREFIX_BOUNDARIES = frozenset(
+    {
+        "step.started",
+        "step.committed",
+        "step.rolled_back",
+        "run.started",
+        "run.completed",
+        "run.aborted",
+    }
+)
 
 
 @dataclass
@@ -179,11 +232,17 @@ def view_from_events(events: list[Any], run_id: str = "") -> RunView:
     open_step: StepRow | None = None
     by_step_id: dict[bytes, StepRow] = {}
     unanswered: list[RequestRow] = []
+    # V7-R18: the recorder writes context.assembled just before its
+    # model.request; the digest waits here for that request.
+    pending_prefix = ""
+    last_prefix: dict[tuple[str, str], str] = {}
     for event in events:
         payload = event.payload if isinstance(event.payload, dict) else {}
         kind = str(event.kind)
         if not view.run_id and getattr(event, "run_id", None):
             view.run_id = bytes(event.run_id).hex()
+        if kind in _PREFIX_BOUNDARIES or kind.startswith("run."):
+            pending_prefix = ""
         if kind == "step.started":
             step = StepRow(
                 index=len(view.steps) + 1, kind=_first(payload, "kind", "action")
@@ -201,22 +260,38 @@ def view_from_events(events: list[Any], run_id: str = "") -> RunView:
                 ended.verdict = _first(payload, "verdict", "reason")
                 if ended is open_step:
                     open_step = None
+        elif kind == "context.assembled":
+            value = payload.get("prefix_digest")
+            pending_prefix = value if isinstance(value, str) else ""
         elif kind == "model.request":
             step_index = open_step.index if open_step is not None else None
-            view.requests.append(
-                RequestRow(
-                    position=len(view.requests) + 1,
-                    step_index=step_index,
-                    purpose=_text(payload.get("purpose")) or "request",
-                    request_digest=_text(payload.get("request_digest")),
-                    attempt=_count(payload.get("attempt")) or 1,
-                    body_kept=payload.get("body_kept") is True,
-                    body_ref=_text(payload.get("body_ref")),
-                    body_digest=_first(payload, "body_digest", "request_digest"),
-                    body_reason=_text(payload.get("body_reason")),
-                )
+            row = RequestRow(
+                position=len(view.requests) + 1,
+                step_index=step_index,
+                purpose=_text(payload.get("purpose")) or "request",
+                request_digest=_text(payload.get("request_digest")),
+                attempt=_count(payload.get("attempt")) or 1,
+                body_kept=payload.get("body_kept") is True,
+                body_ref=_text(payload.get("body_ref")),
+                body_digest=_first(payload, "body_digest", "request_digest"),
+                body_reason=_text(payload.get("body_reason")),
+                provider=_text(payload.get("provider")),
+                model=_text(payload.get("model")),
+                prefix_digest=pending_prefix,
             )
-            unanswered.append(view.requests[-1])
+            pending_prefix = ""
+            if row.prefix_digest:
+                key = (row.provider, row.model)
+                before = last_prefix.get(key)
+                if before is None:
+                    row.prefix = "first_for_this_model"
+                elif before == row.prefix_digest:
+                    row.prefix = "system_and_tools_unchanged"
+                else:
+                    row.prefix = "system_and_tools_changed"
+                last_prefix[key] = row.prefix_digest
+            view.requests.append(row)
+            unanswered.append(row)
         elif kind == "model.response":
             usage = payload.get("usage")
             usage = usage if isinstance(usage, dict) else {}
@@ -385,6 +460,52 @@ def _halt_long(view: RunView) -> str:
     return text
 
 
+def _prefix_lines(view: RunView, width: int) -> list[str]:
+    """V7-R18: each request's prefix digest (first 12) and its prefix state."""
+    if not view.requests:
+        return ["  (no requests recorded)"]
+    rows = []
+    for request in view.requests[:MAX_SCREEN_ROWS]:
+        where = (
+            f"step {request.step_index}" if request.step_index is not None else "run"
+        )
+        digest = (
+            f"digest {_shown(request.prefix_digest[:12])}"
+            if request.prefix_digest
+            else "no digest"
+        )
+        rows.append(
+            [
+                str(request.position),
+                where,
+                _shown(request.purpose),
+                digest,
+                _PREFIX_WORDS[request.prefix],
+            ]
+        )
+    widths = _columns([cells[1:4] for cells in rows])
+    out: list[str] = []
+    for position, where, purpose, digest, state in rows:
+        lead = f"  {position}  "
+        under = " " * len(lead)
+        if width >= 80:
+            cells = [where, purpose, digest]
+            line = "".join(c.ljust(w) for c, w in zip(cells, widths)) + state
+            out += _wrap(line, width, lead, under)
+        elif width >= 60:
+            cells = [where, purpose]
+            line = "".join(c.ljust(w) for c, w in zip(cells, widths)) + digest
+            out += _wrap(line, width, lead, under)
+            out += _wrap(state, width, under)
+        else:
+            out += _wrap(f"{where}, {purpose}", width, f"  {position} ", "    ")
+            out += _wrap(digest, width, "    ", "      ")
+            out += _wrap(state, width, "    ", "      ")
+    out += _left_out(len(view.requests) - MAX_SCREEN_ROWS, "requests", width)
+    out += _wrap(_PREFIX_NOTE, width, "  ", "  ")
+    return out
+
+
 def render_timeline(view: RunView, width: int) -> list[str]:
     """The timeline at *width* (80, 60 or 40 layout), as plain lines."""
     wide, mid = width >= 80, 60 <= width < 80
@@ -481,6 +602,9 @@ def render_timeline(view: RunView, width: int) -> list[str]:
         else:
             out += _wrap(f"{cells[0]}: {cells[1]}, {tokens_short}", width, "  ", "    ")
     out += _left_out(len(groups) - MAX_SCREEN_ROWS, "purposes", width)
+
+    out += ["", "prompt prefix"]
+    out += _prefix_lines(view, width)
 
     out += ["", "gate decisions"]
     if not view.gates:
@@ -775,6 +899,8 @@ def _request_document(row: RequestRow) -> dict[str, Any]:
         "body_digest": row.body_digest,
         "tokens_in": row.tokens_in,
         "tokens_out": row.tokens_out,
+        "prefix_digest": row.prefix_digest or None,
+        "prefix": row.prefix,
     }
 
 

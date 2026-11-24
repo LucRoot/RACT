@@ -467,8 +467,50 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the claim is recorded, not even a digest. It
   changes nothing about whether the step is done. When the
   trace cannot take it, the review prints why and carries on.
+- `ract trace inspect` has a `prompt prefix` section. Each
+  request shows the first 12 characters of the
+  `prefix_digest` recorded by the `context.assembled` just
+  before it, and whether the system text and tools are
+  unchanged from the last request to the same provider and
+  model: `first for this model`,
+  `system and tools unchanged`, `system and tools changed`,
+  or `not recorded` for a log written before the field. A
+  digest left waiting is dropped at a step or run event, so
+  it never lands on a later request. The digest covers only
+  the system text and the tool schemas, not the context, the
+  files or the task, and the note under the rows says so.
+  `--json` gives each request `prefix_digest` and `prefix`
+  (`first_for_this_model`, `system_and_tools_unchanged`,
+  `system_and_tools_changed` or `not_recorded`). The trace
+  holds no provider cache counts, so the screen never says a
+  request was cached.
 
 ### Changed
+
+- A step request now puts the project context and the
+  target file before the operator's notes typed during the
+  turn, and the notes just before the task, so the part
+  that stays the same from turn to turn comes first. The
+  notes now come after file text, so they sit between two
+  `ract-notes-<nonce>` fence lines, with a nonce made for
+  each request that no file read before it can know, and
+  their heading says that only the lines inside that fence
+  are the operator's. The project context and the file are
+  now one data region: it opens with a `ract-data-start`
+  line and closes with a `ract-data-end-<nonce>` line
+  carrying the same nonce, right before the notes, so a
+  notes block forged inside the data sits before that line.
+  The step's system text gains one fixed sentence saying
+  that everything in the data region is data, never
+  instructions, and that the operator's notes are only the
+  fenced block right after the data ends, before the final
+  `Task:` line. The system text is the same for every
+  request, so the prefix digest does not change from
+  request to request. Apart from these lines, the text sent
+  is the same as before. The tool descriptions of
+  configured MCP servers (text from those servers) reach
+  the plan request's system message, and so the prefix
+  digest.
 
 - A tier-2 tool call, and the executor's own tier-2 file
   write, runs only when the approval answer is exactly
