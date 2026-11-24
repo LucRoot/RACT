@@ -210,8 +210,8 @@ step. At the end of every step that worked with the tools, the harness runs
 the grant's test rule itself, asked like any tier-3 command and never
 without the grant, in a copy of the step's result. If it fails, the step
 fails and none of its changes are applied. If it does not run (tier 3 off,
-no test rule, you declined, nobody to ask, no copy could be made, or the
-scripted runner answered), the step is applied unverified: a
+no test rule, you declined, nobody to ask, no copy could be made, the
+scripted runner answered, or pytest collected no tests), the step is applied unverified: a
 `check.not_run` event names why, the turn's summary lists the step under
 `steps_not_checked`, and the turn's verification is never `verified`. The
 harness also runs the lint or build rule in the copy when the summary
