@@ -11,8 +11,11 @@ the last feature lands and the claims check is run again on the final tip.
   `hidden-text`, `secrets`, `trust-inventory`, `provenance`, `unverified`,
   `coverage` and `mutation`. Each gate ends `pass`, `fail`, `warn` or `not_run`.
   A gate that could not run is never a pass. `ract ship check` exits 0 when
-  every blocking gate passes. It exits 1 when a blocking gate fails, does not run or warns,
-  and 2 when the manifest is invalid, missing or untrusted. Adapter gates are not in this release.
+  every blocking gate passes. It exits 1 when a blocking gate fails, does not
+  run or warns, and 2 when the manifest is invalid, missing or untrusted.
+- **Verifier adapters.** A ship gate of kind `adapter` runs an outside
+  checking tool from a data-only definition. A repository's adapter runs
+  only with `--allow-commands`.
 - **Ship report, approval and verify.** `ract ship report` writes a report with
   the commit, the gate results and a digest. `ract ship approve` records a
   person's approval at a terminal. `ract ship verify` checks the report against
@@ -37,20 +40,23 @@ the last feature lands and the claims check is run again on the final tip.
 - **Repository extensions.** A hook file under `.ract/hooks` can declare what
   it needs. `ract doctor --extensions` lists each extension and what this
   machine can enforce. Beyond a safe base and RACT's own context, only the
-  declared environment names are passed to an extension. A subprocess is confined only by a sandbox that enforces, which
-  on Linux is the bubblewrap backend.
+  declared environment names are passed to an extension. A hook or MCP
+  server with no declaration is not run. RACT does not start them in a
+  sandbox.
 - **Trace tools.** `ract trace replay`, `fork`, `diff`, `to-test`, `repair` and
   `verify` read a run's trace. Each prints one JSON document with `--json`.
-  `ract trace repair` shows what it would change, and `--apply` makes the change.
+  `ract trace repair` shows what it would change, and `--apply` makes the
+  change. `ract trace inspect` prints one run's timeline; `--model-view`
+  checks a kept request body against its digest.
 - **A minimal profile.** `--profile minimal` on `ract run` and `ract -p` loads
   no hook, no MCP server and no retrieval adapter. The safety checks stay on.
 - **A wall-clock limit.** `--max-minutes N`, or `limits.wall_clock_minutes` in
   `ract.yaml`, stops a run when its time is up. A running subprocess is not
   interrupted when the limit is reached.
 - **Resumed runs check what they started on.** A resumed run is refused when the
-  RACT minor or major version changed, unless you pass `--accept-version-change`. A patch
-  version change resumes with a notice. A changed
-  provider or model is asked about first.
+  RACT minor or major version changed, unless you pass
+  `--accept-version-change`. A patch version change resumes with a notice. A
+  changed provider or model is asked about first.
 - **Policy hooks.** A pre-step hook marked `"can_block": true` can deny a step or
   ask you about it. It cannot approve a step.
 
@@ -73,13 +79,11 @@ operator's public key, and it exits 3 when there is none.
 ## What is declared but not enforced
 
 - A repository extension's declared permissions are enforced for the
-  environment and the working directory only. A subprocess is confined only by
-  a sandbox that enforces.
+  environment only. Files, hosts and programs are not confined.
 - A wall-clock limit does not interrupt a running subprocess.
 - The executor's write-run tool gate and MCP `tool_call` steps are not covered
   by the wall-clock limit yet.
 - `--profile minimal` cannot be combined with `--loop` yet.
-- Adapter gates are not in this release.
 
 ## Upgrade notes
 
@@ -89,3 +93,5 @@ operator's public key, and it exits 3 when there is none.
 - Adding or changing `ract.ship.yaml` makes the repository untrusted until you
   run `ract trust` again.
 - Nothing in `ract ship` deploys, publishes, pushes, tags or merges.
+- A hook or MCP server that declares no `permissions` no longer runs. Add a
+  declaration to keep it.

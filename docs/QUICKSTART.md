@@ -372,13 +372,13 @@ A trace keeps digests, not the text of the prompts. To keep each request body as
 ract trace inspect <run_id>
 ```
 
-A run that has no end event says so: the halt cause is shown as not recorded. To see what the model was sent for one request, add `--model-view`, which takes a step number and, optionally, a request number (the first request by default):
+A run that has no end event says so: the halt cause is shown as not recorded. To see what the model was sent for one request, add `--model-view`, which takes a step number, or `STEP.N` for request N of that step (request 1 by default):
 
 ```bash
 ract trace inspect <run_id> --model-view 1
 ```
 
-The model view prints the request's digest, and whether a body was kept (a body is kept only when `--keep-prompts` was used). It checks the kept body against the digest and prints one result word: `MODEL_VIEW_OK` when they match, `MODEL_VIEW_MISMATCH` when they do not, and `MODEL_VIEW_UNAVAILABLE` when no body was kept. Unavailable is not a failure. Add `--json` to either form to print one JSON document instead.
+The model view prints the request's digest, and whether a body was kept (a body is kept only when prompts are kept: `--keep-prompts` or `keep_prompts: true` under `trace:`). It checks the kept body against the digest and prints one result word: `MODEL_VIEW_OK` when they match and the trace's hash chain verifies; `MODEL_VIEW_MISMATCH` otherwise, which exits 1; and `MODEL_VIEW_UNAVAILABLE` when no body was kept. Unavailable is not a failure. Add `--json` to either form to print one JSON document instead.
 
 ## Check your project before you ship
 
@@ -395,7 +395,7 @@ ract ship verify
 - A gate that runs a command from the manifest needs `--allow-commands`. Without it that gate says `not_run`.
 - `ract ship report` writes a report with the commit, the gate results and a digest, into the state folder, and also to the path you give with `--out`. The report is unsigned.
 - `ract ship approve` records your approval at a terminal, and it is refused when there is no terminal. With the operator's key set up, the approval is signed. Without the key it is a note, and a note is not proof.
-- `ract ship verify` checks the report against its commit. With `--require-approval` it exits 3 unless a signed approval of the report exists and verifies. A stale report, a dirty tree or a blocking failure exits 1 before that check is made.
+- `ract ship verify` checks the report against its commit. With `--require-approval` it exits 3 unless a signed approval of the report exists and verifies. A changed or stale report, a dirty tree or a blocking gate that did not pass exits 1 before that check is made.
 - Each `ract ship` command takes `--json` and prints one JSON document.
 
 Nothing in `ract ship` deploys, publishes, pushes, tags or merges.

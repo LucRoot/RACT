@@ -76,7 +76,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   warning). A finding names a path and a line, never the text, and a gate that could not read a
   file says `warn` with the count, never `pass`. Each parse of a tracked file runs in a separate
   process that is stopped after 5 seconds (the file then counts as unread), and each gate has a
-  five-minute budget after which it says `not_run`. Adapter gates are not in this build. Nothing in `ract ship` deploys, publishes, pushes, tags or
+  five-minute budget after which it says `not_run`. Command gates and adapter gates are described later in this section. Nothing in `ract ship` deploys, publishes, pushes, tags or
   merges.
 
 - The remaining six built-in ship gates (v0.7 WP6, V7-23): `secrets` (the secret-shaped patterns over
@@ -177,8 +177,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   failed, an operator at a real terminal is asked whether to allow that one step or request (default
   no); a yes is recorded as `extension.allowed_once` and covers that action only. The question is
   never put headless, and `--yolo` approves tool calls but does not override an extension's failure.
-  A failed MCP server is a denial with no such question. Verifier adapters, the reviewer and a
-  notification hook are not covered here; they are not part of this build.
+  A failed MCP server is a denial with no such question. The reviewer and a notification hook
+  are not covered here; they are not part of this build.
 - Hooks before and after each model request (V7-R22): a `before-request` or `after-request` hook in
   `.ract/hooks` gets the request id, attempt, provider, model, request and response digests and token
   usage, as a copy on its stdin, and never the request or reply text unless its permissions declare
@@ -222,9 +222,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   object: the files it reads and writes, the hosts it contacts, the environment variable names it is given,
   and whether it runs anything. `ract doctor --extensions` lists each extension, what it declares and what
   this machine can enforce. Beyond a safe base and RACT's own context, only the declared environment names
-  are passed; an observer hook with no declaration keeps the standing scrubbed environment. A subprocess is
-  confined only by a sandbox that enforces, which on Linux is the bubblewrap backend. A policy hook with no
-  permissions declaration is refused, and it denies.
+  are passed. A hook or MCP server with no declaration is not run, and a policy hook with no declaration
+  denies. RACT does not start hooks or MCP servers in a sandbox, so the files, hosts and programs they
+  declare are shown but not confined.
 - `/permissions` numbers this session's choices, and `/permissions drop <n>` removes one from memory; the
   path or command asks again next time.
 - `ract plan analyze` prints through the one printer, so a step id or rationale with control characters prints
