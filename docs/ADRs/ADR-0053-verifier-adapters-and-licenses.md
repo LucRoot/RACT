@@ -45,8 +45,8 @@ A definition is a YAML file with a closed key set. The required keys are
 definition therefore declares:
 
 - **source**: a string that is shown and never fetched;
-- **license**: a short license id, as the operator confirmed it for the
-  tool;
+- **license**: a short license id as the definition's author declared
+  it; RACT checks only its form;
 - **version**: the argv that asks the tool for its version
   (`version_probe`), whose first line the doctor and the gate note show;
 - **network need**: `none`, `optional` or `required`.
@@ -156,8 +156,9 @@ conclusion RACT cannot make.
    the only packaged definition is the contract-test fixture, which
    names no real tool and is under RACT's own terms.
 3. **The `license` field is a declaration, not a check.** It records
-   what the operator confirmed from the tool's own statement. The
-   doctor shows it as "(as declared)".
+   what the definition's author declared; for a packaged definition
+   the operator confirms it (see Consequences). The doctor shows it as
+   "(as declared)".
 
 License kinds that would need care before a definition for such a tool
 ships with RACT, or before a guide recommends one:
@@ -206,10 +207,9 @@ ships with RACT, or before a guide recommends one:
 
 ## Follow-ups (small and safe)
 
-- The module docstring of `src/ract/verifier_adapters.py` says an
-  unknown severity label is graded `medium`. The code grades it at the
-  definition's `fail_at` level, as `docs/VERIFIER_ADAPTERS.md` says.
-  The docstring should be corrected to match the code.
+- The module docstring of `src/ract/verifier_adapters.py` said an
+  unknown severity label is graded `medium`; it now says the
+  definition's `fail_at` level, as the code does.
 
 ## Open questions for the operator
 

@@ -11,7 +11,8 @@ the tool's JSON to the fields of a finding (``ract.finding/1``), with a severity
 The tool's output is hostile evidence: it is capped in bytes, parsed in a bounded child process,
 refused past a nesting depth and a node count, and every string from it is cleaned before a finding
 or a screen holds it. Nothing in it is evaluated. Severity is the adapter table's level; a label
-the table does not know is graded at the definition's ``fail_at`` level, with a note.
+the table does not know is graded at the definition's ``fail_at``
+level, with a note.
 
 Built-in definitions ship as package data in ``ract/verifier_definitions``; this build ships only
 the contract-test fixture. A definition in a repository (``.ract/verifiers/*.yaml``) is a trust

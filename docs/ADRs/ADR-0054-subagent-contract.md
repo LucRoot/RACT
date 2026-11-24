@@ -5,7 +5,7 @@
 Proposed, 2026-11-23 (v0.7 plan item V7-46, a design record). The
 contract is not built. Building it is later work; this record fixes
 what a build must meet. The entry criteria of the plan (the tool layer
-built, signing wired into runs, wall-clock and spend limits done) are
+built, receipt signing wired into runs, wall-clock and spend limits done) are
 not all met today; see "What is not built".
 
 ## Context
@@ -77,7 +77,8 @@ reader of the trace can always tell which events came from a child.
 
 A child's result is an artifact stored by the harness, with a receipt
 that names the run, the step, the inputs by digest and the output by
-digest. When run signing is wired, the receipt is signed like any other.
+digest. When runs sign receipts (no run calls `sign_receipt` today), a
+child's receipt is signed the same way.
 
 ### D6. Structured output, never free text into context
 

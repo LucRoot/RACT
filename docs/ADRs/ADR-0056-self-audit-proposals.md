@@ -88,10 +88,9 @@ file-count behavior is replaced, not kept beside it.
 
 ## Follow-ups (small and safe)
 
-- The README and the verb's help line say `ract self-audit` audits RACT's
-  own code against audit findings. The code counts Python files and
-  always reports healthy. The wording should be corrected to say only
-  what the code does until this ADR is built.
+- The README and the verb's help line now say only that
+  `ract self-audit` counts Python files and prints a summary; the
+  code always reports healthy.
 
 ## Open questions for the operator
 

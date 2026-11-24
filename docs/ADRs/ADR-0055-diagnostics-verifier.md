@@ -56,8 +56,8 @@ The result is one word: `pass`, `fail` or `unverified`.
 ### D3. The server is a command, under the same rules as any command
 
 A language server is a long-lived subprocess. It is started only from
-an argv the operator configured (never from a repository file without
-trust), under a grant rule, with the scrubbed environment and the
+an argv the operator configured (never from a repository file unless
+it is trusted and the run has `--allow-commands`), under a grant rule, with the scrubbed environment and the
 process-tree handling of ADR-0048. RACT never installs or downloads a
 language server; a server that is not installed makes the verifier
 `unverified`. The existing client is reused only where it starts an
@@ -87,8 +87,9 @@ that false assumptions are a measurable cause of failed steps.
 - No code asks a language server for diagnostics.
 - There is no before-and-after comparison, no `unverified` word for
   this verifier, and no flag, configuration key or event kind for it.
-- Whether the existing client can fetch a server on its own has not
-  been checked for this use; D3 requires the answer before the build.
+- The client is built on multilspy, which the module notes bundles
+  downloads for some servers; D3 requires those paths to be found and
+  refused before the build.
 
 ## Consequences
 
