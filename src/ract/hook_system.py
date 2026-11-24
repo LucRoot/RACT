@@ -5,6 +5,7 @@ import json
 import os
 import re
 import subprocess
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List
@@ -254,7 +255,7 @@ def _drop_typed_ahead() -> None:
         print(f"[hooks] could not drop typed-ahead input: {exc}", flush=True)
 
 
-def ask_operator(question: str, *, kind: str = "policy_ask") -> bool | None:
+def ask_operator(question: str, *, kind: str) -> bool | None:
     """A policy hook's ask, put to the operator at a real terminal (V7-17).
 
     Returns the answer, or None when no one can be asked (no terminal, or a run
@@ -315,8 +316,12 @@ def _run_bounded(
     ``err``), or is empty when neither did.
 
     The hook gets no terminal: stdin is empty (or *stdin_bytes*, after which it
-    is closed), and it runs in a session of its own (POSIX) or with no console
-    (Windows), so it cannot type into a later prompt. A process that prints
+    is closed), and it runs in a session of its own (POSIX) or in a console of
+    its own that has no window (Windows), not RACT's. (With no console at all,
+    each console program it started would open a visible window of its own.)
+    A program that reaches for RACT's console on its own (it
+    can attach to it on Windows) is not stopped by this; a caller that asks
+    a question after a hook drops the pending input first. A process that prints
     past the cap (*out_limit* and *err_limit* bytes, by default the hook output
     cap) is stopped and the result says so. When it ends, is stopped, times out
     (*timeout* seconds, ``TimeoutExpired``) or its turn is cancelled
@@ -326,7 +331,6 @@ def _run_bounded(
     when given, is called once the process exists (it must not raise).
     """
     import threading  # noqa: PLC0415
-    import time  # noqa: PLC0415
 
     from ract.executor import process_group  # noqa: PLC0415
 
@@ -549,11 +553,16 @@ class HookManager:
         event: Dict[str, Any] | None = None,
         body: str | None = None,
         on: str | None = None,
+        budget: float | None = None,
     ) -> List[Dict[str, Any]]:
         """Execute every hook for the given phase.
 
         In the notify phase only the hooks whose ``on`` key is *on* run; a
         refused notify file is still reported, since its event cannot be read.
+
+        With *budget* (seconds), all the hooks of this call share that much
+        time: each is stopped when it runs out, and a hook not started by
+        then is skipped, with a result that says so.
 
         Each result has the exit code and the kept output (capped and redacted). A
         refused hook file is a result with ``returncode`` -2 and the reason, and is
@@ -571,6 +580,7 @@ class HookManager:
 
         results: List[Dict[str, Any]] = []
         host_env = dict(os.environ)
+        deadline = None if budget is None else time.monotonic() + max(0.0, budget)
 
         for hook in self._load_hooks(phase):
             if phase == NOTIFY and "refused" not in hook and hook.get("on") != on:
@@ -628,9 +638,25 @@ class HookManager:
             interrupted = False
             observer = not policy and phase in OBSERVER_PHASES
             limit = self.observer_timeout if observer else HOOK_TIMEOUT_SECONDS
+            if deadline is not None:
+                # One time budget for every hook of this call: what is left.
+                left = deadline - time.monotonic()
+                if left <= 0.05:
+                    result.update(
+                        returncode=-2,
+                        stdout="",
+                        stderr="not run: skipped, the time for these hooks was used up",
+                        failure="skipped: the time for these hooks was used up",
+                    )
+                    results.append(result)
+                    continue
+                limit = min(limit, left)
             try:
                 returncode, stdout, stderr, over = _run_bounded(
-                    hook["command"], hook_env, stdin_bytes=stdin_bytes, timeout=limit
+                    hook["command"],
+                    hook_env,
+                    stdin_bytes=stdin_bytes,
+                    timeout=limit,
                 )
             except subprocess.TimeoutExpired:
                 returncode, stderr = -1, f"timed out after {limit:g}s"

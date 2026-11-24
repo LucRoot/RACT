@@ -264,15 +264,11 @@ def console_proposed_reviewer(path: str, before: bytes | None, after: bytes | No
     from ract.review_hunks import review_proposed_file
 
     width = _terminal_width()
-    # One notice per file: the review of a file is one approval, asked
-    # hunk by hunk; a file with nothing to ask sends none.
-    announced = False
 
     def ask(question: str) -> str | None:
-        nonlocal announced
-        if not announced:
-            announced = True
-            approval_notice.requested("review")
+        # One notice per run: the review of a run's files is one approval,
+        # asked hunk by hunk; a review with nothing to ask sends none.
+        approval_notice.requested("review", once=True)
         lines = wrap_cells(question, max(width - 3, 20)) or [""]
         for line in lines[:-1]:
             print(line)

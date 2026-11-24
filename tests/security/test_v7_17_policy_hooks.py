@@ -104,7 +104,7 @@ def test_a_policy_hook_ask_is_its_own_question(tmp_path: Path) -> None:
 
 def test_ask_operator_asks_no_one_without_a_terminal() -> None:
     assert (
-        hook_system.ask_operator("Run it anyway? [y/N] ") is None
+        hook_system.ask_operator("Run it anyway? [y/N] ", kind="policy_ask") is None
     )  # pytest has no terminal
 
 
@@ -126,7 +126,9 @@ def test_ask_operator_takes_the_answer_typed_at_a_terminal(
     monkeypatch.setattr(hook_system, "_drop_typed_ahead", lambda: None)
     monkeypatch.setattr(turn_context, "has_reporter", lambda: False)
     monkeypatch.setattr(console_interrupt, "read_line", lambda question: typed)
-    assert hook_system.ask_operator("Run it anyway? [y/N] ") is expected
+    assert (
+        hook_system.ask_operator("Run it anyway? [y/N] ", kind="policy_ask") is expected
+    )
 
 
 def test_ask_operator_drops_typed_ahead_keys_before_it_reads(
@@ -146,7 +148,7 @@ def test_ask_operator_drops_typed_ahead_keys_before_it_reads(
         return "n"
 
     monkeypatch.setattr(console_interrupt, "read_line", answer)
-    assert hook_system.ask_operator("Run it anyway? [y/N] ") is False
+    assert hook_system.ask_operator("Run it anyway? [y/N] ", kind="policy_ask") is False
     assert order == ["drop", "read"]
 
 
@@ -184,7 +186,7 @@ def test_ask_operator_refuses_on_end_of_input(monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setattr(hook_system, "_drop_typed_ahead", lambda: None)
     monkeypatch.setattr(turn_context, "has_reporter", lambda: False)
     monkeypatch.setattr(console_interrupt, "read_line", eof)
-    assert hook_system.ask_operator("Run it anyway? [y/N] ") is False
+    assert hook_system.ask_operator("Run it anyway? [y/N] ", kind="policy_ask") is False
 
 
 def test_ask_operator_asks_no_one_when_a_caller_takes_the_report(
@@ -197,7 +199,7 @@ def test_ask_operator_asks_no_one_when_a_caller_takes_the_report(
     monkeypatch.setattr(hook_system, "_drop_typed_ahead", lambda: None)
     monkeypatch.setattr(turn_context, "has_reporter", lambda: True)
     monkeypatch.setattr(console_interrupt, "read_line", lambda question: "y")
-    assert hook_system.ask_operator("Run it anyway? [y/N] ") is None
+    assert hook_system.ask_operator("Run it anyway? [y/N] ", kind="policy_ask") is None
 
 
 @pytest.mark.parametrize(

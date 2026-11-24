@@ -60,7 +60,7 @@ def offer_override(
 ) -> bool:
     """Ask the operator once whether to allow *action* although *extension* failed.
 
-    *label* is how the question names it (``policy hook guard``). *ask* is the terminal question (``hook_system.ask_operator`` unless a
+    *label* is how the question names it (``policy hook guard``). *ask* is the terminal question (``hook_system.operator_ask("allow_once")`` unless a
     caller supplied its own); it returns None when no one can be asked, and
     then the action stays denied. Only a True answer allows it, and that is
     recorded as the operator's act. Nothing is kept for the next action.

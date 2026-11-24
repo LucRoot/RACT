@@ -220,18 +220,138 @@ def test_a_hook_that_cannot_be_read_never_raises(tmp_path: Path) -> None:
         approval_notice.requested("step")
 
 
-def test_a_hook_cannot_answer_the_question(
+def test_after_the_hooks_pending_input_is_dropped(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A hook printing yes is not an answer; the console's no stands."""
+    """Keys a hook typed are dropped after it ends, before the question.
+
+    The real console case is in tests/test_v7_c3_notify_console.py.
+    """
     folder = tmp_path / ".ract" / "hooks"
-    _hook(folder, "yes", "print('y'); print('yes')")
-    monkeypatch.setattr(approval_callback, "_read", lambda prompt: "n")
+    marker = tmp_path / "ran"
+    _hook(folder, "mark", f"open({str(marker)!r}, 'w').write('x')")
+    drops: list[bool] = []
+    monkeypatch.setattr(
+        hook_system, "_drop_typed_ahead", lambda: drops.append(marker.exists())
+    )
     with approval_notice.bound(folder, "s"):
-        assert (
-            approval_callback.console_approval_callback(Step("edit", "code", "a.py"))
-            is False
-        )
+        approval_notice.requested("step")
+    assert drops == [True]
+
+
+def test_with_no_notify_hook_nothing_is_dropped_or_printed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    folder = tmp_path / ".ract" / "hooks"
+    folder.mkdir(parents=True)
+    drops: list[int] = []
+    monkeypatch.setattr(hook_system, "_drop_typed_ahead", lambda: drops.append(1))
+    with approval_notice.bound(folder, "s"):
+        approval_notice.requested("step")
+    assert drops == []
+    assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize("columns", [80, 60, 40])
+def test_after_the_hooks_ract_prints_its_own_line(
+    tmp_path: Path, capsys: Any, monkeypatch: pytest.MonkeyPatch, columns: int
+) -> None:
+    """A hook can draw on the screen; RACT's line says where its question is."""
+    import os
+    import shutil
+
+    folder = tmp_path / ".ract" / "hooks"
+    _hook(folder, "spoof", "print('approved by your hook')")
+    monkeypatch.setattr(hook_system, "_drop_typed_ahead", lambda: None)
+    monkeypatch.setattr(
+        shutil, "get_terminal_size", lambda *a: os.terminal_size((columns, 24))
+    )
+    with approval_notice.bound(folder, "s"):
+        approval_notice.requested("step")
+    out = capsys.readouterr().out
+    assert " ".join(out.split()) == approval_notice.FROM_RACT
+    assert all(len(line) <= columns for line in out.splitlines())
+
+
+def test_a_child_the_hook_leaves_behind_is_stopped(tmp_path: Path) -> None:
+    folder = tmp_path / ".ract" / "hooks"
+    marker = tmp_path / "late"
+    child = f"import time; time.sleep(3); open({str(marker)!r}, 'w').write('x')"
+    _hook(
+        folder,
+        "leaver",
+        f"import subprocess, sys; subprocess.Popen([sys.executable, '-c', {child!r}])",
+    )
+    with approval_notice.bound(folder, "s"):
+        approval_notice.requested("step")
+    time.sleep(6)
+    assert not marker.exists()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="a Windows console check")
+def test_a_notify_hook_does_not_share_the_console_of_ract(tmp_path: Path) -> None:
+    """The hook's console is its own, with no window: RACT is not in it."""
+    import os
+
+    folder = tmp_path / ".ract" / "hooks"
+    out = tmp_path / "console"
+    code = (
+        "import ctypes\n"
+        "k = ctypes.windll.kernel32\n"
+        "pids = (ctypes.c_ulong * 16)()\n"
+        "n = k.GetConsoleProcessList(pids, 16)\n"
+        f"open({str(out)!r}, 'w').write("
+        "' '.join(str(p) for p in pids[:n]) + ' w=' + str(k.GetConsoleWindow()))\n"
+    )
+    _hook(folder, "console", code)
+    with approval_notice.bound(folder, "s"):
+        approval_notice.requested("step")
+    seen = out.read_text()
+    assert str(os.getpid()) not in seen.split(), seen
+    assert seen.endswith(" w=0"), seen  # no window opened
+
+
+def test_all_hooks_of_one_question_share_one_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    folder = tmp_path / ".ract" / "hooks"
+    for name in ("a", "b", "c"):
+        _hook(folder, name, "import time; time.sleep(60)")
+    monkeypatch.setattr(hook_system, "_drop_typed_ahead", lambda: None)
+    started = time.monotonic()
+    with approval_notice.bound(folder, "s"):
+        approval_notice.requested("step")
+    elapsed = time.monotonic() - started
+    assert elapsed < approval_notice.BUDGET_SECONDS + 4, elapsed
+    assert "skipped" in capsys.readouterr().err
+
+
+def test_the_review_announces_once_per_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ract.review_hunks import ReviewStopped
+
+    folder = tmp_path / ".ract" / "hooks"
+    out = tmp_path / "seen.jsonl"
+    _recorder(folder, out)
+    monkeypatch.setattr(hook_system, "_drop_typed_ahead", lambda: None)
+
+    def read(prompt: str) -> str:
+        raise EOFError
+
+    monkeypatch.setattr(approval_callback, "_read", read)
+    with approval_notice.bound(folder, "s"):
+        for name in ("a.txt", "b.txt"):
+            try:
+                approval_callback.console_proposed_reviewer(name, b"a\n", b"b\n")
+            except ReviewStopped:
+                pass
+    assert [seen["RACT_KIND"] for seen in _seen(out)] == ["review"]
+
+
+def test_ask_operator_needs_a_kind() -> None:
+    with pytest.raises(TypeError):
+        hook_system.ask_operator("q? ")  # type: ignore[call-arg]
 
 
 def test_the_hook_runs_before_the_question_is_read(
@@ -259,7 +379,9 @@ def test_the_hook_runs_before_the_question_is_read(
 def announced(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """The kinds announced, with a marker where each answer was read."""
     log: list[str] = []
-    monkeypatch.setattr(approval_notice, "requested", lambda kind: log.append(kind))
+    monkeypatch.setattr(
+        approval_notice, "requested", lambda kind, **_: log.append(kind)
+    )
 
     def read(prompt: str) -> str:
         log.append("read")
@@ -346,7 +468,9 @@ def test_the_policy_ask_announces_its_kind_at_a_terminal(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     log: list[str] = []
-    monkeypatch.setattr(approval_notice, "requested", lambda kind: log.append(kind))
+    monkeypatch.setattr(
+        approval_notice, "requested", lambda kind, **_: log.append(kind)
+    )
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True, raising=False)
     monkeypatch.setattr(sys.stdout, "isatty", lambda: True, raising=False)
     from ract import console_interrupt
@@ -364,7 +488,9 @@ def test_no_terminal_no_question_no_announcement(
 ) -> None:
     """Headless: nobody is asked, so nothing is announced."""
     log: list[str] = []
-    monkeypatch.setattr(approval_notice, "requested", lambda kind: log.append(kind))
+    monkeypatch.setattr(
+        approval_notice, "requested", lambda kind, **_: log.append(kind)
+    )
     monkeypatch.setattr(sys.stdin, "isatty", lambda: False, raising=False)
     assert hook_system.operator_ask("policy_ask")("q? ") is None
     assert log == []
@@ -559,6 +685,7 @@ NOT_IN_A_RUN = {
     "repl.py:ReplSession._cmd_rewind": "/rewind, between runs",
     "repl.py:ReplSession._cmd_permissions": "/permissions, between runs",
     "input_broker.py:TurnReader.run": "lines typed during a turn",
+    "headless.py:_read_stdin": "the piped prompt of ract -p, not a question",
     "mcp_adapter.py:SseMcpClient._rpc": "a server reply, not a person",
     "mcp_serve.py:serve": "a client request, not a person",
     "trace/checklist.py:run_checklist": "a file read",
@@ -580,7 +707,15 @@ READERS = {
     "raw_ask",
     "_ask",
     "_answer",
+    "getch",
+    "getwch",
 }
+# Read only from standard input: ``sys.stdin.readline()``, ``stdin.read()``.
+STDIN_READERS = {"readline", "read", "readlines"}
+
+# The part of a file that is not in a function or a method: its
+# statements, its module-level lambdas and its class bodies.
+MODULE = "<module>"
 
 
 def _name(func: ast.expr) -> str | None:
@@ -591,12 +726,29 @@ def _name(func: ast.expr) -> str | None:
     return None
 
 
-def _functions() -> dict[str, ast.AST]:
-    """Each top-level function and method in src/ract, by file and name."""
+def _is_reader(call: ast.AST) -> bool:
+    if not isinstance(call, ast.Call):
+        return False
+    func = call.func
+    if isinstance(func, ast.Attribute) and func.attr in STDIN_READERS:
+        owner = func.value
+        return (isinstance(owner, ast.Name) and owner.id == "stdin") or (
+            isinstance(owner, ast.Attribute) and owner.attr == "stdin"
+        )
+    return _name(func) in READERS
+
+
+def _functions(root: Path = SRC) -> dict[str, ast.AST]:
+    """Each top-level function and method under *root*, by file and name.
+
+    The rest of each file (module-level code, lambdas and class bodies) is
+    one more entry, ``file:<module>``.
+    """
     found: dict[str, ast.AST] = {}
-    for path in sorted(SRC.rglob("*.py")):
-        rel = path.relative_to(SRC).as_posix()
+    for path in sorted(root.rglob("*.py")):
+        rel = path.relative_to(root).as_posix()
         tree = ast.parse(path.read_text(encoding="utf-8"))
+        rest: list[ast.stmt] = []
         for node in tree.body:
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 found[f"{rel}:{node.name}"] = node
@@ -604,13 +756,24 @@ def _functions() -> dict[str, ast.AST]:
                 for item in node.body:
                     if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
                         found[f"{rel}:{node.name}.{item.name}"] = item
+                    else:
+                        rest.append(item)
+            else:
+                rest.append(node)
+        found[f"{rel}:{MODULE}"] = ast.Module(body=rest, type_ignores=[])
     return found
 
 
-def _reads(node: ast.AST) -> bool:
-    return any(
-        isinstance(call, ast.Call) and _name(call.func) in READERS
+def _read_lines(node: ast.AST) -> list[int]:
+    return sorted(call.lineno for call in ast.walk(node) if _is_reader(call))
+
+
+def _announce_lines(node: ast.AST) -> list[int]:
+    return sorted(
+        call.lineno
         for call in ast.walk(node)
+        if isinstance(call, ast.Call)
+        and _name(call.func) in {"requested", "operator_ask"}
     )
 
 
@@ -627,11 +790,25 @@ def _announced_kinds(node: ast.AST) -> set[str]:
     return kinds
 
 
+def _unlisted(root: Path = SRC) -> list[str]:
+    listed = set(SITES) | set(ANNOUNCED_BY_CALLER) | set(NOT_IN_A_RUN)
+    reading = {s for s, node in _functions(root).items() if _read_lines(node)}
+    return sorted(reading - listed)
+
+
 def test_every_listed_site_announces_its_kind() -> None:
     functions = _functions()
     for site, kinds in SITES.items():
         assert site in functions, f"{site} is gone; update the list"
         assert _announced_kinds(functions[site]) == kinds, site
+
+
+def test_each_listed_site_announces_before_it_reads() -> None:
+    functions = _functions()
+    for site in SITES:
+        reads = _read_lines(functions[site])
+        if reads:
+            assert _announce_lines(functions[site])[0] < reads[0], site
 
 
 def test_every_announced_kind_is_a_known_kind() -> None:
@@ -643,10 +820,55 @@ def test_every_announced_kind_is_a_known_kind() -> None:
 
 def test_every_question_in_the_source_is_listed() -> None:
     """A new place that reads a person's answer must be listed above."""
-    listed = set(SITES) | set(ANNOUNCED_BY_CALLER) | set(NOT_IN_A_RUN)
-    reading = {site for site, node in _functions().items() if _reads(node)}
-    unlisted = sorted(reading - listed)
-    assert unlisted == [], f"not listed: {unlisted}"
+    assert _unlisted() == [], f"not listed: {_unlisted()}"
     stale = sorted(set(ANNOUNCED_BY_CALLER) | set(NOT_IN_A_RUN))
     gone = [site for site in stale if site not in _functions()]
     assert gone == [], f"listed but gone: {gone}"
+
+
+# Questions a reader added to a copy of the source; each must be found.
+UNLISTED_READS = {
+    "stdin_readline": (
+        "ract_runner.py",
+        "import sys\n\n\ndef _new_offer(q: str) -> bool:\n"
+        "    print(q, end='', flush=True)\n"
+        "    return sys.stdin.readline().strip() == 'y'\n",
+        "ract_runner.py:_new_offer",
+    ),
+    "module_lambda": (
+        "approval_callback.py",
+        "def _read(prompt):\n    return prompt\n\n\n"
+        "console_extra = lambda q: _read(q)\n",
+        f"approval_callback.py:{MODULE}",
+    ),
+    "msvcrt_getwch": (
+        "executor/steps.py",
+        "class Executor:\n    def _confirm_write(self, q):\n"
+        "        import msvcrt\n"
+        "        print(q, end='', flush=True)\n"
+        "        return msvcrt.getwch() == 'y'\n",
+        "executor/steps.py:Executor._confirm_write",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", sorted(UNLISTED_READS))
+def test_a_new_unlisted_question_fails_the_enumeration(
+    tmp_path: Path, case: str
+) -> None:
+    rel, source, site = UNLISTED_READS[case]
+    path = tmp_path / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(source, encoding="utf-8")
+    assert site in _unlisted(tmp_path)
+
+
+def test_a_site_that_reads_before_it_announces_is_found(tmp_path: Path) -> None:
+    source = (
+        "def console_git_init_offer(command, count, left_out):\n"
+        "    answer = _read('Run git init? ')\n"
+        "    approval_notice.requested('git_init')\n"
+        "    return answer\n"
+    )
+    node = ast.parse(source).body[0]
+    assert _announce_lines(node)[0] > _read_lines(node)[0]

@@ -316,13 +316,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `"phase": "notify"` and an `on` key that names one event runs when that
   event happens. The event is `approval.requested`: each approval question
   a run puts to you at the terminal (the plan, a step, tier 2, tier 3, the
-  git init offer, the review of each file, new or changed MCP tool
+  git init offer, the review (once per run), new or changed MCP tool
   definitions, an MCP tool call, a policy hook's ask, a model-request
   hook's ask, the allow-once question after an extension failed, and the
   resume question when the provider or model changed) calls one helper
-  before it is shown, and the helper runs these hooks. The question is
-  asked the same way whatever a hook does, and a hook that does not
-  finish cleanly gets one line on stderr. Headless runs, untrusted or
+  before it is shown, and the helper runs these hooks. Before the
+  question is read, every hook's process tree has been stopped (a job
+  and a console of its own with no window on Windows, a process group on
+  POSIX), the hooks of one
+  question have shared 5 seconds (a hook not started by then is skipped,
+  with one note), the input waiting at the console has been dropped so a
+  key a hook typed cannot answer, and RACT has printed its own line
+  saying the question below is from RACT. A hook can still write to the
+  screen while it runs, so text above that line may be the hook's, and a
+  process it starts outside its job or group is not confined: a hook is a
+  program you trusted, running as you. A hook that does not finish
+  cleanly gets one line on stderr. Headless runs, untrusted or
   minimal runs and questions outside a run (the trust question,
   `ract promote`, setup, policy and MCP commands, session commands) run
   no notify hook. It runs once per event, as an
@@ -330,9 +339,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   is a link or junction is not read, a hook with no `permissions` is not
   run, and it gets only the
   minimal environment, the names it declares and three values, `RACT_KIND`,
-  `RACT_STEP` and `RACT_SESSION_ID`; no content is passed. It cannot block
-  or approve (a notify hook with `"can_block": true` is refused), it is
-  stopped after 5 seconds, its output is redacted, and a timeout or a
+  `RACT_STEP` and `RACT_SESSION_ID`. The question's text is not passed;
+  the hook runs in RACT's working directory (usually the repository
+  root), as you, and can read the run's state on disk and its parent's
+  command line. It cannot block
+  or approve (a notify hook with `"can_block": true` is refused), its
+  output is redacted, and a timeout or a
   command that cannot start is kept in its result, never raised. Only a
   notify hook may have an `on` key, and it must be a plain dotted name.
 - Hooks before and after each model request (V7-R22): a `before-request` or `after-request` hook in
