@@ -658,7 +658,7 @@ def test_an_environment_variable_cannot_set_the_profile(
     monkeypatch.setenv("RACT_PROFILE", "minimal")
     # The repository counts as trusted, so its MCP servers load when the run is
     # standard: the marker proves the variable did not switch the profile.
-    monkeypatch.setattr(ract_runner.trust, "decide", lambda root, interactive: True)
+    monkeypatch.setattr(ract_runner.trust, "decide", lambda root, **kw: True)
     server = fake_model_server("baseline_j4_today")
     ws = _repo(tmp_path, server.base_url)
     marker = tmp_path / "mcp_server_started"
