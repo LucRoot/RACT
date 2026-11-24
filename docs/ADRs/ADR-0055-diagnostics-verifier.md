@@ -57,8 +57,9 @@ The result is one word: `pass`, `fail` or `unverified`.
 
 A language server is a long-lived subprocess. It is started only from
 an argv the operator configured (never from a repository file unless
-it is trusted and the run has `--allow-commands`), under a grant rule, with the scrubbed environment and the
-process-tree handling of ADR-0048. RACT never installs or downloads a
+it is trusted and the run has `--allow-commands`), under a grant rule,
+with the scrubbed environment and the process-tree handling of
+ADR-0048. RACT never installs or downloads a
 language server; a server that is not installed makes the verifier
 `unverified`. The existing client is reused only where it starts an
 installed server and does nothing else; any path in it that could

@@ -81,9 +81,7 @@ VERB_DESCRIPTIONS: dict[str, str] = {
         "says what confines a command here."
     ),
     "status": "Print a one-line summary of the current workspace state.",
-    "self-audit": (
-        "Count the Python files under src and tests and print a summary."
-    ),
+    "self-audit": "Count the Python files under src and tests and print a summary.",
     "audit": "Audit a workspace or run for anti-rot and provenance issues.",
     "leaderboard": "Print the provider leaderboard by success rate.",
     "source-digest": "Print the SHA-256 digest of a source file or workspace.",
