@@ -35,6 +35,7 @@ The audit records are kept in the project's coordination folder, which is not pa
 | Input | Check |
 |-------|-------|
 | A file a step writes | the write gate (`src/ract/write_gate.py`): parse of new Python, the diff against the old file, the byte-order rule |
+| A tool call in plan mode | the tool gate (`src/ract/plan_mode.py`, asked by `run_tool`): read tools run; a write runs only to `plans/<name>.md`; any other write and any command is denied and recorded as `policy.decided` with layer `plan_mode` |
 | A path in a plan or a reply | the workspace path jail (`src/ract/workspace_path.py`): a path that leaves the workspace, a Windows device name, an alternate stream, or (for a write) a hard link is refused |
 | A file the operator did not write | the untrusted file reader (`src/ract/untrusted_file.py`): a link is refused, the size is capped, the real path must stay under the root |
 | An extension or an instruction file from a repository | the trust store (`src/ract/trust.py`): untrusted until the user runs `ract trust`; see "Pinned definitions" below |

@@ -163,12 +163,14 @@ refuses stops the call:
 2. registered tool: the name must be a known tool;
 3. argument schema: the arguments must fit the tool's model, which
    forbids extra keys;
-4. tier: the tool's tier, raised by the paths a write touches; a tier-3
+4. plan mode: while a plan mode turn runs, `ract.plan_mode.allowed`
+   decides (see "Plan mode" below); a call it refuses is denied here;
+5. tier: the tool's tier, raised by the paths a write touches; a tier-3
    call outside a step that carries a tier-3 grant is denied here;
-5. prepare: the tool reads what a tier-2 question will show, or refuses;
-6. approval: a tier-2 call runs only on the operator's own yes (an
+6. prepare: the tool reads what a tier-2 question will show, or refuses;
+7. approval: a tier-2 call runs only on the operator's own yes (an
    answer of `True`); no answer, a no, or any other value denies it;
-7. decision event: the gate's decision is written to the run's trace as
+8. decision event: the gate's decision is written to the run's trace as
    `policy.decided` before the tool runs, with the arguments recorded by
    length only. Each `run_tool` call adds one trace event, and a tier-3
    call one more (its own command decision); a call refused for its
@@ -177,13 +179,49 @@ refuses stops the call:
    decision on record. Calls that do not pass through `run_tool` write
    no such event: the executor's own tier-2 file writes and MCP tool
    calls;
-8. run: the tool runs; a tier-3 tool checks its command against the
+9. run: the tool runs; a tier-3 tool checks its command against the
    user, project and session rules and asks the operator inside its run;
-9. outbound scan and cap: the result passes the outbound scan, is
-   capped, and is labeled as untrusted repository content.
+10. outbound scan and cap: the result passes the outbound scan, is
+    capped, and is labeled as untrusted repository content.
 
 The chain has no extension slot and no audit stage: policy hooks run once
 per step in the executor, before the step, not once per tool call.
+
+### Plan mode
+
+`/mode plan` in the REPL turns plan mode on. Each turn in plan mode is
+sent as a dry run, and while any turn of the REPL runs in plan mode
+(`/loop` and `/ask` too), the process holds plan mode
+(`ract.plan_mode.held`) and the tool gate applies it to every call that
+passes through `run_tool`:
+
+- a tool that changes nothing and is tier 0 (a read tool) runs;
+- a write runs only when every path it touches, read as the file system
+  reads it (links followed), is a `.md` file directly in the project's
+  `plans` folder (`plans/<name>.md`); it then goes on through the rest of
+  the chain;
+- every other write, and every command (a tier-3 tool), is denied, with
+  a `policy.decided` deny whose `layer` is `plan_mode` and `rule` is
+  `plan mode`.
+
+Plan mode is held from the REPL's mode alone, which only a line the
+operator types changes. It is applied in `run_tool` only: the
+executor's own tier-2 file writes and MCP tool calls are outside it,
+and a dry run starts no step, so it makes neither.
+
+The plan of a successful plan mode turn is written to
+`plans/<hash>.md` in the project, where `<hash>` is the first 16
+characters of the plan's hash, the hash its approval is kept under; the
+file holds the full hash and one numbered line per step, with control
+characters escaped. It is a file, not part of the conversation, so it
+survives compaction, and a later turn reads it with the read tools. A
+dry run outside plan mode (`ract run --dry-run`, or `/plan` in another
+mode) writes no plan file.
+
+Leaving plan mode is the operator's act at a terminal: `/mode default`,
+`/mode auto-accept` or `/set dry-run off` is refused when standard input
+is not a terminal. The next turn plans again, and in `default` mode a
+plan of two or more steps that changes a file asks for approval.
 
 A tool that says it changes nothing (tier 0, or `mutates` false) may not
 take an argument the write tools use (`WRITE_FIELDS`); such a tool is

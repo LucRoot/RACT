@@ -1028,7 +1028,11 @@ class ReplSession:
     # B-191: the file-change mode (/mode) and the tier-3 mode (/permissions
     # ask|allowlist) are two settings; each text names which one it is.
     _MODE_TEXT = {
-        "plan": "File changes: plan: the planner proposes; nothing runs and nothing is written",
+        "plan": (
+            "File changes: plan: the planner proposes; no step runs, tools "
+            "only read, and only the plan is written, to plans/; leaving "
+            "plan mode needs you at a terminal"
+        ),
         "default": "File changes: default: RACT asks before each step that changes a file",
         "auto-accept": (
             "File changes: auto-accept: changes are applied without asking "
@@ -1251,6 +1255,17 @@ class ReplSession:
         )
         return True
 
+    def _leaving_plan_mode_refused(self, leaving: bool) -> bool:
+        """True (and says why) when a line would leave plan mode without a terminal.
+
+        V7-R20: leaving plan mode is the operator's act at a terminal; piped
+        or scripted input cannot do it.
+        """
+        if not (leaving and self.state.dry_run) or sys.stdin.isatty():
+            return False
+        self._console.error("leaving plan mode needs you at a terminal")
+        return True
+
     def _cmd_mode(self, args: list[str]) -> bool:
         if not args:
             self._print_wrapped(self._MODE_TEXT[self.permission_mode()])
@@ -1264,6 +1279,8 @@ class ReplSession:
             return True
         if wanted not in self._MODE_TEXT:
             self._console.error("mode is plan, default or auto-accept")
+            return True
+        if self._leaving_plan_mode_refused(wanted != "plan"):
             return True
         if wanted == "default" and not sys.stdin.isatty():
             self._console.error("default mode asks before changes and needs a terminal")
@@ -1457,6 +1474,10 @@ class ReplSession:
         if name in {"dry-run", "stream"}:
             if value not in _BOOL_TRUE | _BOOL_FALSE:
                 self._console.error(f"{name} takes on or off, not '{escape(value)}'")
+                return True
+            if name == "dry-run" and self._leaving_plan_mode_refused(
+                value in _BOOL_FALSE
+            ):
                 return True
             setattr(s, name.replace("-", "_"), value in _BOOL_TRUE)
         elif name == "task":
@@ -2175,6 +2196,21 @@ class ReplSession:
         dry_run: bool | None = None,
         loop: bool = False,
         ask: bool = False,
+    ) -> int:
+        from ract import plan_mode
+
+        # V7-R20: in plan mode the tool gate holds plan mode for the whole
+        # turn, whatever argv the turn is sent with (/loop sends no dry run).
+        with plan_mode.held(self.state.dry_run):
+            return self._run_intent_now(intent, dry_run=dry_run, loop=loop, ask=ask)
+
+    def _run_intent_now(
+        self,
+        intent: str,
+        *,
+        dry_run: bool | None,
+        loop: bool,
+        ask: bool,
     ) -> int:
         # An asked question has no plan to show, so dry-run does not apply.
         dry = False if ask else (self.state.dry_run if dry_run is None else dry_run)

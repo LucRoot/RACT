@@ -1,11 +1,19 @@
 """V7-R20: plan mode and the approval of a plan.
 
-What holds today: plan mode never asks; an approval is a record in the user
-state folder, keyed by the plan's hash, so a file planted in the repository
-cannot approve a plan, and an approval survives a new process. Plan mode
-sends each turn as a dry run: the turn is planned and no step is run, so a
-plan mode turn changes no source file. It does not scope writes to a plans
-folder; no step runs at all.
+Plan mode never asks; an approval is a record in the user state folder,
+keyed by the plan's hash, so a file planted in the repository cannot
+approve a plan, and an approval survives a new process. Plan mode sends
+each turn as a dry run: the turn is planned and no step is run, so a plan
+mode turn changes no source file.
+
+The tool gate holds plan mode by itself (``ract.plan_mode.allowed``): while
+a plan mode turn runs, a read tool runs, a write runs only when every path
+it touches is a Markdown file directly in the project's ``plans`` folder,
+and every other write and every command is denied, with a
+``policy.decided`` deny from the ``plan_mode`` layer. The plan of a plan
+mode turn is written to that folder, so it is a file, not conversation,
+and survives compaction. Leaving plan mode needs the operator at a
+terminal.
 """
 
 from __future__ import annotations
@@ -122,3 +130,334 @@ def test_a_real_plan_mode_turn_changes_no_source_file(
     run_ract(ws / "ract.yaml", "fix add", dry_run=True)
     after = {p: p.read_bytes() for p in (ws / "src").rglob("*") if p.is_file()}
     assert after == before
+
+
+# --- plan mode at the tool gate ------------------------------------------
+
+
+class _Writer:
+    def __init__(self) -> None:
+        self.events: list[tuple[str, dict[str, Any]]] = []
+
+    def emit(  # noqa: ANN201
+        self,
+        kind: Any,
+        payload: Any,
+        *,
+        step_id: Any = None,
+        parent_id: Any = None,
+        timestamp_ns: Any = None,
+    ):
+        self.events.append((str(kind), dict(payload)))
+
+
+def _gate(root: Path, name: str, arguments: dict[str, Any]) -> tuple[Any, _Writer]:
+    from ract import plan_mode, tools
+    from ract.trace import sink
+
+    writer = _Writer()
+    sink.set_writer(writer)
+    try:
+        with plan_mode.held(True):
+            rooted = tools.run_tool(root, name, arguments)
+    finally:
+        sink.clear_writer()
+    return rooted, writer
+
+
+def _decided(writer: _Writer) -> list[dict[str, Any]]:
+    return [p for kind, p in writer.events if kind == "policy.decided"]
+
+
+def _project(tmp_path: Path) -> Path:
+    root = _repo(tmp_path)
+    (root / "src").mkdir()
+    (root / "src" / "a.py").write_text("x = 1\n", encoding="utf-8")
+    return root
+
+
+def _sha(path: Path) -> str:
+    import hashlib
+
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _denied_by_plan_mode(rooted: Any, writer: _Writer) -> None:
+    assert not rooted.is_ok()
+    assert "denied" in rooted.provenance
+    decided = _decided(writer)
+    assert len(decided) == 1
+    assert decided[0]["verdict"] == "deny"
+    assert decided[0]["layer"] == "plan_mode"
+    assert decided[0]["rule"] == "plan mode"
+
+
+def test_plan_mode_allows_a_read_tool(state: Path, tmp_path: Path) -> None:
+    root = _project(tmp_path)
+    rooted, writer = _gate(root, "read_file", {"path": "src/a.py"})
+    assert rooted.is_ok(), rooted.error
+    assert "x = 1" in rooted.unwrap().text
+    assert [d["verdict"] for d in _decided(writer)] == ["allow"]
+
+
+def test_plan_mode_denies_a_write_outside_the_plans_folder(
+    state: Path, tmp_path: Path
+) -> None:
+    root = _project(tmp_path)
+    args = {"path": "src/b.py", "content": "y = 2\n", "create": True}
+    rooted, writer = _gate(root, "write_file", args)
+    _denied_by_plan_mode(rooted, writer)
+    assert not (root / "src" / "b.py").exists()
+
+
+def test_plan_mode_denies_a_delete_of_a_source_file(
+    state: Path, tmp_path: Path
+) -> None:
+    root = _project(tmp_path)
+    source = root / "src" / "a.py"
+    args = {"path": "src/a.py", "expected_digest": _sha(source)}
+    rooted, writer = _gate(root, "delete_file", args)
+    _denied_by_plan_mode(rooted, writer)
+    assert source.is_file()
+
+
+def test_plan_mode_denies_any_command(state: Path, tmp_path: Path) -> None:
+    root = _project(tmp_path)
+    rooted, writer = _gate(root, "run_tests", {})
+    _denied_by_plan_mode(rooted, writer)
+
+
+def test_plan_mode_allows_a_write_to_a_plan_file(state: Path, tmp_path: Path) -> None:
+    root = _project(tmp_path)
+    args = {"path": "plans/next.md", "content": "1. read a.py\n", "create": True}
+    rooted, writer = _gate(root, "write_file", args)
+    assert rooted.is_ok(), rooted.error
+    written = (root / "plans" / "next.md").read_text(encoding="utf-8")
+    assert written == "1. read a.py\n"
+    assert [d["verdict"] for d in _decided(writer)] == ["allow"]
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "plans/conftest.py",
+        "plans/deeper/next.md",
+        "plans/.md",
+        "plans/../src/next.md",
+        "src/plans/next.md",
+    ],
+)
+def test_a_plan_file_is_markdown_directly_in_the_plans_folder(
+    state: Path, tmp_path: Path, path: str
+) -> None:
+    root = _project(tmp_path)
+    args = {"path": path, "content": "text\n", "create": True}
+    rooted, writer = _gate(root, "write_file", args)
+    _denied_by_plan_mode(rooted, writer)
+
+
+def test_a_move_out_of_the_plans_folder_is_denied(state: Path, tmp_path: Path) -> None:
+    root = _project(tmp_path)
+    (root / "plans").mkdir()
+    plan = root / "plans" / "next.md"
+    plan.write_text("1. step\n", encoding="utf-8")
+    args = {
+        "path": "plans/next.md",
+        "destination": "src/next.md",
+        "expected_digest": _sha(plan),
+    }
+    rooted, writer = _gate(root, "move_file", args)
+    _denied_by_plan_mode(rooted, writer)
+    assert plan.is_file()
+
+
+def test_a_plans_link_that_points_elsewhere_is_not_the_plans_folder(
+    state: Path, tmp_path: Path
+) -> None:
+    root = _project(tmp_path)
+    try:
+        (root / "plans").symlink_to(root / "src", target_is_directory=True)
+    except OSError:
+        try:
+            import _winapi  # Windows: a junction needs no privilege
+
+            _winapi.CreateJunction(str(root / "src"), str(root / "plans"))
+        except (ImportError, OSError):
+            pytest.skip("this machine cannot make a directory link")
+    args = {"path": "plans/b.md", "content": "y\n", "create": True}
+    rooted, writer = _gate(root, "write_file", args)
+    _denied_by_plan_mode(rooted, writer)
+    assert not (root / "src" / "b.md").exists()
+
+
+def test_outside_plan_mode_the_gate_does_not_hold_plan_mode(
+    state: Path, tmp_path: Path
+) -> None:
+    from ract import plan_mode, tools
+    from ract.trace import sink
+
+    root = _project(tmp_path)
+    assert plan_mode.on() is False
+    writer = _Writer()
+    sink.set_writer(writer)
+    try:
+        args = {"path": "src/b.py", "content": "y\n", "create": True}
+        rooted = tools.run_tool(root, "write_file", args)
+    finally:
+        sink.clear_writer()
+    assert rooted.is_ok(), rooted.error
+    assert [d["layer"] for d in _decided(writer)] == ["tool_gate"]
+
+
+def test_allowed_is_the_function_the_gate_asks(state: Path, tmp_path: Path) -> None:
+    from ract import plan_mode, tools
+
+    root = _project(tmp_path)
+    write = tools.REGISTRY["write_file"]
+    plan_args = write.args_model.model_validate(
+        {"path": "plans/x.md", "content": "", "create": True}
+    )
+    assert plan_mode.allowed(write, plan_args, root)[0] is True
+    src_args = write.args_model.model_validate(
+        {"path": "src/x.md", "content": "", "create": True}
+    )
+    assert plan_mode.allowed(write, src_args, root)[0] is False
+
+
+# --- the REPL: a plan mode turn, and leaving plan mode -------------------
+
+
+def _watching_session() -> tuple[Any, list[list[str]], list[bool]]:
+    """A REPL session whose dispatcher notes whether plan mode is held."""
+    from ract import plan_mode
+
+    session, calls, _ = _session()
+    seen: list[bool] = []
+
+    def dispatch(argv: list[str]) -> int:
+        calls.append(argv)
+        seen.append(plan_mode.on())
+        return 0
+
+    session._dispatch = dispatch
+    return session, calls, seen
+
+
+def test_a_plan_mode_turn_holds_the_gate_whatever_the_repl_sends(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ract import plan_mode
+
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    session, calls, seen = _watching_session()
+    session.handle("/mode plan")
+    # /loop sends no --dry-run; the gate holds plan mode all the same.
+    session.handle("/loop fix add")
+    assert "--dry-run" not in calls[-1]
+    session.handle("/ask what is add")
+    assert seen == [True, True]
+    assert plan_mode.on() is False
+
+
+def test_a_turn_outside_plan_mode_does_not_hold_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    session, _, seen = _watching_session()
+    session.handle("/mode auto-accept")
+    session.handle("/loop fix add")
+    assert seen == [False]
+
+
+@pytest.mark.parametrize(
+    "line", ["/mode auto-accept", "/mode default", "/set dry-run off"]
+)
+def test_leaving_plan_mode_needs_a_terminal(
+    monkeypatch: pytest.MonkeyPatch, line: str
+) -> None:
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    session, _, console = _session()
+    session.handle("/mode plan")
+    assert session.state.dry_run is True
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
+    session.handle(line)
+    assert session.state.dry_run is True
+    assert session.permission_mode() == "plan"
+    assert "leaving plan mode needs you at a terminal" in console.text
+
+
+def test_the_operator_at_a_terminal_leaves_plan_mode(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    session, _, _ = _session()
+    session.handle("/mode plan")
+    session.handle("/mode auto-accept")
+    assert session.state.dry_run is False
+    assert session.permission_mode() == "auto-accept"
+
+
+# --- the plan is a file --------------------------------------------------
+
+
+def _dry_run(config_path: Path, plan: Plan) -> Any:
+    harness = MagicMock(spec=Harness)
+    harness.planner = MagicMock()
+    harness.planner.plan.return_value = Rooted(
+        value=plan, assumption="planned", confidence=0.9
+    )
+    with patch(
+        "ract.ract_runner.Harness.from_config_path",
+        return_value=Rooted(value=harness, assumption="loaded", confidence=1.0),
+    ):
+        return run_ract(config_path, "fix add", dry_run=True)
+
+
+def _manager_plan() -> Plan:
+    from ract.manager import Step
+
+    def step(action: str) -> Step:
+        return Step(action=action, provider_hint="", expected_artifact="src/a.py")
+
+    return Plan(
+        assumption="a plan",
+        confidence=0.9,
+        steps=[step("read add"), step("fix add\x1b[2J")],
+    )
+
+
+def test_a_plan_mode_turn_writes_the_plan_as_a_file_that_survives(
+    state: Path, tmp_path: Path
+) -> None:
+    from ract import plan_mode
+    from ract.approval_callback import _plan_steps
+    from ract.ui.plan_approval_view import plan_hash
+
+    config_path = _write_config(tmp_path)
+    plan = _manager_plan()
+    with plan_mode.held(True):
+        result = _dry_run(config_path, plan)
+    assert isinstance(result.unwrap(), Plan)
+    digest = plan_hash(_plan_steps(plan))
+    name = f"plans/{digest[:16]}.md"
+    path = tmp_path / name
+    assert path.is_file()
+    text = path.read_text(encoding="utf-8")
+    assert digest in text
+    assert "1. read add" in text and "2. fix add" in text
+    # The model's text is written with control characters escaped.
+    assert "\x1b" not in text
+    # A later turn, after any compaction of the conversation, reads it
+    # back through the gate, still in plan mode.
+    rooted, _ = _gate(tmp_path, "read_file", {"path": name})
+    assert rooted.is_ok(), rooted.error
+    assert "1. read add" in rooted.unwrap().text
+
+
+def test_a_dry_run_outside_plan_mode_writes_no_plan_file(
+    state: Path, tmp_path: Path
+) -> None:
+    config_path = _write_config(tmp_path)
+    result = _dry_run(config_path, _manager_plan())
+    assert isinstance(result.unwrap(), Plan)
+    assert not (tmp_path / "plans").exists()

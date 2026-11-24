@@ -851,6 +851,15 @@ def _run_ract(
                 if isinstance(plan, Plan):
                     project_doc_obj._sections["plan"] = plan.steps
                     project_doc_obj.save(str(project_doc))
+            from ract import plan_mode
+
+            if result.is_ok() and plan_mode.on():
+                # V7-R20: the plan of a plan mode turn is a file in plans/.
+                plan = result.unwrap()
+                if isinstance(plan, Plan):
+                    written = plan_mode.write(config_path.parent, plan, profile=profile)
+                    if written is not None:
+                        print(f"note: the plan is in {written}", flush=True)
             if memory_arena is not None:
                 assert session_id is not None  # guarded by _memory_arena_for
                 memory_arena.save(_memory_arena_path(config_path, session_id))
