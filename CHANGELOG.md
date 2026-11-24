@@ -10,6 +10,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `ract mcp serve`: a read-only evidence server over stdio for the MCP
+  revision `2026-07-28`. It has three tools: `ract_ship_status` (the
+  newest ship report: digest, commit, gates; HEAD and approval are not
+  checked), `ract_trace_inspect` and `ract_trace_verify` (one run's
+  trace, found by run id in the state folder). Messages are capped at
+  1 MiB and 64 levels; batches, bad ids, unknown methods and other
+  revisions are refused; notifications get no reply. Arguments meet a
+  strict schema and a run id is never a path. Answers are escaped and
+  capped (300 characters a string, 200 rows a list, 8 MiB a reply), and
+  tool calls are limited to 30 in 10 seconds. No tool writes, starts a
+  process or opens a socket. `ract mcp config --target
+  claude|cursor|vscode` prints the block that starts it and writes
+  nothing. See docs/MCP_CONFORMANCE.md.
 - Protected files and a locked check. Paths are judged the way the file system reads them (links,
   `.`, `..`, repeated slashes and, on Windows, trailing dots and spaces folded). Changing, moving or
   deleting a test file that exists is tier 2, and so is any write to CI configuration (everything

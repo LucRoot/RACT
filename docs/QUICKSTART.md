@@ -297,6 +297,9 @@ ract run "commit the greeting tool" --config ract.yaml --mode git
 - `ract report --last` / `--session ID`, view a structured run summary.
 - `ract handshakes list/approve/reject/defer`: review high-risk milestones the loop deferred.
 - `ract mcp list`: inspect tools exposed by configured MCP servers.
+- `ract mcp config --target vscode`: print the block that lets an editor
+  start `ract mcp serve`, a read-only evidence server over stdio (see
+  docs/MCP_CONFORMANCE.md).
 - `ract retrieval search <query>`: preview what context RACT retrieves before planning.
 - `ract diff apply --patch <path> [--dry-run]`: apply a unified-diff patch surgically.
 - `ract novelty scan [--json]`: preview compression-based novelty scores (local, no model call).

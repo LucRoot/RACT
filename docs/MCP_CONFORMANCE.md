@@ -89,3 +89,96 @@ elicitation, and the security best practices page. `PROTOCOL_VERSION` in
 - An `x-mcp-header` mark on a tool RACT has not listed in this process is
   not mirrored: the registry lists a server's tools before its first call,
   so this only affects a client used on its own.
+
+## The evidence server: `ract mcp serve`
+
+`ract mcp serve --config <project>/ract.yaml` is a server for the same
+revision, `2026-07-28`, read on 2026-11-23 at modelcontextprotocol.io: the
+overview, the base protocol, versioning, the stdio transport, discovery,
+tools and the list of changes from `2025-11-25`. The code is
+`src/ract/mcp_serve.py`; the tests are `tests/test_mcp_serve.py`.
+
+It answers on stdout, one JSON-RPC message per line, and writes nothing
+else there. It reads nothing from `ract.yaml` and runs none of the
+project's commands, so it does not ask for trust. It exits when its input
+ends.
+
+### What it answers
+
+- `server/discover`: the supported version, the `tools` capability, the
+  server's name and version in `_meta`, `ttlMs` and `cacheScope`.
+- `tools/list`: three tools in a fixed order, each with a strict input
+  schema (`additionalProperties: false`), no annotations, no output
+  schema, and `ttlMs` and `cacheScope`.
+  - `ract_ship_status` (no arguments): the newest ship report of the
+    project in the state folder; whether its digest holds, its commit,
+    whether the tree was dirty, and each gate's result. It does not
+    compare the commit with HEAD (that needs git) and does not check an
+    approval; `ract ship verify` does both.
+  - `ract_trace_inspect` (`run_id`): the run's steps, requests with token
+    counts, gate decisions and halt cause, as `ract trace inspect` reads
+    them.
+  - `ract_trace_verify` (`run_id`): the trace checked from its first
+    event: `VALID`, `TORN_TAIL`, `TAMPERED` or `INVALID`, with counts.
+- `tools/call`: the answer as `structuredContent` and as the same JSON in
+  one text block. A failed argument check, a run with no trace, an
+  unreadable report and the rate limit are tool errors (`isError: true`).
+
+### What it refuses
+
+- A message over 1 MiB, nested more than 64 levels, not UTF-8, not JSON,
+  with a key given twice or a number JSON does not allow, or a batch.
+- An id that is null, not a string or an integer, a string over 256
+  characters, or an integer outside the safe range. The error then has a
+  null id.
+- A request without the required `_meta` fields (`-32602`), or for
+  another revision (`-32022`, naming the supported one). `initialize` and
+  any other method it does not have get `-32601`.
+- Params it does not know, a `cursor` it never gave, and arguments that
+  are not an object (`-32602`). An unknown tool is `-32602`.
+- A `run_id` that is not a plain name: letters, digits, dot, dash and
+  underscore, starting with a letter or digit, at most 128. A path in any
+  spelling is refused. The trace is looked up only in the state folder,
+  under the digest of the id, and a link, a junction or a file over the
+  trace cap is not read.
+- More than 30 tool calls in 10 seconds.
+
+A notification and a response from the client get no reply; one line on
+stderr says it was not acted on.
+
+### What it sends
+
+Every string in an answer goes through the trace printer: control,
+direction and hidden characters are escaped, line breaks fold to spaces,
+and the string is capped at 300 characters with the cut counted. A list
+holds at most 200 rows and says how many were left out. An answer over
+8 MiB, the client's cap, is replaced by an error (`-32603`). No answer
+names the state folder.
+
+### What it does not do
+
+No tool writes a file, starts a process or opens a socket; a test runs
+every tool under a Python audit hook and fails on any of them. The server
+never sends a request, never returns `input_required`, sends no
+notifications, has no resources or prompts, and does not paginate. It
+has no `initialize` fallback, so a client that speaks only an earlier
+revision cannot use it.
+
+## Editor configuration: `ract mcp config`
+
+`ract mcp config --target <name> --config <project>/ract.yaml` prints a
+JSON block that starts `ract mcp serve` for one editor, and on stderr the
+project file to merge it into. It writes nothing. The block names the
+absolute path of the `ract` program (or of Python, with `-I -m
+ract.cli`) and of the project config, sets `"type": "stdio"`, and has no
+`env` block.
+
+| `--target` | File in the project | Key |
+| ---------- | ------------------- | --- |
+| `claude` | `.mcp.json` | `mcpServers` |
+| `cursor` | `.cursor/mcp.json` | `mcpServers` |
+| `vscode` | `.vscode/mcp.json` | `servers` |
+
+The file names and keys were read on 2026-11-23 in each editor's own
+documentation for project scoped stdio servers. A user level file is not
+printed.
