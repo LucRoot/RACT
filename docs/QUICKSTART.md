@@ -372,7 +372,7 @@ A trace keeps digests, not the text of the prompts. To keep each request body as
 
 ## Inspect a run
 
-`ract trace inspect` reads a run's trace and prints its timeline: each step, the model requests by purpose with their token counts, the gate decisions, and why the run stopped. Under `prompt prefix` it lists each request with the first 12 characters of its prefix digest (a digest of the system text and the tool schemas, not of what you typed) and whether that prefix is unchanged from the last request to the same provider and model. A provider can reuse an unchanged prefix, but the trace holds no provider cache counts, so the screen says "prefix unchanged", never that a cache was hit. Give it the run id, as for `ract verify --run`:
+`ract trace inspect` reads a run's trace and prints its timeline: each step, the model requests by purpose with their token counts, the gate decisions, and why the run stopped. Under `prompt prefix` it lists each request with the first 12 characters of its prefix digest and whether the system text and tools are unchanged from the last request to the same provider and model (`first for this model`, `system and tools unchanged`, `system and tools changed`, or `not recorded`). The digest covers only the system text and the tool schemas, not the context, the files or what you typed, so a changed context still reads `system and tools unchanged`. The trace holds no provider cache counts, so the screen never says that a cache was hit. Give it the run id, as for `ract verify --run`:
 
 ```bash
 ract trace inspect <run_id>

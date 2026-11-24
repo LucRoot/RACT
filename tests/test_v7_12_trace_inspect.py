@@ -366,9 +366,9 @@ def test_json_is_one_document_with_the_same_facts_and_full_digests(
     assert [r["request_digest"] for r in document["requests"]][1] == EDIT_DIGEST
     assert [g["tier"] for g in document["gate_decisions"]] == ["tier 1", "tier 3"]
     assert [r["prefix"] for r in document["requests"]] == [
-        "first",
-        "changed",
-        "unchanged",
+        "first_for_this_model",
+        "system_and_tools_changed",
+        "system_and_tools_unchanged",
     ]
     assert document["requests"][2]["prefix_digest"] == EDIT_PREFIX
 

@@ -22,15 +22,17 @@ prompt prefix
     first for this model
   2 step 2, edit
     digest c3a9f0b27d16
-    prefix changed
+    system and tools changed
   3 step 2, edit
     digest c3a9f0b27d16
-    prefix unchanged
-  unchanged: the same system text and
-  tools as the last request to the same
-  model. The trace holds no provider
-  cache counts, so a cache hit is not
-  shown.
+    system and tools unchanged
+  The digest covers only the system text
+  and the tool schemas, not the context,
+  the files or the task; each request is
+  compared with the last one to the same
+  provider and model. The trace holds no
+  provider cache counts, so a cache hit
+  is not shown.
 
 gate decisions
   step 2, write src/sample.py

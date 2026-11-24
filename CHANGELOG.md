@@ -469,23 +469,34 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   trace cannot take it, the review prints why and carries on.
 - `ract trace inspect` has a `prompt prefix` section. Each
   request shows the first 12 characters of the
-  `prefix_digest` its `context.assembled` recorded (a digest
-  of the system text and the tool schemas), and whether the
-  prefix is unchanged from the last request to the same
-  provider and model: `first for this model`,
-  `prefix unchanged`, `prefix changed`, or
-  `prefix not recorded` for a log written before the field.
-  `--json` gives each request `prefix_digest` and `prefix`.
-  The trace holds no provider cache counts, so the screen
-  never says a request was cached and says so under the rows.
+  `prefix_digest` recorded by the `context.assembled` just
+  before it, and whether the system text and tools are
+  unchanged from the last request to the same provider and
+  model: `first for this model`,
+  `system and tools unchanged`, `system and tools changed`,
+  or `not recorded` for a log written before the field. A
+  digest left waiting is dropped at a step or run event, so
+  it never lands on a later request. The digest covers only
+  the system text and the tool schemas, not the context, the
+  files or the task, and the note under the rows says so.
+  `--json` gives each request `prefix_digest` and `prefix`
+  (`first_for_this_model`, `system_and_tools_unchanged`,
+  `system_and_tools_changed` or `not_recorded`). The trace
+  holds no provider cache counts, so the screen never says a
+  request was cached.
 
 ### Changed
 
 - A step request now puts the project context and the
   target file before the operator's notes typed during the
-  turn, and the notes just before the task. The text sent
-  is the same; only its order changed, so the part that
-  stays the same from turn to turn comes first.
+  turn, and the notes just before the task, so the part
+  that stays the same from turn to turn comes first. The
+  notes now come after file text, so they sit between two
+  `ract-notes-<nonce>` fence lines, with a nonce made for
+  each request that no file read before it can know, and
+  their heading says that only the lines inside that fence
+  are the operator's. Apart from that heading and the two
+  fence lines, the text sent is the same as before.
 
 - A tier-2 tool call, and the executor's own tier-2 file
   write, runs only when the approval answer is exactly

@@ -34,12 +34,14 @@ meaning.
 - Headings are the words `steps`, `requests by purpose`, `prompt prefix`, `gate decisions`, `halt cause`. No
   box drawing.
 - `prompt prefix` (V7-R18) has one row per request: its number, its step, its purpose, the first twelve
-  characters of the `prefix_digest` recorded in the `context.assembled` just before it, and one of
-  `first for this model`, `prefix unchanged`, `prefix changed` or `prefix not recorded` (no digest: a log
-  written before the field). The comparison is with the last request to the same provider and model. A note
-  under the rows says the trace holds no provider cache counts, so a cache hit is not shown; the screen never
-  says `cached`. `--json` gives each request `prefix_digest` (the full digest, or null) and `prefix` (`first`,
-  `unchanged`, `changed` or `not_recorded`).
+  characters of the `prefix_digest` recorded in the `context.assembled` just before it (a digest left waiting
+  is dropped at any step or run event), and one of `first for this model`, `system and tools unchanged`,
+  `system and tools changed` or `not recorded` (no digest: a log written before the field). The digest covers
+  only the system text and the tool schemas, so the words name only those. The comparison is with the last
+  request to the same provider and model. A note under the rows says what the digest covers and that the
+  trace holds no provider cache counts, so a cache hit is not shown; the screen never says `cached`.
+  `--json` gives each request `prefix_digest` (the full digest, or null) and `prefix`
+  (`first_for_this_model`, `system_and_tools_unchanged`, `system_and_tools_changed` or `not_recorded`).
 - Numbers use thousands separators and the unit is always written (`tokens`, `KiB`, `s`).
 - Digests show their first twelve hexadecimal characters and the word `digest`. The full digest is in
   `--json` only.

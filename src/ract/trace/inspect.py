@@ -23,12 +23,15 @@ number is converted without trusting its type; ``--json`` is exactly one
 document written by :func:`ract.trace.shown.machine_json`.
 
 The ``prompt prefix`` section (V7-R18) shows, for each request, the first 12
-characters of the ``prefix_digest`` its ``context.assembled`` recorded, and
+characters of the ``prefix_digest`` recorded by the ``context.assembled``
+just before it (a digest left waiting is dropped at a step or run event), and
 whether it is the same as the last request's to the same provider and model:
-``first``, ``unchanged``, ``changed``, or ``not_recorded`` for a request with
-no digest (a log written before the field). It says "prefix unchanged",
-never "cached": the trace holds no provider cache counts, so it cannot see a
-cache hit.
+``first_for_this_model``, ``system_and_tools_unchanged``,
+``system_and_tools_changed``, or ``not_recorded`` for a request with no
+digest (a log written before the field). The digest covers only the system
+text and the tool schemas, so the words name that, never the whole prompt;
+and never "cached": the trace holds no provider cache counts, so it cannot
+see a cache hit.
 
 Requests are matched to steps by their place in the log: a request belongs to
 the step that was open when it was recorded (the recording path does not put
@@ -137,20 +140,38 @@ class RequestRow:
     prefix: str = "not_recorded"
 
 
-# V7-R18: how a request's prefix compares with the last request to the same
-# provider and model. None of them says a cache was used: the trace holds no
-# provider cache counts.
-PREFIX_STATES = ("first", "unchanged", "changed", "not_recorded")
+# V7-R18: how a request's system text and tool schemas (all the prefix digest
+# covers) compare with the last request to the same provider and model. None
+# of them says a cache was used: the trace holds no provider cache counts.
+PREFIX_STATES = (
+    "first_for_this_model",
+    "system_and_tools_unchanged",
+    "system_and_tools_changed",
+    "not_recorded",
+)
 _PREFIX_WORDS = {
-    "first": "first for this model",
-    "unchanged": "prefix unchanged",
-    "changed": "prefix changed",
-    "not_recorded": "prefix not recorded",
+    "first_for_this_model": "first for this model",
+    "system_and_tools_unchanged": "system and tools unchanged",
+    "system_and_tools_changed": "system and tools changed",
+    "not_recorded": "not recorded",
 }
 _PREFIX_NOTE = (
-    "unchanged: the same system text and tools as the last request to the "
-    "same model. The trace holds no provider cache counts, so a cache hit is "
-    "not shown."
+    "The digest covers only the system text and the tool schemas, not the "
+    "context, the files or the task; each request is compared with the last "
+    "one to the same provider and model. The trace holds no provider cache "
+    "counts, so a cache hit is not shown."
+)
+# V7-R18: a prefix digest belongs to the request recorded right after it; one
+# left waiting is dropped at any of these, so it never crosses a boundary.
+_PREFIX_BOUNDARIES = frozenset(
+    {
+        "step.started",
+        "step.committed",
+        "step.rolled_back",
+        "run.started",
+        "run.completed",
+        "run.aborted",
+    }
 )
 
 
@@ -220,6 +241,8 @@ def view_from_events(events: list[Any], run_id: str = "") -> RunView:
         kind = str(event.kind)
         if not view.run_id and getattr(event, "run_id", None):
             view.run_id = bytes(event.run_id).hex()
+        if kind in _PREFIX_BOUNDARIES or kind.startswith("run."):
+            pending_prefix = ""
         if kind == "step.started":
             step = StepRow(
                 index=len(view.steps) + 1, kind=_first(payload, "kind", "action")
@@ -261,11 +284,11 @@ def view_from_events(events: list[Any], run_id: str = "") -> RunView:
                 key = (row.provider, row.model)
                 before = last_prefix.get(key)
                 if before is None:
-                    row.prefix = "first"
+                    row.prefix = "first_for_this_model"
+                elif before == row.prefix_digest:
+                    row.prefix = "system_and_tools_unchanged"
                 else:
-                    row.prefix = (
-                        "unchanged" if before == row.prefix_digest else "changed"
-                    )
+                    row.prefix = "system_and_tools_changed"
                 last_prefix[key] = row.prefix_digest
             view.requests.append(row)
             unanswered.append(row)
