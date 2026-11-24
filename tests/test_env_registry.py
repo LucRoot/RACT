@@ -33,8 +33,7 @@ DYNAMIC_READS: dict[str, str] = {
     "src/ract/cli.py": "_doctor_env reads each name in the registry itself (ract doctor --env)",
     "src/ract/tools/read.py": "copies SYSTEMROOT, WINDIR, TEMP and TMP into a child process's environment",
     "src/ract/verifier_adapters.py": (
-        "expands one of _PATH_VARIABLES (home and data folders); "
-        "checked below"
+        "expands one of _PATH_VARIABLES, home and data folders only"
     ),
 }
 
