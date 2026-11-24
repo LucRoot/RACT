@@ -238,29 +238,77 @@ def rerun(root: Path, kind: str, *, acceptance: bool = False) -> str:
     return ""
 
 
-def check_step(root: Path | None, text: str, source: str) -> list[ClaimCheck]:
+@dataclass(frozen=True)
+class Acceptance:
+    """The step's acceptance check: ``passed``, ``failed`` or ``not_run``, and why."""
+
+    status: str
+    why: str = ""
+
+
+def accept_step(root: Path | None) -> Acceptance:
+    """Run the step's acceptance check: the grant's test rule, in the check copy.
+
+    Called by the executor at the end of every step that worked with the
+    tools, with the step's tier-3 context bound. The harness runs it itself,
+    asked like any tier-3 command (``rerun``), in the read-only copy with
+    the project's held-out checks. The result decides the step: ``failed``
+    fails it and nothing is applied; ``not_run`` (tier 3 off, no test rule,
+    declined, nobody to ask, no copy, the scripted runner) leaves it
+    unverified, with the reason. It never raises.
+    """
+    if root is None:
+        return Acceptance("not_run", "the step has no folder")
+    try:
+        from ract.policy import tier3
+
+        ctx = tier3.current()
+        before = len(ctx.runs) if ctx is not None else 0
+        why = rerun(root, "tests", acceptance=True)
+        if why:
+            return Acceptance("not_run", why)
+        run = ctx.runs[-1] if ctx is not None and len(ctx.runs) > before else None
+        if run is None:
+            return Acceptance("not_run", "the check recorded no run")
+        if not _real(run):
+            return Acceptance("not_run", "the scripted runner answered; no command ran")
+        if _passed(run):
+            return Acceptance("passed")
+        killed = getattr(run, "killed_by", None)
+        ended = (
+            f"was stopped ({killed})"
+            if killed
+            else f"ended with exit {getattr(run, 'exit_code', None)}"
+        )
+        return Acceptance("failed", f"{_command(run)} {ended}")
+    except Exception as exc:  # noqa: BLE001 - a check that cannot run is not a pass
+        print(f"[claim_check] the acceptance check did not run: {exc}", flush=True)
+        return Acceptance(
+            "not_run", f"the check could not start ({type(exc).__name__})"
+        )
+
+
+def check_step(
+    root: Path | None, text: str, source: str, *, acceptance_note: str = ""
+) -> list[ClaimCheck]:
     """Check the claims in a step's summary, running the check where it can.
 
     Called by the executor when a step's tool loop ends, with the step's
     tier-3 context bound, for every step (the summary of a step that writes
-    one file is not shown, and is checked all the same). First the step's
-    acceptance check: the grant's test rule, run by the harness in the
-    read-only copy, every step, claim or not. Then each claimed lint or
-    build kind without a receipt is run the same way once; a kind whose run
-    after the last change already failed is not run again. The checks are
-    kept on the turn for its summary. Without a turn that keeps runs nothing
-    is checked. It never raises.
+    one file is not shown, and is checked all the same), after
+    ``accept_step`` ran the tests; *acceptance_note* is why that run did not
+    happen, if it did not. Each claimed lint or build kind without a
+    receipt is run the same way once; a kind whose run after the last
+    change already failed is not run again. The checks are kept on the turn
+    for its summary. Without a turn that keeps runs nothing is checked. It
+    never raises.
     """
     try:
         if not turn_context.recording_runs():
             return []
         notes: dict[str, str] = {}
-        accepted = (
-            rerun(root, "tests", acceptance=True) if root is not None else "no folder"
-        )
-        if accepted:
-            notes["tests"] = accepted
-            print(f"[claim_check] {source}: the acceptance check: {accepted}")
+        if acceptance_note:
+            notes["tests"] = acceptance_note
         found = turn_summary.claim_sentences(text)
         if not found:
             return []
@@ -297,7 +345,9 @@ def check_step(root: Path | None, text: str, source: str) -> list[ClaimCheck]:
 
 __all__ = [
     "RERUN_KINDS",
+    "Acceptance",
     "ClaimCheck",
+    "accept_step",
     "check",
     "check_step",
     "evaluate",

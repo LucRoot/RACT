@@ -95,6 +95,9 @@ class RawRun:
     stdout_sha256: str | None = None
     stderr_sha256: str | None = None
     notes: tuple[str, ...] = ()
+    # Why a process the command started is still running after RACT stopped
+    # its whole Job Object or group ("" when nothing is).
+    outlived: str = ""
 
 
 class CommandRunner(Protocol):
@@ -191,7 +194,7 @@ class ProcessRunner:
         timeout_s: float,
         keep_bytes: int = DEFAULT_OUTPUT_BYTES,
     ) -> RawRun:
-        from ract.executor.process_group import kill_tree, spawn
+        from ract.executor.process_group import kill_tree, spawn, stop_after_run
 
         started = time.monotonic()
         handle = spawn(argv, env=env, cwd=cwd, stdin=subprocess.DEVNULL)
@@ -229,13 +232,17 @@ class ProcessRunner:
             except subprocess.TimeoutExpired:
                 continue
         if killed is not None:
-            kill_tree(handle, grace_period_seconds=2.0 if killed == "timeout" else 0.0)
+            kill_tree(
+                handle,
+                grace_period_seconds=2.0 if killed == "timeout" else 0.0,
+                close_handle=False,
+            )
         notes: list[str] = []
         if not _joined(readers, PIPE_GRACE_S):
             # C2: a process outside the kill, or one left after the end, holds a pipe.
             notes.append(PIPES_HELD_NOTE)
             if killed is None:
-                kill_tree(handle)
+                kill_tree(handle, close_handle=False)
             if not _joined(readers, 2.0):
                 threading.Thread(
                     target=_close_pipes, args=(popen,), daemon=True
@@ -244,6 +251,14 @@ class ProcessRunner:
             popen.wait(timeout=PIPE_GRACE_S)
         except subprocess.TimeoutExpired as exc:
             print(f"[command] the process was not reaped: {exc}", flush=True)
+        # Whatever the exit, nothing the command started outlives it: the
+        # whole Job Object (Windows) or process group (POSIX) is stopped.
+        left, outlived = stop_after_run(handle)
+        if left:
+            notes.append(
+                f"RACT stopped {left} process{'' if left == 1 else 'es'} the "
+                "command left running"
+            )
         o_head, o_tail, o_total, o_sha = out.snapshot()
         e_head, e_tail, e_total, e_sha = err.snapshot()
         return RawRun(
@@ -259,6 +274,7 @@ class ProcessRunner:
             o_sha,
             e_sha,
             tuple(notes),
+            outlived,
         )
 
 
@@ -356,6 +372,9 @@ class CommandResult:
     # V7-R11: why that comparison was not possible ("" when it was). Such a
     # run backs no claim, and the reason is said.
     changes_unknown: str = ""
+    # Why a process the command started still ran after RACT stopped its
+    # Job Object or group ("" when none did). Such a run fails its step.
+    outlived: str = ""
     # True when the harness ran this as its own check, in the read-only copy
     # of the step's result (``ract.check_copy``). Only such a run is a
     # receipt for a claim; a run the model asked for is progress only.
@@ -873,6 +892,7 @@ def run_command(
         changed_files=changed_files,
         changes_unknown=changes_unknown,
         checked_copy=checked_copy,
+        outlived=raw.outlived,
     )
     _record(Path(project) if project is not None else worktree, result)
     return Rooted(

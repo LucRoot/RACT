@@ -148,15 +148,28 @@ about. When RACT cannot tell which files a command changed (more than
 20,000 files outside git, or git status failed), the step fails and says
 so.
 
-The step's acceptance is always the harness's own run. At the end of every
-step that worked with the tools, the harness runs the grant's test rule
-itself, asked like any tier-3 command and never without the grant, in a
-copy of the step's result; it also runs the lint or build rule there when
-the summary claims one passes, and the turn's answer and the tests a
-request names are checked the same way. A run the model asked for, even a
-passing one after the last change, is progress information and is never a
-receipt for a claim; command records mark the harness's runs with
-`checked_copy: true`.
+The step's acceptance is always the harness's own run, and it decides the
+step. At the end of every step that worked with the tools, the harness runs
+the grant's test rule itself, asked like any tier-3 command and never
+without the grant, in a copy of the step's result. If it fails, the step
+fails and none of its changes are applied. If it does not run (tier 3 off,
+no test rule, you declined, nobody to ask, no copy could be made, or the
+scripted runner answered), the step is applied unverified: a
+`check.not_run` event names why, the turn's summary lists the step under
+`steps_not_checked`, and the turn's verification is never `verified`. The
+harness also runs the lint or build rule in the copy when the summary
+claims one passes, and the turn's answer and the tests a request names are
+checked the same way. A run the model asked for, even a passing one after
+the last change, is progress information only: it is never a receipt for a
+claim and the turn's verification does not count it. Command records mark
+the harness's runs with `checked_copy: true`.
+
+When any command the model runs ends, whatever its exit code, RACT stops
+everything left in its Windows Job Object or POSIX process group. If a
+process from it is still running after that, or RACT cannot tell (no Job
+Object or group could be made), the step fails, saying a process outlived
+its command. A POSIX process that left the group on purpose (`setsid`) is
+outside it and is not seen.
 
 The copy is made in a temporary folder outside the folder the tools work
 in, as `mkdtemp` makes it. Every copied file is read-only where the
@@ -167,8 +180,10 @@ The copy leaves out `.git`, `.ract` and cache folders and does not follow
 links. Dependency folders (`node_modules` and any folder holding
 `pyvenv.cfg`) are copied. Project files are bounded to 20,000 files and
 512 MiB, dependency folders to 400,000 files and 4 GiB, and making the copy
-to 300 seconds; past a bound the check is not run, never a pass. Held-out
-checks are taken from the project itself.
+to 300 seconds; past a bound the check is not run, never a pass. Before the
+check runs, every held-out path in the copy is deleted (whatever the step
+left there) and filled again from your project folder, so the check always
+runs your own held-out checks.
 
 The copy then gets a fresh git repository of its own: `git init` with no
 template and one commit of the copied tree with a fixed identity and date,
@@ -181,10 +196,17 @@ git see that repository, never the project's. Each copy is recorded as a
 the check is not run, and the reason says so; it is never run in place.
 
 `verify.held_out` in `ract.yaml` lists checks the model is never shown (see
-`HARNESS.md`). They are taken out of each step's worktree when it is made
-(marked `skip-worktree` in its index first, so the step's commit never
-records them as deleted), so code the model writes and runs there cannot
-read them. The read tools refuse to read them, or a hard link to one, and
+`HARNESS.md`). Held-out files must be untracked and ignored by git: a
+setting that names a path git tracks (at HEAD or in the index), or one git
+does not ignore, stops the run before it starts and says to untrack it
+(`git rm --cached`) and ignore it (`.gitignore`). So a step's worktree,
+made from a commit, never holds them, and its object store never holds
+their current content. RACT checks the current tree only: content
+committed in earlier history is still in the object store, where `git
+show` can print it, so held-out checks must never have been committed. A
+file a step leaves under a held-out path fails the step.
+
+The read tools refuse to read held-out files, or a hard link to one, and
 leave them out of listings, searches and the repository map; the write
 tools refuse to change them; the context files and keyword retrieval given
 to a model leave them out; and a step whose target is one is refused
@@ -194,15 +216,20 @@ spelling. When the grant's test rule is pytest, every held-out path is also
 passed to it as `--ignore`, relative to the folder the rule runs in; with
 another runner, a run that names no tests is refused while held-out checks
 are configured. Any output line of those tools that names a held-out path
-is left out of what the model is shown. The harness's own check runs them.
-Not covered: model-written code that reads a held-out file in your project
-folder by its absolute path, where no sandbox confines commands.
+is left out of what the model is shown. Only the harness's own check runs
+them. Not covered: model-written code that reads a held-out file in your
+project folder by its absolute path, where no sandbox confines commands.
 
 The verify settings fail closed. An unknown key under `verify`, an entry
-that is not a relative path inside the project, and a `ract.yaml` that
-cannot be read, is larger than 1 MiB or does not parse stop the run before
-it starts, and refuse every tool call that would read the list, with the
-reason.
+that is not a relative path inside the project, a held-out path git tracks
+or does not ignore, and a `ract.yaml` that cannot be read, is larger than
+1 MiB or does not parse stop the run before it starts, and refuse every
+tool call that would read the list, with the reason.
+
+Because `pyproject.toml`, `package.json` and `Makefile` are tier 2 even
+when new, a headless or `--yolo` step can never edit them: nobody can
+answer the question there, so the change is refused and recorded as a
+denial. Run such a change in a session at a terminal.
 
 ## Commands that delete or overwrite
 

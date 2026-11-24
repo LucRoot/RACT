@@ -18,8 +18,10 @@ record counts what was left out. Project files count against ``MAX_FILES``
 and ``MAX_BYTES``; dependency folders (``node_modules`` and any folder
 holding ``pyvenv.cfg``) are copied too and count against the larger
 ``DEP_MAX_FILES`` and ``DEP_MAX_BYTES``. Making the copy is bounded by
-``MAX_SECONDS``. Held-out checks (``verify.held_out``) are not in a step's
-worktree; with *held_from* (the project) the copy takes them from there.
+``MAX_SECONDS``. Held-out checks (``verify.held_out``) are never in a
+step's worktree; with *held_from* (the project) every held-out path in the
+copy is deleted, whatever the step left there, and filled again from the
+project, so the check always runs the operator's own held-out checks.
 
 The copy then gets a fresh git repository of its own (``git init`` with no
 template and one commit with a fixed identity and date, hooks off, no
@@ -242,7 +244,12 @@ def _make(
 
 
 def _held_out_into(project: Path, copier: _Copier) -> str:
-    """Copy the project's held-out checks into the copy where they are absent."""
+    """Replace every held-out path in the copy with the project's own.
+
+    Whatever the step's folder held under a held-out path (a planted file
+    included) is deleted from the copy first; then the project's files are
+    copied, so the check always runs the operator's held-out checks.
+    """
     from ract import held_out
 
     try:
@@ -250,8 +257,18 @@ def _held_out_into(project: Path, copier: _Copier) -> str:
     except held_out.HeldOutConfigError as exc:
         return str(exc)
     for rel in paths:
+        planted = copier.into / held_out.path_key(rel)
+        if planted.is_dir() and not planted.is_symlink():
+            if _remove(planted) != "removed":
+                return f"the copy's {rel} could not be cleared"
+        elif planted.exists() or planted.is_symlink():
+            try:
+                os.chmod(planted, stat.S_IWRITE | stat.S_IREAD)
+                planted.unlink()
+            except OSError as exc:
+                return f"the copy's {rel} could not be cleared ({type(exc).__name__})"
         source = project / rel
-        if not source.exists() or (copier.into / rel).exists():
+        if not source.exists():
             continue
         if source.is_symlink() or _junction(source):
             copier.made.skipped += 1

@@ -1192,7 +1192,10 @@ given its own git repository, else empty).
 
 The command record (`commands.jsonl`, not a trace event) gains
 `checked_copy` (bool): true for a run the harness made in this copy. Only
-such a run is a receipt for a claim.
+such a run is a receipt for a claim or counts for the turn's
+verification. It also gains `outlived` (string): why a process the command
+started was still running after RACT stopped its Job Object or process
+group, empty when none was; a model command with it set fails its step.
 
 ### `loop.stopped`
 

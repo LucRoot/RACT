@@ -215,7 +215,8 @@ def test_a_run_whose_command_writes_a_file_is_not_a_receipt_for_it(
     # The model's run is no receipt at all, and the harness's was declined.
     assert [c["reason"] for c in claims] == ["no_receipt"]
     finished = _finished(events)
-    assert finished["verification"]["status"] == "stale"
+    # Only the harness's own runs count, and it was declined.
+    assert finished["verification"]["status"] == "not-run"
 
 
 def test_check_step_sees_a_change_after_a_receipt(tmp_path: Path) -> None:
@@ -229,9 +230,16 @@ def test_check_step_sees_a_change_after_a_receipt(tmp_path: Path) -> None:
         turn_context.record_written(tmp_path, [_write(tmp_path)])
         second = claim_check.check_step(tmp_path, CLAIM, "step 2")
         assert [c.reason for c in second] == ["stale"]
-        # No tier-3 context in this step, so the harness could not run it.
-        assert "tier 3 is off for this step" in second[0].why
-        assert [c.source for c in turn_context.claims_noted()] == ["step 1", "step 2"]
+        # The executor passes why its acceptance run did not happen.
+        noted = claim_check.check_step(
+            tmp_path, CLAIM, "step 3", acceptance_note="tier 3 is off for this step"
+        )
+        assert "tier 3 is off for this step" in noted[0].why
+        assert [c.source for c in turn_context.claims_noted()] == [
+            "step 1",
+            "step 2",
+            "step 3",
+        ]
     finally:
         turn_context.bind(None)
 
@@ -299,10 +307,13 @@ def test_a_failed_rerun_is_a_failed_claim_and_keeps_the_turn_from_done(
     events, runner, _asked = _turn(ws, monkeypatch, [failed], ["y"])
 
     assert len(runner.calls) == 1
-    assert [c["reason"] for c in _unverified(events)] == ["failed"]
+    # The failed acceptance run fails the step; nothing of it is applied.
     finished = _finished(events)
     assert finished["outcome"] == "failed"
-    assert finished["verification"]["runs"][0]["test_counts"]["failed"] == 1
+    errors = " ".join(
+        str(e.data.get("message", "")) for e in events if e.kind == "error.surfaced"
+    )
+    assert "acceptance check failed" in errors
 
 
 def test_the_models_own_passing_run_after_the_edit_needs_no_rerun(
@@ -390,9 +401,9 @@ def test_a_known_failure_after_the_last_change_asks_no_second_run(
         turn_context.bind(None)
     assert [c.reason for c in failed] == ["failed"]
     assert [c.reason for c in stale] == ["no_receipt"]
-    # The acceptance run (tests) is asked at every step; the lint claim
+    # The acceptance run is the executor's (accept_step); the lint claim
     # whose run after the last change failed is not run again.
-    assert reruns == ["tests", "tests", "lint"]
+    assert reruns == ["lint"]
 
 
 @pytest.mark.parametrize(

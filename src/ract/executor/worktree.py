@@ -244,6 +244,14 @@ class WorktreeManager:
         docstring). The branch is created off ``parent_snapshot`` so the
         step transaction is anchored to a known commit.
         """
+        # Held-out checks must be untracked and ignored by git, or the
+        # worktree (and its shared object store) would hold them.
+        from ract import held_out
+
+        try:
+            held_out.require_untracked(self.repo_root)
+        except held_out.HeldOutConfigError as exc:
+            raise WorktreeError(str(exc)) from exc
         self.worktree_root.mkdir(parents=True, exist_ok=True)
         target = self.path_for(step_id)
         _assert_case_match(target)
@@ -265,13 +273,6 @@ class WorktreeManager:
                 f"{result.stderr.strip() or result.stdout.strip()}"
             )
         _write_owner(target)
-        try:
-            _remove_held_out(self.repo_root, target)
-        except WorktreeError:
-            run_git(
-                "-C", str(self.repo_root), "worktree", "remove", "--force", str(target)
-            )
-            raise
         return Worktree(
             step_id=step_id,
             path=target,
@@ -526,72 +527,6 @@ class WorktreeManager:
                     f"git branch -D failed for {wt.branch}: "
                     f"{delete.stderr.strip() or delete.stdout.strip()}"
                 )
-
-
-def _remove_held_out(repo: Path, worktree: Path) -> None:
-    """Take the held-out checks out of a step's worktree, unrecorded.
-
-    LR:: Code the model writes runs in the step's worktree (a test, a
-    hook), so a held-out check (``verify.held_out`` in the operator's
-    ract.yaml) must not be there to read. Each tracked file under a
-    held-out path is marked ``skip-worktree`` in the worktree's index and
-    then deleted, so ``git add -A`` and the step's commit never record the
-    deletion (or a file a command puts back there) and the operator's tree
-    keeps them. Untracked files under such a path are deleted as well. The
-    harness's check copy takes them from the project. Verify settings that
-    cannot be read, or a git call that fails, raise WorktreeError: the step
-    does not run.
-    """
-    import shutil
-
-    from ract import held_out
-
-    try:
-        paths = held_out.from_project(repo)
-    except held_out.HeldOutConfigError as exc:
-        raise WorktreeError(str(exc)) from exc
-    if not paths:
-        return
-    listed = run_git(
-        "--literal-pathspecs", "-C", str(worktree), "ls-files", "-z", "--", *paths
-    )
-    if listed.returncode != 0:
-        raise WorktreeError("the held-out checks could not be listed in the step")
-    tracked = [p for p in listed.stdout.decode("utf-8", "replace").split("\0") if p]
-    for start in range(0, len(tracked), 200):
-        done = run_git(
-            "-C",
-            str(worktree),
-            "update-index",
-            "--skip-worktree",
-            "--",
-            *tracked[start : start + 200],
-            text=True,
-        )
-        if done.returncode != 0:
-            raise WorktreeError(
-                "the held-out checks could not be kept out of the step "
-                f"(git update-index: {(done.stderr or '').strip()[:200]})"
-            )
-    for rel in paths:
-        target = worktree / rel
-        try:
-            if target.is_dir() and not target.is_symlink():
-                shutil.rmtree(target)
-            elif target.exists() or target.is_symlink():
-                target.unlink()
-        except OSError as exc:
-            raise WorktreeError(
-                f"the held-out check {rel} could not be taken out of the step: {exc}"
-            ) from exc
-    # A deletion git would record (a path spelled in another case, say) stops
-    # the step rather than reach the operator's files.
-    deleted = run_git("-C", str(worktree), "ls-files", "-z", "--deleted", "-t")
-    shown = [e for e in deleted.stdout.decode("utf-8", "replace").split("\0") if e]
-    if deleted.returncode != 0 or any(not e.startswith("S ") for e in shown):
-        raise WorktreeError(
-            "the held-out checks could not be kept out of the step's change set"
-        )
 
 
 def _git_in(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:

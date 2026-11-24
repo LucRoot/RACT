@@ -37,12 +37,13 @@ The `project.name` field is required. `PreflightValidator` checks for it before 
 
 `verify.held_out` (optional) is a list of project paths, each a file or a
 folder with everything under it, that the model is never shown. `held_out`
-is the only key under `verify`. Held-out paths are taken out of each step's
-worktree, the read and write tools and the context files given to a model
+is the only key under `verify`. Held-out files must be untracked and
+ignored by git, so a step's worktree never holds them; the read and write tools and the context files given to a model
 leave them out, and the model's `run_tests` and verifier tools cannot name
 them (with pytest, each one is also passed as `--ignore`). Only the
 harness's own check runs them, in its copy. An unknown key under `verify`,
-an entry that is not a relative path inside the project, or a `ract.yaml`
+an entry that is not a relative path inside the project, a held-out path
+git tracks or does not ignore, or a `ract.yaml`
 that cannot be read stops the run before it starts, with the reason. See
 `SECURITY.md` ("Protected files and the step check") for what is and is
 not covered.

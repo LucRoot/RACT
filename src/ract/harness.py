@@ -739,6 +739,12 @@ class Harness:
         from ract import held_out
 
         verify_problems = held_out.problems(config)
+        if not verify_problems and held_out.entries(config):
+            # Held-out checks git tracks would sit in every step's worktree.
+            try:
+                held_out.require_untracked(project_dir)
+            except held_out.HeldOutConfigError as exc:
+                verify_problems = [str(exc)]
         if verify_problems:
             # The verify settings fail closed: unsure which checks are held out,
             # the run does not start.

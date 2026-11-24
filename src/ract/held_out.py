@@ -7,9 +7,10 @@ followed), ``.`` and ``..`` and repeated slashes folded, trailing dots and
 spaces of each part dropped on Windows, and case ignored. The read tools
 refuse to read them (a hard link to one included) and leave them out of
 every listing and search, the write tools refuse to change them, the
-model's ``run_tests`` and verifier tools refuse to name them, and they are
-removed from a step's worktree (``executor.worktree``); only the harness's
-own check runs them. The list is read from the operator's ract.yaml (bound
+model's ``run_tests`` and verifier tools refuse to name them, and they must
+be untracked and ignored by git (``require_untracked``), so a step's
+worktree and its object store never hold them; only the harness's own
+check runs them, in a copy that takes them from the project. The list is read from the operator's ract.yaml (bound
 for the step by the executor) and from the ract.yaml in the folder the
 tools work in: both count.
 
@@ -181,6 +182,62 @@ def from_project(root: Path | str | None) -> tuple[str, ...]:
     return entries(config)
 
 
+def require_untracked(root: Path | str) -> None:
+    """Refuse held-out checks git tracks or does not ignore in *root*.
+
+    LR:: A step's worktree is made from a commit, and git keeps every
+    tracked file's content in the object store the worktree shares, where
+    ``git show`` prints it. So a held-out path must be untracked (not at
+    HEAD and not in the index) and ignored (so no snapshot takes it in).
+    Only the current tree is checked: content committed in earlier history
+    is still in the object store, which is why held-out checks must never
+    have been committed. Outside a git repository there is no worktree and
+    nothing to check. A git call that fails raises too.
+    """
+    paths = from_project(root)
+    if not paths:
+        return
+    from ract.git_run import run_git
+
+    base = Path(root)
+    inside = run_git("rev-parse", "--is-inside-work-tree", cwd=base, timeout=30)
+    if inside.returncode != 0:
+        return
+    tracked: list[str] = []
+    for args in (
+        ("ls-files", "-z", "--cached", "--"),
+        ("ls-tree", "-r", "-z", "--name-only", "HEAD", "--"),
+    ):
+        done = run_git("--literal-pathspecs", *args, *paths, cwd=base, timeout=30)
+        if done.returncode != 0:
+            if args[0] == "ls-tree":
+                continue  # no commit yet: nothing at HEAD
+            raise HeldOutConfigError(
+                "RACT could not ask git which held-out checks it tracks; nothing is run"
+            )
+        text = done.stdout.decode("utf-8", "replace")
+        tracked += [name for name in text.split(chr(0)) if name]
+    if tracked:
+        raise HeldOutConfigError(
+            f"held-out checks must not be tracked by git, and {tracked[0]} is: "
+            f"untrack it (git rm --cached -r {tracked[0]}) and ignore it "
+            "(.gitignore), then run again. Nothing was run."
+        )
+    for rel in paths:
+        name = rel + "/" if (base / rel).is_dir() else rel
+        done = run_git("check-ignore", "-q", "--", name, cwd=base, timeout=30)
+        if done.returncode == 1:
+            raise HeldOutConfigError(
+                f"held-out check {rel} is not ignored by git: ignore it "
+                "(.gitignore) so no snapshot or step takes it in, then run "
+                "again. Nothing was run."
+            )
+        if done.returncode != 0:
+            raise HeldOutConfigError(
+                f"RACT could not ask git whether {rel} is ignored; nothing is run"
+            )
+
+
 @contextmanager
 def bound(paths: tuple[str, ...]) -> Iterator[None]:
     """Hold *paths* out for the tools called inside this block."""
@@ -265,5 +322,6 @@ __all__ = [
     "path_key",
     "paths_for",
     "problems",
+    "require_untracked",
     "resolved",
 ]

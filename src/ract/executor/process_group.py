@@ -886,6 +886,118 @@ def _wait_reap(popen: subprocess.Popen[bytes]) -> None:
         pass
 
 
+def active_in_group(handle: ProcessGroupHandle) -> int | None:
+    """How many processes are still in *handle*'s Job Object or group; None unknown.
+
+    Windows: the Job Object's ``ActiveProcesses``. POSIX: 1 when a signal 0
+    still reaches the group, else 0.
+    """
+    if _IS_WINDOWS:
+        if handle.job_handle is None:
+            return None
+        try:
+            import ctypes
+
+            class _ACCOUNTING(ctypes.Structure):
+                _fields_ = [
+                    ("TotalUserTime", ctypes.c_int64),
+                    ("TotalKernelTime", ctypes.c_int64),
+                    ("ThisPeriodTotalUserTime", ctypes.c_int64),
+                    ("ThisPeriodTotalKernelTime", ctypes.c_int64),
+                    ("TotalPageFaultCount", ctypes.c_uint32),
+                    ("TotalProcesses", ctypes.c_uint32),
+                    ("ActiveProcesses", ctypes.c_uint32),
+                    ("TotalTerminatedProcesses", ctypes.c_uint32),
+                ]
+
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+            query = kernel32.QueryInformationJobObject
+            query.restype = ctypes.c_int
+            query.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_int,
+                ctypes.c_void_p,
+                ctypes.c_uint32,
+                ctypes.c_void_p,
+            ]
+            info = _ACCOUNTING()
+            # JobObjectBasicAccountingInformation = 1
+            if not query(
+                handle.job_handle, 1, ctypes.byref(info), ctypes.sizeof(info), None
+            ):
+                return None
+            return int(info.ActiveProcesses)
+        except (OSError, AttributeError) as exc:
+            _LOG.warning("could not count the job of pid=%s: %s", handle.pid, exc)
+            return None
+    if handle.pgid is None:
+        return None
+    try:
+        os.killpg(handle.pgid, 0)  # type: ignore[attr-defined]
+    except ProcessLookupError:
+        return 0
+    except PermissionError:
+        return 1
+    return 1
+
+
+def stop_after_run(handle: ProcessGroupHandle) -> tuple[int, str]:
+    """Stop whatever the run left in its Job Object or group, whatever its exit.
+
+    Returns how many processes were still there when the run ended, and
+    "" when none is left after the stop, else why not: one still running,
+    or RACT could not tell (no Job Object on Windows, no group on POSIX).
+    The Job Object handle is closed afterwards. A process that left the
+    group on purpose (``setsid`` on POSIX) is outside it and not seen.
+    """
+    left = active_in_group(handle) or 0
+    if _IS_WINDOWS and handle.job_handle is not None:
+        try:
+            import ctypes
+
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+            terminate = kernel32.TerminateJobObject
+            terminate.restype = ctypes.c_int
+            terminate.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+            terminate(handle.job_handle, 1)
+        except OSError as exc:
+            _LOG.warning("could not stop the job of pid=%s: %s", handle.pid, exc)
+    elif handle.pgid is not None:
+        try:
+            import signal
+
+            os.killpg(handle.pgid, signal.SIGKILL)  # type: ignore[attr-defined]
+        except ProcessLookupError:
+            _LOG.debug("process group %s already ended", handle.pgid)
+        except PermissionError as exc:
+            _LOG.warning("could not stop process group %s: %s", handle.pgid, exc)
+    still = active_in_group(handle)
+    deadline = time.monotonic() + 3.0
+    while still and time.monotonic() < deadline:
+        time.sleep(0.05)
+        still = active_in_group(handle)
+    if _IS_WINDOWS and handle.job_handle is not None:
+        try:
+            import ctypes
+
+            ctypes.WinDLL("kernel32", use_last_error=True).CloseHandle(  # type: ignore[attr-defined]
+                handle.job_handle
+            )
+        except OSError as exc:
+            _LOG.warning("could not close the job of pid=%s: %s", handle.pid, exc)
+        handle.job_handle = None
+    if still is None:
+        return left, (
+            "RACT could not tell whether a process the command started is still running"
+        )
+    if still:
+        return left, (
+            f"{still} process{'' if still == 1 else 'es'} the command started "
+            "outlived it and could not be stopped"
+        )
+    return left, ""
+
+
 def stop_group(handle: ProcessGroupHandle) -> None:
     """Stop every process still in *handle*'s Job Object (Windows) or group (POSIX).
 
@@ -925,8 +1037,10 @@ def stop_group(handle: ProcessGroupHandle) -> None:
 __all__ = [
     "ProcessGroupError",
     "ProcessGroupHandle",
+    "active_in_group",
     "kill_tree",
     "spawn",
+    "stop_after_run",
     "stop_group",
 ]
 

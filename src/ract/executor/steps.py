@@ -2068,13 +2068,34 @@ class Executor:
         tier as it was before the step: a test file that was in the step's
         starting commit, or any runner, build, CI or control file, is asked
         about, in every mode. A run whose changes RACT could not tell
-        (``changes_unknown``) fails closed. None lets the step go on.
+        (``changes_unknown``) fails closed, and so does a run that left a
+        process running after RACT stopped its Job Object or group
+        (``outlived``). None lets the step go on.
         """
         if self.project_dir is None:
             return None
         from ract.core.threat_model import CapabilityTier
         from ract.tools import ToolRefused
         from ract.tools.write import WriteFileArgs, path_tier
+
+        outlived = [
+            str(getattr(run, "outlived", "") or "")
+            for run in runs
+            if getattr(run, "outlived", "")
+        ]
+        if outlived:
+            return Rooted(
+                value=None,
+                assumption=f"Nothing step {self._shown(index)} started outlives it.",
+                confidence=0.0,
+                provenance=[f"executor.step:{index}", "process"],
+                error=(
+                    f"Step {self._shown(index)} fails: a process outlived its "
+                    f"command ({_safe_label(outlived[0])}). Nothing was applied "
+                    "to your files."
+                ),
+                hint="ask again; a command must not leave processes running",
+            )
 
         unknown = [
             str(getattr(run, "changes_unknown", "") or "")
@@ -2116,6 +2137,85 @@ class Executor:
             create=False,
         )
         return self._ask_tier_2(index, shown, args, "ran a command that changed")
+
+    def _held_out_planted(self, index: int) -> Rooted[Any] | None:
+        """Fail a step that left anything under a held-out path in its worktree.
+
+        LR:: Held-out checks are untracked and ignored, so a step's worktree
+        starts without them; anything there now was made by the step (a
+        tool refuses it, so a command did). Only a step worktree is judged:
+        in the project folder itself the checks belong. None lets it go on.
+        """
+        if self.project_dir is None or not getattr(self, "in_step_worktree", False):
+            return None
+        import os
+
+        from ract import held_out
+
+        try:
+            held = held_out.paths_for(self.project_dir) + held_out.from_project(
+                getattr(self, "grant_root", None)
+            )
+        except held_out.HeldOutConfigError as exc:
+            why = str(exc)
+        else:
+            found = [
+                rel
+                for rel in dict.fromkeys(held)
+                if os.path.lexists(self.project_dir / rel)
+            ]
+            if not found:
+                return None
+            why = (
+                f"it made {_safe_label(found[0])} under a held-out path "
+                "(verify.held_out); only the project's own held-out checks run"
+            )
+        return Rooted(
+            value=None,
+            assumption=f"Step {self._shown(index)} leaves held-out paths alone.",
+            confidence=0.0,
+            provenance=[f"executor.step:{index}", "held_out"],
+            error=(
+                f"Step {self._shown(index)} fails: {why}. Nothing was applied "
+                "to your files."
+            ),
+            hint="ask again without touching the held-out checks",
+        )
+
+    def _acceptance_decides(self, index: int, acceptance: Any) -> Rooted[Any] | None:
+        """Fail the step on a failed acceptance check; mark it unverified when none ran.
+
+        LR:: ``claim_check.accept_step`` ran the grant's test rule in the
+        check copy. ``failed``: the step fails and nothing is applied.
+        ``not_run``: the step goes on, unverified: a ``check.not_run`` event
+        names why, and the turn's verification is never ``verified``.
+        """
+        if acceptance is None:
+            return None
+        step = f"step {self._shown(index)}"
+        if acceptance.status == "failed":
+            return Rooted(
+                value=None,
+                assumption=f"Step {self._shown(index)}'s acceptance check passes.",
+                confidence=0.0,
+                provenance=[f"executor.step:{index}", "acceptance"],
+                error=(
+                    f"Step {self._shown(index)}'s acceptance check failed "
+                    f"({_safe_label(acceptance.why)}). Nothing was applied to "
+                    "your files."
+                ),
+                hint="ask again to fix what the check reports",
+            )
+        if acceptance.status == "not_run":
+            turn_context.note_unaccepted(step, acceptance.why)
+            if turn_context.has_reporter():
+                from ract.session_events import safe_text
+
+                turn_context.report(
+                    "check.not_run",
+                    {"step": step, "why": safe_text(acceptance.why)[:300]},
+                )
+        return None
 
     def _was_tracked(self, rel: str) -> bool | None:
         """True when *rel* is in the step folder's starting commit; None if unknown."""
@@ -2286,6 +2386,7 @@ class Executor:
             # the step's folder has no ract.yaml of its own.
             held = held_out.from_project(self.grant_root or self.project_dir)
             runs_by_step = 0
+            acceptance: Any = None
             try:
                 with tier3.bound(context), held_out.bound(held):
                     done = work_with_tools(
@@ -2302,16 +2403,21 @@ class Executor:
                     # checks below run in a copy and change nothing here.
                     runs_by_step = len(context.runs)
                     if done.is_ok():
-                        # V7-R11: a claim in the summary (kept or dropped
-                        # below) is checked against the harness's receipts,
-                        # and the harness runs the check itself under the
-                        # grant. check_step never raises.
+                        # The step's acceptance: the harness's own run of the
+                        # grant's test rule in the check copy; it decides
+                        # below. V7-R11: then the claims in the summary are
+                        # checked against the harness's receipts. Neither
+                        # raises.
                         from ract import claim_check
 
+                        acceptance = claim_check.accept_step(self.project_dir)
                         claim_check.check_step(
                             self.project_dir,
                             work.summary or "",
                             f"step {self._shown(index)}",
+                            acceptance_note=(
+                                acceptance.why if acceptance.status == "not_run" else ""
+                            ),
                         )
             except Exception as exc:  # noqa: BLE001
                 info = classify_error(exc)
@@ -2386,12 +2492,19 @@ class Executor:
                         if not target or path_key(str(p)).casefold() != own
                     ],
                     changes_unknown=getattr(run, "changes_unknown", ""),
+                    outlived=getattr(run, "outlived", ""),
                 )
                 for run in context.runs[:runs_by_step]
             ]
             held_by_command = self._hold_command_changes(index, command_runs)
             if held_by_command is not None:
                 return held_by_command
+            planted = self._held_out_planted(index)
+            if planted is not None:
+                return planted
+            refused = self._acceptance_decides(index, acceptance)
+            if refused is not None:
+                return refused
             if target is None:
                 # B-137: no single file; every change stays in the worktree and
                 # reaches the operator's files through the substrate's apply.

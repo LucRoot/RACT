@@ -21,6 +21,8 @@ class _Run:
     killed_by: str | None = None
     duration_ms: int = 5
     runner: str = "process"
+    # A run the harness made in its check copy: the only kind that counts.
+    checked_copy: bool = True
 
 
 def _bind() -> tuple[list[str], list[object]]:
@@ -105,6 +107,9 @@ def test_a_failing_run_after_the_last_write_is_failed(tmp_path: Path) -> None:
 def test_no_run_is_not_run_and_a_fake_run_never_counts() -> None:
     assert verification_record([], [], 3).result().status == "not-run"
     record = verification_record([_Run(runner="fake")], [0], 0)
+    assert record.result().status == "not-run"
+    # A run the model asked for is progress only.
+    record = verification_record([_Run(checked_copy=False)], [0], 0)
     assert record.result().status == "not-run"
 
 

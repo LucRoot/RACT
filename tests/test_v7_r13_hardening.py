@@ -215,6 +215,8 @@ def test_held_out_checks_are_not_in_the_step_worktree(
         config.read_text(encoding="utf-8") + "verify:\n  held_out: [tests/held]\n",
         encoding="utf-8",
     )
+    # Held-out checks are untracked and ignored by git.
+    (ws / ".gitignore").write_text("tests/held/\n", encoding="utf-8")
     for args in (["add", "-A"], ["commit", "-qm", "held"]):
         subprocess.run(
             ["git", *args],
