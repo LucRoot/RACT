@@ -313,9 +313,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   notify hook is an observer and cannot deny, so a notify hook's failure is
   kept in its result and denies nothing.
 - Notify hooks: a hook file `.ract/hooks/notify_<name>.json` with
-  `"phase": "notify"` and an `on` key that names one event (for example
-  `approval.requested`) will run when that event happens, once a caller is
-  wired; nothing calls notify hooks yet. It runs once per event, as an
+  `"phase": "notify"` and an `on` key that names one event runs when that
+  event happens. The event is `approval.requested`: each approval question
+  a run puts to you at the terminal (the plan, a step, tier 2, tier 3, the
+  git init offer, the review of each file, new or changed MCP tool
+  definitions, an MCP tool call, a policy hook's ask, a model-request
+  hook's ask, the allow-once question after an extension failed, and the
+  resume question when the provider or model changed) calls one helper
+  before it is shown, and the helper runs these hooks. The question is
+  asked the same way whatever a hook does, and a hook that does not
+  finish cleanly gets one line on stderr. Headless runs, untrusted or
+  minimal runs and questions outside a run (the trust question,
+  `ract promote`, setup, policy and MCP commands, session commands) run
+  no notify hook. It runs once per event, as an
   observer, and is loaded and run as every other hook: a hooks folder that
   is a link or junction is not read, a hook with no `permissions` is not
   run, and it gets only the

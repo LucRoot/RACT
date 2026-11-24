@@ -20,7 +20,9 @@ chat service runs its own command.
 Each hook's result is returned to the caller, as ``run_hooks`` returns a
 post-step observer's: its exit code and its output, redacted and capped. A
 timeout, a command that cannot start or an interrupted turn is kept in that
-result as its ``failure`` and never raised. Nothing calls this yet.
+result as its ``failure`` and never raised. Its caller is
+:func:`ract.approval_notice.requested`, which each approval question calls
+before it is shown.
 """
 
 from __future__ import annotations

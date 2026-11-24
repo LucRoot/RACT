@@ -8,7 +8,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any, cast
 
-from ract import run_checkpoint, trust, turn_context, undo_backup
+from ract import approval_notice, run_checkpoint, trust, turn_context, undo_backup
 from ract.executor import ExecutionReport
 from ract.harness import Harness
 from ract.harness_report_enricher import enrich_harness_run
@@ -175,12 +175,25 @@ def _current_origin(config: dict[str, Any]) -> dict[str, str]:
     )
 
 
+def _notify_folder(harness: Any) -> Path | None:
+    """The hooks folder the run loaded, or None when it loaded no hooks.
+
+    An untrusted (headless) or minimal run loads no hooks, so no notify
+    hook runs in it.
+    """
+    from ract.hook_system import HookManager
+
+    hooks = getattr(harness, "hook_manager", None)
+    return hooks.base_dir if isinstance(hooks, HookManager) else None
+
+
 def _terminal_yes(question: str) -> bool | None:
     """The operator's answer at a terminal, or None when no one can be asked."""
     if turn_context.has_reporter() or not (sys.stdin.isatty() and sys.stdout.isatty()):
         return None
     from ract.console_interrupt import read_answer
 
+    approval_notice.requested("resume")
     try:
         # The one question reader: a first Ctrl-C never answers for the operator.
         return read_answer(question).strip().lower() in ("y", "yes")
@@ -766,17 +779,18 @@ def _run_ract(
                 error=str(exc),
             )
         origin = _current_origin(harness.config)
-        resumed = (
-            _resume_checkpoint(
-                config_path,
-                run_id,
-                origin=origin,
-                accept_version_change=accept_version_change,
-                profile=profile,
+        with approval_notice.bound(_notify_folder(harness), session_id):
+            resumed = (
+                _resume_checkpoint(
+                    config_path,
+                    run_id,
+                    origin=origin,
+                    accept_version_change=accept_version_change,
+                    profile=profile,
+                )
+                if resume
+                else None
             )
-            if resume
-            else None
-        )
         if isinstance(resumed, Rooted):
             return resumed
         state = None
@@ -954,26 +968,28 @@ def _run_ract(
         rollback_engine.capture(session_id, artifact_paths)
 
     def _execute_once(plan: Plan | None = None) -> Rooted[ExecutionReport | Plan]:
-        return cast(
-            Rooted[ExecutionReport | Plan],
-            enrich_harness_run(
-                harness,
-                intent,
-                mode=mode,
-                pre_execute_callback=_capture_snapshot,
-                approval_callback=approval_callback,
-                memory_arena=memory_arena,
-                stream=stream,
-                stream_callback=stream_callback,
-                ask=ask,
-                plan_override=plan,
-                plan_approval=plan_approval,
-                skipped_steps=_approvals_for_resume(
-                    config_path, session_id, resume, plan, profile
+        # The run's notify hooks hear each approval question it asks.
+        with approval_notice.bound(_notify_folder(harness), session_id):
+            return cast(
+                Rooted[ExecutionReport | Plan],
+                enrich_harness_run(
+                    harness,
+                    intent,
+                    mode=mode,
+                    pre_execute_callback=_capture_snapshot,
+                    approval_callback=approval_callback,
+                    memory_arena=memory_arena,
+                    stream=stream,
+                    stream_callback=stream_callback,
+                    ask=ask,
+                    plan_override=plan,
+                    plan_approval=plan_approval,
+                    skipped_steps=_approvals_for_resume(
+                        config_path, session_id, resume, plan, profile
+                    ),
+                    tier3_facts=tier3_facts,
                 ),
-                tier3_facts=tier3_facts,
-            ),
-        )
+            )
 
     if checkpoint is None:
         result = _execute_once()

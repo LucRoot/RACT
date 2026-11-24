@@ -7,7 +7,7 @@ import re
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Callable, Dict, List
 
 from ract.manager import Plan, Step
 
@@ -254,28 +254,40 @@ def _drop_typed_ahead() -> None:
         print(f"[hooks] could not drop typed-ahead input: {exc}", flush=True)
 
 
-def ask_operator(question: str) -> bool | None:
+def ask_operator(question: str, *, kind: str = "policy_ask") -> bool | None:
     """A policy hook's ask, put to the operator at a real terminal (V7-17).
 
     Returns the answer, or None when no one can be asked (no terminal, or a run
     that reports to a caller: headless, a session's event stream). It never reads
     a mode, a plan approval or an earlier answer: an ask is a question of its own,
-    and keys typed before it is shown are dropped.
+    and keys typed before it is shown are dropped. When it is asked, the run's
+    notify hooks hear ``approval.requested`` with *kind* first.
     """
     import sys  # noqa: PLC0415
 
-    from ract import turn_context  # noqa: PLC0415
+    from ract import approval_notice, turn_context  # noqa: PLC0415
 
     if turn_context.has_reporter() or not (sys.stdin.isatty() and sys.stdout.isatty()):
         return None
-    from ract.console_interrupt import read_answer  # noqa: PLC0415
+    from ract import console_interrupt  # noqa: PLC0415
 
+    approval_notice.requested(kind)
+    read_answer = console_interrupt.read_answer
     _drop_typed_ahead()
     try:
         # The one question reader: a first Ctrl-C never answers for the operator.
         return read_answer(question).strip().lower() in ("y", "yes")
     except EOFError:
         return False
+
+
+def operator_ask(kind: str) -> Callable[[str], bool | None]:
+    """``ask_operator`` for one kind of question, as a one-argument ask."""
+
+    def ask(question: str) -> bool | None:
+        return ask_operator(question, kind=kind)
+
+    return ask
 
 
 def _turn_cancelled() -> bool:

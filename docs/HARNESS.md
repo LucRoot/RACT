@@ -137,10 +137,24 @@ Every harness operation returns a `Rooted` result. Common failure modes:
   while a run is open is denied and recorded. With no such file, nothing
   runs.
 - Notify hooks. A hook file `.ract/hooks/notify_<name>.json` with
-  `"phase": "notify"` and an `on` key that names one event (for example
-  `approval.requested`) will run once when that event happens, through
-  `ract.notify_hook.notify`, once a caller is wired; nothing in this build
-  calls notify hooks yet. It is loaded and run as every other hook: a
+  `"phase": "notify"` and an `on` key that names one event runs once when
+  that event happens. The one event that happens in this build is
+  `approval.requested`: each time a run is about to ask you at the
+  terminal for an approval, before the question is shown. `RACT_KIND`
+  names the question: `plan`, `step`, `tier2`, `tier3`, `git_init`,
+  `review` (once per file reviewed), `mcp_tools` (new or changed MCP tool
+  definitions), `mcp_tool_call`, `policy_ask`, `model_request_ask`,
+  `allow_once` (after an extension failed) or `resume` (the provider or
+  model changed since the run started). `RACT_STEP` is the step number,
+  0 before the first step, and `RACT_SESSION_ID` is the session id, empty
+  when the run has no session. The question is asked the same way
+  whatever the hook does. Notify hooks run only in a run that loaded its
+  hooks: not in a headless run, where nobody is asked, not in an
+  untrusted or minimal run, and not for a question outside a run (the
+  trust question, `ract promote`, `ract setup`, `ract policy`, `ract mcp`
+  commands and session commands such as `/review`). A hook that does not
+  finish cleanly gets one line on stderr. It is loaded and run as every
+  other hook: a
   hooks folder that is a link or junction is not read, a hook with no
   `permissions` is
   not run, and it gets the minimal environment, the names it declares and
