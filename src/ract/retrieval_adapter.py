@@ -91,10 +91,23 @@ class KeywordRetrievalAdapter(RetrievalAdapter):
 
     def _py_files(self) -> list[Path]:
         """Return ``*.py`` files under the project directory, excluding skips."""
+        from ract import held_out
+
+        try:
+            held = held_out.resolved(
+                held_out.paths_for(self.project_dir), self.project_dir
+            )
+        except held_out.HeldOutConfigError as exc:
+            # Unsure which files are held out: no file is offered.
+            print(f"[retrieval] no files: {exc}", flush=True)
+            return []
         files: list[Path] = []
         for path in self.project_dir.rglob("*.py"):
             if any(part in self.exclude_dirs for part in path.parts):
                 continue
+            rel = path.relative_to(self.project_dir).as_posix()
+            if held_out.is_held_out(rel, held):
+                continue  # verify.held_out: never given to a model
             files.append(path)
         return files
 
@@ -145,11 +158,24 @@ class KeywordRetrievalAdapter(RetrievalAdapter):
         # Exclude caches, and everything the S-018 rule keeps out of model
         # requests: .git/ and .ract/ in any letter case, secret-shaped names
         # and ract.yaml (snippets of these files go into the plan prompt).
+        from ract import held_out
+
+        try:
+            held = held_out.resolved(
+                held_out.paths_for(self.project_dir), self.project_dir
+            )
+        except held_out.HeldOutConfigError as exc:
+            # Unsure which files are held out: no file is offered.
+            print(f"[retrieval] no files: {exc}", flush=True)
+            return []
         return [
             f
             for f in files
             if "__pycache__" not in f.parts
             and not is_never_sent(f.relative_to(self.project_dir).as_posix())
+            and not held_out.is_held_out(
+                f.relative_to(self.project_dir).as_posix(), held
+            )
         ]
 
     def _score(self, query: str, content: str) -> float:

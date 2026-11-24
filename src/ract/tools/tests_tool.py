@@ -150,6 +150,16 @@ def pytest_summary(stdout: str, duration_ms: int, exit_code: int | None) -> Any:
 
 
 def run_tests(root: Path, args: RunTestsArgs) -> ToolResult:
+    """The model's test run under the grant's test rule.
+
+    Held-out checks (``verify.held_out``) stay hidden from the model: a
+    selector that names one is refused; with pytest every held-out path is
+    passed as ``--ignore``; with another runner an unnamed run is refused,
+    since it would run them; and an output line that names one is left out
+    of what the model is shown. The harness's own check (in its copy) runs
+    them.
+    """
+    held = held_out_for_model(root, args.selectors)
     ctx = tier3_context()
     policy = ctx.grant.policy
     rule = _test_rule(policy)
@@ -162,12 +172,20 @@ def run_tests(root: Path, args: RunTestsArgs) -> ToolResult:
     is_pytest = "pytest" in [
         Path(a).name.lower().removesuffix(".exe") for a in rule.argv
     ]
+    if held and not is_pytest and not args.selectors:
+        raise ToolRefused(
+            "the grant's test rule is not pytest, so RACT cannot leave out the "
+            "held-out checks (verify.held_out) of a run that names no tests; "
+            "nothing ran",
+            "name the tests to run",
+        )
     argv = [
         *rule.argv,
+        *([f"--ignore={path}" for path in held] if is_pytest else []),
         *(["--"] if is_pytest and args.selectors else []),
         *args.selectors,
     ]
-    return run_under_rule(
+    result = run_under_rule(
         root,
         ctx,
         rule,
@@ -176,6 +194,58 @@ def run_tests(root: Path, args: RunTestsArgs) -> ToolResult:
         kind="tests",
         refused_hint="name tests inside the project",
         notes=_project_code_notes(ctx.model_written),
+    )
+    return _without_held_out(result, held) if held else result
+
+
+def held_out_for_model(root: Path, names: list[str]) -> tuple[str, ...]:
+    """The held-out paths for a model's command in *root*, refusing any it names.
+
+    Each name (a test selector or a path, before any ``::``) is compared the
+    way the file system reads it in *root* (``held_out.path_key``), so
+    ``tests/./held``, ``tests//held`` or, on Windows, ``tests/held.`` is
+    still the held-out folder. Inside the harness's own check (its copy)
+    nothing is held out and () is returned.
+    """
+    from ract import check_copy, held_out
+
+    if check_copy.current() is not None:
+        return ()
+    held = held_out.paths_for(root)
+    for name in names:
+        path = name.split("::", 1)[0]
+        if held_out.is_held_out(path, held, root):
+            raise ToolRefused(f"{path} {held_out.REFUSAL}", "name other tests")
+    return held
+
+
+def without_held_out(result: ToolResult, held: tuple[str, ...]) -> ToolResult:
+    """*result* with every output line that names a held-out path left out."""
+    return _without_held_out(result, held) if held else result
+
+
+def _without_held_out(result: ToolResult, held: tuple[str, ...]) -> ToolResult:
+    """*result* with every output line that names a held-out path left out."""
+    from ract.held_out import path_key
+
+    names = {path_key(path).casefold() for path in held} | {
+        path.replace(chr(92), "/").casefold() for path in held
+    }
+    kept: list[str] = []
+    dropped = 0
+    for line in result.text.splitlines():
+        folded = line.replace(chr(92), "/").casefold()
+        if any(name in folded for name in names):
+            dropped += 1
+            continue
+        kept.append(line)
+    if dropped:
+        kept.append(
+            f"({dropped} output line{'' if dropped == 1 else 's'} that name a "
+            "held-out check (verify.held_out) left out)"
+        )
+    return ToolResult(
+        text=chr(10).join(kept), facts=result.facts, truncated=result.truncated
     )
 
 
@@ -230,12 +300,14 @@ def run_under_rule(
     for a test run, the output digest and the capped output. The run is kept
     on the step's context and on the turn, where the verifier counts it.
     """
-    from ract import turn_context
+    from ract import check_copy, turn_context
     from ract.policy import tier3
     from ract.policy.matcher import classify
     from ract.tools.command import run_command
 
     policy = ctx.grant.policy
+    # V7 protected files: the harness's own check runs in a read-only copy.
+    run_in = check_copy.current()
 
     match = classify(
         argv,
@@ -294,7 +366,11 @@ def run_under_rule(
     facts = {
         "argv": list(match.argv),
         "executable": match.executable,
-        "cwd": "the step's worktree",
+        "cwd": (
+            "a read-only copy of the step's worktree"
+            if run_in is not None
+            else "the step's worktree"
+        ),
         "network": "on"
         if rule.network
         else "off"
@@ -383,7 +459,7 @@ def run_under_rule(
     command_id = f"a-{uuid.uuid4().hex[:12]}"
     rooted = run_command(
         match,
-        worktree=root,
+        worktree=run_in if run_in is not None else root,
         rule=rule,
         grant_digest=ctx.grant.digest,
         approval_id=command_id,
@@ -392,6 +468,7 @@ def run_under_rule(
         network=bool(rule.network),
         project=ctx.project,
         count_tests=kind == "tests",
+        checked_copy=run_in is not None,
     )
     if not rooted.is_ok():
         raise ToolRefused(rooted.error or "the command did not run", rooted.hint or "")
@@ -400,7 +477,9 @@ def run_under_rule(
     turn_context.record_run(kind, result)
     # V7-R11: files the command itself changed (a conftest hook, `--fix`)
     # count as changes after this run, so it is no receipt for them.
-    turn_context.note_command_changes(root, result.changed_files)
+    # A run in the check copy changed only the copy, which is then removed.
+    if run_in is None:
+        turn_context.note_command_changes(root, result.changed_files)
     outcome = (
         "passed"
         if result.passed

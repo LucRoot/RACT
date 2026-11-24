@@ -1,9 +1,9 @@
 """B-110 D5 and D6, wired: a write step works through the tools in its worktree.
 
 A real turn against the fake model server with ``agent.step_tools: true``.
-The model reads the file, edits it with the digest it read, and creates a
-second file; the step's own file passes the executor's checks, and both
-reach the operator's tree only through the substrate's apply. A tier-2 call
+The model reads the file and edits it with the digest it read; the step's
+own file passes the executor's checks and reaches the operator's tree only
+through the substrate's apply. A tier-2 call
 with nobody to answer is refused, and the model's own claim does not change
 that.
 """
@@ -109,34 +109,20 @@ def test_a_write_step_edits_through_the_tools_and_the_apply(
         tmp_path,
         fake_model_server,
         lambda _d: _calls(("read_file", {"path": "src/calc.py"})),
-        lambda digest: _calls(
-            ("edit_file", {**FIX_ARGS, "expected_digest": digest}),
-            (
-                "write_file",
-                {
-                    "path": "notes/fix.md",
-                    "content": "add() returned a - b.\n",
-                    "create": True,
-                },
-            ),
-        ),
+        lambda digest: _calls(("edit_file", {**FIX_ARGS, "expected_digest": digest})),
     )
 
     code, events = _turn(ws)
 
     assert code == 0, _errors(events)
     assert _text_of(ws / "src" / "calc.py") == FIXED
-    assert _text_of(ws / "notes" / "fix.md") == "add() returned a - b.\n"
     finished = events[-1].data
     assert finished["outcome"] == "done"
     assert "src/calc.py" in finished["changed"]
-    assert any(
-        e.kind == "notice" and "also changed notes/fix.md" in e.data.get("text", "")
-        for e in events
-    )
-    # The tool calls are on the stream as cards.
+    # The tool calls are on the stream as cards. A second file outside the
+    # step's declared target fails the step (test_v7_r13_protected_files).
     tools = [e.data["tool"] for e in events if e.kind == "tool.call.started"]
-    assert tools == ["read_file", "edit_file", "write_file"]
+    assert tools == ["read_file", "edit_file"]
     # /undo takes the step's own file back (B-049 records every applied path).
     undone = undo_backup.undo(ws)
     assert _text_of(ws / "src" / "calc.py") == CALC, undone
@@ -179,15 +165,12 @@ def test_a_step_that_never_writes_its_file_applies_nothing(
     ws = _workspace(
         tmp_path,
         fake_model_server,
-        lambda _d: _calls(
-            ("write_file", {"path": "notes/only.md", "content": "x\n", "create": True})
-        ),
+        lambda _d: _calls(("read_file", {"path": "src/calc.py"})),
     )
 
     code, events = _turn(ws)
 
     assert code != 0
-    assert not (ws / "notes").exists()  # the worktree's change never reached the tree
     assert _text_of(ws / "src" / "calc.py") == CALC
     assert "ended without changing src/calc.py" in _errors(events)[0]["message"]
 

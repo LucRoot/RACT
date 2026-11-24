@@ -4,7 +4,8 @@ LR:: After a turn that changed files for a request naming a test (a test
 file or node id, or "the test fails"), the session runs the named tests
 through ``run_tests``: under the project's grant, asked at the terminal,
 with the grant's test rule and the node ids the request names (the whole
-rule when it names none). The runs become the turn's verification. When
+rule when it names none), in a read-only copy of the project that the
+model's tools cannot write (``ract.check_copy``). The runs become the turn's verification. When
 nothing can run (no grant that holds, nobody to answer, a no), the reason
 is kept for the summary's "not verified" line. A run by the scripted
 runner never verifies a turn.
@@ -36,6 +37,7 @@ def run_named_tests(
     session_approvals: Any = None,
 ) -> tuple[list[Any], str]:
     """Run the tests *intent* names; the results, and why nothing ran when nothing did."""
+    from ract import check_copy, claim_check
     from ract.policy import tier3
     from ract.tools import run_tool
     from ract.tools.tests_tool import RUN_TESTS
@@ -53,7 +55,10 @@ def run_named_tests(
         return [], f"tier 3 is off: {ctx.grant.reason}"
     if approve is None:
         return [], "nobody can answer the tier-3 question here"
-    with tier3.bound(ctx):
+    # The run is in a read-only copy the tools cannot write; never in place.
+    with tier3.bound(ctx), check_copy.snapshot(project, "named tests") as copy:
+        if not copy.made:
+            return [], claim_check.NO_COPY + copy.reason
         rooted = run_tool(
             project,
             RUN_TESTS.name,

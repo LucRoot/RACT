@@ -403,6 +403,9 @@ EventKind = Literal[
     # listing after approval, or a changed or new one was approved or refused.
     # Producer: ract.mcp_tool_pins._emit.
     "mcp.tool_definitions.decided",
+    # v0.7: the harness made (or could not make) the read-only copy its own
+    # check runs in. Producer: :func:`ract.check_copy.snapshot`.
+    "check.copied",
     # v0.7 (V7-R14): the loop detector stopped an agent loop. Producer:
     # :func:`ract.tools.loop._record_loop_stop`.
     "loop.stopped",

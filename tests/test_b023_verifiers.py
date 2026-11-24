@@ -217,4 +217,5 @@ def test_a_failed_lint_run_keeps_the_turn_from_done(ws: Path, monkeypatch) -> No
 def test_a_passed_lint_run_lets_the_turn_be_done(ws: Path, monkeypatch) -> None:  # noqa: F811
     code, finished = _turn_with_a_lint_run(ws, monkeypatch, 0)
     assert code == 0 and finished["outcome"] == "done"
-    assert finished["verification"]["status"] == "verified"
+    # A run the model's tool made is progress only: it never verifies a turn.
+    assert finished["verification"]["status"] == "not-run"

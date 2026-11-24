@@ -10,6 +10,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Protected files and a locked check. Paths are judged the way the file system reads them (links,
+  `.`, `..`, repeated slashes and, on Windows, trailing dots and spaces folded). Changing, moving or
+  deleting a test file that exists is tier 2, and so is any write to CI configuration (everything
+  under `.github/`, `.gitlab-ci.yml`, `azure-pipelines.yml`, `.circleci/`, `Jenkinsfile`,
+  `.travis.yml`, `bitbucket-pipelines.yml`), to runner and build configuration even when new
+  (`conftest.py`, `pytest.ini`, `tox.ini`, `setup.cfg`, `pyproject.toml`, `package.json`, jest,
+  vitest and mocha configs, `Makefile`) or to RACT's own configuration. It asks in every
+  file-change mode, auto-accept included, whatever made the change: a write tool, the step's reply,
+  or a command the step ran (judged from the files' contents, not the route); nobody to answer
+  refuses it as a denial. Creating a new test file stays an ordinary write. A step that works through
+  the tools and changes files outside its declared target fails, naming them, and nothing is
+  applied; a run whose changes RACT cannot tell fails the step, and so does a process that is
+  still running after RACT stops the whole Job Object or process group of a model command. The
+  step's acceptance is always the harness's own run of the grant's test rule, at the end of every
+  step, and it decides: a failure fails the step and nothing is applied; a check that did not run
+  leaves the step unverified with a `check.not_run` event. It runs in a read-only copy of the
+  step's result outside the tools' folder, with the project's dependency folders (under their own
+  larger limit) and a fresh git repository of its own (one commit, fixed identity, hooks off, no
+  remote, no `.env*`, `*.pem` or `*.key` in the commit), recorded as a `check.copied` trace event;
+  without the copy it is not run, never a pass. A run the model asked for is never a receipt and
+  does not count for the turn's verification. `verify.held_out` in `ract.yaml` lists checks the
+  model is never shown: they must be untracked and ignored by git (the run refuses otherwise), so
+  no step worktree holds them; the copy always refills them from the project; the read, write,
+  test and verifier tools and the
+  context files leave them out in any spelling or through a hard link, and output lines that name
+  them are left out. Bad verify settings stop the run with the reason.
 - A claim that the tests pass, lint is clean or the build works now needs a receipt: a passing
   run of the same kind that the harness recorded after the last change. Each command record keeps
   when it started (UTC), the files it changed, and for a test run the passed, failed and skipped

@@ -267,7 +267,16 @@ def _curate_context(
     execution step as if it were project source, and the model obeyed it by
     returning another plan instead of the requested file.
     """
+    from ract import held_out
+
     candidates: list[tuple[Path, float, str]] = []
+    # verify.held_out: a held-out check is never given to a model.
+    try:
+        held = held_out.resolved(held_out.paths_for(project_dir), project_dir)
+    except held_out.HeldOutConfigError as exc:
+        # Unsure which files are held out: no file is given as context.
+        print(f"[harness] no context files: {exc}", flush=True)
+        return ""
     prompts_prefix = prompts_dir.strip("/\\").replace("\\", "/") + "/"
     for file_path in project_dir.rglob("*"):
         if not file_path.is_file():
@@ -288,7 +297,7 @@ def _curate_context(
         rel = file_path.relative_to(project_dir).as_posix()
         # Same rule as every path that sends file content to a model: nothing
         # from .git/ or .ract/ in any letter case, no secret-shaped file.
-        if is_never_sent(rel):
+        if is_never_sent(rel) or held_out.is_held_out(rel, held):
             continue
         # Skip the harness's own prompt files; they are handled by Manager.
         if rel.startswith(prompts_prefix) or rel.startswith("prompts/"):
@@ -774,6 +783,25 @@ class Harness:
 
         config = config_rooted.unwrap()
         project_dir = path.parent
+        from ract import held_out
+
+        verify_problems = held_out.problems(config)
+        if not verify_problems and held_out.entries(config):
+            # Held-out checks git tracks would sit in every step's worktree.
+            try:
+                held_out.require_untracked(project_dir)
+            except held_out.HeldOutConfigError as exc:
+                verify_problems = [str(exc)]
+        if verify_problems:
+            # The verify settings fail closed: unsure which checks are held out,
+            # the run does not start.
+            return Rooted(
+                value=None,
+                assumption="The verify settings in ract.yaml are valid.",
+                confidence=0.0,
+                provenance=["harness.from_config_path"],
+                error=" ".join(verify_problems) + " The run did not start.",
+            )
         router = ProviderRouter(config.get("providers", {}))
         manager_provider, manager_error = resolve_manager_provider(config)
         if manager_provider is None:

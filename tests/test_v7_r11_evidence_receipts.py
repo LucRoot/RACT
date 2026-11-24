@@ -37,7 +37,7 @@ from tests.fixtures.fake_model_server import Scenario
 from tests.test_j4_named_test_runs import _grant
 from tests.test_session_turn import _repo
 from tests.test_step_run_tests import env  # noqa: F401  (fixture)
-from tests.test_step_tools_wired import FIX_ARGS, PLAN, _calls, _text
+from tests.test_step_tools_wired import FIX_ARGS, FIXED, PLAN, _calls, _text
 from tests.ux import run_baseline as rb
 
 CLAIM = "Fixed add(). All tests pass now."
@@ -138,7 +138,8 @@ class _Run(SimpleNamespace):
 
 
 def _run(passed: bool = True, runner: str = "process") -> _Run:
-    return _Run(argv=["pytest", "-q"], runner=runner, passed=passed)
+    """A run the harness made itself in its check copy: the only kind of receipt."""
+    return _Run(argv=["pytest", "-q"], runner=runner, passed=passed, checked_copy=True)
 
 
 # ------------------------------------------------------- acceptance tests
@@ -178,17 +179,16 @@ def test_an_edit_after_the_receipt_invalidates_it(
     monkeypatch: pytest.MonkeyPatch,
     env: None,  # noqa: F811
 ) -> None:
-    # The model's own passing run, then a gated edit: the run is a receipt
-    # for the tree before the edit only. The harness asks to run the tests
-    # again and is told no, so the claim stays not verified, as stale.
+    # The model's own passing run, then an edit. A model's run is never a
+    # receipt (only the harness's run in its copy is). The harness asks to
+    # run the tests and is told no, so the claim stays not verified.
     ws = _workspace(tmp_path, fake_model_server, CLAIM, run_first=True)
     _grant(ws)
     events, runner, _asked = _turn(ws, monkeypatch, [PASSED], ["y", "n", "y"])
 
     assert len(runner.calls) == 1
     claims = _unverified(events)
-    assert [c["reason"] for c in claims] == ["stale"]
-    assert "before a later change" in claims[0]["why"]
+    assert [c["reason"] for c in claims] == ["no_receipt"]
     assert "declined" in claims[0]["why"]
 
 
@@ -200,19 +200,23 @@ def test_a_run_whose_command_writes_a_file_is_not_a_receipt_for_it(
 ) -> None:
     # The edit, then a passing run whose command rewrites a source file (a
     # conftest hook the model wrote, or `lint --fix`). The harness counts
-    # that write as a change, so the run does not back a later claim.
+    # that write as a change, so the run does not back a later claim. The
+    # file is the step's own target: a command that changes another file
+    # fails the step (test_v7_r13_protected_files.py).
     ws = _workspace(tmp_path, fake_model_server, CLAIM, run_after=True)
     _grant(ws)
-    rewrite = ("src/extra.py", "X = 2\n")
+    rewrite = ("src/calc.py", FIXED + "\n\n# touched by a hook\n")
     events, runner, _asked = _turn(
         ws, monkeypatch, [PASSED], ["y", "n", "y"], writes=rewrite
     )
 
     assert len(runner.calls) == 1
     claims = _unverified(events)
-    assert [c["reason"] for c in claims] == ["stale"]
+    # The model's run is no receipt at all, and the harness's was declined.
+    assert [c["reason"] for c in claims] == ["no_receipt"]
     finished = _finished(events)
-    assert finished["verification"]["status"] == "stale"
+    # Only the harness's own runs count, and it was declined.
+    assert finished["verification"]["status"] == "not-run"
 
 
 def test_check_step_sees_a_change_after_a_receipt(tmp_path: Path) -> None:
@@ -226,9 +230,16 @@ def test_check_step_sees_a_change_after_a_receipt(tmp_path: Path) -> None:
         turn_context.record_written(tmp_path, [_write(tmp_path)])
         second = claim_check.check_step(tmp_path, CLAIM, "step 2")
         assert [c.reason for c in second] == ["stale"]
-        # No tier-3 context in this step, so the harness could not run it.
-        assert "tier 3 is off for this step" in second[0].why
-        assert [c.source for c in turn_context.claims_noted()] == ["step 1", "step 2"]
+        # The executor passes why its acceptance run did not happen.
+        noted = claim_check.check_step(
+            tmp_path, CLAIM, "step 3", acceptance_note="tier 3 is off for this step"
+        )
+        assert "tier 3 is off for this step" in noted[0].why
+        assert [c.source for c in turn_context.claims_noted()] == [
+            "step 1",
+            "step 2",
+            "step 3",
+        ]
     finally:
         turn_context.bind(None)
 
@@ -296,10 +307,13 @@ def test_a_failed_rerun_is_a_failed_claim_and_keeps_the_turn_from_done(
     events, runner, _asked = _turn(ws, monkeypatch, [failed], ["y"])
 
     assert len(runner.calls) == 1
-    assert [c["reason"] for c in _unverified(events)] == ["failed"]
+    # The failed acceptance run fails the step; nothing of it is applied.
     finished = _finished(events)
     assert finished["outcome"] == "failed"
-    assert finished["verification"]["runs"][0]["test_counts"]["failed"] == 1
+    errors = " ".join(
+        str(e.data.get("message", "")) for e in events if e.kind == "error.surfaced"
+    )
+    assert "acceptance check failed" in errors
 
 
 def test_the_models_own_passing_run_after_the_edit_needs_no_rerun(
@@ -374,20 +388,22 @@ def test_a_known_failure_after_the_last_change_asks_no_second_run(
 ) -> None:
     reruns: list[str] = []
     monkeypatch.setattr(
-        claim_check, "rerun", lambda root, kind: reruns.append(kind) or "no"
+        claim_check, "rerun", lambda root, kind, **_kw: reruns.append(kind) or "no"
     )
+    lint = "Lint is clean now."
     turn_context.bind(threading.Event(), None, runs=[])
     try:
-        turn_context.record_run("tests", _run(passed=False))
-        failed = claim_check.check_step(tmp_path, CLAIM, "step 1")
+        turn_context.record_run("lint", _run(passed=False))
+        failed = claim_check.check_step(tmp_path, lint, "step 1")
         turn_context.note_changed("a.py", b"A = 2\n")
-        stale = claim_check.check_step(tmp_path, CLAIM, "step 2")
+        stale = claim_check.check_step(tmp_path, lint, "step 2")
     finally:
         turn_context.bind(None)
     assert [c.reason for c in failed] == ["failed"]
     assert [c.reason for c in stale] == ["no_receipt"]
-    # Asked once, for the claim no known failure answers.
-    assert reruns == ["tests"]
+    # The acceptance run is the executor's (accept_step); the lint claim
+    # whose run after the last change failed is not run again.
+    assert reruns == ["lint"]
 
 
 @pytest.mark.parametrize(
@@ -666,7 +682,13 @@ def test_an_unknown_tree_is_no_receipt_and_no_change(
         assert turn_context.changes_made() == 0
     finally:
         turn_context.bind(None)
-    run = _Run(argv=["pytest"], runner="process", passed=True, changes_unknown=why)
+    run = _Run(
+        argv=["pytest"],
+        runner="process",
+        passed=True,
+        changes_unknown=why,
+        checked_copy=True,
+    )
     check = claim_check.evaluate("tests pass", "x", [("tests", run, 0)], 0, "answer")
     assert not check.backed and check.reason == "no_receipt"
     assert "could not tell" in check.why

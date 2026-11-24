@@ -45,6 +45,10 @@ _written: ContextVar[list[str] | None] = ContextVar("ract_turn_written", default
 _runs: ContextVar[list[Any] | None] = ContextVar("ract_turn_runs", default=None)
 # V7-R11: the claims the harness checked in the step summaries of this turn.
 _claims: ContextVar[list[Any] | None] = ContextVar("ract_turn_claims", default=None)
+# Steps whose acceptance check did not run, as {"step", "why"}.
+_unaccepted: ContextVar[list[dict[str, str]] | None] = ContextVar(
+    "ract_turn_unaccepted", default=None
+)
 # B-192: how many changes the turn has made so far, so a run knows which it saw.
 # A write is a change when it gives a path content the turn has not recorded
 # for it last: a second edit of one file counts again, and the same content
@@ -142,6 +146,7 @@ def bind(
     _written.set(written)
     _runs.set(runs)
     _claims.set([] if runs is not None else None)
+    _unaccepted.set([] if runs is not None else None)
     _changes.set([0])
     _contents.set({})
     _formatting_removed.set([])
@@ -386,6 +391,18 @@ def note_claims(checks: Iterable[Any]) -> None:
 def claims_noted() -> list[Any]:
     """The claims checked in this turn's step summaries so far (V7-R11)."""
     return list(_claims.get() or [])
+
+
+def note_unaccepted(step: str, why: str) -> None:
+    """A step's acceptance check did not run: the turn cannot be verified."""
+    kept = _unaccepted.get()
+    if kept is not None:
+        kept.append({"step": step, "why": why})
+
+
+def unaccepted() -> list[dict[str, str]]:
+    """The steps whose acceptance check did not run, with why."""
+    return list(_unaccepted.get() or [])
 
 
 @contextmanager

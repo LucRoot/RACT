@@ -1168,6 +1168,35 @@ built-in check refused it), `rule` (string, at most 200 characters: the
 rule that decided, or empty), `reason` (string, at most 300 characters),
 `argv_digest` (string, SHA-256 of the command's canonical JSON; the command
 itself is in the command record, not here).
+
+### `check.copied`
+
+Added in schema_version 12. Emitted by `src/ract/check_copy.py` once for
+each check the harness runs itself (a step's acceptance check at the end of
+every step that worked with the tools, a claim that a lint or build check
+passes, a claim in the turn's answer, or the tests a request names), after
+the check ends. The check runs in a read-only copy of the step's result
+outside the folder the tools work in. Fields: `source` (string, at most 200
+characters: `step acceptance`, `claim: tests`, `claim: lint`, `claim: build`
+or `named tests`), `outcome` (string: `copied`, or `not_run` when no copy
+could be made and so nothing ran), `reason` (string, at most 300
+characters, control characters escaped; empty when copied), `files` (int,
+project files copied), `bytes` (int, their size), `dep_files` (int, files
+copied from dependency folders: `node_modules` and virtual environments),
+`dep_bytes` (int, their size), `skipped` (int: links, `.git`, `.ract` and
+cache folders left out), `tree_digest` (hex, SHA-256 over each copied
+project file's path and content digest; dependency files are not in it;
+empty when not copied), `removed` (string: `removed`, `not removed`, or
+empty when no folder was made), `git` (string: `fresh` when the copy was
+given its own git repository, else empty).
+
+The command record (`commands.jsonl`, not a trace event) gains
+`checked_copy` (bool): true for a run the harness made in this copy. Only
+such a run is a receipt for a claim or counts for the turn's
+verification. It also gains `outlived` (string): why a process the command
+started was still running after RACT stopped its Job Object or process
+group, empty when none was; a model command with it set fails its step.
+
 ### `loop.stopped`
 
 Added in schema_version 12 (V7-R14). Emitted by the agent loops

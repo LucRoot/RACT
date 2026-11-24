@@ -13,6 +13,14 @@ of the paths it touches (D3): a control file or a file another program acts
 on by itself is tier 2; ``.git``, ``.ract`` and the agent-configuration
 directories of coding tools are refused for every tool. ``call_tier`` gives
 that tier; the tier gate and the approvals are D6.
+
+Changing or removing a test file that is already there (``is_test_path``:
+a ``tests``, ``test`` or ``__tests__`` folder, ``test_*.py``,
+``*_test.py``, ``conftest.py``, the test runner's own configuration, and
+``*.test.*`` or ``*.spec.*`` files) is tier 2 as well, so a fix cannot
+quietly rewrite the check that judges it; creating a new test file stays
+tier 1, so writing tests first is not slowed. A held-out check
+(``verify.held_out``) is refused for every write tool.
 """
 
 from __future__ import annotations
@@ -46,7 +54,7 @@ AGENT_CONFIG_DIRS = frozenset(
 GUIDANCE_FILES = frozenset({"ract.md", "agents.md", "claude.md"})
 # D3: files some program acts on by itself.
 EXECUTABLE_CONFIG_GLOBS = (
-    ".github/workflows/*",
+    ".github/*",
     ".envrc",
     ".vscode/*",
     ".idea/*",
@@ -56,6 +64,51 @@ EXECUTABLE_CONFIG_GLOBS = (
     ".githooks/*",
     ".venv/*",
     "venv/*",
+    # Continuous integration configuration beyond GitHub's workflows.
+    ".gitlab-ci.yml",
+    "azure-pipelines.yml",
+    ".circleci/*",
+    "jenkinsfile",
+    ".travis.yml",
+    "bitbucket-pipelines.yml",
+)
+# Test folders and files: changing one that exists is tier 2 (``path_tier``).
+TEST_DIRS = frozenset({"tests", "test", "__tests__"})
+TEST_FILE_GLOBS = (
+    "test_*.py",
+    "*_test.py",
+    "conftest.py",
+    "pytest.ini",
+    "tox.ini",
+    "noxfile.py",
+    "*.test.*",
+    "*.spec.*",
+    "*_test.go",
+    "*_spec.rb",
+)
+# Files that decide how tests, builds and packages run: tier 2 at any depth,
+# even when new, so a step cannot add one that changes what the check does.
+RUNNER_CONFIG_FILES = frozenset(
+    {
+        "conftest.py",
+        "pytest.ini",
+        "tox.ini",
+        "noxfile.py",
+        "setup.cfg",
+        "setup.py",
+        "pyproject.toml",
+        "package.json",
+        "makefile",
+        "gnumakefile",
+        "ract.yaml",
+    }
+)
+RUNNER_CONFIG_GLOBS = (
+    "jest.config.*",
+    "vitest.config.*",
+    "vitest.workspace.*",
+    ".mocharc*",
+    "karma.conf.*",
 )
 
 
@@ -123,9 +176,43 @@ def _in_venv(root: Path, rel: str) -> bool:
     return False
 
 
-def path_tier(root: Path, rel: str) -> CapabilityTier:
-    """The tier of writing *rel* (D3). Raises ToolRefused for a protected path."""
-    posix = rel.replace("\\", "/").strip("/")
+def is_test_path(rel: str) -> bool:
+    """True when *rel* is a test file or sits in a test folder."""
+    from ract.held_out import path_key
+
+    parts = [p.casefold() for p in path_key(rel).split("/") if p]
+    if not parts:
+        return False
+    if any(p in TEST_DIRS for p in parts[:-1]):
+        return True
+    return any(fnmatch.fnmatchcase(parts[-1], g) for g in TEST_FILE_GLOBS)
+
+
+def is_runner_config(rel: str) -> bool:
+    """True for a file that decides how tests, builds or packages run."""
+    from ract.held_out import path_key
+
+    name = path_key(rel).rsplit("/", 1)[-1].casefold()
+    return name in RUNNER_CONFIG_FILES or any(
+        fnmatch.fnmatchcase(name, g) for g in RUNNER_CONFIG_GLOBS
+    )
+
+
+def path_tier(root: Path, rel: str, *, existed: bool | None = None) -> CapabilityTier:
+    """The tier of writing *rel* (D3). Raises ToolRefused for a protected path.
+
+    *rel* is read the way the file system reads it in *root* (``path_key``:
+    links followed, ``.``, ``..``, repeated slashes and, on Windows, trailing
+    dots and spaces folded), so another spelling of a file has its tier. A
+    test file that exists (``is_test_path``; *existed* says so when the file
+    may since have changed) is tier 2 and a new one tier 1; a runner or
+    build configuration file (``is_runner_config``) is tier 2 even when new.
+    """
+    from ract.held_out import path_key
+
+    posix = path_key(rel, root)
+    if posix == ".." or posix.startswith("../"):
+        raise ToolRefused(f"{rel} is outside the project", "use a path inside it")
     parts = [p.casefold() for p in posix.split("/") if p]
     if not parts:
         raise ToolRefused("the project root itself cannot be written", "name a file")
@@ -149,6 +236,11 @@ def path_tier(root: Path, rel: str) -> CapabilityTier:
         ):
             return CapabilityTier.TIER_2_ENV
     if _in_venv(root, posix):
+        return CapabilityTier.TIER_2_ENV
+    if is_runner_config(posix):
+        return CapabilityTier.TIER_2_ENV
+    there = os.path.lexists(root / posix) if existed is None else existed
+    if is_test_path(posix) and there:
         return CapabilityTier.TIER_2_ENV
     return CapabilityTier.TIER_1_WRITE
 
@@ -199,6 +291,11 @@ def _target(root: Path, raw: str) -> tuple[Path, str]:
         raise ToolRefused(str(exc), "use a path inside the project") from exc
     rel = Path(os.path.relpath(full, os.path.realpath(root))).as_posix()
     path_tier(root, rel)  # raises for a protected path
+    from ract import held_out
+
+    held = held_out.paths_for(root)
+    if held_out.is_held_out(rel, held, root) or held_out.is_held_out(raw, held, root):
+        raise ToolRefused(f"{rel} {held_out.REFUSAL}", "change a project file instead")
     return full, rel
 
 

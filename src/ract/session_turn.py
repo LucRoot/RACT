@@ -606,6 +606,8 @@ def run_turn(
         turn_changes = turn_context.changes_made()
         # V7-R11: the claims checked in step summaries, kept on the turn.
         step_claims = turn_context.claims_noted()
+        # Steps whose acceptance check did not run: the turn is unverified.
+        steps_not_checked = turn_context.unaccepted()
         # Same for the formatting the write gate stripped from step replies.
         formatting_removed = turn_context.formatting_removed_total()
         turn_context.bind(None)
@@ -694,6 +696,11 @@ def run_turn(
         verification = record.result(claims or []).to_event()
         if fake:
             verification["fake_runs"] = len(fake)
+        if steps_not_checked:
+            # A step that was never checked leaves the turn unverified.
+            verification["steps_not_checked"] = steps_not_checked
+            if verification.get("status") == "verified":
+                verification["status"] = "not-run"
         if claim_checks:
             # V7-R11: a claim is backed only by a receipt of its own kind,
             # so a passing run of another kind no longer clears it.
@@ -1016,7 +1023,8 @@ def verification_record(
     change was ever noted, so a passing run followed by a later write still
     read ``verified``. ``seen[i]`` is how many writes came before run ``i``;
     ``total`` is the turn's writes in all. A run by the scripted runner
-    never counts (G-215). A test run that found no tests (pytest's exit 5,
+    never counts (G-215), and neither does a run the model asked for: only
+    the harness's own runs in its check copy (``checked_copy``) do. A test run that found no tests (pytest's exit 5,
     "no tests ran") is no check: with no other run the turn is ``no-tests``.
     """
     record = VerificationRecord()
@@ -1024,6 +1032,9 @@ def verification_record(
         before = seen[i] if seen is not None and i < len(seen) else None
         while before is not None and record.changes < before:
             record.note_change()
+        if not getattr(run, "checked_copy", False):
+            # A run the model asked for is progress only, never verification.
+            continue
         if run.runner != "fake" and _found_no_tests(run):
             record.tests_found = False
         elif run.runner != "fake":

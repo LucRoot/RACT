@@ -244,6 +244,14 @@ class WorktreeManager:
         docstring). The branch is created off ``parent_snapshot`` so the
         step transaction is anchored to a known commit.
         """
+        # Held-out checks must be untracked and ignored by git, or the
+        # worktree (and its shared object store) would hold them.
+        from ract import held_out
+
+        try:
+            held_out.require_untracked(self.repo_root)
+        except held_out.HeldOutConfigError as exc:
+            raise WorktreeError(str(exc)) from exc
         self.worktree_root.mkdir(parents=True, exist_ok=True)
         target = self.path_for(step_id)
         _assert_case_match(target)

@@ -105,8 +105,16 @@ def rule_for(policy: Any, kind: str) -> Any | None:
 
 def _runner(kind: str):
     def run(root: Path, args: VerifierArgs) -> ToolResult:
-        from ract.tools.tests_tool import run_under_rule, tier3_context
+        from ract.tools.tests_tool import (
+            held_out_for_model,
+            run_under_rule,
+            tier3_context,
+            without_held_out,
+        )
 
+        # A held-out check is never named by the model, and an output line
+        # that names one is left out (the step's worktree does not hold them).
+        held = held_out_for_model(root, list(args.paths))
         ctx = tier3_context()
         rule = rule_for(ctx.grant.policy, kind)
         if rule is None:
@@ -120,7 +128,7 @@ def _runner(kind: str):
                 "call it without paths; it runs over the whole project",
             )
         argv = [*rule.argv, *(["--"] if args.paths else []), *args.paths]
-        return run_under_rule(
+        result = run_under_rule(
             root,
             ctx,
             rule,
@@ -130,6 +138,7 @@ def _runner(kind: str):
             refused_hint="name paths inside the project",
             notes=[f"this runs the project's {kind} command with your user's rights"],
         )
+        return without_held_out(result, held)
 
     return run
 
