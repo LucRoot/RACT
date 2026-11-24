@@ -493,4 +493,6 @@ def test_against_workspace_compares_only_files_inside_the_workspace(
 def test_against_workspace_on_message_only_manifests_says_so(sample_run: Path) -> None:
     result = _inspect(sample_run, "--model-view", "2", "--against-workspace")
     assert result.returncode == 0
-    assert "the manifest names no workspace file" in result.stdout
+    flat = " ".join(result.stdout.split())
+    assert "no workspace items were recorded in this run; nothing was compared" in flat
+    assert "names no workspace file" not in flat

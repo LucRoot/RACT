@@ -35,6 +35,7 @@ We will acknowledge receipt within 72 hours and share a timeline for a fix. We w
 - RACT refuses package-registry publishes, `rm -rf` on untracked paths, and full-workspace uploads above the chunk threshold.
 - The `--yolo` and `--allow-tier-3` flags disable safety checks. Use them only in trusted environments.
 - Provider API keys should be provided via environment variables or secure config, never committed to version control.
+- A run's trace records each model message as an HMAC-SHA256 under a key kept for each project in the user state folder (`keys/<project digest>/trace/items.key`), not as a plain SHA-256, so a short message cannot be guessed and confirmed from a trace. The key is 32 random bytes made on first use; on POSIX the file is readable by its owner only, and on Windows it has the default rights of the user state folder. It is never written to a trace or shown. Anyone who can read that folder can check guesses against the project's traces. A trace written before this change holds plain digests.
 - The `SafetyGuardrail` blocks known dangerous patterns, but it is not a substitute for reviewing generated code before execution.
 
 ## License

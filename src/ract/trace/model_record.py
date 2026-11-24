@@ -3,7 +3,10 @@
 ``context.assembled`` lists what went into a request, ``model.request`` digests
 the request body exactly as sent (after the outbound secret scan), and
 ``model.response`` digests the reply exactly as received. Digests and counts
-only: no prompt or response text is written. Every emit goes through the run's
+only: no prompt or response text is written. The message items of
+``context.assembled`` are keyed digests (HMAC-SHA256 under the project's
+item key, :mod:`ract.trace.item_key`), so a short message cannot be
+guessed and confirmed from the trace. Every emit goes through the run's
 trace sink, which redacts and caps it (``ract.trace.run_trace``); without a run
 writer the events are dropped. :func:`ract.trace.run_trace.require_trace` is
 called before each request, so a run whose trace failed sends nothing more.
@@ -178,31 +181,70 @@ def redact_short(text: str, limit: int = 120) -> str:
     return redaction.body(" ".join(str(text).split()), limit)
 
 
-def context_items(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def message_bytes(content: Any, what: str) -> bytes:
+    """The bytes a message item digests: text as UTF-8, anything else as canonical JSON."""
+    if isinstance(content, str):
+        return _text_bytes(content, what)
+    return _encode_or_refuse(content, what)
+
+
+def context_items(messages: list[dict[str, Any]], key: bytes) -> list[dict[str, Any]]:
     """The manifest of one request's messages: a digest and a size each, never the text.
 
-    Hostile content (a lone surrogate, a NaN, a deep nest) is refused in
-    words (:class:`RequestRefused`), never a traceback (V7-11).
+    Each digest is an HMAC-SHA256 under *key*, the project's item key
+    (:mod:`ract.trace.item_key`), marked with ``alg`` and the key's id, so
+    a short message cannot be guessed and confirmed from the trace. Hostile
+    content (a lone surrogate, a NaN, a deep nest) is refused in words
+    (:class:`RequestRefused`), never a traceback (V7-11).
     """
+    from ract.trace import item_key  # noqa: PLC0415
+
+    ident = item_key.key_id(key)
     items: list[dict[str, Any]] = []
     for index, message in enumerate(messages):
         role = str(message.get("role", ""))
-        content = message.get("content", "")
-        if isinstance(content, str):
-            data = _text_bytes(content, f"message {index}'s content")
-        else:
-            data = _encode_or_refuse(content, f"message {index}'s content")
+        data = message_bytes(message.get("content", ""), f"message {index}'s content")
         items.append(
             {
                 "source": _ROLE_SOURCE.get(role, "history"),
                 "pointer": f"messages/{index}",
-                "sha256": _sha256(data),
+                "sha256": item_key.digest(key, data),
+                "alg": item_key.ALG,
+                "key_id": ident,
                 "bytes": len(data),
                 "trust": _ROLE_TRUST.get(role, "external"),
                 "attestation": "unattested",
             }
         )
     return items
+
+
+def _item_key_for_record() -> bytes:
+    """The key the message items of this request are digested under.
+
+    With a run writer, the item key of the run's project (the folder the
+    run was started for, else the current folder), made on first use; a
+    key that cannot be made or read stops the request before anything is
+    kept or written (D6). With no writer nothing is recorded, so a key
+    used once and dropped is enough, and no key is made on disk.
+    """
+    import secrets  # noqa: PLC0415
+    from pathlib import Path  # noqa: PLC0415
+
+    from ract.trace import item_key  # noqa: PLC0415
+    from ract.trace.run_trace import TraceUnavailable  # noqa: PLC0415
+
+    writer = sink.current_writer()
+    if writer is None:
+        return secrets.token_bytes(item_key.KEY_BYTES)
+    root = getattr(writer, "repo_root", None) or Path.cwd()
+    try:
+        return item_key.load_or_create(root)
+    except item_key.ItemKeyUnavailable as exc:
+        reason = f"the trace's item key cannot be used: {redact_short(str(exc))}"
+        if hasattr(writer, "failure"):
+            writer.failure = reason
+        raise TraceUnavailable(reason) from None
 
 
 def _keep_body(
@@ -427,10 +469,12 @@ def record_request(
     recorded, and nothing else raises.
     """
     require_trace()
+    # The item key first: without it nothing is kept or written.
+    key = _item_key_for_record()
     # Encode (or refuse) first: a refused request keeps no body and
     # writes no event.
     try:
-        items = context_items(messages)
+        items = context_items(messages, key)
         context_digest = _sha256(_encode_or_refuse(items, "the request manifest"))
         tool_schema_digest: str | None = None
         tool_bytes = b""

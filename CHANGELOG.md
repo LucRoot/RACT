@@ -487,6 +487,34 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- The message items of `context.assembled` are keyed. Each
+  item's `sha256` is now an HMAC-SHA256 of the message under
+  a key kept for each project in the user state folder, and
+  the item carries `"alg": "hmac-sha256/v1"` and a `key_id`
+  that names the key without revealing it. A plain digest of
+  a short message, such as the plan request, could be
+  guessed and confirmed from a trace. The key is 32 random
+  bytes made on first use, owner-only on POSIX, never in the
+  project, never in a trace and never shown; a key that
+  cannot be made or read stops the request before anything
+  is kept or written. An item without `alg` is a plain
+  SHA-256 as before, so an older log reads and verifies as
+  it did. The event envelope is unchanged.
+- `ract trace inspect --model-view` compares a request's
+  message items with its kept body and says `pass`, `fail`
+  (exit 1) or `unavailable` with the reason. It is
+  `unavailable`, never a pass, when no body was kept, the
+  body was redacted, or a keyed item's key is missing,
+  unreadable or not the run's. `--json` gives it as
+  `model_view.manifest`.
+- `ract trace inspect --against-workspace` says when the run
+  recorded no workspace item, so nothing was compared: no
+  producer records one, so on a real trace it now says so
+  instead of reading as a check. `--json` adds
+  `workspace_items_recorded` and `workspace_compared`. A
+  keyed workspace item is compared under the project's key,
+  and listed as not compared when the key is not there.
+
 - A step request now puts the project context and the
   target file before the operator's notes typed during the
   turn, and the notes just before the task, so the part

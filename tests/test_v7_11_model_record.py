@@ -80,7 +80,17 @@ def test_the_record_holds_digests_and_counts_never_the_text(
                 assert content not in text, "message text was written to the trace"
     [assembled, *_] = [e for e in events if e.kind == "context.assembled"]
     item = assembled.payload["items"][0]
-    assert set(item) == {"source", "pointer", "sha256", "bytes", "trust", "attestation"}
+    assert set(item) == {
+        "source",
+        "pointer",
+        "sha256",
+        "alg",
+        "key_id",
+        "bytes",
+        "trust",
+        "attestation",
+    }
+    assert item["alg"] == "hmac-sha256/v1"
     assert not Path(item["pointer"]).is_absolute()
     [response, *_] = [e for e in events if e.kind == "model.response"]
     assert response.payload["finish_reason"] in (

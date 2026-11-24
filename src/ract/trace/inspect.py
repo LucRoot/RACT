@@ -138,6 +138,9 @@ class RequestRow:
     # last request to the same provider and model (one of PREFIX_STATES).
     prefix_digest: str = ""
     prefix: str = "not_recorded"
+    # The items of that same ``context.assembled`` (hostile values, read
+    # only by check_manifest); empty when none was recorded.
+    items: list[Any] = field(default_factory=list)
 
 
 # V7-R18: how a request's system text and tool schemas (all the prefix digest
@@ -235,6 +238,7 @@ def view_from_events(events: list[Any], run_id: str = "") -> RunView:
     # V7-R18: the recorder writes context.assembled just before its
     # model.request; the digest waits here for that request.
     pending_prefix = ""
+    pending_items: list[Any] = []
     last_prefix: dict[tuple[str, str], str] = {}
     for event in events:
         payload = event.payload if isinstance(event.payload, dict) else {}
@@ -243,6 +247,7 @@ def view_from_events(events: list[Any], run_id: str = "") -> RunView:
             view.run_id = bytes(event.run_id).hex()
         if kind in _PREFIX_BOUNDARIES or kind.startswith("run."):
             pending_prefix = ""
+            pending_items = []
         if kind == "step.started":
             step = StepRow(
                 index=len(view.steps) + 1, kind=_first(payload, "kind", "action")
@@ -263,6 +268,8 @@ def view_from_events(events: list[Any], run_id: str = "") -> RunView:
         elif kind == "context.assembled":
             value = payload.get("prefix_digest")
             pending_prefix = value if isinstance(value, str) else ""
+            listed = payload.get("items")
+            pending_items = listed if isinstance(listed, list) else []
         elif kind == "model.request":
             step_index = open_step.index if open_step is not None else None
             row = RequestRow(
@@ -278,8 +285,10 @@ def view_from_events(events: list[Any], run_id: str = "") -> RunView:
                 provider=_text(payload.get("provider")),
                 model=_text(payload.get("model")),
                 prefix_digest=pending_prefix,
+                items=pending_items,
             )
             pending_prefix = ""
+            pending_items = []
             if row.prefix_digest:
                 key = (row.provider, row.model)
                 before = last_prefix.get(key)
@@ -681,6 +690,160 @@ def check_body(view: RunView, request: RequestRow) -> BodyCheck:
     return BodyCheck(RESULT_MISMATCH, len(body))
 
 
+MANIFEST_PASS = "pass"
+MANIFEST_FAIL = "fail"
+MANIFEST_UNAVAILABLE = "unavailable"
+
+
+@dataclass
+class ManifestCheck:
+    """The check of a request's message items against its kept body.
+
+    ``result`` is ``pass``, ``fail`` or ``unavailable``; ``unavailable``
+    always has a reason and is never counted as a pass. ``keyed`` counts
+    the items digested under the project's item key; ``compared`` the
+    items that were compared.
+    """
+
+    result: str
+    reason: str = ""
+    items: int = 0
+    keyed: int = 0
+    compared: int = 0
+
+
+def _message_index(pointer: str) -> int | None:
+    tail = pointer[len("messages/") :]
+    if not tail.isdigit() or not tail.isascii() or len(tail) > 9:
+        return None
+    return int(tail)
+
+
+def check_manifest(
+    view: RunView, request: RequestRow, workspace: Path
+) -> ManifestCheck | None:
+    """Compare a request's message items with its kept body; None when it has none.
+
+    An item with no ``alg`` is a plain SHA-256 of the message (a log
+    written before keyed items); an item with ``alg`` ``hmac-sha256/v1``
+    is an HMAC-SHA256 under the item key of the project at *workspace*,
+    read from the user state folder and never made here. When the body
+    was not kept, was redacted, cannot be read or holds no message list,
+    or when a keyed item's key is missing, unreadable or not the one the
+    run used, the result is ``unavailable`` with the reason.
+    """
+    from ract.trace import item_key  # noqa: PLC0415
+    from ract.trace.model_record import (  # noqa: PLC0415
+        RequestRefused,
+        load_body,
+        message_bytes,
+    )
+
+    items = [
+        item
+        for item in request.items
+        if isinstance(item, dict) and _text(item.get("pointer")).startswith("messages/")
+    ]
+    if not items:
+        return None
+    keyed = sum(1 for item in items if "alg" in item)
+
+    def unavailable(reason: str) -> ManifestCheck:
+        return ManifestCheck(MANIFEST_UNAVAILABLE, reason, len(items), keyed)
+
+    forms = sorted({_text(item.get("alg")) for item in items if "alg" in item})
+    unknown = [form for form in forms if form != item_key.ALG]
+    if unknown:
+        return unavailable(
+            "an item names a digest form this version does not know: "
+            f"{_shown(unknown[0])}"
+        )
+    if not request.body_kept:
+        return unavailable("no body was kept, so the messages cannot be compared")
+    try:
+        record = load_body(view.run_id, request.body_ref)
+    except Exception as exc:  # noqa: BLE001 -- an unread body is unavailable in words
+        return unavailable(f"the kept body could not be read ({type(exc).__name__})")
+    if record.get("redacted"):
+        return unavailable(
+            "the kept body was redacted when it was kept, so it is not the "
+            "text that was digested"
+        )
+    import json  # noqa: PLC0415
+
+    try:
+        body = json.loads(str(record["body"]))
+    except (ValueError, RecursionError):
+        return unavailable("the kept body is not a JSON request")
+    messages = body.get("messages") if isinstance(body, dict) else None
+    if not isinstance(messages, list):
+        return unavailable("the kept body holds no message list")
+    key = b""
+    if keyed:
+        try:
+            key = item_key.load(workspace)
+        except item_key.ItemKeyUnavailable as exc:
+            return unavailable(str(exc))
+        ident = item_key.key_id(key)
+        if any(_text(item.get("key_id")) != ident for item in items if "alg" in item):
+            return unavailable(
+                "the item key in the user state folder for this project is "
+                "not the one the run used"
+            )
+    mismatched = 0
+    for item in items:
+        index = _message_index(_text(item.get("pointer")))
+        message = (
+            messages[index] if index is not None and index < len(messages) else None
+        )
+        if not isinstance(message, dict):
+            mismatched += 1
+            continue
+        try:
+            data = message_bytes(message.get("content", ""), "a kept message")
+        except RequestRefused:
+            mismatched += 1
+            continue
+        recorded = _text(item.get("sha256"))
+        if "alg" in item:
+            same = item_key.matches(key, data, recorded)
+        else:
+            same = hashlib.sha256(data).hexdigest() == recorded
+        mismatched += not same
+    if mismatched:
+        return ManifestCheck(
+            MANIFEST_FAIL,
+            f"{mismatched:,} of {len(items):,} message items do not match the "
+            "kept body",
+            len(items),
+            keyed,
+            len(items),
+        )
+    return ManifestCheck(MANIFEST_PASS, "", len(items), keyed, len(items))
+
+
+def _manifest_lines(manifest: ManifestCheck, width: int) -> list[str]:
+    noun = _noun(manifest.items, "message item", "message items")
+    out = _wrap(
+        f"manifest: {noun}; check against the kept body: {manifest.result}",
+        width,
+        "",
+        "  ",
+    )
+    if manifest.reason:
+        out += _wrap(manifest.reason, width, "  ", "  ")
+    if manifest.result == MANIFEST_UNAVAILABLE:
+        out += _wrap("this is not a pass: nothing was compared.", width, "  ", "  ")
+    elif manifest.result == MANIFEST_FAIL:
+        out += _wrap(
+            "the recorded manifest does not match the kept body; exit 1.",
+            width,
+            "  ",
+            "  ",
+        )
+    return out
+
+
 def render_model_view(
     view: RunView,
     step: int,
@@ -690,6 +853,9 @@ def render_model_view(
     *,
     changed: list[str] | None = None,
     not_compared: int = 0,
+    manifest: ManifestCheck | None = None,
+    workspace_recorded: int | None = None,
+    workspace_compared: int | None = None,
 ) -> list[str]:
     """The model view of request *position* of *step*, as lines."""
     rows = view.step_requests(step)
@@ -769,9 +935,26 @@ def render_model_view(
                 "verified and exits 1.",
                 width,
             )
+    if manifest is not None:
+        out += _manifest_lines(manifest, width)
     if changed is not None:
         out.append("")
-        if not changed:
+        if workspace_recorded == 0 and not changed:
+            out += _wrap(
+                "against the workspace: no workspace items were recorded in "
+                "this run; nothing was compared.",
+                width,
+            )
+        elif workspace_recorded and workspace_compared == 0 and not changed:
+            many = _noun(
+                workspace_recorded, "workspace item was", "workspace items were"
+            )
+            out += _wrap(
+                f"against the workspace: {many} recorded, but none names a file "
+                "inside the workspace with a digest; nothing was compared.",
+                width,
+            )
+        elif not changed:
             out += _wrap(
                 "against the workspace: the manifest names no workspace file "
                 "that changed since the run.",
@@ -816,12 +999,40 @@ def changed_sources(events_path: Path, workspace: Path) -> list[str]:
 
 
 def workspace_changes(events_path: Path, workspace: Path) -> tuple[list[str], int]:
+    """The changed manifest items and the count left out (see :func:`compare_workspace`)."""
+    compared = compare_workspace(events_path, workspace)
+    return compared.changed, compared.not_compared
+
+
+@dataclass
+class WorkspaceComparison:
+    """What ``--against-workspace`` found.
+
+    ``recorded`` counts the distinct workspace items (items that are not
+    messages) the run's manifests name; when it is 0 nothing was compared,
+    and the screen and ``--json`` say so.
+    """
+
+    changed: list[str] = field(default_factory=list)
+    not_compared: int = 0
+    recorded: int = 0
+    # The files actually read and compared (a missing file counts).
+    compared: int = 0
+
+
+def compare_workspace(events_path: Path, workspace: Path) -> WorkspaceComparison:
     """Manifest items that name a workspace file which changed since the run.
 
     Only items whose pointer is a relative path inside *workspace* are
     compared (message items are not files). Each file is read as untrusted
-    input: no link, nothing outside the workspace, under the size cap.
+    input: no link, nothing outside the workspace, under the size cap. An
+    item with no ``alg`` is compared as a plain SHA-256 of the file; an
+    item with ``alg`` ``hmac-sha256/v1`` under the project's item key, and
+    when that key is missing or not the run's, the item is listed as not
+    compared, with the reason. No producer records a workspace item yet:
+    every item RACT writes is a message.
     """
+    from ract.trace import item_key  # noqa: PLC0415
     from ract.trace.writer import read_trace_document  # noqa: PLC0415
     from ract.untrusted_file import UntrustedFileRefused, read_untrusted  # noqa: PLC0415
 
@@ -831,6 +1042,10 @@ def workspace_changes(events_path: Path, workspace: Path) -> tuple[list[str], in
     resolved: set[str] = set()
     examined = 0
     skipped = 0
+    recorded: set[str] = set()
+    checked = 0
+    key: bytes | None = None
+    key_problem = ""
     for event in doc.events:
         if event.kind != "context.assembled" or not isinstance(event.payload, dict):
             continue
@@ -839,6 +1054,8 @@ def workspace_changes(events_path: Path, workspace: Path) -> tuple[list[str], in
             if not isinstance(item, dict):
                 continue
             pointer, digest = _text(item.get("pointer")), _text(item.get("sha256"))
+            if pointer and not pointer.startswith("messages/"):
+                recorded.add(pointer)
             if (
                 not pointer
                 or not digest
@@ -860,16 +1077,45 @@ def workspace_changes(events_path: Path, workspace: Path) -> tuple[list[str], in
                 continue
             resolved.add(real)
             examined += 1
+            form = _text(item.get("alg")) if "alg" in item else ""
+            if form and form != item_key.ALG:
+                changed.append(
+                    f"{pointer}: not compared (its digest form {_shown(form)} "
+                    "is not known)"
+                )
+                continue
+            if form and key is None and not key_problem:
+                try:
+                    key = item_key.load(workspace)
+                except item_key.ItemKeyUnavailable as exc:
+                    key_problem = str(exc)
+            if (
+                form
+                and key is not None
+                and _text(item.get("key_id")) != (item_key.key_id(key))
+            ):
+                changed.append(
+                    f"{pointer}: not compared (the item key here is not the "
+                    "one the run used)"
+                )
+                continue
+            if form and key is None:
+                changed.append(f"{pointer}: not compared ({key_problem})")
+                continue
             try:
                 raw = read_untrusted(workspace / pointer, root=workspace)
             except UntrustedFileRefused as exc:
                 changed.append(f"{pointer}: not read ({exc})")
                 continue
+            checked += 1
             if raw is None:
                 changed.append(f"{pointer}: missing")
+            elif key is not None and form:
+                if not item_key.matches(key, raw, digest):
+                    changed.append(pointer)
             elif hashlib.sha256(raw).hexdigest() != digest:
                 changed.append(pointer)
-    return changed, skipped
+    return WorkspaceComparison(changed, skipped, len(recorded), checked)
 
 
 def _parse_view(spec: str) -> tuple[int, int]:
@@ -946,8 +1192,12 @@ def run_inspect(
         print(f"[ract] {exc}", file=errors)
         return 2
     check: BodyCheck | None = None
+    manifest: ManifestCheck | None = None
     changed: list[str] | None = None
     not_compared = 0
+    recorded: int | None = None
+    files_compared = 0
+    root = workspace or Path.cwd()
     if selected is not None:
         step, position = selected
         rows = view.step_requests(step)
@@ -960,16 +1210,23 @@ def run_inspect(
             problem = _chain_problem(events_path)
             if problem:
                 check = BodyCheck(RESULT_MISMATCH, check.size, "", problem)
+        if rows:
+            manifest = check_manifest(view, rows[position - 1], root)
         if against_workspace:
             try:
-                changed, not_compared = workspace_changes(
-                    events_path, workspace or Path.cwd()
-                )
+                comparison = compare_workspace(events_path, root)
+                changed, not_compared = comparison.changed, comparison.not_compared
+                recorded, files_compared = comparison.recorded, comparison.compared
             except Exception as exc:  # noqa: BLE001 -- information only; say why
                 changed = [
                     f"the workspace could not be compared ({type(exc).__name__})"
                 ]
-    exit_code = 1 if check is not None and check.result == RESULT_MISMATCH else 0
+    exit_code = (
+        1
+        if (check is not None and check.result == RESULT_MISMATCH)
+        or (manifest is not None and manifest.result == MANIFEST_FAIL)
+        else 0
+    )
     if json_output:
         document: dict[str, Any] = {
             "schema": INSPECT_SCHEMA,
@@ -1025,6 +1282,22 @@ def run_inspect(
                 or ("verified" if check.result == RESULT_OK else "not_checked"),
                 "changed_in_workspace": changed,
                 "not_compared_in_workspace": not_compared,
+                # How many workspace items the run recorded (null when
+                # --against-workspace was not given or could not run), and
+                # whether any file was compared: 0 recorded is never a check.
+                "workspace_items_recorded": recorded,
+                "workspace_compared": files_compared > 0,
+                "manifest": (
+                    {
+                        "result": manifest.result,
+                        "reason": manifest.reason,
+                        "items": manifest.items,
+                        "keyed": manifest.keyed,
+                        "compared": manifest.compared,
+                    }
+                    if manifest is not None
+                    else None
+                ),
             }
         try:
             print(machine_json(document), file=stream)
@@ -1044,6 +1317,9 @@ def run_inspect(
             width,
             changed=changed,
             not_compared=not_compared,
+            manifest=manifest,
+            workspace_recorded=recorded,
+            workspace_compared=files_compared,
         )
     for line in lines:
         print(line, file=stream)
@@ -1057,8 +1333,12 @@ __all__ = [
     "RESULT_UNAVAILABLE",
     "BodyCheck",
     "InspectRefused",
+    "ManifestCheck",
     "RunView",
+    "WorkspaceComparison",
     "check_body",
+    "check_manifest",
+    "compare_workspace",
     "load_run",
     "render_model_view",
     "render_timeline",

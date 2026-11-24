@@ -1107,8 +1107,35 @@ One per model request, before it. Fields: `step_id` (string or null),
 `history`, `system`, `tool_result`, `role`), `pointer` (a workspace-relative
 path or an artifact pointer, never an absolute path), `sha256` (hex),
 `bytes` (int), `trust` (`owned`, `external` or `model`) and `attestation`
-(`ok` or `unattested`)), `template_digest` (hex), `prefix_digest` (hex),
-`total_bytes` (int).
+(`ok` or `unattested`), and on a keyed item `alg` and `key_id`),
+`template_digest` (hex), `prefix_digest` (hex), `total_bytes` (int).
+
+Every item RACT writes is a message, with the pointer `messages/<n>`. Its
+`sha256` field holds an HMAC-SHA256 of the message (text as UTF-8, any
+other content as canonical JSON) under the project's item key, and the
+item carries `"alg": "hmac-sha256/v1"` and `key_id`, the first 16 hex
+characters of an HMAC of a fixed label under the same key, which names
+the key without revealing it. A plain digest of a short message (the plan
+request, a tool result, a reply) could be guessed and confirmed from the
+trace; a keyed one cannot without the key. The key is 32 random bytes,
+made on first use, kept in the user state folder under
+`keys/<project digest>/trace/items.key`, never in the project, and never
+written to a trace or shown. A key that cannot be made or read stops the
+request before anything is kept or written. An item without `alg` is a
+plain SHA-256, as every item was before; such a log reads and verifies as
+it did. Two runs in different projects digest the same message
+differently, so `ract trace diff` shows them as different.
+
+`ract trace inspect --model-view` compares the message items of the
+request with its kept body: `pass`, `fail` (exit 1), or `unavailable`
+with the reason, which is never a pass. It is `unavailable` when no body
+was kept, the body was redacted when kept, the body holds no message
+list, an item names a form this version does not know, or a keyed item's
+key is missing, unreadable or not the one the run used. The key is read
+for the project in the current folder, and never made by a reader.
+`--against-workspace` compares only items that name a file inside the
+workspace; no producer records one, so it says that no workspace items
+were recorded and nothing was compared.
 
 `prefix_digest` is the SHA-256 of the request's static prefix: an 8-byte
 big-endian count of system messages, then each system message's content
@@ -1129,7 +1156,7 @@ the plan request's system message, so they are in this digest.
 ```json
 {
   "step_id": null,
-  "items": [{"source": "system", "pointer": "prompts/manager.txt", "sha256": "3f4c...", "bytes": 2048, "trust": "owned", "attestation": "unattested"}],
+  "items": [{"source": "system", "pointer": "messages/0", "sha256": "3f4c...", "alg": "hmac-sha256/v1", "key_id": "8d2e...", "bytes": 2048, "trust": "owned", "attestation": "unattested"}],
   "template_digest": "9a1e...",
   "prefix_digest": "5d07...",
   "total_bytes": 2048
