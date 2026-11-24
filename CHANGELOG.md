@@ -10,6 +10,37 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `ract release create` can require an approved ship report.
+  `ract release create` publishes a release to GitHub when a
+  person runs it; this check is opt-in and off by default. The
+  setting is `release.require_approval`, read from the loaded
+  project's `ract.yaml` and from the user's own `config.yaml`;
+  it is on when either says `true`, so a project can turn it on
+  but never off. When it is on, the command runs the
+  `ract ship verify --require-approval` check on the newest
+  ship report of the project whose `ract.yaml` was loaded,
+  against its HEAD, and stops before any GitHub call unless the
+  report holds and has a signed approval that verifies. It
+  exits 2 with no readable report or when the check fails, 1
+  when the report is stale, changed or made from a dirty tree,
+  and 3 without a signed approval that verifies; each refusal
+  names its cause. A bad value in either file, or a
+  `--config` that loads another file while the current
+  folder's project turns the check on, stops it with exit 2.
+  Right before the release is sent the tree is checked again,
+  and a moved HEAD or any changed or added file stops it with
+  exit 1. The release is sent with `target_commitish` set to
+  the checked commit, and a tag that already names another
+  commit, in the repository or on GitHub (one read through the
+  same client), stops it with exit 1; a failed read stops it
+  with exit 2. The approval covers the commit and the report,
+  not the asset files. The user setting is the control and the
+  project setting is advisory; the user setting is read from
+  the folder the environment names, and RACT trusts its
+  environment. The approval check makes no network call, and
+  nothing runs `git push` or `git tag`; `ract release list` is
+  not checked.
+
 - Protected files and a locked check. Paths are judged the way the file system reads them (links,
   `.`, `..`, repeated slashes and, on Windows, trailing dots and spaces folded). Changing, moving or
   deleting a test file that exists is tier 2, and so is any write to CI configuration (everything

@@ -3374,6 +3374,178 @@ def _consolidate_rollback(parsed: argparse.Namespace) -> int:
     return 0
 
 
+def _release_say(text: str) -> None:
+    """One message on stderr, wrapped to the screen (40 to 80 columns)."""
+    from ract.ship_cli import _screen_width, _wrap
+
+    for line in _wrap(text, _screen_width()):
+        print(line, file=sys.stderr)
+
+
+_RELEASE_BAD_VALUE = (
+    "release refused: release in {where} must hold only "
+    "require_approval: true or false; nothing was sent."
+)
+
+# What a refusal says, by the exit code of the ship verify check.
+_RELEASE_CAUSES = {
+    1: "the ship report for this commit is stale, changed or made "
+    "from a dirty tree; run `ract ship report` again",
+    2: "there is no ship report for this commit that can be read; "
+    "run `ract ship report` first",
+    3: "the ship report has no signed approval that verifies; "
+    "a person runs `ract ship approve`",
+}
+
+
+def _project_release_setting(path: Path) -> bool | None:
+    """``release.require_approval`` in the ract.yaml at *path*.
+
+    False when it is absent; None when the file cannot be read or
+    parsed, or the value is not true or false.
+    """
+    from ract.bounded_parse import Unparsed, parse
+    from ract.policy.layers import release_setting
+    from ract.untrusted_file import UntrustedFileRefused, read_untrusted
+
+    try:
+        raw = read_untrusted(path, max_bytes=1024 * 1024)
+    except UntrustedFileRefused:
+        return None
+    if raw is None:
+        return False
+    try:
+        data = parse("yaml", raw.decode("utf-8", "replace"))
+    except Unparsed:
+        return None
+    if data is not None and not isinstance(data, dict):
+        return None
+    return release_setting((data or {}).get("release"))
+
+
+def _release_approval_gate(
+    config: dict[str, Any], config_path: Path
+) -> tuple[int | None, Path, str | None]:
+    """Decide whether ``ract release create`` may go on.
+
+    Returns (refusal exit code or None, project root, verified commit).
+    The project is the folder of the ract.yaml that was loaded. The
+    check is on when ``release.require_approval`` is true in that file
+    or in the user's own config.yaml; a repository can turn it on but
+    never off. When it is on, the newest ship report of that project
+    is checked exactly as ``ract ship verify --require-approval``
+    checks it, against HEAD, and anything but a pass refuses. The
+    verified commit is returned so the release can be pinned to it.
+    This check makes no network call and runs no git push or tag.
+    """
+    from ract import ship_cli
+    from ract.policy.layers import release_requires_approval, release_setting
+    from ract.ship_report import _head_commit
+
+    loaded = config_path.resolve()
+    root = loaded.parent
+    shown = ship_cli._shown(str(config_path))
+    project = release_setting(config.get("release"))
+    if project is None:
+        _release_say(_RELEASE_BAD_VALUE.format(where=shown))
+        return 2, root, None
+    user, user_refusal = release_requires_approval()
+    if user_refusal:
+        reason = ship_cli._shown(user_refusal)
+        _release_say(f"release refused: {reason}; nothing was sent.")
+        return 2, root, None
+    here = ship_cli._project_root(Path.cwd()) / "ract.yaml"
+    if here.is_file() and here.resolve() != loaded:
+        here_setting = _project_release_setting(here)
+        if here_setting is not False:
+            _release_say(
+                "release refused: the ract.yaml of the project in this "
+                f"folder ({ship_cli._shown(str(here))}) turns "
+                "release.require_approval on or cannot be read, and "
+                f"--config loaded another file ({shown}); run from "
+                "that file's project; nothing was sent."
+            )
+            return 2, root, None
+    if not (project or user):
+        return None, root, None
+    import io
+
+    commit = _head_commit(root)
+    argv = ["verify", "--require-approval"]
+    if commit:
+        argv += ["--commit", commit]
+    buffer = io.StringIO()
+    try:
+        code = ship_cli.ship_command(argv, out=buffer, root=root)
+    except Exception as exc:  # noqa: BLE001 -- any failure to check refuses
+        _release_say(
+            "release refused: the approval could not be checked: "
+            f"{ship_cli._shown(str(exc))}; nothing was sent."
+        )
+        return 2, root, None
+    for line in buffer.getvalue().splitlines():
+        if line.strip():
+            _release_say(line)
+        else:
+            print("", file=sys.stderr)
+    if code == 0 and commit:
+        return None, root, commit
+    if code not in _RELEASE_CAUSES:
+        code = 2
+    _release_say(
+        "release refused: release.require_approval is on and "
+        f"{_RELEASE_CAUSES[code]} (exit {code}); nothing was sent."
+    )
+    return code, root, None
+
+
+def _release_tree_moved(root: Path, commit: str) -> bool:
+    """True when HEAD is not *commit* or the tree is not clean."""
+    from ract.ship_report import _head_commit, _tree_dirty
+
+    return _head_commit(root) != commit or _tree_dirty(root)
+
+
+def _release_local_tag(root: Path, tag: str) -> str | None:
+    """The commit a local ``refs/tags/<tag>`` names, "" when git cannot
+    say, or None when there is no such tag."""
+    import subprocess
+
+    from ract.ship_report import _git
+
+    ref = f"refs/tags/{tag}^{{commit}}"
+    try:
+        done = _git(root, "rev-parse", "-q", "--verify", ref)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    if done.returncode == 1 and not done.stdout.strip():
+        return None
+    if done.returncode != 0:
+        return ""
+    return done.stdout.decode("ascii", "replace").strip()
+
+
+def _release_moved_refusal() -> int:
+    _release_say(
+        "release refused: the working tree is not clean, or HEAD "
+        "moved, after the approval was checked (exit 1); "
+        "nothing was sent."
+    )
+    return 1
+
+
+def _release_tag_refusal(tag: str, where: str) -> int:
+    from ract.ship_cli import _shown
+
+    _release_say(
+        f"release refused: the tag {_shown(tag)} already names another "
+        f"commit {where}, and a release of an existing tag is made on "
+        "that commit, not the one that was approved (exit 1); "
+        "nothing was sent."
+    )
+    return 1
+
+
 def _release_command(args: list[str]) -> int:
     """Handle 'ract release list' and 'ract release create ...'.
 
@@ -3438,8 +3610,48 @@ def _release_command(args: list[str]) -> int:
         )
         return 1
 
+    from ract.ship_cli import _shown
+
+    checked = Path.cwd()
+    verified: str | None = None
+    if parsed.action == "create":
+        refused, root, verified = _release_approval_gate(config, parsed.config)
+        if refused is not None:
+            return refused
+        if verified is not None:
+            local = _release_local_tag(root, parsed.tag)
+            if local == "":
+                _release_say(
+                    "release refused: the tag could not be checked in "
+                    "this repository (exit 2); nothing was sent."
+                )
+                return 2
+            if local is not None and local != verified:
+                return _release_tag_refusal(parsed.tag, "in this repository")
+            if _release_tree_moved(root, verified):
+                return _release_moved_refusal()
+            checked = root
+
     try:
         client = GitHubReleaseClient(token, owner, repo)
+        if verified is not None:
+            # A tag GitHub already has keeps its commit, whatever
+            # target_commitish says; one read, refused if it fails.
+            try:
+                remote = client.tag_commit(parsed.tag)
+            except GitHubReleaseError as exc:
+                _release_say(
+                    "release refused: the tag could not be checked on "
+                    f"GitHub: {_shown(exc.message)} (exit 2); "
+                    "nothing was sent."
+                )
+                return 2
+            if remote is not None and remote != verified:
+                return _release_tag_refusal(parsed.tag, "on GitHub")
+            # Right before the release is sent: the tree must still be
+            # the commit that was checked, with nothing changed or added.
+            if _release_tree_moved(checked, verified):
+                return _release_moved_refusal()
         if parsed.action == "list":
             releases = client.list_releases()
             if not releases:
@@ -3464,6 +3676,9 @@ def _release_command(args: list[str]) -> int:
             body=parsed.body,
             draft=parsed.draft,
             prerelease=parsed.prerelease,
+            # The checked commit, so a new tag is made on it and not
+            # on the default branch's tip (only when the check ran).
+            **({"target_commitish": verified} if verified else {}),
         )
         print(f"[ract] created release {release['tag_name']}: {release['html_url']}")
         for asset_path in parsed.asset:

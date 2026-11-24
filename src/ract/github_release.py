@@ -67,21 +67,28 @@ class GitHubReleaseClient:
         body: str = "",
         draft: bool = False,
         prerelease: bool = False,
+        target_commitish: str | None = None,
     ) -> dict[str, Any]:
-        """Create a new release and return the release dict."""
+        """Create a new release and return the release dict.
+
+        With *target_commitish*, a tag that does not exist yet is made
+        on that commit instead of the default branch's tip.
+        """
         # B-044: the notes go to a public page; redact before they leave.
         name, redacted_name = egress_scan.scan_text(name)
         body, redacted = egress_scan.scan_text(body)
         for kind, n in redacted_name.items():
             redacted[kind] = redacted.get(kind, 0) + n
         egress_scan.notify(redacted, "GitHub (release notes)")
-        payload = {
+        payload: dict[str, Any] = {
             "tag_name": tag,
             "name": name,
             "body": body,
             "draft": draft,
             "prerelease": prerelease,
         }
+        if target_commitish:
+            payload["target_commitish"] = target_commitish
         with egress_ledger.client(
             "github", headers=self._headers(), timeout=30.0
         ) as client:
@@ -137,6 +144,43 @@ class GitHubReleaseClient:
                 response.status_code,
             )
         return response.json()
+
+    def tag_commit(self, tag: str) -> str | None:
+        """The commit the tag names on GitHub, or None when it has no such tag.
+
+        An annotated tag is followed to its commit (one more read). A
+        reply that is not a 200 or a 404, or that does not hold a
+        commit, raises GitHubReleaseError: a failed read is never taken
+        to mean the tag is absent.
+        """
+        from urllib.parse import quote
+
+        url = self._repo_url(f"/git/ref/tags/{quote(tag, safe='/')}")
+        for _ in range(3):
+            with egress_ledger.client(
+                "github", headers=self._headers(), timeout=30.0
+            ) as client:
+                response = client.get(url)
+            if response.status_code == 404 and "/git/ref/" in url:
+                return None
+            if response.status_code != 200:
+                raise GitHubReleaseError(
+                    f"Failed to read tag {tag}: {response.status_code}",
+                    response.status_code,
+                )
+            data = response.json()
+            target = data.get("object") if isinstance(data, dict) else None
+            if not isinstance(target, dict):
+                raise GitHubReleaseError(f"Tag {tag}: no object in the reply")
+            kind, sha = target.get("type"), target.get("sha")
+            if not isinstance(sha, str) or len(sha) != 40:
+                raise GitHubReleaseError(f"Tag {tag}: no commit in the reply")
+            if kind == "commit":
+                return sha
+            if kind != "tag":
+                raise GitHubReleaseError(f"Tag {tag} does not name a commit")
+            url = self._repo_url(f"/git/tags/{sha}")
+        raise GitHubReleaseError(f"Tag {tag}: too many nested tags")
 
     def _get_release(self, release_id: int) -> dict[str, Any]:
         with egress_ledger.client(

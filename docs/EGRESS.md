@@ -107,6 +107,7 @@ recorded in the ledger when RACT makes the request itself.
 |---|---|
 | Provider health check (`GET /models`) | sends only the API key, to the provider it belongs to |
 | GitHub release list | sends only the token |
+| GitHub tag read (release approval) | sends only the token and the tag |
 | Skill marketplace catalog and skill downloads | downloads only |
 | Embedding model download (`ract memory`, only with `RACT_EMBED_ONLINE=1`) | made by the sentence-transformers library, not recorded |
 | Language-server downloads (`ract memory` graph build) | made by the multilspy library, not recorded |
