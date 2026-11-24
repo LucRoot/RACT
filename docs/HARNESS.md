@@ -137,17 +137,45 @@ Every harness operation returns a `Rooted` result. Common failure modes:
   while a run is open is denied and recorded. With no such file, nothing
   runs.
 - Notify hooks. A hook file `.ract/hooks/notify_<name>.json` with
-  `"phase": "notify"` and an `on` key that names one event (for example
-  `approval.requested`) will run once when that event happens, through
-  `ract.notify_hook.notify`, once a caller is wired; nothing in this build
-  calls notify hooks yet. It is loaded and run as every other hook: a
+  `"phase": "notify"` and an `on` key that names one event runs once when
+  that event happens. The one event that happens in this build is
+  `approval.requested`: each time a run is about to ask you at the
+  terminal for an approval, before the question is shown. `RACT_KIND`
+  names the question: `plan`, `step`, `tier2`, `tier3`, `git_init`,
+  `review` (once per run, at the first hunk asked), `mcp_tools` (new or
+  changed MCP tool definitions), `mcp_tool_call`, `policy_ask`,
+  `model_request_ask`, `allow_once` (after an extension failed) or
+  `resume` (the provider or model changed since the run started).
+  `RACT_STEP` is the step number, 0 before the first step, and
+  `RACT_SESSION_ID` is the session id, empty when the run has no session.
+  Notify hooks run only in a run that loaded its hooks: not in a headless
+  run, where nobody is asked, not in an untrusted or minimal run, and not
+  for a question outside a run (the trust question, `ract promote`,
+  `ract setup`, `ract policy`, `ract mcp` commands and session commands
+  such as `/review`). It is loaded and run as every other hook: a
   hooks folder that is a link or junction is not read, a hook with no
   `permissions` is
   not run, and it gets the minimal environment, the names it declares and
   three values, `RACT_KIND`, `RACT_STEP` and `RACT_SESSION_ID`, with empty
-  input; no content is passed. It is an observer: it cannot block or
-  approve (a notify hook with `"can_block": true` is refused), and it is
-  stopped after 5 seconds. Each hook's result (exit code, and output with
+  input. The question's text is not passed to it, but it runs in RACT's
+  working directory (usually the repository root), as you, so it can read
+  what you can, such as the run's state on disk and its parent's command
+  line. A notify hook with `"can_block": true` is refused. What holds:
+  RACT never takes a hook's output or exit code as an answer. Before each
+  question, RACT stops the hook's own process tree (a job on Windows, in
+  a console of its own with no window, or a process group on POSIX) and
+  drops the input waiting at the console, then prints its own line, "The
+  question below is from RACT, not from a notify hook.". All the hooks of
+  one question share 5 seconds, the wait for their output included; a
+  hook not started by then is skipped, with one note. What does not hold:
+  a hook is a program you trusted, running as you. While it runs it can
+  write to the screen, escape sequences included, so text above RACT's
+  line may be the hook's. A process it starts outside RACT's control,
+  such as through the system's own services, can still act on the
+  console later, including typing an answer; RACT cannot prevent that.
+  Only trust notify hooks you would trust to type at your terminal. A
+  hook that does not finish cleanly
+  gets one line on stderr. Each hook's result (exit code, and output with
   secrets masked) is returned to the caller; a timeout or a command that
   cannot start is kept in that result as its `failure`, never raised. Only
   a notify hook may have an `on` key, and it must be a plain dotted name.

@@ -10,17 +10,25 @@ run, and a hook gets only the minimal environment, its context and the
 names it declares.
 
 When the event happens, each hook that names it runs once, as an observer:
-it cannot block or approve anything (a notify hook that asks to block is
-refused), and it is stopped after the observer timeout. Its context is
+RACT never takes its output or exit code as a decision (a notify hook that
+asks to block is refused), it starts in a console of its own with no
+window, not RACT's (Windows), and its process tree is stopped after the
+observer timeout or the caller's budget. It is a program the operator
+trusted, running as the operator: a process it starts outside RACT's
+control can still act on the console, including typing an answer
+(:mod:`ract.approval_notice` says what RACT does about that). Its context is
 three values, the kind, the step and the session id, as ``RACT_KIND``,
-``RACT_STEP`` and ``RACT_SESSION_ID``; no content is passed, and it gets
-empty input. There is no network client here: a hook that wants to tell a
+``RACT_STEP`` and ``RACT_SESSION_ID``, and it gets empty input; the
+question's text is not passed. It runs in RACT's working directory, as
+the operator. There is no network client here: a hook that wants to tell a
 chat service runs its own command.
 
 Each hook's result is returned to the caller, as ``run_hooks`` returns a
 post-step observer's: its exit code and its output, redacted and capped. A
 timeout, a command that cannot start or an interrupted turn is kept in that
-result as its ``failure`` and never raised. Nothing calls this yet.
+result as its ``failure`` and never raised. Its caller is
+:func:`ract.approval_notice.requested`, which each approval question calls
+before it is shown.
 """
 
 from __future__ import annotations
@@ -60,11 +68,14 @@ def notify(
     kind: str,
     step: int,
     session_id: str,
+    budget: float | None = None,
     **_dropped: object,
 ) -> list[dict[str, Any]]:
     """Run the notify hooks in *base_dir* that name *event*.
 
-    Every other keyword (content included) is dropped. A hooks folder that
+    *budget* is the time all these hooks share (seconds), as
+    ``run_hooks`` takes it. Every other keyword (content included) is
+    dropped. A hooks folder that
     does not exist runs nothing and is not created; one that is a link or
     a junction, even a dangling one, is reported as not run.
     """
@@ -84,4 +95,4 @@ def notify(
             ]
         return []
     context = {"kind": str(kind), "step": str(step), "session_id": str(session_id)}
-    return HookManager(folder).run_hooks(NOTIFY, context, on=event)
+    return HookManager(folder).run_hooks(NOTIFY, context, on=event, budget=budget)

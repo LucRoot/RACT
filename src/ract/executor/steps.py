@@ -27,6 +27,7 @@ register_module_knot(__name__, _MODULE_KNOT)
 from ract.artifact_store import Artifact as StoreArtifact, ArtifactStore
 from ract.artifact_tracker import ArtifactTracker, TrackedArtifact
 from ract import (
+    approval_notice,
     egress_ledger,
     egress_scan,
     plan_gate,
@@ -2825,7 +2826,7 @@ class Executor:
         width = max(shutil.get_terminal_size((80, 24)).columns - 1, 20)
         # The whole call is in the question, wrapped and never cut.
         shown = "\n".join(tool_call_lines(call, width))
-        ask = self.policy_question or hook_system.ask_operator
+        ask = self.policy_question or hook_system.operator_ask("mcp_tool_call")
         answer = ask(f"{shown}\nRun this MCP tool call? [y/N] ")
         if answer is True:
             return None
@@ -2881,6 +2882,8 @@ class Executor:
         n = self._shown(index)
         # D13: the run's checkpoint names the step before it touches a file.
         run_checkpoint.step_started(n)
+        # The step an approval question in it names to the notify hooks.
+        approval_notice.at_step(n)
         self._open_step = (n, step, time.monotonic())
         self._stripped_chars = None
         turn_context.report(
@@ -3066,7 +3069,7 @@ class Executor:
                 from ract.hook_system import policy_decision
                 from ract.session_events import safe_text
 
-                ask = self.policy_question or hook_system.ask_operator
+                ask = self.policy_question or hook_system.operator_ask("policy_ask")
                 # V7-R02: a policy hook that failed denies the step; the denial
                 # is recorded, and an operator at a terminal may allow this one
                 # step (a human act, recorded, never kept for the next step).
@@ -3074,7 +3077,7 @@ class Executor:
                     pre_results,
                     kind=POLICY_HOOK,
                     action=f"step {self._shown(index)}",
-                    ask=ask,
+                    ask=self.policy_question or hook_system.operator_ask("allow_once"),
                 )
                 decision, reason = policy_decision(settled)
                 if decision == "deny":

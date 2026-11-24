@@ -551,6 +551,6 @@ def test_the_resume_and_hook_questions_are_never_answered_by_the_first_press(
         if where == "runner":
             assert ract_runner._terminal_yes("Resume? [y/N]: ") is True
         else:
-            assert hook_system.ask_operator("Allow? [y/N]: ") is True
+            assert hook_system.ask_operator("Allow? [y/N]: ", kind="policy_ask") is True
     finally:
         turn_context.bind(None)

@@ -5,7 +5,7 @@ import shutil
 from collections.abc import Callable
 from typing import Any, cast
 
-from ract import question_gate
+from ract import approval_notice, question_gate
 from ract.cell_wrap import wrap_cells, wrap_exact
 from ract.console_interrupt import read_line
 from ract.manager import Plan, Step
@@ -87,6 +87,7 @@ def console_approval_callback(step: Step) -> bool:
     """
     if not step.expected_artifact and step.tool_call is None:
         return True
+    approval_notice.requested("step")
     if step.tool_call is not None:
         # The call itself is shown, not only the model's words for it.
         for line in tool_call_lines(step.tool_call, max(_terminal_width() - 1, 20)):
@@ -190,6 +191,7 @@ def console_tier_2_choice(name: str, args: object, note: str = "") -> str:
     from ract.session_events import screen_text
 
     width = max(_terminal_width() - 3, 20)
+    approval_notice.requested("tier2")
     if note:
         _print_wrapped(note)
     if name.startswith("git_"):
@@ -264,6 +266,9 @@ def console_proposed_reviewer(path: str, before: bytes | None, after: bytes | No
     width = _terminal_width()
 
     def ask(question: str) -> str | None:
+        # One notice per run: the review of a run's files is one approval,
+        # asked hunk by hunk; a review with nothing to ask sends none.
+        approval_notice.requested("review", once=True)
         lines = wrap_cells(question, max(width - 3, 20)) or [""]
         for line in lines[:-1]:
             print(line)
@@ -308,6 +313,7 @@ def console_tier_3_prompt(facts: dict) -> bool | str:
     # B-225 part 3: a web_fetch approval is not a command; it renders the
     # network screen (the host, the allowlist match, the size cap, the
     # follows line) and keeps the same once/session/no answer flow.
+    approval_notice.requested("tier3")
     if facts.get("url") and str((facts.get("argv") or [None])[0]) == "web_fetch":
         from ract.ui.network_screens import FetchRequest, fetch_prompt_lines
 
@@ -402,6 +408,7 @@ def console_git_init_offer(command: str, count: int, left_out: list[str]) -> boo
 
     # the view (B-110): the exact command as a tier-2 action, the
     # sensitive names left out, then the choice; the file count first.
+    approval_notice.requested("git_init")
     _print_wrapped(
         f"Tier 2: {count} file{'s' if count != 1 else ''} would be committed."
     )
@@ -512,6 +519,7 @@ def console_plan_approval(plan: Plan, *, profile: str | None = None):
     steps = _plan_steps(plan)
     if not plan_gate.approval_needed(steps, mode="default"):
         return None
+    approval_notice.requested("plan")
     turn_context.report(
         "plan.approval_requested",
         plan_gate.approval_requested_payload(steps, profile=profile),
