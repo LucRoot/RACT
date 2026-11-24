@@ -98,7 +98,16 @@ was shown is what runs.
 
 Every argv is a list of words. The first word is a tool name looked up
 on `PATH`, never a path, and all argvs in one definition name the same
-tool. The one placeholder is `{project}`; any other brace is refused.
+tool. `run` and `offline_run` have two placeholders: `{project}` and
+`{empty_file}`, an empty file RACT writes outside the project for one
+run and removes after. Any other brace is refused.
+
+A built-in definition runs without `--allow-commands`, so its argv must
+cut off every config file through which the repository could steer the
+tool (for example by pointing the tool's config option at
+`{empty_file}`). Ignore comments written inline next to the line they
+quiet are reviewable content; they stay honoured, and the user guide
+says so for each built-in tool.
 Folders on `PATH` that lie inside the project, relative folders and the
 current folder are never searched, and on Windows a batch file is never
 run.
@@ -137,7 +146,9 @@ every string is cleaned and cut. A missing findings place, a time-out,
 or a tool that exits 0 with no output is `not_run`. A non-zero exit with
 no parsable output fails with one finding, "tool exited N", carrying
 the digest of what was printed. A severity label the table does not
-know is graded at the definition's `fail_at` level, with a note.
+know is graded at the definition's `fail_at` level, with a note. When a
+definition names `map.incomplete`, a non-empty list there, or a value
+there that is missing or not a list, keeps the gate from a pass.
 
 ## License reading (awaits the operator's confirmation)
 

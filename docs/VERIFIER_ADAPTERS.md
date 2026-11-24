@@ -43,31 +43,72 @@ tool's output for its test.
 - RACT starts each tool only when it is already installed and on `PATH`;
   otherwise the gate is `not_run`. RACT never installs either tool.
 - Each runs in the project folder on `.`, without `--allow-commands`,
-  because the definition comes with RACT, not with the repository.
+  because the definition comes with RACT, not with the repository. For
+  that reason each argv cuts off every config file the repository could
+  use to steer the tool, as set out below.
 - The license is the one the tool's own package metadata states. It
   awaits the operator's confirmation (ADR-0053). Neither tool has a
   database, so neither definition has `offline_data`.
-- `zizmor` runs as `zizmor --offline --format sarif .`. Its SARIF level
-  grades a finding: `error` is high, `warning` medium, `note` low and
-  `none` info. The tool writes both its informational and its low
-  findings as `note`, so both are low here. In SARIF mode the tool exits
-  0 even with findings, so the gate grades them by level. It exits 3 when
-  it finds nothing to audit, and the gate is then not a pass.
-- `bandit` runs as `bandit -f json -r .`. Its levels `LOW`, `MEDIUM` and
-  `HIGH` are low, medium and high. The tool exits 1 whenever it reports a
-  finding, so a run with only low findings warns. A file it could not
-  parse is listed in its own `errors` list, which RACT does not read: a
-  pass does not mean every file was read. A large tree inside the
-  project, such as a virtual environment, can push its report past the
-  1 MiB cap, and the gate is then `not_run`.
 - For both, a finding at medium or above fails the gate.
-- Each tool reads its own configuration from the repository and honours
-  its own ignore comments, as its documentation describes (`zizmor.yml`
-  or `.github/zizmor.yml`; a `.bandit` file under the project). A
-  repository can therefore quiet its own findings.
 - The tests check both definitions against output built by hand from
   each tool's documented format, not against a recorded run. Their live
   tests run only where the tool is installed.
+
+### zizmor
+
+It runs as:
+
+```
+zizmor --offline --no-config --format sarif .
+```
+
+- `--offline` is the tool's own switch for skipping every audit that
+  needs the network.
+- Without `--no-config` the tool would read a `zizmor.yml` or
+  `.github/zizmor.yml` from the repository, or, outside a git
+  repository, from a folder above the project. Such a file can turn
+  audits off or ignore findings. `--no-config` (in the tool since 0.3.0)
+  makes it read none, so the repository's config file is cut off.
+- Ignore comments written inline in a workflow are still honoured. They
+  sit in the workflow next to the line they quiet, where a reviewer
+  sees them.
+- Its SARIF level grades a finding: `error` is high, `warning` medium,
+  `note` low and `none` info. The tool writes both its informational
+  and its low findings as `note`, so both are low here.
+- In SARIF mode the tool exits 0 even with findings, so the gate grades
+  them by level. It exits 3 when it finds nothing to audit, and the gate
+  is then not a pass.
+
+### bandit
+
+It runs as:
+
+```
+bandit -f json -o - --ini <empty file> -x <folders> -r .
+```
+
+- Without `--ini` the tool would read a `.bandit` file from anywhere
+  under the project. Such a file can send the report to another path
+  (`output`), raise the level or confidence it reports (`level`,
+  `confidence`), compare with a baseline that hides known findings
+  (`baseline`), or skip paths and tests (`exclude`, `skips`, `tests`).
+  `--ini` names an empty file RACT writes outside the project for this
+  run (the `{empty_file}` placeholder) and removes after, so the
+  repository's `.bandit` is cut off. The tool reads no other config
+  file unless it is given `-c`, which RACT does not pass.
+- `-o -` sends the report to standard output, where RACT reads it.
+- `-x` skips `./.venv`, `./venv`, `./node_modules`, `./build`, `./dist`,
+  `./.git` and `./.tox` at the project's top. These replace the tool's
+  own default list. A large tree elsewhere in the project can still push
+  the report past the 1 MiB cap, and the gate is then `not_run`.
+- Inline `# nosec` comments are still honoured. They sit in the source
+  next to the line they quiet, where a reviewer sees them.
+- Its levels `LOW`, `MEDIUM` and `HIGH` are low, medium and high. The
+  tool exits 1 whenever it reports a finding, so a run with only low
+  findings warns.
+- A file it could not parse is listed in its report's `errors` list,
+  which the definition names as its `incomplete` place. When that list
+  is not empty the gate warns at best, and the note counts the files.
 
 ## The format
 
@@ -92,6 +133,7 @@ map:
   file: /location/path
   line: /location/line
   remediation: /fix
+  incomplete: /errors         # optional: what the tool could not read
   severities:
     LOW: low
     MODERATE: medium
@@ -104,8 +146,15 @@ Rules:
 - An unknown or missing key is refused and named.
 - A key given twice in one mapping is refused.
 - Every argv is a list of words. The first word is a tool name looked up on
-  `PATH`, never a path, and all argvs name the same tool. The one placeholder
-  is `{project}` (the project root); any other brace is refused.
+  `PATH`, never a path, and all argvs name the same tool. `run` and
+  `offline_run` have two placeholders: `{project}` (the project root) and
+  `{empty_file}`. For `{empty_file}` RACT writes an empty file in a new
+  folder outside the project just before the tool starts, and removes it
+  once the tool has exited; a definition points a tool's own config
+  option at it so the tool reads no config file from the repository. Any
+  other brace, or any brace in `version_probe`, is refused.
+- `map.incomplete` is a place read from the top of the output, with no
+  `*` and no `^`. It names where the tool lists what it could not read.
 - A short list of interpreter and shell names is refused as the tool (in
   any case, with or without `.exe` or a version number), only to catch an
   obvious mistake. It does not make an adapter safe: many other tools run
@@ -153,6 +202,13 @@ not JSON, fails the gate with one finding, "tool exited N", whose evidence is
 the digest of what it printed. A tool that exits 0 with no output is
 `not_run`. A non-zero exit is never a pass: when its findings are all below
 `fail_at`, the gate warns and says the exit code.
+
+When the definition has `map.incomplete` and the list there is not empty,
+the gate is never a pass: it warns when no finding fails it, and the note
+counts the items ("N items the tool could not read"). The same holds when
+that place is missing from the output or is not a list there. When RACT
+cannot write the `{empty_file}` file outside the project, the gate is
+`not_run`.
 
 The tool runs inside the project with the scrubbed environment of a command
 gate, a five-minute limit and its whole process tree stopped at the limit.

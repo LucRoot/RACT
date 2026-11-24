@@ -2,7 +2,8 @@
 
 An adapter is a definition, never code. The schema is closed: ``name``, ``kind``, ``source``
 (informational, never fetched), ``license`` (the license the operator confirmed), ``version_probe``
-(an argv), ``run`` (an argv template whose one placeholder is ``{project}``), ``offline_run`` (the
+(an argv), ``run`` (an argv template whose placeholders are ``{project}``, the project root, and
+``{empty_file}``, an empty file RACT writes outside the project for that run), ``offline_run`` (the
 argv that keeps the tool off the network, for an adapter whose network need is ``optional``),
 ``network`` (``none``, ``optional`` or ``required``), ``offline_data`` (where the tool keeps its
 local database, and how old it may be), ``output`` (``json``) and ``map``: a table from places in
@@ -55,6 +56,11 @@ _MAX_SNAPSHOT_ENTRIES = 1000
 
 REPOSITORY_FOLDER = (".ract", "verifiers")
 PLACEHOLDER = "{project}"
+# An empty file RACT writes in a new folder outside the project just before the tool starts and
+# removes once it has exited: a definition can point a tool's own config option at it, so the
+# tool never reads a config file the repository planted.
+EMPTY_FILE = "{empty_file}"
+PLACEHOLDERS: tuple[str, ...] = (PLACEHOLDER, EMPTY_FILE)
 KINDS: tuple[str, ...] = ("dependency", "package", "workflow", "secrets", "other")
 NETWORK_NEEDS: tuple[str, ...] = ("none", "optional", "required")
 OUTPUT_FORMATS: tuple[str, ...] = ("json",)
@@ -75,7 +81,14 @@ _TOP_REQUIRED = frozenset(
 _TOP_KEYS = _TOP_REQUIRED | {"offline_run", "offline_data"}
 _OFFLINE_KEYS = frozenset({"path", "max_age_days"})
 _MAP_REQUIRED = frozenset({"findings", "id", "severity", "severities"})
-_MAP_KEYS = _MAP_REQUIRED | {"category", "file", "line", "remediation", "fail_at"}
+_MAP_KEYS = _MAP_REQUIRED | {
+    "category",
+    "file",
+    "line",
+    "remediation",
+    "fail_at",
+    "incomplete",
+}
 _FIELD_KEYS = ("id", "severity", "category", "file", "line", "remediation")
 
 _NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,47}$")
@@ -156,6 +169,9 @@ class FieldMap:
     # Keyed by the label in lower case: labels are matched without case.
     severities: Mapping[str, str]
     fail_at: str
+    # Where the tool lists what it could not read (from the output's top). A non-empty list,
+    # or anything there that is not a list, or nothing there, keeps the gate from a pass.
+    incomplete: Pointer | None = None
 
     def grade(self, label: str) -> tuple[str, bool]:
         """The level for *label*, and whether the label was unknown.
@@ -271,9 +287,16 @@ def _argv(value: Any, where: str, *, placeholder: bool) -> tuple[str, ...]:
             "arguments say; an adapter names the checking tool itself"
         )
     for word in words:
-        rest = word.replace(PLACEHOLDER, "") if placeholder else word
+        rest = word
+        if placeholder:
+            for name in PLACEHOLDERS:
+                rest = rest.replace(name, "")
         if "{" in rest or "}" in rest:
-            allowed = f"the one placeholder is {PLACEHOLDER}" if placeholder else ""
+            allowed = (
+                f"the placeholders are {' and '.join(PLACEHOLDERS)}"
+                if placeholder
+                else ""
+            )
             raise AdapterError(
                 f"{where}: braces are not allowed"
                 + (f" ({allowed})" if allowed else "")
@@ -344,7 +367,14 @@ def _field_map(raw: Any) -> FieldMap:
     fail_at = raw.get("fail_at", "medium")
     if fail_at not in SEVERITIES:
         raise AdapterError(f"map.fail_at must be one of {', '.join(SEVERITIES)}")
-    return FieldMap(findings, fields_, severities, fail_at)
+    incomplete: Pointer | None = None
+    if "incomplete" in raw:
+        incomplete = _pointer(raw["incomplete"], "map.incomplete", wildcards=False)
+        if incomplete.up:
+            raise AdapterError(
+                "map.incomplete is read from the output's top; ^ is not allowed"
+            )
+    return FieldMap(findings, fields_, severities, fail_at, incomplete)
 
 
 def parse_definition(data: bytes, origin: str, *, packaged: bool = False) -> Adapter:
@@ -1129,6 +1159,69 @@ def _record_network_use(adapter: Adapter, code: int, started: float) -> None:
     )
 
 
+_EMPTY_NAME = "empty"
+_PLACEHOLDER_PATTERN = re.compile("|".join(re.escape(name) for name in PLACEHOLDERS))
+
+
+def _fill(word: str, values: Mapping[str, str]) -> str:
+    """*word* with each placeholder replaced in one pass, so a value is never read again."""
+    return _PLACEHOLDER_PATTERN.sub(lambda match: values[match.group(0)], word)
+
+
+def _make_empty_file(root: Path) -> tuple[str | None, str]:
+    """A new folder outside the project holding one empty file; or None and why not."""
+    import tempfile
+
+    why = "RACT could not write the empty file the adapter's argv names"
+    try:
+        folder = tempfile.mkdtemp(prefix="ract-adapter-")
+    except OSError as exc:
+        print(f"[adapter] empty file folder: {type(exc).__name__}", file=sys.stderr)
+        return None, why
+    if _inside(os.path.normcase(os.path.realpath(root)), folder):
+        _remove_empty_file(folder)
+        return None, f"{why} outside the project (the temporary folder is inside it)"
+    try:
+        with open(os.path.join(folder, _EMPTY_NAME), "xb"):
+            pass
+    except OSError as exc:
+        print(f"[adapter] empty file: {type(exc).__name__}", file=sys.stderr)
+        _remove_empty_file(folder)
+        return None, why
+    return folder, ""
+
+
+def _remove_empty_file(folder: str) -> None:
+    for remove, path in (
+        (os.remove, os.path.join(folder, _EMPTY_NAME)),
+        (os.rmdir, folder),
+    ):
+        try:
+            remove(path)
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            print(
+                f"[adapter] could not remove {path}: {type(exc).__name__}",
+                file=sys.stderr,
+            )
+
+
+def _incomplete_note(adapter: Adapter, data: Any) -> str:
+    """Why the tool's own report says it did not read everything, or "" when it read all."""
+    pointer = adapter.field_map.incomplete
+    if pointer is None:
+        return ""
+    value = pointer.resolve(data, ())
+    if value is None:
+        return f"the incomplete place {pointer.text} is missing (not every file may be read)"
+    if not isinstance(value, list):
+        return f"the incomplete place {pointer.text} is not a list (not every file may be read)"
+    if value:
+        return f"{len(value)} items the tool could not read ({pointer.text})"
+    return ""
+
+
 def run_adapter_gate(
     root: Path,
     name: str,
@@ -1170,10 +1263,21 @@ def run_adapter_gate(
         if decision.use_network or not adapter.offline_run
         else adapter.offline_run
     )
-    argv = [*prefix, *(w.replace(PLACEHOLDER, str(root)) for w in template[1:])]
     ship_check.check_deadline()
+    values = {PLACEHOLDER: str(root)}
+    empty_folder: str | None = None
+    if any(EMPTY_FILE in word for word in template[1:]):
+        empty_folder, refusal = _make_empty_file(root)
+        if empty_folder is None:
+            return _outcome("not_run", note=refusal)
+        values[EMPTY_FILE] = os.path.join(empty_folder, _EMPTY_NAME)
+    argv = [*prefix, *(_fill(word, values) for word in template[1:])]
     started = time.monotonic()
-    done = _run(root, argv, seconds=ship_check.seconds_left(RUN_SECONDS))
+    try:
+        done = _run(root, argv, seconds=ship_check.seconds_left(RUN_SECONDS))
+    finally:
+        if empty_folder is not None:
+            _remove_empty_file(empty_folder)
     code, out, err = done.code, done.out, done.err
     network = "used" if decision.use_network else "none"
     if decision.use_network:
@@ -1270,13 +1374,15 @@ def run_adapter_gate(
     counts = f"{total} findings" + (f" ({by_level})" if by_level else "")
     counts += f", {over} at {adapter.field_map.fail_at} or above"
     notes = "; ".join(parsed.notes)
+    incomplete = _incomplete_note(adapter, data)
     note = "; ".join(
-        part for part in (exited.rstrip("; "), counts, notes, tail) if part
+        part for part in (exited.rstrip("; "), counts, notes, incomplete, tail) if part
     )
     if over:
         return _outcome("fail", tuple(parsed.findings), note, network)
-    if parsed.beyond_cap or code != 0:
-        # A non-zero exit is never a pass, whatever the tool printed.
+    if parsed.beyond_cap or code != 0 or incomplete:
+        # A non-zero exit is never a pass, whatever the tool printed, and neither is a
+        # report that says the tool did not read everything.
         return _outcome("warn", tuple(parsed.findings), note, network)
     return _outcome("pass", tuple(parsed.findings), note, network)
 

@@ -288,7 +288,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   and a hook's process group or job is stopped when it ends; a hook runs as you and is not a sandbox.
 - Verifier adapters (v0.7 WP7, V7-26): a ship gate of kind `adapter` runs an outside checking tool
   described by a definition file, never code: a closed schema (an unknown key is refused), argv lists
-  whose one placeholder is `{project}`, a network need (`none`, `optional`, `required`), an optional
+  whose placeholders are `{project}` and `{empty_file}` (below), a network need (`none`, `optional`, `required`), an optional
   local database with a maximum age, and a field map with a severity table from the tool's JSON to
   `ract.finding/1` findings. The output is capped at 1 MiB, parsed in a bounded child process, refused
   past 32 levels of nesting, and every string is cleaned; labels match without case, and an unknown
@@ -310,14 +310,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   Actions workflow auditor (MIT) and one for a Python security analyser
   (Apache-2.0), named in the table in docs/VERIFIER_ADAPTERS.md. Both
   are package data, declare no network need, run in the project folder
-  without `--allow-commands`, and fail a gate at medium or above. The
-  workflow auditor runs with its own offline flag and writes SARIF. RACT
-  starts a tool only when it is already on `PATH`; otherwise the gate is
-  `not_run`. The Python analyser's own list of files it could not parse
-  is not read, so its pass does not mean every file was read. The tests
-  use output built by hand from each tool's documented format; the live
-  tests run only where the tool is installed. Both licenses await the
-  operator's confirmation (ADR-0053).
+  without `--allow-commands`, and fail a gate at medium or above. Each
+  argv cuts off the config files a repository could use to steer the
+  tool: the workflow auditor runs with its own offline and no-config
+  flags and writes SARIF; the Python analyser is pointed at an empty
+  config file RACT writes outside the project, writes its report to
+  standard output, and skips dependency and build folders at the
+  project's top. Inline ignore comments stay honoured, and the guide
+  says so. RACT starts a tool only when it is already on `PATH`;
+  otherwise the gate is `not_run`. The tests use output built by hand
+  from each tool's documented format; the live tests run only where the
+  tool is installed. Both licenses await the operator's confirmation
+  (ADR-0053).
+- Verifier adapter definitions have a second argv placeholder,
+  `{empty_file}`: an empty file RACT writes in a new folder outside the
+  project for one run and removes after. When RACT cannot write it, the
+  gate is `not_run`. A new optional map key, `incomplete`, names where
+  the tool lists what it could not read; a non-empty list there, or a
+  value that is missing or not a list, keeps the gate from a pass, and
+  the note counts the items.
 
 ### Changed
 

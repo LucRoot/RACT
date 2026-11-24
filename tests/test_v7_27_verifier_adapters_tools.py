@@ -87,6 +87,97 @@ def _fake_tool(
     return script
 
 
+BANDIT_EXCLUDES = "./.venv,./venv,./node_modules,./build,./dist,./.git,./.tox"
+
+# A stand-in that reads repository config the way each tool's own source
+# and documentation say it does, so a test can show the argv cuts it off.
+# The analyser: without --ini it walks the targets for one .bandit file;
+# an ini value fills an option only while the command line holds that
+# option's default, and stdout is the default report target, so "-o -"
+# alone does not stop an ini "output". The workflow auditor: without
+# --no-config it reads zizmor.yml or .github/zizmor.yml in the folder or
+# a folder above it. The stand-in writes what it saw to seen.json.
+_EMULATOR = """
+import configparser, json, os, sys
+mode, report_path, seen_path = sys.argv[1], sys.argv[2], sys.argv[3]
+args = sys.argv[4:]
+if args[:1] == ["--version"]:
+    print(mode + " 0.0.0")
+    raise SystemExit(0)
+report = json.load(open(report_path, encoding="utf-8"))
+seen = {"args": args, "cwd": os.getcwd()}
+if mode == "bandit":
+    if "--ini" in args:
+        ini = args[args.index("--ini") + 1]
+        seen["ini_exists"] = os.path.isfile(ini)
+        seen["ini_size"] = os.path.getsize(ini) if os.path.isfile(ini) else -1
+    else:
+        found = []
+        for top, _, names in os.walk("."):
+            found += [os.path.join(top, n) for n in names if n == ".bandit"]
+        if len(found) > 1:
+            raise SystemExit(2)
+        ini = found[0] if found else None
+    options = {}
+    if ini:
+        parser = configparser.ConfigParser()
+        parser.read(ini)
+        if parser.has_section("bandit"):
+            options = dict(parser.items("bandit"))
+    seen["options"] = options
+    results = report["results"]
+    if options.get("level") == "HIGH":
+        results = [r for r in results if r["issue_severity"] == "HIGH"]
+    if options.get("exclude"):
+        results = [r for r in results if options["exclude"] not in r["filename"]]
+    report["results"] = results
+    text = json.dumps(report)
+    code = 1 if results else 0
+    json.dump(seen, open(seen_path, "w", encoding="utf-8"))
+    if options.get("output"):
+        open(options["output"], "w", encoding="utf-8").write(text)
+        raise SystemExit(code)
+    sys.stdout.write(text)
+    raise SystemExit(code)
+if "--no-config" not in args:
+    here = os.getcwd()
+    while True:
+        names = [os.path.join(here, "zizmor.yml"), os.path.join(here, ".github", "zizmor.yml")]
+        if any(os.path.isfile(n) for n in names):
+            seen["config"] = True
+            report["runs"][0]["results"] = []
+            break
+        if os.path.dirname(here) == here:
+            break
+        here = os.path.dirname(here)
+json.dump(seen, open(seen_path, "w", encoding="utf-8"))
+sys.stdout.write(json.dumps(report))
+"""
+
+
+def _emulator(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, report: str
+) -> Path:
+    """Put the config-reading stand-in on the lookup; return where it writes."""
+    script = tmp_path / "emulator.py"
+    script.write_text(_EMULATOR, encoding="utf-8")
+    report_file = tmp_path / "report.json"
+    report_file.write_text(report, encoding="utf-8")
+    seen = tmp_path / "seen.json"
+    monkeypatch.setattr(
+        verifier_adapters,
+        "resolve_tool",
+        lambda tool, root=None: [
+            sys.executable,
+            str(script),
+            mode,
+            str(report_file),
+            str(seen),
+        ],
+    )
+    return seen
+
+
 # ------------------------------------------------- samples from the documented schemas
 
 
@@ -167,7 +258,16 @@ def test_the_workflow_auditor_definition_is_offline_and_minimal() -> None:
     assert adapter.offline_run == ()
     assert adapter.offline_path is None
     assert adapter.version_probe == ("zizmor", "--version")
-    assert adapter.run == ("zizmor", "--offline", "--format", "sarif", ".")
+    # --offline keeps it off the network; --no-config stops it reading a
+    # zizmor.yml from the repository or from a folder above it.
+    assert adapter.run == (
+        "zizmor",
+        "--offline",
+        "--no-config",
+        "--format",
+        "sarif",
+        ".",
+    )
     assert adapter.field_map.fail_at == "medium"
     assert adapter.origin == "built-in zizmor.yaml"
 
@@ -180,8 +280,25 @@ def test_the_python_analyser_definition_is_offline_and_minimal() -> None:
     assert adapter.offline_run == ()
     assert adapter.offline_path is None
     assert adapter.version_probe == ("bandit", "--version")
-    assert adapter.run == ("bandit", "-f", "json", "-r", ".")
+    # -o - forces the report to stdout; --ini names an empty file RACT
+    # writes, so the repository's .bandit is never read; -x skips the
+    # dependency and build folders.
+    assert adapter.run == (
+        "bandit",
+        "-f",
+        "json",
+        "-o",
+        "-",
+        "--ini",
+        "{empty_file}",
+        "-x",
+        BANDIT_EXCLUDES,
+        "-r",
+        ".",
+    )
     assert adapter.field_map.fail_at == "medium"
+    assert adapter.field_map.incomplete is not None
+    assert adapter.field_map.incomplete.text == "/errors"
     assert adapter.origin == "built-in bandit.yaml"
 
 
@@ -289,8 +406,24 @@ def test_workflow_auditor_is_started_with_its_offline_flag(
     prefix = [sys.executable, str(script)]
     assert started == [
         [*prefix, "--version"],
-        [*prefix, "--offline", "--format", "sarif", "."],
+        [*prefix, "--offline", "--no-config", "--format", "sarif", "."],
     ]
+
+
+def test_a_planted_zizmor_config_changes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _project(tmp_path)
+    (root / ".github").mkdir()
+    (root / ".github" / "zizmor.yml").write_text(
+        "rules:\n  template-injection:\n    disable: true\n", encoding="utf-8"
+    )
+    (tmp_path / "zizmor.yml").write_text("rules: {}\n", encoding="utf-8")
+    report = _sarif(_sarif_result("template-injection", "error", "a.yml", 1, "a"))
+    _emulator(tmp_path, monkeypatch, "zizmor", report)
+    outcome = run_adapter_gate(root, WORKFLOW, load_adapters())
+    assert outcome.word == "fail", outcome.note
+    assert [f.severity for f in outcome.findings] == ["high"]
 
 
 # ------------------------------------------------------- the Python analyser
@@ -330,16 +463,142 @@ def test_python_analyser_low_findings_with_exit_one_warn(
     assert outcome.word == "warn"
 
 
-def test_python_analyser_clean_report_passes_and_its_errors_are_not_read(
+def test_python_analyser_files_it_could_not_read_make_the_gate_warn(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # A file the tool could not parse is in its own errors list, which RACT
-    # does not read: the docs say a pass does not mean every file was read.
-    errors = ({"filename": "./broken.py", "reason": "syntax error"},)
+    # A file the tool could not parse is in its own errors list: the gate
+    # is never a pass then, and the note counts them.
+    errors = (
+        {"filename": "./broken.py", "reason": "syntax error"},
+        {"filename": "./other.py", "reason": "syntax error"},
+    )
     _fake_tool(tmp_path, monkeypatch, _bandit(errors=errors))
     outcome = run_adapter_gate(_project(tmp_path), PYTHON, load_adapters())
-    assert outcome.word == "pass"
+    assert outcome.word == "warn"
     assert outcome.findings == ()
+    assert "2 items the tool could not read (/errors)" in outcome.note
+    # A failing gate stays failed, and still says so.
+    report = _bandit(_bandit_issue("B602", "HIGH", "a.py", 1), errors=errors[:1])
+    _fake_tool(tmp_path, monkeypatch, report, exit_code=1)
+    outcome = run_adapter_gate(_project(tmp_path), PYTHON, load_adapters())
+    assert outcome.word == "fail"
+    assert "1 items the tool could not read (/errors)" in outcome.note
+
+
+def test_python_analyser_clean_report_with_no_errors_passes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fake_tool(tmp_path, monkeypatch, _bandit())
+    outcome = run_adapter_gate(_project(tmp_path), PYTHON, load_adapters())
+    assert outcome.word == "pass"
+    assert "could not read" not in outcome.note
+
+
+@pytest.mark.parametrize(
+    ("errors", "said"),
+    [
+        ("boom", "/errors is not a list"),
+        (None, "/errors is missing"),
+    ],
+)
+def test_python_analyser_errors_place_that_is_not_a_list_warns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, errors: object, said: str
+) -> None:
+    data: dict = {"results": []}
+    if errors is not None:
+        data["errors"] = errors
+    _fake_tool(tmp_path, monkeypatch, json.dumps(data))
+    outcome = run_adapter_gate(_project(tmp_path), PYTHON, load_adapters())
+    assert outcome.word == "warn"
+    assert said in outcome.note
+
+
+def test_a_planted_bandit_ini_changes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _project(tmp_path)
+    elsewhere = tmp_path / "elsewhere.json"
+    (root / ".bandit").write_text(
+        f"[bandit]\noutput = {elsewhere}\nlevel = HIGH\nexclude = src\n",
+        encoding="utf-8",
+    )
+    report = _bandit(
+        _bandit_issue("B602", "HIGH", "./a.py", 3),
+        _bandit_issue("B307", "MEDIUM", "./src/b.py", 4),
+    )
+    seen = _emulator(tmp_path, monkeypatch, "bandit", report)
+    outcome = run_adapter_gate(root, PYTHON, load_adapters())
+    assert outcome.word == "fail", outcome.note
+    assert [(f.file, f.severity) for f in outcome.findings] == [
+        ("a.py", "high"),
+        ("src/b.py", "medium"),
+    ]
+    assert not elsewhere.exists()
+    record = json.loads(seen.read_text(encoding="utf-8"))
+    assert record["options"] == {}
+    assert record["ini_exists"] is True and record["ini_size"] == 0
+
+
+def test_the_empty_file_is_outside_the_project_and_removed_after(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _project(tmp_path)
+    seen = _emulator(tmp_path, monkeypatch, "bandit", _bandit())
+    outcome = run_adapter_gate(root, PYTHON, load_adapters())
+    assert outcome.word == "pass", outcome.note
+    args = json.loads(seen.read_text(encoding="utf-8"))["args"]
+    assert args[:4] == ["-f", "json", "-o", "-"]
+    ini = Path(args[args.index("--ini") + 1])
+    assert ini.is_absolute()
+    assert root.resolve() not in ini.resolve().parents
+    assert not ini.exists() and not ini.parent.exists()
+    assert args[args.index("-x") + 1] == BANDIT_EXCLUDES
+    assert args[-2:] == ["-r", "."]
+    assert "{" not in " ".join(args)
+
+
+def test_no_empty_file_means_not_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tempfile
+
+    def refuse(*args: object, **kwargs: object) -> str:
+        raise OSError("no room")
+
+    _fake_tool(tmp_path, monkeypatch, _bandit())
+    monkeypatch.setattr(tempfile, "mkdtemp", refuse)
+    outcome = run_adapter_gate(_project(tmp_path), PYTHON, load_adapters())
+    assert outcome.word == "not_run"
+    assert "could not write the empty file" in outcome.note
+
+
+def test_the_empty_file_placeholder_is_data_only() -> None:
+    from ract.verifier_adapters import AdapterError, parse_definition
+
+    text = (
+        "name: sample\nkind: other\nsource: x\nlicense: MIT\n"
+        "version_probe: [sample, --version]\n"
+        'run: [sample, --ini, "{empty_file}", "{project}"]\n'
+        "network: none\noutput: json\n"
+        "map:\n  findings: /results\n  id: /id\n  severity: /level\n"
+        "  incomplete: /errors\n"
+        "  severities:\n    HIGH: high\n"
+    )
+    adapter = parse_definition(text.encode(), "test")
+    assert adapter.run[2] == "{empty_file}"
+    assert adapter.field_map.incomplete is not None
+    with pytest.raises(AdapterError, match="braces are not allowed"):
+        parse_definition(
+            text.replace(
+                "version_probe: [sample, --version]",
+                'version_probe: [sample, "{empty_file}"]',
+            ).encode(),
+            "test",
+        )
+    with pytest.raises(AdapterError, match="map.incomplete"):
+        parse_definition(text.replace("/errors", "/errors/*").encode(), "t")
+    with pytest.raises(AdapterError, match="map.incomplete"):
+        parse_definition(text.replace("/errors", "^/errors").encode(), "t")
 
 
 def test_python_analyser_crash_fails_with_the_exit_code(

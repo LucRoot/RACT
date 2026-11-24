@@ -1,13 +1,29 @@
 # A Python security analyser. RACT only starts it when it is already
 # installed and on PATH; RACT never installs it. It runs in the project
-# folder on "." and writes its JSON report. The license is the one its
-# own package metadata states.
+# folder on "." and writes its JSON report to stdout ("-o -"). "--ini"
+# names an empty file RACT writes outside the project, so the tool never
+# reads a .bandit file from the repository; it reads no other config file
+# unless given -c. Inline "# nosec" comments are still honoured. "-x"
+# skips dependency and build folders at the project's top. A non-empty
+# "errors" list (files it could not parse) keeps the gate from a pass.
+# The license is the one its own package metadata states.
 name: bandit
 kind: other
 source: https://bandit.readthedocs.io/
 license: Apache-2.0
 version_probe: [bandit, --version]
-run: [bandit, -f, json, -r, "."]
+run:
+  - bandit
+  - -f
+  - json
+  - -o
+  - "-"
+  - --ini
+  - "{empty_file}"
+  - -x
+  - "./.venv,./venv,./node_modules,./build,./dist,./.git,./.tox"
+  - -r
+  - "."
 network: none
 output: json
 map:
@@ -18,6 +34,7 @@ map:
   file: /filename
   line: /line_number
   remediation: /issue_text
+  incomplete: /errors
   severities:
     LOW: low
     MEDIUM: medium
