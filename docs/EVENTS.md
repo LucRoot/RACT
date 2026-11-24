@@ -1268,6 +1268,55 @@ canonical JSON) and `previous_digest` (string, SHA-256 of the approved
 definition, empty when there was none)). The definitions themselves are not in
 the event.
 
+### `mcp.server.started`, `mcp.server.call` and `mcp.server.failed`
+
+Added in schema_version 12. Emitted by `src/ract/mcp_adapter.py` for
+each `tools/list` and `tools/call` request the stdio and HTTP clients
+send. Outside a run nothing is written.
+
+- `mcp.server.started`: RACT started a stdio server's process for one
+  request (each request runs the server once). It is written once the
+  process has run, so a program that could not be started has none. An
+  HTTP server is not started by RACT and has none.
+- `mcp.server.call`: the request got a usable answer.
+- `mcp.server.failed`: it did not. The call is denied, as
+  `extension.denied` also records.
+
+Fields of all three: `server` (string: the server's name in the config,
+cut to 128 characters, hidden characters escaped; empty for a client
+used outside the registry), `transport` (`stdio` or `http`), `method`
+(`tools/list` or `tools/call`), `tool` (string, the tool's name cut to
+128 characters and escaped, or null for `tools/list`), `request_id`
+(int, the JSON-RPC id RACT sent).
+
+`mcp.server.call` and `mcp.server.failed` add `request_digest` (hex:
+SHA-256 of the request as JSON with sorted keys and no spaces, after the
+outbound secret scan; null if it could not be serialised), `reply_bytes`
+(int: bytes of the reply read, or null when none was read), `outcome`
+(`ok`, `tool_error` for an answer with `isError`, or `failed`) and `ms`
+(int, the time taken). `mcp.server.failed` adds `reason`, a code RACT
+writes, never the server's words: `not_started`, `timeout`,
+`interrupted`, `exit_code`, `output_over_cap` (past 8 MiB),
+`errors_over_cap`, `no_message`, `server_request`, `other_id`,
+`error_answer`, `not_object`, `input_required`, `unknown_result_type`,
+`no_response`, `not_sent` (an HTTP header rule refused the call),
+`unreachable`, `redirect`, `authorization`, `http_status`,
+`refused_no_network`, `client_error` or `malformed_result` (a result
+that is not a tool list or tool result).
+
+The arguments, the result and the server's text are never in these
+events. An HTTP request is also in the egress ledger as kind `mcp`
+(EGRESS.md); a stdio request goes to a local process and is not.
+
+```json
+{
+  "server": "files", "transport": "stdio", "method": "tools/call",
+  "tool": "read", "request_id": 1, "request_digest": "5d1e...",
+  "reply_bytes": 84, "outcome": "failed", "ms": 12,
+  "reason": "other_id"
+}
+```
+
 ## Audit round 2 documentation closure (schema_version 11, no new kind)
 
 The round-2 audit (seam 1, events and schemas) found eight kinds that were

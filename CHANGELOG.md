@@ -10,6 +10,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Each request RACT sends to an MCP server in a run is in its trace:
+  `mcp.server.call` for a usable answer, `mcp.server.failed` with a
+  reason code RACT writes (never the server's words) for anything else,
+  and `mcp.server.started` for each stdio server process RACT starts.
+  The events carry the server's name, the transport, the method, the
+  tool's name (escaped and cut), a digest of the request, the size of
+  the reply, the outcome and the time taken; never the arguments or the
+  result. HTTP requests were already in the egress ledger as kind `mcp`
+  and still are; a stdio server is a local process and has no ledger
+  record. Older traces verify unchanged.
+
 - A claim that the tests pass, lint is clean or the build works now needs a receipt: a passing
   run of the same kind that the harness recorded after the last change. Each command record keeps
   when it started (UTC), the files it changed, and for a test run the passed, failed and skipped

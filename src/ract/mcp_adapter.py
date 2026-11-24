@@ -19,11 +19,13 @@ follows no redirect; and a server's tool annotations are never read.
 """
 
 import base64
+import hashlib
 import json
 import os
 import re
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -284,45 +286,104 @@ def interpret_reply(messages: list[Any], request_id: int) -> tuple[Any, str | No
     unknown result type is refused as invalid; no ``resultType`` counts as
     complete.
     """
+    result, why, _code = _interpret(messages, request_id)
+    return result, why
+
+
+def _interpret(
+    messages: list[Any], request_id: int
+) -> tuple[Any, str | None, str | None]:
+    """``interpret_reply`` plus RACT's own code for a refusal (``mcp.server.failed``)."""
     for message in messages:
         if not isinstance(message, dict):
             continue
         method = message.get("method")
         if method is not None:
             if "id" in message and method != "ping":
-                return None, (
-                    f"the MCP server sent RACT a request ({_shown(method, 64)}); "
-                    "RACT answers no request from a server, so the call is refused"
+                return (
+                    None,
+                    (
+                        f"the MCP server sent RACT a request ({_shown(method, 64)}); "
+                        "RACT answers no request from a server, so the call is refused"
+                    ),
+                    "server_request",
                 )
             continue
         if not _same_id(message.get("id"), request_id):
             if "result" in message or "error" in message:
-                return None, (
-                    "the MCP server sent no response to the request: its answer "
-                    "is for another request id"
+                return (
+                    None,
+                    (
+                        "the MCP server sent no response to the request: its answer "
+                        "is for another request id"
+                    ),
+                    "other_id",
                 )
             continue
         if "error" in message:
             error = message.get("error")
             text = error.get("message") if isinstance(error, dict) else None
-            return None, _shown(text) if text else "unknown MCP error"
+            return (
+                None,
+                _shown(text) if text else "unknown MCP error",
+                "error_answer",
+            )
         if "result" not in message:
             continue
         result = message.get("result")
         if result is None:
             result = {}
         if not isinstance(result, dict):
-            return None, "the MCP server's result is not an object"
+            return None, "the MCP server's result is not an object", "not_object"
         kind = result.get("resultType", "complete")
         if kind == "complete":
-            return result, None
+            return result, None, None
         if kind == "input_required":
-            return None, input_request_refusal(result)
-        return None, (
-            f"the MCP server's reply has a result type RACT does not know "
-            f"({_shown(kind, 64)}), so it is refused"
+            return None, input_request_refusal(result), "input_required"
+        return (
+            None,
+            (
+                f"the MCP server's reply has a result type RACT does not know "
+                f"({_shown(kind, 64)}), so it is refused"
+            ),
+            "unknown_result_type",
         )
-    return None, "the MCP server sent no response to the request"
+    return None, "the MCP server sent no response to the request", "no_response"
+
+
+# ------------------------------------------------------------ the trace record
+
+# What the trace keeps of a server or tool name, before escaping.
+_NAME_CAP = 128
+
+
+def _request_digest(payload: dict[str, Any]) -> str | None:
+    """SHA-256 of the request as JSON with sorted keys and no spaces, or None."""
+    try:
+        text = json.dumps(
+            payload,
+            sort_keys=True,
+            ensure_ascii=False,
+            separators=(",", ":"),
+            default=str,
+        )
+    except (TypeError, ValueError, RecursionError):
+        return None
+    return hashlib.sha256(text.encode("utf-8", errors="surrogatepass")).hexdigest()
+
+
+def _emit(kind: Any, payload: dict[str, Any]) -> None:
+    """Write one ``mcp.server.*`` event to the run's trace (none outside a run)."""
+    from ract.trace import sink  # noqa: PLC0415
+
+    sink.emit(kind, payload)
+
+
+def _counted(chunks: Any, seen: list[int]) -> Any:
+    """The chunks of a byte stream, adding each one's size to ``seen[0]``."""
+    for chunk in chunks:
+        seen[0] += len(chunk)
+        yield chunk
 
 
 # --------------------------------------------------------------- HTTP headers
@@ -494,6 +555,13 @@ class McpAdapter:
     # True for a transport whose tool definitions must pass the HTTP header
     # rules of the specification.
     http = False
+    # How the trace names the transport.
+    transport = ""
+    # The server's name in the config; the registry sets it when it
+    # registers the client, and the trace records it.
+    server_name = ""
+    # The request in flight, until its outcome is written to the trace.
+    _pending: dict[str, Any] | None = None
 
     def list_tools(self) -> Rooted[list[dict[str, Any]]]:
         """Return the list of tools exposed by the server."""
@@ -502,6 +570,90 @@ class McpAdapter:
     def call_tool(self, name: str, arguments: dict[str, Any]) -> Rooted[McpToolResult]:
         """Call a named tool with the given arguments."""
         raise NotImplementedError
+
+    # -------------------------------------------------- the trace
+
+    def _open_record(
+        self, request_id: int, method: str, payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Start the trace record of one request: its digest, never its text."""
+        params = payload.get("params")
+        name = params.get("name") if isinstance(params, dict) else None
+        record: dict[str, Any] = {
+            "began": time.monotonic(),
+            "request_id": request_id,
+            "method": method,
+            "tool": (
+                _shown(name, _NAME_CAP)
+                if method == "tools/call" and isinstance(name, str)
+                else None
+            ),
+            "request_digest": _request_digest(payload),
+            "reply_bytes": None,
+            "reason": None,
+        }
+        self._pending = record
+        return record
+
+    def _fields(self, record: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "server": _shown(self.server_name, _NAME_CAP),
+            "transport": self.transport,
+            "method": record["method"],
+            "tool": record["tool"],
+            "request_id": record["request_id"],
+        }
+
+    def _record_started(self, record: dict[str, Any]) -> None:
+        """Say that a server process was started for this request."""
+        _emit("mcp.server.started", self._fields(record))
+
+    def _refused(self, code: str, failed: Rooted[Any]) -> Rooted[Any]:
+        """*failed*, with RACT's own *code* for it kept for the trace."""
+        if self._pending is not None:
+            self._pending["reason"] = code
+        return failed
+
+    def _recorded(self, result: Rooted[Any]) -> Rooted[Any]:
+        """Write the outcome of the request in flight to the trace; return *result*.
+
+        A usable answer is ``mcp.server.call``; anything else is
+        ``mcp.server.failed`` with RACT's own reason code, never the
+        server's words. Nothing is written when no request was made.
+        """
+        record = self._pending
+        self._pending = None
+        if record is None:
+            return result
+        ok = result.is_ok()
+        if not ok:
+            outcome = "failed"
+        elif isinstance(result.value, McpToolResult) and result.value.is_error:
+            outcome = "tool_error"
+        else:
+            outcome = "ok"
+        payload = {
+            **self._fields(record),
+            "request_digest": record["request_digest"],
+            "reply_bytes": record["reply_bytes"],
+            "outcome": outcome,
+            "ms": max(0, int((time.monotonic() - record["began"]) * 1000)),
+        }
+        if not ok:
+            # A result that came back but is not a tool list or tool result.
+            payload["reason"] = record["reason"] or "malformed_result"
+        _emit("mcp.server.call" if ok else "mcp.server.failed", payload)
+        return result
+
+    def _raised(self, exc: BaseException) -> None:
+        """Record the request in flight as failed because the client raised."""
+        if self._pending is None:
+            return
+        refused = isinstance(exc, egress_ledger.NetworkRefused)
+        self._pending["reason"] = "refused_no_network" if refused else "client_error"
+        self._recorded(
+            _failed(type(exc).__name__, "MCP client answers.", "mcp_adapter")
+        )
 
     @staticmethod
     def _scanned(params: dict[str, Any], destination: str) -> dict[str, Any]:
@@ -592,6 +744,8 @@ class StdioMcpClient(McpAdapter):
     the specification's stateless model allows.
     """
 
+    transport = "stdio"
+
     def __init__(
         self,
         command: str,
@@ -631,6 +785,7 @@ class StdioMcpClient(McpAdapter):
             "method": method,
             "params": self._params(params, f"MCP server {self.command!r}"),
         }
+        record = self._open_record(request_id, method, payload)
         where = "mcp_adapter.stdio"
         try:
             proc = _run_server(
@@ -641,42 +796,65 @@ class StdioMcpClient(McpAdapter):
                 timeout=self.timeout_seconds,
             )
         except subprocess.TimeoutExpired:
-            return _failed(
-                f"the MCP server timed out after {self.timeout_seconds:g}s and was "
-                "stopped with every process it started",
-                "MCP server process answers in time.",
-                where,
+            self._record_started(record)
+            return self._refused(
+                "timeout",
+                _failed(
+                    f"the MCP server timed out after {self.timeout_seconds:g}s and "
+                    "was stopped with every process it started",
+                    "MCP server process answers in time.",
+                    where,
+                ),
             )
         except _ServerOverCap as over:
+            self._record_started(record)
             stream = over.args[0] if over.args else "out"
-            return _failed(
-                f"the MCP server printed more than {MAX_MCP_STDERR_BYTES} bytes of "
-                "errors, so it was stopped"
-                if stream == "err"
-                else f"the MCP server's output is over {MAX_REPLY_BYTES} bytes and "
-                "is not read; it was stopped",
-                "MCP server returns valid JSON-RPC.",
-                where,
+            return self._refused(
+                "errors_over_cap" if stream == "err" else "output_over_cap",
+                _failed(
+                    f"the MCP server printed more than {MAX_MCP_STDERR_BYTES} bytes "
+                    "of errors, so it was stopped"
+                    if stream == "err"
+                    else f"the MCP server's output is over {MAX_REPLY_BYTES} bytes "
+                    "and is not read; it was stopped",
+                    "MCP server returns valid JSON-RPC.",
+                    where,
+                ),
             )
         except HookInterrupted:
-            return _failed(
-                "the MCP server was stopped because the turn was interrupted",
-                "MCP server process answers in time.",
-                where,
+            self._record_started(record)
+            return self._refused(
+                "interrupted",
+                _failed(
+                    "the MCP server was stopped because the turn was interrupted",
+                    "MCP server process answers in time.",
+                    where,
+                ),
             )
         except (OSError, ValueError) as exc:
-            return _failed(str(exc), "MCP server process is reachable.", where)
-        if proc.returncode != 0:
-            return _failed(
-                # B-202: a server's stderr can print its own credentials.
-                redaction.redact(_shown((proc.stderr or "").strip()))
-                or f"exit code {proc.returncode}",
-                "MCP server process exits cleanly.",
-                where,
+            return self._refused(
+                "not_started",
+                _failed(str(exc), "MCP server process is reachable.", where),
             )
+        self._record_started(record)
         out = proc.stdout or ""
-        if len(out.encode("utf-8", errors="replace")) > MAX_REPLY_BYTES:
-            return _failed(_over_cap(), "MCP server returns valid JSON-RPC.", where)
+        record["reply_bytes"] = len(out.encode("utf-8", errors="replace"))
+        if proc.returncode != 0:
+            return self._refused(
+                "exit_code",
+                _failed(
+                    # B-202: a server's stderr can print its own credentials.
+                    redaction.redact(_shown((proc.stderr or "").strip()))
+                    or f"exit code {proc.returncode}",
+                    "MCP server process exits cleanly.",
+                    where,
+                ),
+            )
+        if record["reply_bytes"] > MAX_REPLY_BYTES:
+            return self._refused(
+                "output_over_cap",
+                _failed(_over_cap(), "MCP server returns valid JSON-RPC.", where),
+            )
         messages: list[Any] = []
         for line in out.splitlines():
             line = line.strip()
@@ -687,14 +865,20 @@ class StdioMcpClient(McpAdapter):
             except (json.JSONDecodeError, RecursionError):
                 continue
         if not messages:
-            return _failed(
-                "Failed to parse MCP response: no JSON-RPC message in the reply",
-                "MCP server returns valid JSON-RPC.",
-                where,
+            return self._refused(
+                "no_message",
+                _failed(
+                    "Failed to parse MCP response: no JSON-RPC message in the reply",
+                    "MCP server returns valid JSON-RPC.",
+                    where,
+                ),
             )
-        result, why = interpret_reply(messages, request_id)
+        result, why, code = _interpret(messages, request_id)
         if why is not None:
-            return _failed(redaction.redact(why), "MCP method succeeds.", where)
+            return self._refused(
+                code or "no_response",
+                _failed(redaction.redact(why), "MCP method succeeds.", where),
+            )
         return Rooted(
             value=result,
             assumption="MCP method succeeds.",
@@ -703,12 +887,22 @@ class StdioMcpClient(McpAdapter):
         )
 
     def list_tools(self) -> Rooted[list[dict[str, Any]]]:
-        return self._tools_of(self._rpc("tools/list"), "mcp_adapter.stdio")
+        try:
+            listed = self._tools_of(self._rpc("tools/list"), "mcp_adapter.stdio")
+        except Exception as exc:
+            self._raised(exc)
+            raise
+        return self._recorded(listed)
 
     def call_tool(self, name: str, arguments: dict[str, Any]) -> Rooted[McpToolResult]:
-        return self._call_result(
-            name, self._rpc("tools/call", {"name": name, "arguments": arguments})
-        )
+        try:
+            result = self._call_result(
+                name, self._rpc("tools/call", {"name": name, "arguments": arguments})
+            )
+        except Exception as exc:
+            self._raised(exc)
+            raise
+        return self._recorded(result)
 
 
 class SseMcpClient(McpAdapter):
@@ -722,6 +916,7 @@ class SseMcpClient(McpAdapter):
     """
 
     http = True
+    transport = "http"
 
     def __init__(
         self,
@@ -768,6 +963,7 @@ class SseMcpClient(McpAdapter):
             "method": method,
             "params": sent,
         }
+        self._open_record(request_id, method, payload)
         request_headers = {
             "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream",
@@ -784,10 +980,13 @@ class SseMcpClient(McpAdapter):
                     schema, arguments if isinstance(arguments, dict) else {}
                 )
                 if problem:
-                    return _failed(
-                        f"the call is not sent: {problem}",
-                        "MCP tool arguments fit the tool's header rules.",
-                        "mcp_adapter.sse",
+                    return self._refused(
+                        "not_sent",
+                        _failed(
+                            f"the call is not sent: {problem}",
+                            "MCP tool arguments fit the tool's header rules.",
+                            "mcp_adapter.sse",
+                        ),
                     )
                 request_headers.update(extra)
         if extra_headers:
@@ -800,13 +999,17 @@ class SseMcpClient(McpAdapter):
                 headers=request_headers,
                 json=payload,
             ) as response:
-                messages, why = self._read(response)
+                messages, why, code = self._read(response)
         except (httpx.HTTPError, OSError) as exc:
-            return _failed(
-                # B-202: an httpx error names the URL, user name and token included.
-                redaction.redact(str(exc)),
-                "MCP SSE endpoint is reachable.",
-                where,
+            status_error = isinstance(exc, httpx.HTTPStatusError)
+            return self._refused(
+                "http_status" if status_error else "unreachable",
+                _failed(
+                    # B-202: an httpx error names the URL, user name and token.
+                    redaction.redact(str(exc)),
+                    "MCP SSE endpoint is reachable.",
+                    where,
+                ),
             )
         finally:
             # A cookie a server sets is never sent back, to it or to anyone.
@@ -815,10 +1018,16 @@ class SseMcpClient(McpAdapter):
             if cookies is not None:
                 cookies.clear()
         if why is not None:
-            return _failed(redaction.redact(why), "MCP SSE endpoint answers.", where)
-        result, why = interpret_reply(messages, request_id)
+            return self._refused(
+                code or "no_message",
+                _failed(redaction.redact(why), "MCP SSE endpoint answers.", where),
+            )
+        result, why, code = _interpret(messages, request_id)
         if why is not None:
-            return _failed(redaction.redact(why), "MCP method succeeds.", where)
+            return self._refused(
+                code or "no_response",
+                _failed(redaction.redact(why), "MCP method succeeds.", where),
+            )
         return Rooted(
             value=result,
             assumption="MCP SSE stream returned a result.",
@@ -826,44 +1035,66 @@ class SseMcpClient(McpAdapter):
             provenance=[where],
         )
 
-    def _read(self, response: Any) -> tuple[list[Any], str | None]:
-        """The JSON-RPC messages of one HTTP reply, capped; or why there are none."""
+    def _read(self, response: Any) -> tuple[list[Any], str | None, str | None]:
+        """The JSON-RPC messages of one HTTP reply, capped; or why there are none.
+
+        The third item is RACT's own code for the refusal, for the trace;
+        the bytes read are kept as the reply's size.
+        """
+        seen = [0]
+        try:
+            return self._read_counted(response, seen)
+        finally:
+            if self._pending is not None:
+                self._pending["reply_bytes"] = seen[0]
+
+    def _read_counted(
+        self, response: Any, seen: list[int]
+    ) -> tuple[list[Any], str | None, str | None]:
         status = getattr(response, "status_code", 200)
         headers = getattr(response, "headers", None) or {}
         if 300 <= status < 400:
             location = str(headers.get("location", ""))
-            return [], (
-                f"the MCP server answered with a redirect to "
-                f"{_not_fetched(location) if location else 'no address'}; "
-                "RACT follows no redirect"
+            return (
+                [],
+                (
+                    f"the MCP server answered with a redirect to "
+                    f"{_not_fetched(location) if location else 'no address'}; "
+                    "RACT follows no redirect"
+                ),
+                "redirect",
             )
         if status == 401:
-            return [], (
-                "the MCP server asks for authorization (HTTP 401); RACT does not "
-                "run the MCP authorization flow and fetches no metadata address "
-                "a server names"
+            return (
+                [],
+                (
+                    "the MCP server asks for authorization (HTTP 401); RACT does "
+                    "not run the MCP authorization flow and fetches no metadata "
+                    "address a server names"
+                ),
+                "authorization",
             )
         content_type = str(headers.get("content-type", "")).lower()
         if status >= 400 and "json" not in content_type:
             response.raise_for_status()
-            return [], f"the MCP server answered HTTP {status}"
+            return [], f"the MCP server answered HTTP {status}", "http_status"
         messages: list[Any] = []
         if "application/json" in content_type:
             chunks: list[str] = []
-            for line in _bounded_lines(response.iter_bytes()):
+            for line in _bounded_lines(_counted(response.iter_bytes(), seen)):
                 if line is None:
-                    return [], _over_cap()
+                    return [], _over_cap(), "output_over_cap"
                 chunks.append(line)
             try:
                 messages.append(json.loads("\n".join(chunks)))
             except (json.JSONDecodeError, RecursionError):
-                return [], "the MCP server's reply is not JSON"
+                return [], "the MCP server's reply is not JSON", "no_message"
         else:
             if hasattr(response, "raise_for_status"):
                 response.raise_for_status()
-            for line in _bounded_lines(response.iter_bytes()):
+            for line in _bounded_lines(_counted(response.iter_bytes(), seen)):
                 if line is None:
-                    return [], _over_cap()
+                    return [], _over_cap(), "output_over_cap"
                 line = line.strip()
                 if not line.startswith("data:"):
                     continue
@@ -872,23 +1103,32 @@ class SseMcpClient(McpAdapter):
                 except (json.JSONDecodeError, RecursionError):
                     continue
         if status >= 400 and not messages:
-            return [], f"the MCP server answered HTTP {status}"
-        return messages, None
+            return [], f"the MCP server answered HTTP {status}", "http_status"
+        return messages, None, None
 
     def list_tools(self) -> Rooted[list[dict[str, Any]]]:
-        listed = self._tools_of(self._rpc("tools/list"), "mcp_adapter.sse")
+        try:
+            listed = self._tools_of(self._rpc("tools/list"), "mcp_adapter.sse")
+        except Exception as exc:
+            self._raised(exc)
+            raise
         if listed.is_ok():
             self._schemas = {
                 tool["name"]: tool.get("inputSchema")
                 for tool in listed.unwrap()
                 if isinstance(tool, dict) and isinstance(tool.get("name"), str)
             }
-        return listed
+        return self._recorded(listed)
 
     def call_tool(self, name: str, arguments: dict[str, Any]) -> Rooted[McpToolResult]:
-        return self._call_result(
-            name, self._rpc("tools/call", {"name": name, "arguments": arguments})
-        )
+        try:
+            result = self._call_result(
+                name, self._rpc("tools/call", {"name": name, "arguments": arguments})
+            )
+        except Exception as exc:
+            self._raised(exc)
+            raise
+        return self._recorded(result)
 
 
 def _offered(tool: dict[str, Any]) -> dict[str, Any]:
@@ -1009,7 +1249,12 @@ class McpToolRegistry:
         )
 
     def register(self, name: str, adapter: McpAdapter) -> None:
-        """Register an MCP server adapter under *name*."""
+        """Register an MCP server adapter under *name*.
+
+        The client then records its requests in the trace under that name.
+        """
+        if isinstance(adapter, McpAdapter):
+            adapter.server_name = name
         self._servers[name] = adapter
 
     def has_servers(self) -> bool:
