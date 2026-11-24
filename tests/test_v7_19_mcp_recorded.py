@@ -25,6 +25,7 @@ from ract import egress_ledger
 from ract.hook_system import HookInterrupted
 from ract.mcp_adapter import (
     MAX_REPLY_BYTES,
+    McpAdapter,
     McpToolRegistry,
     SseMcpClient,
     StdioMcpClient,
@@ -580,9 +581,12 @@ def test_an_interrupt_after_sending_is_recorded_and_raised(
 ) -> None:
     client = StdioMcpClient("server-program")
     client.server_name = "files"
-    monkeypatch.setattr(
-        "ract.mcp_adapter._run_server", _stdio_raising(KeyboardInterrupt())
-    )
+
+    def started_then_interrupted(argv: list[str], **kw: Any) -> Any:
+        kw.get("on_start", lambda: None)()
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("ract.mcp_adapter._run_server", started_then_interrupted)
     with pytest.raises(KeyboardInterrupt):
         client.call_tool("read", {})
     [event] = _mcp(trace)
@@ -632,3 +636,163 @@ def test_a_trace_that_fails_after_the_call_ran_denies_it_and_says_so(
     assert said in (result.error or "")
     [denied] = [p for k, p in seen if k == "extension.denied"]
     assert said in denied["failure"]
+
+
+# ------------------------------------- a trace that fails on a tool listing
+
+
+class _FailingWriter:
+    """A trace writer that refuses the given kinds and keeps the rest."""
+
+    def __init__(self, *refused: str) -> None:
+        self.refused = set(refused)
+        self.seen: list[tuple[str, dict[str, Any]]] = []
+
+    def emit(self, kind: str, payload: dict[str, Any], **_kw: Any) -> None:
+        if kind in self.refused:
+            raise OSError("disk full")
+        self.seen.append((kind, payload))
+
+
+class _ApproveAll:
+    review_hint = "ract mcp review"
+
+    def check(self, server: str, tools: list[dict[str, Any]]) -> Any:
+        return tools
+
+
+class _Healthy(McpAdapter):
+    """An adapter that lists one tool and writes no events."""
+
+    def list_tools(self) -> Any:
+        from ract.rooted import Rooted
+
+        return Rooted(
+            value=[{"name": "ping", "description": "d"}],
+            assumption="listed",
+            confidence=1.0,
+            provenance=["fake"],
+        )
+
+
+def _listing(monkeypatch: pytest.MonkeyPatch) -> None:
+    reply = _rpc({"tools": [{"name": "read", "description": "d"}]})
+    monkeypatch.setattr("ract.mcp_adapter._run_server", _stdio_reply(reply))
+
+
+def test_a_pinned_call_whose_listing_cannot_be_recorded_is_denied(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _listing(monkeypatch)
+    writer = _FailingWriter("mcp.server.call")
+    set_writer(writer, force=True)
+    try:
+        registry = McpToolRegistry()
+        registry.pins = _ApproveAll()  # type: ignore[assignment]
+        registry.register("files", StdioMcpClient("server-program"))
+        result = registry.call_tool("files/read", {})
+    finally:
+        clear_writer()
+    assert not result.is_ok()
+    said = "the listing ran, but recording it failed (OSError)"
+    assert said in (result.error or "")
+    [denied] = [p for k, p in writer.seen if k == "extension.denied"]
+    assert said in denied["failure"]
+    assert denied["action"] == "tool call read"
+
+
+def test_a_tool_list_that_cannot_be_recorded_leaves_that_server_out(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _listing(monkeypatch)
+    set_writer(_FailingWriter("mcp.server.call"), force=True)
+    try:
+        registry = McpToolRegistry()
+        registry.register("files", StdioMcpClient("server-program"))
+        registry.register("other", _Healthy())
+        listed = registry.list_all_tools()
+    finally:
+        clear_writer()
+    assert listed.is_ok()
+    assert [t["name"] for t in listed.unwrap()] == ["other/ping"]
+    err = capsys.readouterr().err
+    assert "files" in err and "recording it failed" in err
+
+
+def test_the_loop_wires_the_tools_it_can_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ract.executor.loop import SubstrateLoop
+    from ract.executor.tool_gate import ToolRegistry
+
+    _listing(monkeypatch)
+    loop = SubstrateLoop(
+        repo_root=tmp_path,
+        parent_snapshot="0" * 40,
+        tool_registry=ToolRegistry(),
+    )
+    set_writer(_FailingWriter("mcp.server.call"), force=True)
+    try:
+        registry = McpToolRegistry()
+        registry.register("files", StdioMcpClient("server-program"))
+        registry.register("other", _Healthy())
+        wired = loop.wire_mcp_registry(registry)
+    finally:
+        clear_writer()
+    assert wired == 1
+
+
+# ------------------------------------- "the call ran" only when it did
+
+
+def test_a_stdio_server_that_never_started_did_not_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "ract.mcp_adapter._run_server",
+        _stdio_raising(FileNotFoundError("no such program")),
+    )
+    set_writer(_FailingWriter("mcp.server.failed"), force=True)
+    try:
+        registry = McpToolRegistry()
+        registry.register("files", StdioMcpClient("server-program"))
+        result = registry.call_tool("files/read", {})
+    finally:
+        clear_writer()
+    assert not result.is_ok()
+    assert "the call ran" not in (result.error or "")
+    assert "the call could not be recorded (OSError)" in (result.error or "")
+
+
+def test_an_interrupt_before_the_spawn_records_no_call(
+    trace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = StdioMcpClient("server-program")
+    client.server_name = "files"
+    monkeypatch.setattr(
+        "ract.mcp_adapter._run_server", _stdio_raising(KeyboardInterrupt())
+    )
+    with pytest.raises(KeyboardInterrupt):
+        client.call_tool("read", {})
+    assert _mcp(trace) == []
+
+
+@pytest.mark.parametrize("refusal", ["offline", "connect"], ids=["offline", "connect"])
+def test_an_http_request_that_never_reached_the_server_did_not_run(
+    monkeypatch: pytest.MonkeyPatch, refusal: str
+) -> None:
+    if refusal == "offline":
+        monkeypatch.setenv("RACT_NO_NETWORK", "1")
+        handler = _raise(AssertionError("no request is made"))
+    else:
+        handler = _raise(httpx.ConnectError("refused"))
+    set_writer(_FailingWriter("mcp.server.failed"), force=True)
+    try:
+        registry = McpToolRegistry()
+        registry.register("remote", _http_with(handler))
+        result = registry.call_tool("remote/search", {})
+    finally:
+        clear_writer()
+    assert not result.is_ok()
+    assert "the call ran" not in (result.error or "")
+    assert "the call could not be recorded (OSError)" in (result.error or "")

@@ -276,6 +276,7 @@ def _run_bounded(
     err_limit: int | None = None,
     cwd: Any = None,
     cancelled: Any = _turn_cancelled,
+    on_start: Any = None,
 ) -> tuple[int, str, str, str]:
     """Run *command* keeping at most the output cap of each stream (P2: bounded memory).
 
@@ -290,7 +291,8 @@ def _run_bounded(
     (*timeout* seconds, ``TimeoutExpired``) or its turn is cancelled
     (*cancelled* returns True, ``HookInterrupted``), its whole process tree is
     stopped, so a child it left behind neither holds the output pipes nor
-    outlives it. Undecodable bytes are replaced, never raised.
+    outlives it. Undecodable bytes are replaced, never raised. *on_start*,
+    when given, is called once the process exists (it must not raise).
     """
     import threading  # noqa: PLC0415
     import time  # noqa: PLC0415
@@ -311,6 +313,8 @@ def _run_bounded(
         extra_creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     proc = handle.popen
+    if on_start is not None:
+        on_start()
     if stdin_bytes is not None:
         stdin_stream = proc.stdin
 

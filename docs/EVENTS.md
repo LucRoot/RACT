@@ -1303,20 +1303,26 @@ writes, never the server's words: `not_started`, `timeout`,
 `unreachable`, `redirect`, `authorization`, `http_status`,
 `refused_no_network`, `client_error` or `malformed_result` (a result
 that is not a tool list or tool result). `interrupted` also covers an
-interrupt (Ctrl-C) after the request reached the server's process or
-connection; the interrupt is then raised as before.
+interrupt (Ctrl-C) after the request was sent: for stdio once the
+server's process exists, for HTTP once the request is handed to the
+transport. The interrupt is then raised as before. An interrupt before
+that records nothing.
 
 The arguments, the result and the server's text are never in these
 events, nor is any digest of the request: most of its fields are known,
 so a digest would let a reader of the trace test guesses at the
 arguments.
 
-If the trace cannot take one of these events, a `tools/call` fails
-closed: it is denied with the failure "the call ran, but recording it
-failed" (or "the call could not be recorded" when the request had not
-reached the server), and `extension.denied` records that failure. A
-`tools/list` whose event cannot be written raises an error to its
-caller instead of returning tools.
+If the trace cannot take one of these events, the request fails
+closed. A `tools/call` is denied with the failure "the call ran, but
+recording it failed" (or "the call could not be recorded" when the
+request was not sent: a stdio program that could not be started, an
+HTTP request the offline switch refused or that could not connect),
+and `extension.denied` records that failure. When the listing a pinned
+call needs first cannot be recorded, the call is denied the same way
+with "the listing ran, but recording it failed". In a listing of every
+server's tools, a server whose listing cannot be recorded is left out
+and one line on stderr says why; the other servers' tools are listed.
 
 An HTTP request is also in the egress ledger as kind `mcp` (EGRESS.md);
 a stdio request goes to a local process and is not.

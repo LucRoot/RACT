@@ -70,6 +70,7 @@ def _run_server(
     env: dict[str, str],
     cwd: Path | None,
     timeout: float,
+    on_start: Callable[[], None] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Run one stdio server call, bounded in time and size (V7-R02).
 
@@ -78,6 +79,7 @@ def _run_server(
     of errors), and it is stopped, with every process it started, when it
     ends, times out (``TimeoutExpired``), is interrupted with its turn
     (``HookInterrupted``) or prints past a cap (``_ServerOverCap``).
+    *on_start* is called once the process exists.
     """
     from ract.hook_system import _run_bounded  # noqa: PLC0415
 
@@ -89,6 +91,7 @@ def _run_server(
         out_limit=MAX_REPLY_BYTES,
         err_limit=MAX_MCP_STDERR_BYTES,
         cwd=cwd,
+        on_start=on_start,
     )
     if over:
         raise _ServerOverCap(over)
@@ -378,6 +381,12 @@ class McpRecordFailed(Exception):
         self.cause = cause
         self.ran = False
 
+    def said(self, what: str) -> str:
+        """The failure in words, for *what* (``call`` or ``listing``)."""
+        if self.ran:
+            return f"the {what} ran, but recording it failed ({self.cause})"
+        return f"the {what} could not be recorded ({self.cause})"
+
 
 def _emit(kind: Any, payload: dict[str, Any]) -> None:
     """Write one ``mcp.server.*`` event to the run's trace (none outside a run)."""
@@ -648,6 +657,7 @@ class McpAdapter:
 
     def _record_started(self, record: dict[str, Any]) -> None:
         """Say that a server process was started for this request."""
+        record["sent"] = True
         _emit("mcp.server.started", self._fields(record))
 
     @staticmethod
@@ -847,7 +857,6 @@ class StdioMcpClient(McpAdapter):
         }
         record = self._open_record(request_id, method, payload)
         where = "mcp_adapter.stdio"
-        record["sent"] = True
         try:
             proc = _run_server(
                 [self.command, *self.args],
@@ -855,6 +864,9 @@ class StdioMcpClient(McpAdapter):
                 env=self.env,
                 cwd=self.cwd,
                 timeout=self.timeout_seconds,
+                # Sent only once the process exists: a program that cannot
+                # be started, or an interrupt before it is, did not run.
+                on_start=lambda: record.__setitem__("sent", True),
             )
         except subprocess.TimeoutExpired:
             self._record_started(record)
@@ -1047,6 +1059,7 @@ class SseMcpClient(McpAdapter):
         if extra_headers:
             request_headers.update(extra_headers)
         where = "mcp_adapter.sse"
+        # Handed to the transport; cleared below when it never left.
         record["sent"] = True
         try:
             with self.client.stream(
@@ -1056,7 +1069,12 @@ class SseMcpClient(McpAdapter):
                 json=payload,
             ) as response:
                 messages, why, code = self._read(response)
+        except egress_ledger.NetworkRefused:
+            record["sent"] = False
+            raise
         except (httpx.HTTPError, OSError) as exc:
+            if isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout)):
+                record["sent"] = False
             status_error = isinstance(exc, httpx.HTTPStatusError)
             return self._refused(
                 "http_status" if status_error else "unreachable",
@@ -1412,7 +1430,20 @@ class McpToolRegistry:
         """Return a unified list of tools from all servers, prefixed by server."""
         unified: list[dict[str, Any]] = []
         for server_name, adapter in self._servers.items():
-            tools_rooted = adapter.list_tools()
+            try:
+                tools_rooted = adapter.list_tools()
+            except McpRecordFailed as exc:
+                # The trace could not take the listing: that server's
+                # tools are left out, never offered unrecorded.
+                from ract.session_events import visible_text  # noqa: PLC0415
+
+                print(
+                    f"[mcp] server {visible_text(server_name)}: its tools are "
+                    f"left out: {exc.said('listing')}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                continue
             if not tools_rooted.is_ok():
                 continue
             unified.extend(
@@ -1461,7 +1492,28 @@ class McpToolRegistry:
             )
         if self.pins is not None:
             if server_name not in self._offered:
-                listed = adapter.list_tools()
+                try:
+                    listed = adapter.list_tools()
+                except McpRecordFailed as exc:
+                    from ract.extension_failure import (  # noqa: PLC0415
+                        MCP_SERVER,
+                        record_denied,
+                    )
+
+                    failure = exc.said("listing")
+                    record_denied(
+                        MCP_SERVER, server_name, failure, f"tool call {tool_name}"
+                    )
+                    return Rooted(
+                        value=None,
+                        assumption=f"MCP server '{server_name}' lists its tools.",
+                        confidence=0.0,
+                        provenance=["mcp_tool_registry.call_tool"],
+                        error=(
+                            f"MCP server '{server_name}' failed, so the call to "
+                            f"{tool_name} was denied: {failure}"
+                        ),
+                    )
                 if not listed.is_ok():
                     return Rooted(
                         value=None,
@@ -1494,12 +1546,7 @@ class McpToolRegistry:
             # Fail closed: a call the trace cannot hold is denied, even
             # when the server already did its work.
             result = _failed(
-                (
-                    "the call ran, but recording it failed"
-                    if exc.ran
-                    else "the call could not be recorded"
-                )
-                + f" ({exc.cause})",
+                exc.said("call"),
                 f"MCP server '{server_name}' answers the call.",
                 "mcp_tool_registry.call_tool",
             )
