@@ -10,6 +10,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `ract release create` can require an approved ship report.
+  The setting is `release.require_approval` in `ract.yaml` and
+  it is off by default. When it is `true`, the command runs the
+  `ract ship verify --require-approval` check on the newest
+  ship report for the project and stops before any GitHub call
+  unless the report is for the current commit, still holds, and
+  has a signed approval that verifies. It exits with that
+  check's code: 2 with no report, 1 when the report does not
+  hold, 3 when the approval is missing, unsigned or does not
+  verify. A value other than `true` or `false` stops it with
+  exit 2. The check makes no network call and runs no
+  `git push` or `git tag`; `ract release list` is not checked.
+  When the check passes, the release is sent to GitHub as
+  before.
+
 - Protected files and a locked check. Paths are judged the way the file system reads them (links,
   `.`, `..`, repeated slashes and, on Windows, trailing dots and spaces folded). Changing, moving or
   deleting a test file that exists is tier 2, and so is any write to CI configuration (everything

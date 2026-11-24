@@ -3374,6 +3374,66 @@ def _consolidate_rollback(parsed: argparse.Namespace) -> int:
     return 0
 
 
+def _release_say(text: str) -> None:
+    """One message on stderr, wrapped to the screen (40 to 80 columns)."""
+    from ract.ship_cli import _screen_width, _wrap
+
+    for line in _wrap(text, _screen_width()):
+        print(line, file=sys.stderr)
+
+
+def _release_approval_refusal(config: dict[str, Any]) -> int | None:
+    """The exit code that stops ``ract release create``, or None to go on.
+
+    ``release.require_approval`` in ract.yaml is off unless it is
+    ``true``. When it is true, the newest ship report of this project
+    is checked exactly as ``ract ship verify --require-approval``
+    checks it, and anything but a pass stops the release before a
+    client is made. A value that is not true or false also stops it.
+    This check makes no network call and runs no git push or tag.
+    """
+    section = config.get("release") if isinstance(config, dict) else None
+    if section is None:
+        return None
+    if not isinstance(section, dict):
+        _release_say(
+            "release refused: release in ract.yaml must be a "
+            "mapping of settings, such as require_approval: true; "
+            "nothing was sent."
+        )
+        return 2
+    if "require_approval" not in section:
+        return None
+    value = section["require_approval"]
+    if value is False:
+        return None
+    if value is not True:
+        _release_say(
+            "release refused: release.require_approval in ract.yaml "
+            "must be true or false; nothing was sent."
+        )
+        return 2
+    import io
+
+    from ract.ship_cli import ship_command
+
+    buffer = io.StringIO()
+    code = ship_command(["verify", "--require-approval"], out=buffer)
+    for line in buffer.getvalue().splitlines():
+        if line.strip():
+            _release_say(line)
+        else:
+            print("", file=sys.stderr)
+    if code == 0:
+        return None
+    _release_say(
+        "release refused: release.require_approval is on and the "
+        "ship report of this commit has no approval that verifies "
+        f"(exit {code}); nothing was sent."
+    )
+    return code
+
+
 def _release_command(args: list[str]) -> int:
     """Handle 'ract release list' and 'ract release create ...'.
 
@@ -3437,6 +3497,11 @@ def _release_command(args: list[str]) -> int:
             file=sys.stderr,
         )
         return 1
+
+    if parsed.action == "create":
+        refused = _release_approval_refusal(config)
+        if refused is not None:
+            return refused
 
     try:
         client = GitHubReleaseClient(token, owner, repo)
