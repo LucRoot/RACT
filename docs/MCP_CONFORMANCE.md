@@ -129,19 +129,21 @@ ends. Its name and version are `ract` and the version of the package.
 
 ### The earlier revision
 
-- `initialize` with `protocolVersion` `2025-11-25`, `capabilities` and an
-  optional `clientInfo` is answered with that version, the capabilities
-  `{"tools": {}}` and the server's name and version. From then on, for
+- `initialize` with a `protocolVersion` string, `capabilities` and an
+  optional `clientInfo` is answered with `2025-11-25`, the capabilities
+  `{"tools": {}}` and the server's name and version. That is the answer
+  to any other version string too; a client that does not speak
+  `2025-11-25` may then disconnect. A missing or non-string version gets
+  `-32602`. From then on, for
   the life of the process, a request whose `_meta` has no protocol
   version is served as that revision: `tools/list` and `tools/call` give
   the same tools through the same checks, escaping and caps, without
   `resultType`, `_meta`, `ttlMs` or `cacheScope`. A request whose `_meta`
   names a version is still served as `2026-07-28`.
-- `initialize` for any other version gets `-32022` naming both versions;
-  a second `initialize` gets `-32600`. The earlier revision says a server
-  answers another version it supports instead; this server does not.
-- `ping` without `_meta` gets an empty result, before or after
-  `initialize`. `notifications/initialized` is taken without a reply.
+- A second `initialize` gets `-32600`.
+- `ping` with no protocol version in `_meta` (or no `_meta`) gets an
+  empty result, before or after `initialize`.
+  `notifications/initialized` is taken without a reply.
 
 ### What it refuses
 
@@ -153,8 +155,10 @@ ends. Its name and version are `ract` and the version of the package.
   characters, or an integer outside the safe range. The error then has a
   null id.
 - A request without the required `_meta` fields (`-32602`), or for
-  another revision (`-32022`, naming the supported one). A method it
-  does not have, and `ping` with `_meta`, get `-32601`.
+  another revision (`-32022`, naming `2026-07-28` and `2025-11-25`; the
+  second is reached only through `initialize`). A
+  method it does not have, and `ping` whose `_meta` names a protocol
+  version, get `-32601`.
 - Params it does not know, a `cursor` it never gave, and arguments that
   are not an object (`-32602`). An unknown tool is `-32602`.
 - A `run_id` that is not a plain name: letters, digits, dot, dash and

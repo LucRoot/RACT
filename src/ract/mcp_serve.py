@@ -477,16 +477,9 @@ class EvidenceServer:
             raise _Refused(INVALID_PARAMS, "initialize needs capabilities", id_)
         if "clientInfo" in params and not isinstance(params["clientInfo"], dict):
             raise _Refused(INVALID_PARAMS, "clientInfo must be an object", id_)
-        if version != LEGACY_VERSION:
-            raise _Refused(
-                UNSUPPORTED_VERSION,
-                "Unsupported protocol version",
-                id_,
-                {
-                    "supported": [PROTOCOL_VERSION, LEGACY_VERSION],
-                    "requested": _show(version, 40),
-                },
-            )
+        # Any version string gets LEGACY_VERSION back, as the earlier
+        # revision's version negotiation says; a client that does not speak
+        # it disconnects.
         if self._legacy:
             raise _Refused(INVALID_REQUEST, "this process is already initialized", id_)
         self._legacy = True
@@ -515,7 +508,10 @@ class EvidenceServer:
                 UNSUPPORTED_VERSION,
                 "Unsupported protocol version",
                 id_,
-                {"supported": [PROTOCOL_VERSION], "requested": _show(version, 40)},
+                {
+                    "supported": [PROTOCOL_VERSION, LEGACY_VERSION],
+                    "requested": _show(version, 40),
+                },
             )
 
     @staticmethod

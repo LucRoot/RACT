@@ -396,7 +396,11 @@ def test_hostile_messages_over_the_pipe_get_the_right_errors(pipe: _Pipe) -> Non
 def test_the_version_error_names_the_supported_versions(pipe: _Pipe) -> None:
     pipe.send({**_req(1, "tools/list"), "params": {"_meta": _meta("1900-01-01")}})
     error = pipe.recv()["error"]
-    assert error["data"] == {"supported": [PROTOCOL_VERSION], "requested": "1900-01-01"}
+    assert error["code"] == -32022
+    assert error["data"] == {
+        "supported": [PROTOCOL_VERSION, LEGACY_VERSION],
+        "requested": "1900-01-01",
+    }
     pipe.send(
         {
             "jsonrpc": "2.0",
@@ -405,12 +409,11 @@ def test_the_version_error_names_the_supported_versions(pipe: _Pipe) -> None:
             "params": {"protocolVersion": "2024-11-05", "capabilities": {}},
         }
     )
-    error = pipe.recv()["error"]
-    assert error["code"] == -32022
-    assert error["data"] == {
-        "supported": [PROTOCOL_VERSION, LEGACY_VERSION],
-        "requested": "2024-11-05",
-    }
+    result = pipe.recv()["result"]
+    assert result["protocolVersion"] == LEGACY_VERSION
+    assert result["capabilities"] == {"tools": {}}
+    pipe.send({"jsonrpc": "2.0", "id": 3, "method": "tools/list"})
+    assert len(pipe.recv()["result"]["tools"]) == len(TOOLS)
 
 
 def test_notifications_and_client_responses_get_no_reply(pipe: _Pipe) -> None:
@@ -1112,10 +1115,20 @@ def test_legacy_initialize_rules(project: Path) -> None:
     del bad["params"]["capabilities"]
     reply = _ask(server, bad)
     assert reply is not None and reply["error"]["code"] == -32602
-    reply = _ask(server, _initialize(3, "2024-11-05"))
-    assert reply is not None and reply["error"]["code"] == -32022
-    reply = _ask(server, _initialize(4))
-    assert reply is not None and reply["result"]["protocolVersion"] == LEGACY_VERSION
+    no_version = _initialize(3)
+    no_version["params"]["protocolVersion"] = 20241105
+    reply = _ask(server, no_version)
+    assert reply is not None and reply["error"]["code"] == -32602
+    reply = _ask(server, _initialize(4, "2024-11-05"))
+    assert reply is not None and reply["result"] == {
+        "protocolVersion": LEGACY_VERSION,
+        "capabilities": {"tools": {}},
+        "serverInfo": reply["result"]["serverInfo"],
+    }
+    reply = _ask(server, {"jsonrpc": "2.0", "id": 41, "method": "tools/list"})
+    assert reply is not None and "tools" in reply["result"]
+    reply = _ask(server, _initialize(42))
+    assert reply is not None and reply["error"]["code"] == -32600
     reply = _ask(server, _req(5, "tools/list"))
     assert reply is not None and reply["result"]["resultType"] == "complete"
     reply = _ask(server, _req(6, "ping"))
@@ -1128,3 +1141,12 @@ def test_the_config_docs_name_paths_commits_and_user_files() -> None:
     assert "committed" in text
     for user_file in ("~/.claude.json", "~/.cursor/mcp.json", "profile"):
         assert user_file in text
+
+
+def test_the_docs_say_what_initialize_and_ping_do() -> None:
+    text = " ".join(
+        (REPO / "docs" / "MCP_CONFORMANCE.md").read_text(encoding="utf-8").split()
+    )
+    assert "this server does not" not in text
+    assert "`ping` with no protocol version in `_meta`" in text
+    assert "any other version string" in text
