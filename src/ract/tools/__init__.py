@@ -225,7 +225,11 @@ def _record_decision(
         args_bytes = len(dumps_jcs(args.model_dump(mode="json")))
     except (TypeError, ValueError) as exc:
         args_bytes = -1
-        args_error = f"the arguments could not be serialised: {exc}"[:300]
+        from ract import redaction  # noqa: PLC0415
+
+        args_error = redaction.body(
+            f"the arguments could not be serialised: {exc}", 300
+        )
     try:
         emit(
             "policy.decided",
