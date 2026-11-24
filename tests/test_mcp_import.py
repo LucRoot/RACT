@@ -611,3 +611,224 @@ def test_prose_fits_forty_columns(
     assert err
     for line in err.splitlines():
         assert len(line) <= 40, line
+
+
+# ------------------------------------------------------------ second reading
+
+SSE = "https://h.example/sse"
+PLAIN_SECRETS: dict[str, dict[str, Any]] = {
+    "pgpassword_long": _stdio("x", env={"PGPASSWORD": "Sup3rS3cretValue99"}),
+    "db_password_short": _stdio("x", env={"DB_PASSWORD": "hunter2pw"}),
+    "api_key_dollar": _stdio("x", env={"API_KEY": "$ecretValue1234567"}),
+    "api_key_space": _stdio("x", env={"API_KEY": "abcd efgh ijkl mnop 1234"}),
+    "api_key_example": _stdio("x", env={"API_KEY": "example-9f8e7d6c5b4a39281706"}),
+    "hdr_authorization_token": {
+        "type": "sse",
+        "url": SSE,
+        "headers": {"Authorization": "Token 9f8e7d6c5b4a39281706aa"},
+    },
+    "hdr_bearer_short": {
+        "type": "sse",
+        "url": SSE,
+        "headers": {"authorization": "Bearer abc123def456"},
+    },
+    "hdr_proxy_authorization": {
+        "type": "sse",
+        "url": SSE,
+        "headers": {"Proxy-Authorization": "Basic dXNlcg=="},
+    },
+    "hdr_xapikey_short": {
+        "type": "sse",
+        "url": SSE,
+        "headers": {"X-API-KEY": "abc123def4"},
+    },
+    "hdr_cookie": {
+        "type": "sse",
+        "url": SSE,
+        "headers": {"Cookie": "session=9f8e7d6c5b4a39281706aa"},
+    },
+    "url_userinfo": {"type": "sse", "url": "https://user:pass@h.example/sse"},
+    "url_user_only": {
+        "type": "sse",
+        "url": "https://9f8e7d6c5b4a39281706aa@h.example/sse",
+    },
+    "url_query_sig": {
+        "type": "sse",
+        "url": "https://h.example/sse?sig=9f8e7d6c5b4a39281706aa",
+    },
+    "url_query_apikey_short": {
+        "type": "sse",
+        "url": "https://h.example/sse?api_key=abc123",
+    },
+    "args_split": _stdio("x", "--api-key", "9f8e7d6c5b4a39281706aa"),
+    "args_short_opt": _stdio("x", "-p", "Sup3rS3cretValue99"),
+    "args_pass_short": _stdio("x", "--password", "hunter2"),
+    "args_pass_equals": _stdio("x", "--password=hunter2"),
+    "args_userinfo_noscheme": _stdio("x", "--dsn", "user:Sup3rS3cret@db:5432"),
+    "args_header_split": _stdio(
+        "x", "--header", "Authorization", "Token 9f8e7d6c5b4a39281706aa"
+    ),
+    "args_header_joined": _stdio(
+        "x", "--header", "Authorization: Token 9f8e7d6c5b4a39281706aa"
+    ),
+    "args_concat": _stdio("x", "--token=9f8e7d6c5b", "4a39281706aa"),
+    "args_split_token": _stdio("x", "ghp_A1b2C3d4E5A1b2C3", "d4E5A1b2C3d4E5A1b2C3"),
+    "args_secret_after_positional": _stdio("x", "serve", "--token", "abcdefghijklmnop"),
+    "args_token_dashvalue": _stdio("x", "--token", "-9f8e7d6c5b4a39281706aa"),
+    "cwd": _stdio("x", cwd="C:/u/ghp_aaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
+}
+
+
+@pytest.mark.parametrize("case", sorted(PLAIN_SECRETS))
+def test_a_plain_credential_is_refused_by_name_or_pattern(case: str) -> None:
+    from ract.mcp_import import map_entry
+
+    entry = map_entry("s", PLAIN_SECRETS[case])
+    assert entry.mapping is None, case
+    assert "secret" in entry.reason
+    for value in ("Sup3r", "hunter2", "9f8e7d6c5b", "abc123", "ghp_"):
+        assert value not in entry.reason
+
+
+def test_an_env_secret_by_name_says_to_use_a_reference() -> None:
+    from ract.mcp_import import map_entry
+
+    entry = map_entry("s", PLAIN_SECRETS["pgpassword_long"])
+    assert "${PGPASSWORD}" in entry.reason
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        _stdio("x", "--port", "8080", env={"LOG_LEVEL": "debug"}),
+        {"type": "sse", "url": SSE, "headers": {"Accept": "text/event-stream"}},
+        _stdio("x", env={"GITHUB_TOKEN": "${GITHUB_TOKEN}"}),
+    ],
+)
+def test_ordinary_values_still_import(entry: dict[str, Any]) -> None:
+    from ract.mcp_import import map_entry
+
+    assert map_entry("s", entry).mapping is not None
+
+
+def test_the_diff_redacts_secrets_already_in_ract_yaml(tmp_path: Path) -> None:
+    text = (
+        "mcp_servers:\n"
+        "  docs:\n"
+        "    command: docs\n"
+        "    env:\n"
+        f"      OPENAI_API_KEY: {OPENAI_KEY}\n"
+        "    permissions: {executes: true}\n"
+    )
+    project = _project(tmp_path, text)
+    source = _editor_file(project / ".mcp.json", {"mcpServers": {"docs": _stdio()}})
+    code, out, err = _run(project, source, _Answers(), interactive=False)
+    assert code == 1
+    assert "OPENAI_API_KEY" in out
+    assert OPENAI_KEY not in out + err
+    assert "[redacted]" in out
+
+
+def test_a_server_name_with_a_trailing_newline_is_refused() -> None:
+    from ract.extension_manifest import read_mcp_servers
+    from ract.mcp_import import map_entry
+
+    assert map_entry("evil\n", {"command": "x"}).mapping is None
+    rows = read_mcp_servers(
+        {"mcp_servers": {"evil\n": {"command": "x", "permissions": {}}}}
+    )
+    assert rows[0][2] is None and "plain name" in str(rows[0][3])
+    assert "\n" not in rows[0][0]
+
+
+def test_env_and_declared_names_with_a_trailing_newline_are_refused() -> None:
+    from ract.extension_manifest import env_name_refusal, parse_permissions
+
+    assert env_name_refusal("TOKEN_NAME\n") is not None
+    declared, why = parse_permissions({"read": ["src\n"]}, kind="server")
+    assert declared is None and why
+
+
+def test_a_project_reached_through_a_link_cannot_let_a_file_escape(
+    tmp_path: Path,
+) -> None:
+    real = tmp_path / "realproj"
+    real.mkdir()
+    (real / "ract.yaml").write_text(BASE, encoding="utf-8")
+    outside = tmp_path / "outside"
+    _editor_file(outside / "mcp.json", {"mcpServers": {"z": _stdio()}})
+    via = tmp_path / "jproj"
+    _link_folder(via, real)
+    _link_folder(real / ".vscode", outside)
+    code, _out, err = _run(via, via / ".vscode" / "mcp.json", _Answers("n", "y"))
+    assert code == 1
+    assert "link" in err
+    assert (real / "ract.yaml").read_text(encoding="utf-8") == BASE
+
+
+@pytest.mark.parametrize(
+    ("url", "host"),
+    [
+        ("mcp-local", None),
+        ("file:///C:/x", None),
+        ("https:///sse", None),
+        ("ftp://h.example/sse", None),
+        ("http://[::1]:9/sse", "::1"),
+        ("HTTPS://Evil.Example:443/sse", "evil.example"),
+    ],
+)
+def test_an_sse_address_must_be_http_or_https_with_a_host(
+    url: str, host: str | None
+) -> None:
+    from ract.mcp_import import map_entry
+
+    entry = map_entry("s", {"type": "sse", "url": url})
+    if host is None:
+        assert entry.mapping is None
+        assert "http" in entry.reason
+    else:
+        assert entry.mapping is not None
+        assert entry.declaration == {"network": [host]}
+
+
+def test_the_final_text_is_shown_before_the_write_question(tmp_path: Path) -> None:
+    import io
+
+    from ract.mcp_import import run_import
+
+    project = _project(tmp_path)
+    source = _editor_file(project / ".mcp.json", {"mcpServers": {"a": _stdio()}})
+    out, err = io.StringIO(), io.StringIO()
+    seen: dict[str, str] = {}
+    answers = iter(["y", "y"])
+
+    def ask(prompt: str = "") -> str:
+        if "Write" in prompt:
+            seen["out"] = out.getvalue()
+        return next(answers)
+
+    code = run_import(
+        project / "ract.yaml",
+        source,
+        interactive=True,
+        ask=ask,
+        out=out,
+        err=err,
+    )
+    assert code == 0
+    written = (project / "ract.yaml").read_text(encoding="utf-8")
+    new = written[len(BASE) :]
+    shown = seen["out"]
+    final = shown[shown.rindex("permissions:") - 200 :]
+    for line in new.splitlines():
+        if line.strip():
+            assert line in final, line
+
+
+def test_the_untrusted_note_names_what_runs_them(tmp_path: Path) -> None:
+    project = _project(tmp_path)
+    source = _editor_file(project / ".mcp.json", {"mcpServers": {"a": _stdio()}})
+    code, _out, err = _run(project, source, _Answers("y", "y"))
+    assert code == 0
+    words = _words(err)
+    assert "--trust-project" in words and "asks" in words

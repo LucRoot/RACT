@@ -228,7 +228,8 @@ against the `mcp_servers` section of ract.yaml, then writes only what a
 person at a terminal confirms.
 
 The file is read as hostile input. A link is refused, and so is a file
-in the project whose real place is outside it. A file over 64 KiB, a
+in the project whose real place is outside it, also when the project
+itself is reached through a link or junction. A file over 64 KiB, a
 file that is not UTF-8, that is not plain JSON (comments and trailing
 commas are not read), that gives a name twice, that holds both keys or
 neither, or that lists more than 32 servers is refused whole.
@@ -240,13 +241,25 @@ in the diff, when:
 - it has a key other than `type`, `command`, `args`, `env`, `cwd`,
   `url`, `headers` and `timeout` (for example `envFile`);
 - its type is not `stdio` or `sse`, or it has a `url` and no type;
+- it is an `sse` server whose address is not `http` or `https` with a
+  host;
 - its name is not a plain name, or a string in it holds a control or
   invisible character;
 - it uses `${...}` anywhere RACT would pass it on as written; RACT
   does not expand it;
-- its `env`, `headers`, `args`, `command`, `cwd` or `url` holds a value
-  that RACT's secret patterns match. The value is never shown. For an
-  `env` value the reason says to write `${NAME}` instead;
+- it holds a value that looks like a secret, by name or by pattern. In
+  `env` and `headers`, a value whose name contains pass, pwd, secret,
+  token, key, auth, cookie, credential or session (in any case) is
+  refused, and so is any `Authorization`, `Proxy-Authorization` or
+  `Cookie` header. A `url` with a user part or a query string is
+  refused. In `args`, the value of an option with such a name (and of
+  `-p`), a credential header given to `--header` or `-H`, and
+  `user:password@` are refused. RACT's secret patterns are run on the
+  `env`, `headers`, `command`, `cwd` and `url` values and on each
+  argument, alone and joined to the next one. The value is never shown.
+  For an `env` value the reason says to write `${NAME}` instead. It
+  cannot catch every secret: a value with no telling name or shape
+  passes;
 - the schema check refuses it, for example an `env` name that can load
   code into the process.
 
@@ -259,6 +272,11 @@ without them. The diff says so. RACT then shows a minimal declaration
 for each server (`executes: true` and the `env` names for a stdio
 server, the address's host under `network` for an sse server) and
 writes it only if you answer yes.
+
+Lines the diff shows, from ract.yaml or from the file, pass through
+RACT's redaction first, so a secret already in ract.yaml is shown
+masked. Before the last question the diff shows the exact blocks that
+will be written, with any declaration.
 
 A server whose name is already in ract.yaml is replaced only when you
 type its name; any other answer keeps the old one. Without a terminal
@@ -276,4 +294,5 @@ If ract.yaml changed after the diff was shown, nothing is written.
 A written server changes the repository's trust digest, so the
 repository is untrusted, its old servers with the new, until you run
 `ract trust` again. Until then a run at a terminal asks before it starts
-them, and a run without one skips them.
+them (run once, trust, or skip), and a run without one skips them
+unless it is given `--trust-project`.

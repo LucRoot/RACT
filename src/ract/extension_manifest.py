@@ -48,9 +48,11 @@ _MAX_LIST_ENTRIES = 16
 _MAX_ENTRY_CHARS = 256
 _KEYS = frozenset({"read", "write", "network", "env", "executes", "model_body"})
 _LIST_KEYS = frozenset({"read", "write", "network", "env"})
-_NAME = re.compile(r"^[A-Za-z0-9_.:+/*?\[\]-]{1,256}$")
-_ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
-_SERVER_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
+# \Z, not $: "$" also matches before a final newline, so a name that
+# ended in one passed.
+_NAME = re.compile(r"^[A-Za-z0-9_.:+/*?\[\]-]{1,256}\Z")
+_ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}\Z")
+_SERVER_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,64}\Z")
 
 # What a child process needs to start on Windows, Linux and macOS, and
 # nothing else: the program search path, the Windows system folders, the
@@ -479,6 +481,10 @@ def read_mcp_servers(
         raw = section[key]
         name = str(key)[:64]
         if not isinstance(key, str) or not _SERVER_NAME.match(key):
+            from ract.session_events import visible_text  # noqa: PLC0415
+
+            # A refused name is shown, so its hidden characters are escaped.
+            name = visible_text(name, backslashes=True)
             entries.append((name, raw, None, "the server name is not a plain name"))
             continue
         spec, refusal = check_mcp_server(raw)

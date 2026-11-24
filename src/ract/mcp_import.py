@@ -13,8 +13,9 @@ outside it is refused), it must be UTF-8 JSON, and it is parsed in the
 bounded child, which refuses a name given twice. An entry is refused,
 with a plain reason, when it has a key RACT does not read, a type other
 than stdio or sse, a control or invisible character, a ``${...}`` RACT
-would not expand, or a literal secret in its env, headers, args, command,
-cwd or address (the shared secret patterns of ``ract.redaction``). A
+would not expand, an sse address that is not http or https with a host,
+or a value that looks like a secret by its name or by the shared secret
+patterns of ``ract.redaction`` (it cannot catch every secret). A
 value that is exactly ``${NAME}`` for its own env name becomes a name the
 server receives from the operator's environment once it is declared.
 
@@ -52,7 +53,7 @@ from ract.extension_manifest import (
     check_mcp_server,
     env_name_refusal,
 )
-from ract.redaction import redact_report
+from ract.redaction import redact, redact_report
 from ract.session_events import visible_text as visible
 from ract.untrusted_file import UntrustedFileRefused, read_untrusted
 
@@ -124,12 +125,22 @@ class Entry:
 
 
 def _inside(path: Path, folder: Path) -> bool:
-    here = os.path.normcase(os.path.abspath(path))
-    root = os.path.normcase(os.path.abspath(folder))
-    try:
-        return os.path.commonpath([root, here]) == root
-    except ValueError:
-        return False  # another drive
+    """True when *path* is reached through *folder*, by name or by real place.
+
+    Each folder above *path* is compared with *folder* both as written and
+    as its real place, so a project reached through a link or junction is
+    still the project, and ``read_untrusted`` then refuses a file whose
+    real place is outside it.
+    """
+    as_written = os.path.normcase(os.path.abspath(folder))
+    real = os.path.normcase(os.path.realpath(folder))
+    here = Path(os.path.abspath(path))
+    for above in (here, *here.parents):
+        if os.path.normcase(str(above)) == as_written:
+            return True
+        if os.path.normcase(os.path.realpath(above)) == real:
+            return True
+    return False
 
 
 def read_editor_file(
@@ -211,28 +222,79 @@ def _hidden(text: str) -> bool:
     return next(hidden_text.scan(text, tabs=False), None) is not None
 
 
-def _secret_texts(field_name: str, value: Any) -> list[str]:
-    """The texts the secret scan reads for one field: alone and as name=value."""
-    texts: list[str] = []
-    if isinstance(value, str):
-        texts.append(value)
-    elif isinstance(value, dict):
-        for key, item in value.items():
-            if isinstance(key, str) and isinstance(item, str):
-                texts += [item, f'{key}="{item}"', f"{key}={item}", f"{key}: {item}"]
-    elif isinstance(value, list) and field_name == "args":
-        words = [a for a in value if isinstance(a, str)]
-        for n, word in enumerate(words):
-            texts.append(word)
-            if not word.startswith("-"):
-                continue
-            option = word.lstrip("-")
-            if "=" in option:
-                name, _, given = option.partition("=")
-                texts.append(f'{name}="{given}"')
-            elif n + 1 < len(words) and not words[n + 1].startswith("-"):
-                texts.append(f'{option}="{words[n + 1]}"')
-    return texts
+# A name that says its value is a credential: any of these, in any case,
+# anywhere in the name ("PGPASSWORD", "X-API-KEY", "sessionId").
+_SECRET_WORDS = (
+    "pass",
+    "pwd",
+    "secret",
+    "token",
+    "key",
+    "auth",
+    "cookie",
+    "credential",
+    "session",
+)
+# Headers whose value is a credential whatever it looks like.
+_CREDENTIAL_HEADERS = frozenset({"authorization", "proxy-authorization", "cookie"})
+# Short options that take a password ("mysql -p x").
+_SECRET_SHORT_OPTIONS = frozenset({"p"})
+_HEADER_OPTIONS = frozenset({"header", "h"})
+# ``user:password@`` anywhere in a word, with or without a scheme.
+_USERINFO = re.compile(r"[^\s/:@]+:[^\s/@]+@")
+_SHORT_OPTION = re.compile(r"^-[A-Za-z]$")
+
+
+def secret_name(name: str) -> bool:
+    """True when *name* says its value is a credential (``_SECRET_WORDS``)."""
+    lower = name.lower()
+    return any(word in lower for word in _SECRET_WORDS)
+
+
+def _pattern_names(*texts: str) -> set[str]:
+    """The secret patterns of ``ract.redaction`` that match any of *texts*."""
+    names: set[str] = set()
+    for text in texts:
+        names.update(redact_report(text)[1])
+    return names
+
+
+def _literal(value: Any) -> bool:
+    return isinstance(value, str) and value != "" and "${" not in value
+
+
+def _is_value(word: str) -> bool:
+    """True when *word*, after an option, is that option's value."""
+    return not word.startswith("--") and not _SHORT_OPTION.match(word)
+
+
+def _header_refused(header: str) -> bool:
+    name = header.partition(":")[0].strip()
+    return name.lower() in _CREDENTIAL_HEADERS or secret_name(name)
+
+
+def _arg_refusal(words: list[str]) -> str | None:
+    """Why the args hold a secret (no value in the words), or None."""
+    for n, word in enumerate(words):
+        following = words[n + 1] if n + 1 < len(words) else None
+        if _USERINFO.search(word):
+            return "a user and password before an @"
+        if word.startswith("-") and len(word) > 1:
+            option, equals, given = word.lstrip("-").partition("=")
+            value = given if equals else None
+            if value is None and following is not None and _is_value(following):
+                value = following
+            short = not word.startswith("--")
+            if value is not None and value != "":
+                if secret_name(option) or (short and option in _SECRET_SHORT_OPTIONS):
+                    return f"the value of the option {visible(word.partition('=')[0])}"
+                if option.lower() in _HEADER_OPTIONS and _header_refused(value):
+                    return "a credential header"
+        joined = [word] if following is None else [word, word + following]
+        names = _pattern_names(*joined)
+        if names:
+            return ", ".join(sorted(names))
+    return None
 
 
 def _secret_advice(field_name: str, key: str | None) -> str:
@@ -241,38 +303,72 @@ def _secret_advice(field_name: str, key: str | None) -> str:
             f"Replace the value with ${{{key}}} in the file and import again; "
             f"RACT then passes {key} from your environment once it is declared"
         )
+    if field_name == "headers":
+        return (
+            "RACT does not fill a header from your environment, so remove the "
+            "header from the file, import again and add it by hand"
+        )
     return (
         "RACT cannot take this value from your environment; remove it from "
         "the file and import again"
     )
 
 
+def _refusal(field_name: str, why: str, key: str | None = None) -> str:
+    where = f"{field_name} {visible(key[:64])}" if key else field_name
+    return (
+        f"it holds a value that looks like a secret in its {where} ({why}); "
+        f"the value is not shown. {_secret_advice(field_name, key)}"
+    )
+
+
 def _secret_refusal(raw: dict[str, Any]) -> str | None:
-    for field_name in ("env", "headers", "args", "command", "cwd", "url"):
-        value = raw.get(field_name)
-        if value is None:
+    """Why *raw* holds a value that looks like a secret, by name or by pattern.
+
+    It cannot catch every secret: a value with no telling name or shape
+    passes.
+    """
+    for field_name in ("env", "headers"):
+        mapping = raw.get(field_name)
+        if not isinstance(mapping, dict):
             continue
-        if isinstance(value, dict):
-            for key, item in value.items():
-                names: set[str] = set()
-                for text in _secret_texts(field_name, {key: item}):
-                    names.update(redact_report(text)[1])
-                if names:
-                    return (
-                        f"it holds a literal secret in its {field_name} "
-                        f"{visible(str(key)[:64])} ({', '.join(sorted(names))}); "
-                        f"the value is not shown. {_secret_advice(field_name, key)}"
-                    )
-            continue
-        names = set()
-        for text in _secret_texts(field_name, value):
-            names.update(redact_report(text)[1])
-        if names:
-            return (
-                f"it holds a literal secret in its {field_name} "
-                f"({', '.join(sorted(names))}); the value is not shown. "
-                f"{_secret_advice(field_name, None)}"
+        for key, item in mapping.items():
+            if not isinstance(key, str) or not isinstance(item, str):
+                continue
+            if field_name == "headers" and key.lower() in _CREDENTIAL_HEADERS:
+                return _refusal(field_name, "a credential header", key)
+            if _literal(item) and secret_name(key):
+                return _refusal(field_name, "by its name", key)
+            names = _pattern_names(
+                item, f'{key}="{item}"', f"{key}={item}", f"{key}: {item}"
             )
+            if names:
+                return _refusal(field_name, ", ".join(sorted(names)), key)
+    args = raw.get("args")
+    if isinstance(args, list):
+        why = _arg_refusal([a for a in args if isinstance(a, str)])
+        if why:
+            return _refusal("args", why)
+    url = raw.get("url")
+    if isinstance(url, str):
+        from urllib.parse import urlsplit  # noqa: PLC0415
+
+        try:
+            parts = urlsplit(url)
+            userinfo = parts.username is not None or parts.password is not None
+            query = bool(parts.query)
+        except ValueError:
+            userinfo = query = False
+        if userinfo or "@" in url.partition("?")[0].partition("#")[0]:
+            return _refusal("url", "a user part")
+        if query:
+            return _refusal("url", "a query string")
+    for field_name in ("command", "cwd", "url"):
+        value = raw.get(field_name)
+        if isinstance(value, str):
+            names = _pattern_names(value)
+            if names:
+                return _refusal(field_name, ", ".join(sorted(names)))
     return None
 
 
@@ -283,6 +379,20 @@ def _host(url: str) -> str | None:
         return urlsplit(url).hostname
     except ValueError:
         return None
+
+
+def _address_refusal(url: Any) -> str | None:
+    """Why an sse address is refused: only http or https with a host."""
+    from urllib.parse import urlsplit  # noqa: PLC0415
+
+    try:
+        parts = urlsplit(url) if isinstance(url, str) else None
+        host = parts.hostname if parts else None
+    except ValueError:
+        parts, host = None, None
+    if parts is None or parts.scheme.lower() not in ("http", "https") or not host:
+        return "its address is not an http or https address with a host"
+    return None
 
 
 def map_entry(name: Any, raw: Any) -> Entry:
@@ -320,6 +430,8 @@ def map_entry(name: Any, raw: Any) -> Entry:
             "the two RACT starts",
         )
     refusal = _secret_refusal(raw)
+    if refusal is None and kind == "sse":
+        refusal = _address_refusal(raw.get("url"))
     if refusal:
         return Entry(name, reason=refusal)
 
@@ -659,9 +771,14 @@ def _answer(ask: Ask, prompt: str) -> str:
         return ""
 
 
+def _shown(text: str) -> str:
+    """Text from a file as the diff shows it: secrets masked, hidden characters escaped."""
+    return visible(redact(text))
+
+
 def _show_lines(out: IO[str], mark: str, lines: list[str]) -> None:
     for line in lines:
-        print(f"{mark} {visible(line.rstrip(chr(13) + chr(10)))}", file=out)
+        print(f"{mark} {_shown(line.rstrip(chr(13) + chr(10)))}", file=out)
 
 
 def run_import(
@@ -794,6 +911,12 @@ def run_import(
         return 1
 
     names = ", ".join(name for name, _m in writes)
+    # What is confirmed is exactly what is written: the final blocks.
+    print(f"To be written to {visible(config.name)}:", file=out)
+    if section.header is None:
+        _show_lines(out, "+", ["mcp_servers:"])
+    for name, mapping in writes:
+        _show_lines(out, "+", render(name, mapping, section.indent))
     answer = _answer(ask, f"Write these to {config.name}? [y/N]: ")
     if answer.lower() not in ("y", "yes"):
         _say(err, "[ract] nothing written.")
@@ -822,8 +945,9 @@ def run_import(
         err,
         f"[ract] wrote {names} to {config.name}. They are untrusted, with "
         "the rest of this repository's MCP servers, until you run "
-        f"`{trust.trust_hint(root, config)}`: until then a run asks before "
-        "it starts them at a terminal and skips them without one.",
+        f"`{trust.trust_hint(root, config)}`. Until then a run at a "
+        "terminal asks before it starts them, and a run without one skips "
+        "them unless it is given --trust-project.",
     )
     if not declare:
         _say(
