@@ -141,12 +141,12 @@ def _registry(code: str) -> McpToolRegistry:
     [
         ("raise SystemExit(4)", "exit code 4"),
         ("print('not json')", "Failed to parse"),
-        ("print('[1, 2]')", "not a JSON-RPC object"),
+        ("print('[1, 2]')", "no response to the request"),
         ('print(\'{"id": 1, "result": 5}\')', "result is not an object"),
         ('print(\'{"id": 1, "error": 5}\')', "unknown MCP error"),
         ('print(\'{"id": 1, "result": {"content": 7}}\')', "content is not a list"),
         ("print('[' * 100000)", "Failed to parse"),
-        ("print('x' * (5 * 1024 * 1024))", "larger than"),
+        ("print('x' * (9 * 1024 * 1024))", "is not read"),
     ],
 )
 def test_a_failing_mcp_server_denies_the_call_and_is_recorded(
@@ -209,6 +209,8 @@ def test_a_failing_mcp_server_denies_a_tool_call_step(
         FakeRouter(FakeAdapter("mock", response_content="out")),
         mcp_registry=_registry("raise SystemExit(4)"),
     )
+    # The operator approves the call at the terminal; the server then fails.
+    executor.policy_question = lambda question: True
     step = Step(
         action="call",
         provider_hint="mock",

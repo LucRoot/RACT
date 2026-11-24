@@ -177,7 +177,7 @@ def test_mcp_tool_call_routes_through_gate_and_emits_events(
             )
         ],
     )
-    report = executor.execute("intent", plan)
+    report = executor.execute("intent", plan, approval_callback=lambda _step: True)
     assert report.is_ok(), report.error
 
     # Underlying MCP adapter got called exactly once.
@@ -226,7 +226,7 @@ def test_undeclared_mcp_tool_refused_at_manifest_gate(
             )
         ],
     )
-    report = executor.execute("intent", plan)
+    report = executor.execute("intent", plan, approval_callback=lambda _step: True)
     assert not report.is_ok(), "gate should refuse; got ok=%r" % report
     assert report.hint == "tool_gate", report.hint
     assert "manifest" in (report.error or "").lower(), report.error
@@ -330,7 +330,7 @@ def test_executor_without_substrate_loop_falls_back_with_warning(
         ],
     )
     with caplog.at_level(logging.WARNING, logger="ract.executor.steps"):
-        report = executor.execute("intent", plan)
+        report = executor.execute("intent", plan, approval_callback=lambda _step: True)
     assert report.is_ok(), report.error
     # Backward-compat path called the MCP adapter directly.
     assert fake.calls == [("hello", {})], fake.calls

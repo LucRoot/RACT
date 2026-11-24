@@ -91,7 +91,7 @@ Every harness operation returns a `Rooted` result. Common failure modes:
 - A failure denies (V7-R02). A policy hook that crashes, exits non-zero, times out, cannot start or
   prints a malformed or oversized answer denies the step; an MCP server that crashes, times out,
   cannot be reached or answers with something other than a JSON-RPC object with an object result, a
-  list of content objects and at most 4 MiB, for the id it was sent, denies the tool call. A stdio
+  list of content objects and at most 8 MiB, for the exact id it was sent, denies the tool call. A stdio
   server is read with that cap and stopped, with every process it started, at the cap, after 60
   seconds or when the turn is interrupted; an SSE answer is not read past the cap. Each such denial says why and is
   recorded in the run's trace (`extension.denied`). After a hook failed, an operator at a real

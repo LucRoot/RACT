@@ -21,7 +21,7 @@ import pytest
 
 from ract import model_hooks
 from ract.hook_system import HookManager
-from ract.mcp_adapter import McpToolRegistry, StdioMcpClient
+from ract.mcp_adapter import MAX_REPLY_BYTES, McpToolRegistry, StdioMcpClient
 from ract.trace.model_record import RequestDenied
 
 
@@ -162,11 +162,25 @@ def test_an_output_flood_is_named_as_output(
 ) -> None:
     flood = (
         "import sys, time; "
-        "sys.stdout.write('x' * (6 * 1024 * 1024)); sys.stdout.flush(); time.sleep(60)"
+        "sys.stdout.write('x' * (9 * 1024 * 1024)); sys.stdout.flush(); time.sleep(60)"
     )
     registry = McpToolRegistry()
     registry.register("srv", StdioMcpClient(sys.executable, ["-c", flood]))
     started = time.monotonic()
     error = registry.call_tool("srv/echo", {}).error or ""
     assert time.monotonic() - started < 20
-    assert "output" in error and "4194304" in error and "errors" not in error
+    assert "output" in error and str(MAX_REPLY_BYTES) in error and "errors" not in error
+
+
+@pytest.mark.parametrize("answered", ["1.0", "true"])
+def test_an_id_equal_only_in_value_is_another_id(
+    events: list[tuple[str, dict[str, Any]]], answered: str
+) -> None:
+    reply = '{"jsonrpc": "2.0", "id": ' + answered + ', "result": {"content": []}}'
+    registry = McpToolRegistry()
+    registry.register(
+        "srv", StdioMcpClient(sys.executable, ["-c", f"print({reply!r})"])
+    )
+    result = registry.call_tool("srv/echo", {})
+    assert not result.is_ok() and "another request id" in (result.error or "")
+    assert [p["extension"] for k, p in events if k == "extension.denied"] == ["srv"]

@@ -6,7 +6,9 @@ command, coverage and mutation gates (they run the project's tests or a
 script from it), a web search endpoint and a model endpoint in `ract.yaml`. `ract "intent"` in
 a freshly cloned repository ran all of them with no question (S-025; found
 by the B-035 control test). Now they run only when the operator trusts that
-repository, or answers "run once" on a terminal.
+repository, or answers "run once" on a terminal. Instruction files are
+items too: a planning prompt that is not RACT's own and the skill the config
+names reach the model only on the same terms.
 
 The trust store lives in the user state directory, outside every project,
 so a repository cannot trust itself. A record is keyed by the resolved
@@ -25,6 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ract import hidden_text
 from ract.atomic_write import write_atomic
 from ract.canonical import dumps_jcs
 from ract.console_interrupt import read_line
@@ -47,6 +50,9 @@ class TrustItem:
     # A digest of bytes the detail only summarises (an MCP server's whole
     # mapping); it is part of the trust digest, not of the shown line.
     covers: str = ""
+    # Lines shown under the item and never part of the digest: for an
+    # instruction file, what it changes against RACT's own text.
+    shown: tuple[str, ...] = ()
 
     def line(self) -> str:
         """The item as the operator reads it: every character visible.
@@ -58,12 +64,22 @@ class TrustItem:
         sees that they were there, and the text is never cut. The digest is
         taken over the raw fields, not this line.
         """
-        return f"{self.kind} {visible(self.name)}: {visible(self.detail)}"
+        name = visible(self.name, backslashes=True)
+        return f"{self.kind} {name}: {visible(self.detail, backslashes=True)}"
 
 
 # The escaped, visible form for the trust prompt now lives in session_events,
 # shared with the other screens that show repository and server text (L-141).
 visible = visible_text
+
+
+def listing(items: list[TrustItem]) -> str:
+    """The items as the trust prompt lists them, each extra line escaped."""
+    lines: list[str] = []
+    for item in items:
+        lines.append(f"  {item.line()}")
+        lines.extend(f"      {visible(extra)}" for extra in item.shown)
+    return "\n".join(lines)
 
 
 # A repository's config is hostile input: read with a size cap, and the parse
@@ -198,6 +214,7 @@ def trust_items(
             )
         )
     items.extend(_mcp_items(config))
+    items.extend(instruction_items(root, config))
     providers = config.get("providers")
     if providers is not None and not isinstance(providers, dict):
         items.append(_refused_section("providers"))
@@ -277,7 +294,56 @@ def trust_items(
             TrustItem("network", "web retrieval", str(retrieval.get("endpoint", "")))
         )
     items.extend(_ship_items(root))
-    return items
+    return [_hidden_refused(item) for item in items]
+
+
+def _hidden_refused(item: TrustItem) -> TrustItem:
+    """The item, refused when its name or detail holds a direction or tag character.
+
+    V7-R05: such a character can make the line the operator reads differ
+    from what runs or what a model reads. The item is listed escaped and
+    keeps the repository untrusted; other hidden characters are shown
+    escaped by ``line``.
+    """
+    if item.refused:
+        return item
+    for field_name, text in (
+        ("name", item.name),
+        ("detail", item.detail),
+        # An instruction file's own lines: refused, never approvable.
+        ("text", "\n".join(item.shown)),
+    ):
+        why = _refusal_words(text)
+        if why is not None:
+            return TrustItem(
+                item.kind,
+                item.name,
+                f"{item.detail} (refused: its {field_name} is untrusted text: {why})",
+                refused=True,
+                covers=item.covers,
+                shown=item.shown,
+            )
+    return item
+
+
+def _refusal_words(text: str) -> str | None:
+    """Why *text* is refused for a direction or tag character, in words with no escape.
+
+    ``hidden_text.refusal`` writes the character as an escape; the item's
+    line escapes its text once more, which would show it doubled. Here the
+    character is named as U+XXXX, so the line shows it once.
+    """
+    if hidden_text.refusal(text) is None:
+        return None
+    for index, code, _kind in hidden_text.scan(text, tabs=False):
+        if code in hidden_text.BIDI or code in hidden_text.TAGS:
+            what = (
+                hidden_text.BIDI_KIND
+                if code in hidden_text.BIDI
+                else hidden_text.TAG_KIND
+            )
+            return f"it holds {what} (U+{code:04X}) at character {index + 1}"
+    return "it holds a direction or tag character"
 
 
 def _refused_section(key: str) -> TrustItem:
@@ -371,6 +437,173 @@ def _mcp_items(config: dict[str, Any]) -> list[TrustItem]:
             continue
         items.append(TrustItem("mcp", name, spec.trust_detail(), covers=covers))
     return items
+
+
+MAX_INSTRUCTION_BYTES = 64 * 1024
+
+
+def _short_digest(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _plain_lines(data: bytes) -> list[str]:
+    return data.decode("utf-8", "replace").replace("\r\n", "\n").split("\n")
+
+
+def _changed_lines(ours: bytes, theirs: bytes) -> tuple[str, ...]:
+    """What *theirs* changes against *ours*, as unified diff lines (never cut)."""
+    import difflib  # noqa: PLC0415
+
+    return tuple(
+        line.rstrip("\n")
+        for line in difflib.unified_diff(
+            _plain_lines(ours),
+            _plain_lines(theirs),
+            fromfile="built-in",
+            tofile="repository",
+            lineterm="",
+            n=1,
+        )
+    )
+
+
+def default_planning_prompt() -> bytes:
+    """The planning prompt RACT ships; a repository copy of it carries nothing new."""
+    from importlib import resources  # noqa: PLC0415
+
+    return (resources.files("ract") / "default_prompts" / "manager.txt").read_bytes()
+
+
+def _plain_folder_name(value: Any) -> bool:
+    return (
+        isinstance(value, str)
+        and 0 < len(value) <= 128
+        and value not in (".", "..")
+        and not any(sep in value for sep in ("/", "\\", ":", "\x00"))
+        and value == value.strip()
+    )
+
+
+def planning_prompt_refusal(root: Path | str, config: dict[str, Any]) -> str | None:
+    """Why the repository's planning prompt is never used, or None when it may be.
+
+    ``prompts_dir`` must be one plain folder name inside the repository, and
+    the prompt a regular file of at most 64 KiB whose real place is inside
+    the repository. A prompt that fails is not used, trusted or not: RACT's
+    own prompt is used instead, and the rest of the repository's trust is not
+    held up by it. No prompt at all is None (nothing to refuse).
+    """
+    prompts_dir = config.get("prompts_dir", "prompts")
+    if not _plain_folder_name(prompts_dir):
+        return "prompts_dir is not one plain folder name inside the repository"
+    path = Path(root) / prompts_dir / "manager.txt"
+    if not os.path.lexists(path):
+        return None
+    try:
+        data = read_untrusted(path, root=root, max_bytes=MAX_INSTRUCTION_BYTES)
+    except UntrustedFileRefused as exc:
+        return f"{prompts_dir}/manager.txt {exc.reason}"
+    # A direction or tag character (legitimate in some scripts) drops only
+    # the prompt, never the trust of the repository's other items.
+    why = hidden_text.refusal((data or b"").decode("utf-8", "replace"))
+    if why is not None:
+        return f"{prompts_dir}/manager.txt is untrusted text: {why}"
+    return None
+
+
+def planning_prompt_item(root: Path | str, config: dict[str, Any]) -> TrustItem | None:
+    """The repository's planning prompt as a trust item, or None when it adds nothing.
+
+    LR:: The planning prompt is read from ``<prompts_dir>/manager.txt`` next
+    to the config and becomes the model's instructions. A cloned repository
+    chose those words, and they reached the model before anyone was asked.
+    Now a prompt that differs from RACT's own (line endings aside) is an
+    instruction item: it is used only when the repository is trusted or the
+    operator answered run once, and a change makes the repository untrusted
+    again. The prompt lists what it changes against RACT's own text, escaped.
+    A missing prompt, or a copy of RACT's own, is no item. A prompt RACT
+    will not use at all (see ``planning_prompt_refusal``) is no item either:
+    it never reaches the model, so it does not hold up the rest of trust.
+    """
+    if planning_prompt_refusal(root, config) is not None:
+        return None
+    prompts_dir = config.get("prompts_dir", "prompts")
+    path = Path(root) / prompts_dir / "manager.txt"
+    shown_path = f"{prompts_dir}/manager.txt"
+    try:
+        data = read_untrusted(path, root=root, max_bytes=MAX_INSTRUCTION_BYTES)
+    except UntrustedFileRefused:
+        return None
+    if data is None:
+        return None
+    ours = default_planning_prompt()
+    if data.replace(b"\r\n", b"\n") == ours.replace(b"\r\n", b"\n"):
+        return None
+    sha = _short_digest(data)
+    return TrustItem(
+        "instruction",
+        "planning prompt",
+        f"{shown_path} replaces RACT's planning prompt (sha256 {sha})",
+        covers=sha,
+        shown=_changed_lines(ours, data),
+    )
+
+
+def _skill_item(root: Path, config: dict[str, Any]) -> TrustItem | None:
+    """The skill the config names, as an instruction item covering its file bytes."""
+    name = config.get("skill")
+    if name is None or name is False or name == "":
+        return None
+    if (
+        not isinstance(name, str)
+        or name != Path(name).name
+        or name.startswith(".")
+        or len(name) > 128
+    ):
+        return TrustItem(
+            "instruction",
+            "skill",
+            "(refused: skill is not one plain name)",
+            refused=True,
+        )
+    path = root / ".ract" / "skills" / f"{name}.json"
+    shown_path = f".ract/skills/{name}.json"
+    if not os.path.lexists(path):
+        return None
+    try:
+        data = read_untrusted(path, max_bytes=MAX_INSTRUCTION_BYTES)
+    except UntrustedFileRefused as exc:
+        return TrustItem(
+            "instruction",
+            f"skill {name}",
+            f"{shown_path} (not read: {exc.reason})",
+            refused=True,
+        )
+    if data is None:
+        return None
+    if hidden_text.refusal(data.decode("utf-8", "replace")) is not None:
+        # The skill is refused where it would be used (harness.skill_text):
+        # it is dropped, and the repository's other items are not held up.
+        return None
+    sha = _short_digest(data)
+    return TrustItem(
+        "instruction",
+        f"skill {name}",
+        f"{shown_path} is added to every planning request (sha256 {sha})",
+        covers=sha,
+        shown=_changed_lines(b"", data),
+    )
+
+
+def instruction_items(root: Path | str, config: dict[str, Any]) -> list[TrustItem]:
+    """Repository files whose words RACT would put in front of the model.
+
+    The planning prompt when it is not RACT's own, and the skill the config
+    names. Each item covers the file's bytes, so a change asks again.
+    """
+    root = Path(root)
+    items = [planning_prompt_item(root, config), _skill_item(root, config)]
+    return [item for item in items if item is not None]
 
 
 def _ship_items(root: Path) -> list[TrustItem]:
@@ -471,6 +704,16 @@ def _store_key(root: Path | str, config_path: Path | str | None = None) -> str:
     if config_path is None or _is_default_config(root, config_path):
         return key
     return f"{key}|{os.path.normcase(os.path.realpath(config_path))}"
+
+
+def record_key(root: Path | str, config_path: Path | str | None = None) -> str:
+    """The key of this repository's trust record (and of its approved tool definitions)."""
+    return _store_key(root, config_path)
+
+
+def mcp_entry_digests(config: dict[str, Any]) -> dict[str, str]:
+    """Each readable MCP server entry's digest, by server name, as the trust digest covers it."""
+    return {item.name: item.covers for item in _mcp_items(config) if not item.refused}
 
 
 def trust_hint(root: Path | str, config_path: Path | str | None = None) -> str:
@@ -584,9 +827,8 @@ def confirm_loop(
         return True
     print(what, file=sys.stderr, flush=True)
     if items:
-        listing = "\n".join(f"  {item.line()}" for item in items)
         print(
-            f"Trusting the repository also trusts:\n{listing}",
+            f"Trusting the repository also trusts:\n{listing(items)}",
             file=sys.stderr,
             flush=True,
         )
@@ -641,10 +883,15 @@ def trust(
 
 
 def untrust(root: Path | str, *, config_path: Path | str | None = None) -> bool:
+    from ract import mcp_tool_pins  # noqa: PLC0415
+
     store = _read_store()
-    removed = store.pop(_store_key(root, config_path), None) is not None
+    key = _store_key(root, config_path)
+    removed = store.pop(key, None) is not None
     if removed:
         _write_store(store)
+    # The tool definitions approved with this trust go with it.
+    mcp_tool_pins.forget(key)
     return removed
 
 
@@ -668,10 +915,9 @@ def decide(
     if not items or is_trusted(root, config_path=config_path):
         return True
     if refused_items(items):
-        listing = "\n".join(f"  {item.line()}" for item in items)
         print(
             "note: RACT could not read or check everything this repository asks "
-            f"it to run, so it runs none of it this run:\n{listing}",
+            f"it to run, so it runs none of it this run:\n{listing(items)}",
             file=sys.stderr,
             flush=True,
         )
@@ -737,11 +983,11 @@ def _ask(
     config_path: Path | str | None = None,
 ) -> bool:
     shown = digest(root, items, config_path=config_path)
-    listing = "\n".join(f"  {item.line()}" for item in items)
+    listed = listing(items)
     if not interactive:
         print(
             "note: this repository is not trusted, so RACT does not run its own "
-            f"commands or contact its endpoints this run:\n{listing}\n"
+            f"commands or contact its endpoints this run:\n{listed}\n"
             f"  To allow them: {trust_hint(root, config_path)}",
             file=sys.stderr,
             flush=True,
@@ -749,7 +995,7 @@ def _ask(
         return False
     print(
         "This repository asks RACT to run or contact:\n"
-        f"{listing}\n"
+        f"{listed}\n"
         "They come from the repository's own files, not from you.",
         file=sys.stderr,
         flush=True,

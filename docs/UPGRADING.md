@@ -33,6 +33,19 @@ git tag, with the fake model server; nothing is installed.
   passphrase, and every `ract policy` command acts on the folder that holds
   `ract.yaml` (or the git root), named on its first line.
 - `max_mode: unrestricted` in `.ract/policy.yaml` is refused at load.
+- A planning prompt (`prompts/manager.txt`) that differs from RACT's own, and
+  the skill `ract.yaml` names, are now trust items: until the repository is
+  trusted, RACT's own prompt is used and no skill is added, and a change to
+  either asks again. A copy of RACT's own prompt needs nothing.
+- `prompts_dir` in `ract.yaml` must now be one folder name inside the
+  repository. A path such as `config/prompts` or `../prompts` is refused:
+  RACT's own planning prompt is used instead and one line says so. Move the
+  prompt into a folder at the top of the repository, such as `prompts/`.
+- An MCP tool is offered and callable only once its definition is approved
+  at a terminal (`ract mcp list` shows the first listing in full and later
+  changes as a diff); a headless run refuses unapproved tools. An MCP tool call in a run with no step approval at all
+  (`ract -p --accept-edits`, a session that accepts edits) is asked about at
+  a terminal and refused where nobody can be asked; `--yolo` still approves.
 - A turn that changes files says `signed` only when each changed file's
   Rootknot verifies; on Linux with bubblewrap, a tier-3 command runs inside
   it, and `ract doctor --sandbox` says so.

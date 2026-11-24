@@ -2306,6 +2306,51 @@ class Executor:
             self._open_step = None
         return result
 
+    def _ask_for_tool_call(self, step: Step, index: int) -> Rooted[Any] | None:
+        """A refusal unless a person approves this MCP tool call now; None to run it.
+
+        LR:: The MCP specification asks for a person in the loop on every
+        tool call. A run with no step approval at all (``-p --accept-edits``,
+        a session that accepts edits) ran a model-chosen tool call with
+        nobody asked: accepting file edits is not approving a call to an
+        outside server. Such a call is now asked about at a real terminal,
+        with its name and arguments shown escaped, and refused where nobody
+        can be asked. Nothing the server says about the tool (its
+        annotations) is read here or anywhere else; ``--yolo`` is the
+        operator's own approval of every step.
+        """
+        import shutil  # noqa: PLC0415
+
+        from ract import hook_system  # noqa: PLC0415
+        from ract.approval_callback import tool_call_lines  # noqa: PLC0415
+        from ract.session_events import screen_text  # noqa: PLC0415
+
+        call = step.tool_call or {}
+        name = screen_text(str(call.get("name", "")))
+        width = max(shutil.get_terminal_size((80, 24)).columns - 1, 20)
+        # The whole call is in the question, wrapped and never cut.
+        shown = "\n".join(tool_call_lines(call, width))
+        ask = self.policy_question or hook_system.ask_operator
+        answer = ask(f"{shown}\nRun this MCP tool call? [y/N] ")
+        if answer is True:
+            return None
+        return Rooted(
+            value=None,
+            assumption=f"Step {self._shown(index)} is approved before execution.",
+            confidence=0.0,
+            provenance=[f"executor.step:{index}"],
+            error=(
+                f"MCP tool call {name} not approved"
+                + (
+                    ": nobody could be asked in this run (run it at a terminal, "
+                    "or pass --yolo to approve every step yourself)"
+                    if answer is None
+                    else ""
+                )
+            ),
+            hint="approval",
+        )
+
     def _shown(self, index: int) -> int:
         """The step's number in the whole plan, for messages (B-073).
 
@@ -2485,7 +2530,6 @@ class Executor:
                     ),
                     hint="approval",
                 )
-
             # Threat-model tier check: every workspace-mutating action passes
             # through the same authorization chokepoint, including MCP tool calls.
             if self.project_dir is not None:
@@ -2591,6 +2635,11 @@ class Executor:
                         error="Tool-call step is missing 'name'.",
                         hint="mcp",
                     )
+                if approval_callback is None:
+                    # No step approval ran: a person approves this call now.
+                    refused_call = self._ask_for_tool_call(step, index)
+                    if refused_call is not None:
+                        return refused_call
                 # v0.5.1 wiring module_03 (Lens C C-01) migration:
                 # every MCP tool_call routes through the substrate
                 # loop's four-gate chokepoint when a loop is wired.

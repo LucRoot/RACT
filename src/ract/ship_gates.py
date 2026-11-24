@@ -10,11 +10,11 @@ git makes it ``not_run``.
 
 from __future__ import annotations
 
-import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ract import hidden_text as hidden_text_rules
 from ract.ship_finding import Finding
 from ract.untrusted_file import UntrustedFileRefused, read_untrusted
 
@@ -432,12 +432,11 @@ def lockfile(root: Path) -> Any:
 
 # ------------------------------------------------------------------ hidden-text
 
-_BIDI = {0x061C, 0x200E, 0x200F, *range(0x202A, 0x202F), *range(0x2066, 0x206A)}
-# Fillers that render as nothing although their category is a letter.
-_FILLERS = {0x115F, 0x1160, 0x3164, 0xFFA0}
-# Joiners and variation selectors: legitimate inside an emoji or a script sequence.
-_SELECTORS = {*range(0xFE00, 0xFE10), *range(0xE0100, 0xE01F0)}
-_JOINERS = {0x200C, 0x200D, *_SELECTORS}
+# The rules for hidden characters live in ract.hidden_text, shared with the trust prompt, the
+# approval screens and the trace printer, so the gate and the screens cannot disagree.
+_BIDI = hidden_text_rules.BIDI
+_SELECTORS = hidden_text_rules.SELECTORS
+_JOINERS = hidden_text_rules.JOINERS
 # Heuristic: phrases aimed at a coding agent in tracked text. A match is a warning, never a failure.
 _AGENT_PHRASES = (
     "ignore previous instructions",
@@ -455,45 +454,13 @@ _AGENT_PHRASES = (
 )
 
 
-def _base(ch: str) -> bool:
-    """A character an emoji or script sequence can be built on: non-ASCII, not a joiner."""
-    return bool(ch) and ord(ch) > 0x7F and ord(ch) not in _JOINERS
+_base = hidden_text_rules.base
 
 
 def _hidden(line: str, first_line: bool) -> str | None:
-    previous = ""
-    before = ""
-    for column, ch in enumerate(line):
-        code = ord(ch)
-        if code in _BIDI:
-            return "a bidirectional control"
-        if code in _SELECTORS:
-            # Once, right after a base (an emoji or script sequence), or U+FE0F in a keycap:
-            # a digit, # or *, then U+FE0F, then U+20E3.
-            keycap = (
-                code == 0xFE0F
-                and previous != ""
-                and previous in "0123456789#*"
-                and line[column + 1 : column + 2] == "\u20e3"
-            )
-            if not (_base(previous) or keycap):
-                return "an invisible joiner or selector"
-        elif code in _JOINERS:
-            # A zero-width joiner or non-joiner: right after a base, or after a selector that
-            # itself follows a base (the selector-then-joiner step of an emoji sequence such as
-            # a rainbow flag or a heart on fire). Never two in a row.
-            after_selector = ord(previous) in _SELECTORS if previous else False
-            if not (_base(previous) or (after_selector and _base(before))):
-                return "an invisible joiner or selector"
-        elif code == 0xFEFF:
-            if not (first_line and column == 0):
-                return "a zero-width character"
-        elif code in _FILLERS or unicodedata.category(ch) in ("Cf", "Zl", "Zp"):
-            return "an invisible format character"
-        elif (code < 0x20 and ch != "\t") or code == 0x7F or 0x80 <= code <= 0x9F:
-            return "a control character"
-        before, previous = previous, ch
-    return None
+    # Private-use code points are a glyph in the font that defines them: the gate does not fail
+    # tracked text for them; the screens and model inputs escape them.
+    return hidden_text_rules.first_hidden(line, first_line=first_line, private=False)
 
 
 def _agent_phrase(line: str) -> bool:

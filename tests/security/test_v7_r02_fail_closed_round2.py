@@ -207,7 +207,7 @@ def test_a_stdio_mcp_answer_past_the_cap_stops_the_server(
 ) -> None:
     flood = (
         "import sys, time; "
-        "sys.stdout.write('x' * (6 * 1024 * 1024)); sys.stdout.flush(); time.sleep(60)"
+        "sys.stdout.write('x' * (9 * 1024 * 1024)); sys.stdout.flush(); time.sleep(60)"
     )
     client = StdioMcpClient(sys.executable, ["-c", flood])
     registry = McpToolRegistry()
@@ -215,7 +215,7 @@ def test_a_stdio_mcp_answer_past_the_cap_stops_the_server(
     started = time.monotonic()
     result = registry.call_tool("srv/echo", {})
     assert time.monotonic() - started < 20
-    assert not result.is_ok() and "larger than" in (result.error or "")
+    assert not result.is_ok() and "is not read" in (result.error or "")
 
 
 # --------------------------------------------------------- MCP ids (P1-b)
@@ -264,15 +264,15 @@ def test_an_sse_answer_past_the_cap_is_not_read_on(
     chunks: list[int] = []
 
     def endless() -> Iterator[bytes]:
-        for index in range(12):
+        for index in range(20):
             chunks.append(index)
             yield b"x" * (1024 * 1024)
 
     registry = McpToolRegistry()
     registry.register("srv", _sse(endless()))
     result = registry.call_tool("srv/echo", {})
-    assert not result.is_ok() and "larger than" in (result.error or "")
-    assert len(chunks) <= 6
+    assert not result.is_ok() and "is not read" in (result.error or "")
+    assert len(chunks) <= 10
 
 
 def test_an_sse_stream_with_no_result_says_so(
@@ -281,7 +281,7 @@ def test_an_sse_stream_with_no_result_says_so(
     registry = McpToolRegistry()
     registry.register("srv", _sse(b": keep-alive\n\n"))
     result = registry.call_tool("srv/echo", {})
-    assert not result.is_ok() and "without a result" in (result.error or "")
+    assert not result.is_ok() and "no response to the request" in (result.error or "")
 
 
 # ------------------------------------------------- observer hooks (P1-d)
