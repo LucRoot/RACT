@@ -28,6 +28,8 @@ RUN_ID = "ab" * 16
 LABEL = "r-0042"
 STEP_1, STEP_2 = bytes.fromhex("11" * 16), bytes.fromhex("22" * 16)
 EDIT_DIGEST = "9b1c3e5f7a20" + "0" * 52
+PLAN_PREFIX = "5d07c41e9a83" + "1" * 52
+EDIT_PREFIX = "c3a9f0b27d16" + "2" * 52
 
 
 def _write_sample_run(path: Path) -> None:
@@ -38,6 +40,8 @@ def _write_sample_run(path: Path) -> None:
     writer = JsonlEventWriter(path, run_id=bytes.fromhex(RUN_ID))
     writer.emit("run.started", {"intent": "add a test"})
     writer.emit("step.started", {}, step_id=STEP_1)
+    # V7-R18: each request's prefix digest, recorded just before it.
+    writer.emit("context.assembled", {"items": [], "prefix_digest": PLAN_PREFIX})
     writer.emit(
         "model.request",
         {
@@ -53,6 +57,7 @@ def _write_sample_run(path: Path) -> None:
     writer.emit("step.committed", {}, step_id=STEP_1)
     writer.emit("step.started", {}, step_id=STEP_2)
     for attempt, digest in ((1, EDIT_DIGEST), (2, "7" * 64)):
+        writer.emit("context.assembled", {"items": [], "prefix_digest": EDIT_PREFIX})
         writer.emit(
             "model.request",
             {
@@ -360,6 +365,12 @@ def test_json_is_one_document_with_the_same_facts_and_full_digests(
     assert [r["step"] for r in document["requests"]] == [1, 2, 2]
     assert [r["request_digest"] for r in document["requests"]][1] == EDIT_DIGEST
     assert [g["tier"] for g in document["gate_decisions"]] == ["tier 1", "tier 3"]
+    assert [r["prefix"] for r in document["requests"]] == [
+        "first",
+        "changed",
+        "unchanged",
+    ]
+    assert document["requests"][2]["prefix_digest"] == EDIT_PREFIX
 
 
 def test_control_characters_show_as_escapes(tmp_path: Path) -> None:

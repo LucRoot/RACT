@@ -12,6 +12,17 @@ requests by purpose
   plan   1 request   1,204 in / 88 out tokens
   edit   2 requests  1,470 in / 210 out tokens
 
+prompt prefix
+  1  step 1  plan   digest 5d07c41e9a83
+     first for this model
+  2  step 2  edit   digest c3a9f0b27d16
+     prefix changed
+  3  step 2  edit   digest c3a9f0b27d16
+     prefix unchanged
+  unchanged: the same system text and tools as the last
+  request to the same model. The trace holds no provider
+  cache counts, so a cache hit is not shown.
+
 gate decisions
   step 2  write  src/sample.py
           tier 1, allowed by policy

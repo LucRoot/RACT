@@ -467,8 +467,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the claim is recorded, not even a digest. It
   changes nothing about whether the step is done. When the
   trace cannot take it, the review prints why and carries on.
+- `ract trace inspect` has a `prompt prefix` section. Each
+  request shows the first 12 characters of the
+  `prefix_digest` its `context.assembled` recorded (a digest
+  of the system text and the tool schemas), and whether the
+  prefix is unchanged from the last request to the same
+  provider and model: `first for this model`,
+  `prefix unchanged`, `prefix changed`, or
+  `prefix not recorded` for a log written before the field.
+  `--json` gives each request `prefix_digest` and `prefix`.
+  The trace holds no provider cache counts, so the screen
+  never says a request was cached and says so under the rows.
 
 ### Changed
+
+- A step request now puts the project context and the
+  target file before the operator's notes typed during the
+  turn, and the notes just before the task. The text sent
+  is the same; only its order changed, so the part that
+  stays the same from turn to turn comes first.
 
 - A tier-2 tool call, and the executor's own tier-2 file
   write, runs only when the approval answer is exactly

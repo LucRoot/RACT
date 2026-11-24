@@ -212,8 +212,10 @@ def test_a_large_trace_is_assembled_and_drawn_in_linear_time() -> None:
     assert elapsed < 20, elapsed
     assert len(view.steps) == n
     # Capped: every section shows at most the row limit and says how many it left out.
-    assert len(lines) < 3 * MAX_SCREEN_ROWS + 100
+    # Four capped sections: steps, purposes, prompt prefix (V7-R18), gates.
+    assert len(lines) < 4 * MAX_SCREEN_ROWS + 100
     assert any(f"{n - MAX_SCREEN_ROWS:,} more steps" in line for line in lines)
+    assert any(f"{n - MAX_SCREEN_ROWS:,} more requests" in line for line in lines)
     assert any("more gate decisions" in line for line in lines)
 
 

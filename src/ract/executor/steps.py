@@ -1263,11 +1263,14 @@ class Executor:
                 "\nThis file already exists and your answer replaces it. "
                 "Return the complete updated file, not a diff or a fragment."
             )
+        # V7-R18: stable parts first, so a provider can reuse the prefix. The
+        # operator's notes change from turn to turn: they go after the project
+        # context and the target file, just ahead of the task.
+        user_content = with_operator_notes(user_content, turn_context.queued_notes())
         if target_block:
             user_content = f"{target_block}\n\n{user_content}"
         if context:
             user_content = f"{context}\n\n{user_content}"
-        user_content = with_operator_notes(user_content, turn_context.queued_notes())
         messages = [
             {
                 "role": "system",
