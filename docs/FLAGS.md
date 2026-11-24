@@ -57,6 +57,7 @@ Each flag is listed once, with the first command that accepts it and the first l
 | `--fingerprint-file` | `ract manifest` | Path to a JSON receipt from which to extract the run fingerprint. |
 | `--force` | `ract redo` | also overwrite files that changed after RACT wrote them |
 | `--format` | `ract report` | Output format (default: text). |
+| `--from` | `ract mcp` | The editor MCP file import reads. |
 | `--guided` | `ract policy` | propose, explain and sign a first grant |
 | `--help` | `ract` | show this help message and exit |
 | `--history` | `ract rot baseline` | History JSONL path. |

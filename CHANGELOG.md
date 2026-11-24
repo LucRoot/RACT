@@ -59,6 +59,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   socket. `ract mcp config --target claude|cursor|vscode` prints the
   block that starts it, with absolute paths, and writes nothing. See
   docs/MCP_CONFORMANCE.md.
+- `ract mcp import --from <file>`: reads one editor MCP file
+  (`mcpServers` or `servers`, the formats `ract mcp config`
+  prints) and prints its entries as a diff against `mcp_servers`
+  in ract.yaml. The file is read capped at 64 KiB, a link is
+  refused, it is parsed in the bounded child, and a name given
+  twice refuses it. An entry is refused when it uses `${...}`,
+  has a key or type RACT does not read, is an sse server whose
+  address is not http or https with a host, or fails the
+  `mcp_servers` check. It refuses values that look like secrets
+  by name or by pattern; it cannot catch every secret. The name
+  rule reads word segments, so `TOKENIZERS_PARALLELISM` or
+  `SESSION_DIR` imports and `PGPASSWORD` does not. The diff masks
+  secrets already in ract.yaml by the same name rule and by
+  pattern, and shows the exact blocks before the last question.
+  Nothing is written without a person at a terminal; headless it exits 1 and says why. Replacing a
+  server needs its name typed. A minimal `permissions`
+  declaration is written only on a yes; without one the server
+  is not started. The rest of ract.yaml keeps its bytes, or
+  nothing is written. The new servers are untrusted until
+  `ract trust`. A server, env or declared name that ends in a
+  newline is now refused in ract.yaml too.
 - Protected files and a locked check. Paths are judged the way the file system reads them (links,
   `.`, `..`, repeated slashes and, on Windows, trailing dots and spaces folded). Changing, moving or
   deleting a test file that exists is tier 2, and so is any write to CI configuration (everything

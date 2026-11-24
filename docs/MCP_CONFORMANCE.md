@@ -217,3 +217,96 @@ instead.
 The file names and keys were read on 2026-11-23 in each editor's own
 documentation for stdio servers. `ract mcp config` prints only the
 project block; it never writes either file.
+
+## Importing an editor's servers: `ract mcp import`
+
+`ract mcp import --from <file> --config <project>/ract.yaml` reads the
+one file it is given, in the formats in the table above: `mcpServers`
+in `.mcp.json` and `.cursor/mcp.json`, `servers` in `.vscode/mcp.json`.
+It never looks for a file itself. It prints each entry as a diff
+against the `mcp_servers` section of ract.yaml, then writes only what a
+person at a terminal confirms.
+
+The file is read as hostile input. A link is refused, and so is a file
+in the project whose real place is outside it, also when the project
+itself is reached through a link or junction. A file over 64 KiB, a
+file that is not UTF-8, that is not plain JSON (comments and trailing
+commas are not read), that gives a name twice, that holds both keys or
+neither, or that lists more than 32 servers is refused whole.
+
+Each entry is mapped to the `mcp_servers` schema and checked by the
+same code that checks ract.yaml. An entry is refused, with the reason
+in the diff, when:
+
+- it has a key other than `type`, `command`, `args`, `env`, `cwd`,
+  `url`, `headers` and `timeout` (for example `envFile`);
+- its type is not `stdio` or `sse`, or it has a `url` and no type;
+- it is an `sse` server whose address is not `http` or `https` with a
+  host;
+- its name is not a plain name, or a string in it holds a control or
+  invisible character;
+- it uses `${...}` anywhere RACT would pass it on as written; RACT
+  does not expand it;
+- it holds a value that looks like a secret, by name or by pattern.
+  The name rule splits a name into word segments (on `_`, `-`, other
+  punctuation and case changes). A name is a credential's when a
+  segment is, or ends in, pass, passwd, password, passphrase, passcode,
+  pwd, secret, token, key, auth, cookie, credential or session (or their
+  plural), unless its last segment is name, file, path, dir,
+  parallelism or another word that names a reference (such as id, url
+  or env). So `PGPASSWORD`, `API_KEY` and `SESSION_SECRET` are refused,
+  and `TOKENIZERS_PARALLELISM`, `GIT_AUTHOR_NAME`, `SESSION_DIR` and
+  `--key-file` are not. In `env` and `headers` a literal value with
+  such a name is refused, and so is any `Authorization`,
+  `Proxy-Authorization` or `Cookie` header and any header name that is
+  not ASCII. A `name=value` pair inside a value (a connection string,
+  an options string) whose name passes the rule is refused, in `env`,
+  `headers`, `args`, `command` and `cwd`. A `url` with a user part, a
+  query string or a fragment is refused. In `args`, the value of an
+  option with such a name, the value of `-p` unless it is a port (digits
+  and colons), a credential header given to `--header` or `-H`, the same
+  two written joined (`-pVALUE`, `-HName: value`), and `user:password@`
+  are refused. RACT's secret patterns are run on the `env`, `headers`,
+  `command`, `cwd` and `url` values and on each argument, alone and
+  joined to the next one. The value is never shown. For an `env` value
+  the reason says to write `${NAME}` instead. It cannot catch every
+  secret: a value with no telling name or shape passes;
+- the schema check refuses it, for example an `env` name that can load
+  code into the process.
+
+An `env` value that is exactly `${NAME}` (or `${env:NAME}`) for its own
+name is not copied. The name becomes one the server receives from your
+environment once it is declared under `permissions` `env`.
+
+Editor files have no `permissions`, and RACT does not start a server
+without them. The diff says so. RACT then shows a minimal declaration
+for each server (`executes: true` and the `env` names for a stdio
+server, the address's host under `network` for an sse server) and
+writes it only if you answer yes.
+
+Lines the diff shows, from ract.yaml or from the file, are masked
+first: the value of a `key: value` line whose key passes the name rule
+or is a credential header is replaced by `[redacted]`, and RACT's
+secret patterns run on every line, so a secret already in ract.yaml is
+shown masked when its name or shape gives it away. Before the last
+question the diff shows the exact blocks that will be written, with
+any declaration.
+
+A server whose name is already in ract.yaml is replaced only when you
+type its name; any other answer keeps the old one. Without a terminal
+the diff is printed and nothing is written; the command exits 1 and
+says why. It has no `--json` output.
+
+ract.yaml is edited as text. New entries go after the last entry of the
+`mcp_servers` section, a replaced entry's lines are swapped, and a
+missing section is added at the end; every other byte stays, newlines
+included. If the section is written in a form RACT cannot add to that
+way (a one-line mapping, for example), or the result does not read back
+as exactly the old config with these servers set, nothing is written.
+If ract.yaml changed after the diff was shown, nothing is written.
+
+A written server changes the repository's trust digest, so the
+repository is untrusted, its old servers with the new, until you run
+`ract trust` again. Until then a run at a terminal asks before it starts
+them (run once, trust, or skip), and a run without one skips them
+unless it is given `--trust-project`.

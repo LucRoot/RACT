@@ -24,7 +24,15 @@ from typing import Any
 PARSE_SECONDS = 5.0
 """The limit for one parse. An honest manifest or workflow file parses in milliseconds."""
 
-KINDS = ("toml", "json", "yaml", "yaml-config", "yaml-definition", "workflow-uses")
+KINDS = (
+    "toml",
+    "json",
+    "json-definition",
+    "yaml",
+    "yaml-config",
+    "yaml-definition",
+    "workflow-uses",
+)
 
 
 class Unparsed(Exception):
@@ -46,6 +54,8 @@ def parse(kind: str, text: str, *, seconds: float = PARSE_SECONDS) -> Any:
     could hold is refused before anything is built from it.
     ``yaml-definition`` is ``yaml-config`` that also refuses a key given twice
     in one mapping (a verifier adapter definition).
+    ``json-definition`` is ``json`` that also refuses a key given twice in
+    one object (an editor's MCP file read by ``ract mcp import``).
     ``workflow-uses`` returns ``[[value, line], ...]``, every ``uses`` key with a scalar value,
     sorted by line; a file that uses YAML aliases is refused (aliases are not followed).
     """
@@ -151,6 +161,16 @@ def unique_key_loader() -> Any:
     return UniqueKeys
 
 
+def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """One JSON object; a key given twice is refused, as ``json.loads`` keeps the last."""
+    seen: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in seen:
+            raise DuplicateKey(f"key {key[:64]!r} appears twice")
+        seen[key] = value
+    return seen
+
+
 def _yaml_config(text: str, loader_class: Any = None) -> Any:
     """One YAML document. Anchors are allowed; an expansion past the budget is refused.
 
@@ -213,6 +233,8 @@ def _child(kind: str, text: str) -> dict[str, Any]:
             return {"data": tomllib.loads(text)}
         if kind == "json":
             return {"data": json.loads(text)}
+        if kind == "json-definition":
+            return {"data": json.loads(text, object_pairs_hook=_unique_object)}
         if kind == "yaml":
             import yaml
 

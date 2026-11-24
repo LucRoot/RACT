@@ -300,6 +300,9 @@ ract run "commit the greeting tool" --config ract.yaml --mode git
 - `ract mcp config --target vscode`: print the block that lets an editor
   start `ract mcp serve`, a read-only evidence server over stdio (see
   docs/MCP_CONFORMANCE.md).
+- `ract mcp import --from .vscode/mcp.json`: show an editor's MCP
+  servers as a diff against ract.yaml and, at a terminal, write the
+  ones you confirm. They stay untrusted until `ract trust`.
 - `ract retrieval search <query>`: preview what context RACT retrieves before planning.
 - `ract diff apply --patch <path> [--dry-run]`: apply a unified-diff patch surgically.
 - `ract novelty scan [--json]`: preview compression-based novelty scores (local, no model call).
