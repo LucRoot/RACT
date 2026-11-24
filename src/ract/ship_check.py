@@ -11,7 +11,7 @@ invalid or untrusted or the usage is wrong.
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -31,6 +31,8 @@ class GateOutcome:
     word: str
     findings: tuple[Any, ...] = ()
     note: str = ""
+    # An adapter gate's network use: "used", "none" or "refused"; empty for the others.
+    network: str = ""
 
 
 @dataclass(frozen=True)
@@ -40,6 +42,7 @@ class GateResult:
     duration_ms: int
     findings: tuple[Any, ...] = ()
     note: str = ""
+    network: str = ""
 
 
 @dataclass
@@ -99,14 +102,22 @@ def run_check(
     gates: Mapping[str, BuiltinGate] | None = None,
     *,
     allow_commands: bool = True,
+    adapters: Any = None,
+    allow_network: Iterable[str] = (),
 ) -> CheckResult:
     """Run every gate of *manifest* in run order and record each one's word.
 
     A command gate runs only when *allow_commands* is true: the operator typed
     the ship command, and a command gate runs the project's own program, so it
     needs that second, explicit yes (ADR-0052 D6).
+
+    An adapter gate runs the verifier adapter of its id from *adapters* (a
+    ``ract.verifier_adapters.AdapterSet`` whose repository definitions the
+    caller has trusted); without one, only the built-in adapters are known.
+    *allow_network* names the adapters the operator let use the network.
     """
     registry = BUILTINS if gates is None else gates
+    allowed_network = frozenset(allow_network)
     result = CheckResult()
     for gate in manifest.ordered():
         started = time.monotonic()
@@ -118,6 +129,20 @@ def run_check(
                     "--allow-commands to run it"
                 ),
             )
+        elif (
+            gate.kind == "adapter"
+            and not allow_commands
+            and _from_repository(gate, adapters)
+        ):
+            outcome = GateOutcome(
+                "not_run",
+                note=(
+                    f"the gate {gate.id!r} runs a tool the repository's adapter "
+                    "definition names; pass --allow-commands to run it"
+                ),
+            )
+        elif gate.kind == "adapter":
+            outcome = _run_adapter(Path(root), gate, adapters, allowed_network)
         else:
             outcome = _run_gate(Path(root), gate, registry)
         result.results.append(
@@ -127,9 +152,51 @@ def run_check(
                 duration_ms=int((time.monotonic() - started) * 1000),
                 findings=outcome.findings,
                 note=outcome.note,
+                network=outcome.network,
             )
         )
     return result
+
+
+def _from_repository(gate: Gate, adapters: Any) -> bool:
+    """True unless the adapter gate's id is a built-in definition (package data).
+
+    A repository's definition runs a tool the repository chose, with
+    arguments it chose, so it needs --allow-commands like a command gate.
+    A gate whose adapter is not found at all is treated as the repository's.
+    """
+    if adapters is None:
+        from ract import verifier_adapters
+
+        return gate.id not in verifier_adapters.builtin_definitions()
+    return gate.id not in adapters.builtin
+
+
+def _run_adapter(
+    root: Path, gate: Gate, adapters: Any, allow_network: frozenset[str]
+) -> GateOutcome:
+    """An adapter gate, under the same budget and the same not_run rules as a built-in."""
+    from ract import verifier_adapters
+
+    _DEADLINE.append(time.monotonic() + GATE_SECONDS)
+    try:
+        chosen = adapters if adapters is not None else verifier_adapters.load_adapters()
+        outcome = verifier_adapters.run_adapter_gate(
+            root, gate.id, chosen, allow_network
+        )
+    except KeyboardInterrupt:
+        raise
+    except GateOutOfTime:
+        return GateOutcome("not_run", note=f"ran out of time ({GATE_SECONDS:.0f} s)")
+    except BaseException as exc:  # noqa: BLE001 -- a gate that could not run is not_run, never pass
+        return GateOutcome(
+            "not_run", note=f"the adapter could not run: {type(exc).__name__}"
+        )
+    finally:
+        _DEADLINE.pop()
+    if not isinstance(outcome, GateOutcome) or outcome.word not in WORDS:
+        return GateOutcome("not_run", note="the adapter gave no result word")
+    return outcome
 
 
 def _run_gate(

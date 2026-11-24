@@ -41,7 +41,7 @@ STORE_NAME = "trusted_repositories.json"
 class TrustItem:
     """One thing a repository asks RACT to run or contact."""
 
-    kind: str  # hook, mcp, command, network, env, ship, config
+    kind: str  # hook, mcp, command, network, env, ship, adapter, config
     name: str
     detail: str  # the exact command or endpoint, shown to the operator
     # True when RACT could not read or check the item: a repository with a
@@ -293,8 +293,31 @@ def trust_items(
         items.append(
             TrustItem("network", "web retrieval", str(retrieval.get("endpoint", "")))
         )
+    items.extend(adapter_items(root))
     items.extend(_ship_items(root))
     return [_hidden_refused(item) for item in items]
+
+
+def adapter_items(root: Path | str) -> list[TrustItem]:
+    """One item per verifier adapter definition in ``.ract/verifiers`` (V7-26).
+
+    Each covers the file's bytes, so any change asks again; a definition the
+    closed schema refuses is listed refused, never used.
+    """
+    from ract import verifier_adapters  # noqa: PLC0415
+
+    folder = Path(root).joinpath(*verifier_adapters.REPOSITORY_FOLDER)
+    if not os.path.lexists(folder):
+        return []
+    try:
+        builtin = verifier_adapters.builtin_definitions()
+    except verifier_adapters.AdapterError as exc:
+        return [TrustItem("adapter", "built-in", f"(refused: {exc})", refused=True)]
+    adapters = verifier_adapters.AdapterSet(
+        builtin=builtin,
+        repository=verifier_adapters.repository_definitions(root, builtin),
+    )
+    return adapters.trust_items()
 
 
 def _hidden_refused(item: TrustItem) -> TrustItem:
@@ -622,6 +645,42 @@ def _ship_items(root: Path) -> list[TrustItem]:
     if data is None:
         return []
     return [ship_item(manifest_digest(data))]
+
+
+def ship_check_allowed(root: Path | str, manifest_sha256: str) -> tuple[bool, Any]:
+    """Whether a ship check may run here, and the verifier adapters it may use.
+
+    The adapter definitions are read once; trust is decided on those bytes and
+    the manifest bytes the caller already holds, so a file swapped between the
+    read and the run cannot run. A refused item raises ValueError naming it.
+    """
+    from ract import verifier_adapters  # noqa: PLC0415
+
+    adapters = verifier_adapters.load_adapters(root)
+    items = [i for i in trust_items(root) if i.kind not in ("ship", "adapter")]
+    items.extend(_hidden_refused(item) for item in adapters.trust_items())
+    refused = refused_items(items)
+    if refused:
+        raise ValueError("; ".join(item.line() for item in refused))
+    return allowed_with(root, [*items, ship_item(manifest_sha256)]), adapters
+
+
+def adapter_set_trusted(root: Path | str, adapters: Any) -> bool:
+    """Whether the repository is trusted with exactly these adapter definitions.
+
+    *adapters* is the set the caller read once; its items take the place of
+    the definitions on disk, so the caller probes the bytes trust was decided
+    on, never a file swapped in after the decision.
+    """
+    every = trust_items(root)
+    rest = [i for i in every if i.kind not in ("adapter", "ship")]
+    ship = [i for i in every if i.kind == "ship"]
+    items = [*rest, *(_hidden_refused(i) for i in adapters.trust_items()), *ship]
+    if not items:
+        return True
+    if refused_items(items):
+        return False
+    return _read_store().get(_store_key(root)) == digest(root, items)
 
 
 def ship_item(manifest_sha256: str) -> TrustItem:

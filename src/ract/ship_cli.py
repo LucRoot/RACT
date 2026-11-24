@@ -95,6 +95,15 @@ def ship_command(argv: list[str], *, out: TextIO | None = None) -> int:
         action="store_true",
         help="run the manifest's command gates (they run the project's own program)",
     )
+    check.add_argument(
+        "--allow-network",
+        dest="allow_network",
+        action="append",
+        default=[],
+        metavar="ADAPTER",
+        help="let this verifier adapter use the network for this run (repeat for "
+        "more); --no-network wins",
+    )
     report_verb = verbs.add_parser(
         "report", help="Run the declared gates and write the evidence report."
     )
@@ -121,6 +130,15 @@ def ship_command(argv: list[str], *, out: TextIO | None = None) -> int:
         dest="allow_commands",
         action="store_true",
         help="run the manifest's command gates (they run the project's own program)",
+    )
+    report_verb.add_argument(
+        "--allow-network",
+        dest="allow_network",
+        action="append",
+        default=[],
+        metavar="ADAPTER",
+        help="let this verifier adapter use the network for this run (repeat for "
+        "more); --no-network wins",
     )
     approve_verb = verbs.add_parser(
         "approve", help="Record a person's approval of a report (terminal only)."
@@ -183,12 +201,14 @@ def ship_command(argv: list[str], *, out: TextIO | None = None) -> int:
                 trust_project=args.trust_project,
                 out=stream,
                 allow_commands=args.allow_commands,
+                allow_network=tuple(args.allow_network),
             )
         return check_project(
             root,
             trust_project=args.trust_project,
             out=stream,
             allow_commands=args.allow_commands,
+            allow_network=tuple(args.allow_network),
         )
     from ract.core.keys import _default_state_dir
     from ract import ship_report as report_module
@@ -232,6 +252,7 @@ def ship_command(argv: list[str], *, out: TextIO | None = None) -> int:
             out=stream,
             allow_commands=args.allow_commands,
             json_output=args.json_output,
+            allow_network=tuple(args.allow_network),
         )
         if outcome.returncode not in (0, 1):
             _refusal(outcome)
@@ -284,6 +305,7 @@ def check_project(
     out: TextIO,
     width: int | None = None,
     allow_commands: bool = True,
+    allow_network: tuple[str, ...] = (),
 ) -> int:
     """``ract ship check`` for the project at *root*; the exit code (ADR-0052 D3)."""
     from ract import trust
@@ -300,11 +322,7 @@ def check_project(
             trust.allow_for_this_process(root)
         # Trust is decided on the manifest bytes already read and parsed above, with
         # the other items read once: a file swapped between reads cannot run.
-        items = [i for i in trust.trust_items(root) if i.kind != "ship"]
-        refused = trust.refused_items(items)
-        if refused:
-            raise ValueError("; ".join(item.line() for item in refused))
-        allowed = trust.allowed_with(root, [*items, trust.ship_item(manifest.digest)])
+        allowed, adapters = trust.ship_check_allowed(root, manifest.digest)
     except Exception as exc:  # noqa: BLE001 -- a hostile ract.yaml or hook file: refused, exit 2
         return _manifest_refused(
             out,
@@ -321,7 +339,13 @@ def check_project(
             "`ract trust`, or pass --trust-project for this run",
             width,
         )
-    result = run_check(root, manifest, allow_commands=allow_commands)
+    result = run_check(
+        root,
+        manifest,
+        allow_commands=allow_commands,
+        adapters=adapters,
+        allow_network=allow_network,
+    )
     _print_check(out, root, manifest, result, width)
     return result.exit_code
 

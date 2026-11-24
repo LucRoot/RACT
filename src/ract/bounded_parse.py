@@ -24,7 +24,7 @@ from typing import Any
 PARSE_SECONDS = 5.0
 """The limit for one parse. An honest manifest or workflow file parses in milliseconds."""
 
-KINDS = ("toml", "json", "yaml", "yaml-config", "workflow-uses")
+KINDS = ("toml", "json", "yaml", "yaml-config", "yaml-definition", "workflow-uses")
 
 
 class Unparsed(Exception):
@@ -44,6 +44,8 @@ def parse(kind: str, text: str, *, seconds: float = PARSE_SECONDS) -> Any:
     ``yaml-config`` is the same load for a repository's config: anchors are
     allowed, and a file whose aliases would expand far past what its text
     could hold is refused before anything is built from it.
+    ``yaml-definition`` is ``yaml-config`` that also refuses a key given twice
+    in one mapping (a verifier adapter definition).
     ``workflow-uses`` returns ``[[value, line], ...]``, every ``uses`` key with a scalar value,
     sorted by line; a file that uses YAML aliases is refused (aliases are not followed).
     """
@@ -121,7 +123,35 @@ def _workflow_uses(text: str) -> list[list[Any]]:
 _EXPANSION_PER_CHAR = 4
 
 
-def _yaml_config(text: str) -> Any:
+class DuplicateKey(ValueError):
+    """A mapping gives one key twice; the message names the key and its line."""
+
+
+def unique_key_loader() -> Any:
+    """``yaml.SafeLoader`` that refuses a key given twice in one mapping.
+
+    ``safe_load`` keeps the last value silently, so a reader of the file
+    could see one value while the loader used another.
+    """
+    import yaml
+
+    class UniqueKeys(yaml.SafeLoader):
+        def construct_mapping(self, node: Any, deep: bool = False) -> Any:
+            seen: set[str] = set()
+            for key, _value in node.value:
+                if isinstance(key, yaml.ScalarNode):
+                    if key.value in seen:
+                        raise DuplicateKey(
+                            f"line {key.start_mark.line + 1}: key "
+                            f"{str(key.value)[:64]!r} appears twice"
+                        )
+                    seen.add(key.value)
+            return super().construct_mapping(node, deep=deep)
+
+    return UniqueKeys
+
+
+def _yaml_config(text: str, loader_class: Any = None) -> Any:
     """One YAML document. Anchors are allowed; an expansion past the budget is refused.
 
     The size each node would have once every alias is expanded is counted
@@ -132,7 +162,7 @@ def _yaml_config(text: str) -> Any:
     """
     import yaml
 
-    loader = yaml.SafeLoader(text)
+    loader = (loader_class or yaml.SafeLoader)(text)
     try:
         root = loader.get_single_node()
         if root is None:
@@ -187,11 +217,12 @@ def _child(kind: str, text: str) -> dict[str, Any]:
             import yaml
 
             return {"data": yaml.safe_load(text)}
-        if kind == "yaml-config":
+        if kind in ("yaml-config", "yaml-definition"):
             import yaml
 
+            loader_class = unique_key_loader() if kind == "yaml-definition" else None
             try:
-                return {"data": _yaml_config(text)}
+                return {"data": _yaml_config(text, loader_class)}
             except yaml.MarkedYAMLError as exc:
                 # The line, column and the parser's own words, never the text.
                 mark = exc.problem_mark
@@ -202,6 +233,8 @@ def _child(kind: str, text: str) -> dict[str, Any]:
         if kind == "workflow-uses":
             return {"data": _workflow_uses(text)}
         return {"error": f"unknown parse kind: {kind}"}
+    except DuplicateKey as exc:
+        return {"error": str(exc)}
     except ValueError as exc:
         # The two refusals of the walker are worded for the operator; parser errors by name.
         if str(exc) in (

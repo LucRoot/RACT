@@ -38,9 +38,9 @@ _GATE_KEYS = frozenset({"id", "phase", "kind", "blocking", "command"})
 # The keys every gate entry needs; only a command gate carries command.
 _GATE_REQUIRED = frozenset({"id", "phase", "kind", "blocking"})
 # Gate kinds whose card has not landed: named so the refusal says where they come from.
-_NOT_IN_THIS_BUILD = {
-    "adapter": "adapter gates are not in this build",
-}
+_NOT_IN_THIS_BUILD: dict[str, str] = {}
+# An adapter gate's id is the name of the verifier adapter it runs.
+_ADAPTER_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,47}$")
 
 
 class ManifestError(ValueError):
@@ -157,6 +157,11 @@ def parse_manifest(data: bytes, path: Path, known_builtins: frozenset[str]) -> M
             )
         if kind in _NOT_IN_THIS_BUILD:
             raise ManifestError(f"{where} ({gate_id}): {_NOT_IN_THIS_BUILD[kind]}")
+        if kind == "adapter" and not _ADAPTER_NAME.fullmatch(gate_id):
+            raise ManifestError(
+                f"{where}: an adapter gate's id is the adapter's name "
+                "(lower-case letters, digits and dashes)"
+            )
         if kind == "builtin" and gate_id not in known_builtins:
             known = ", ".join(sorted(known_builtins)) or "none in this build"
             raise ManifestError(

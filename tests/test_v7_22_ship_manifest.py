@@ -70,7 +70,10 @@ def test_gates_run_in_phase_order_then_manifest_order(tmp_path: Path) -> None:
             '    command: "echo hi"\n',
             "command must be an argv list of words, never a shell string",
         ),
-        ("gates:\n" + _gate("alpha", "static", kind="adapter"), "not in this build"),
+        (
+            "gates:\n" + _gate("Al.pha", "static", kind="adapter"),
+            "an adapter gate's id is the adapter's name",
+        ),
         ("gates:\n" + _gate("delta", "static"), "no built-in gate is named 'delta'"),
         ("gates:\n" + _gate("alpha", "static", blocking='"yes"'), "true or false"),
         ("gates:\n" + _gate("alpha", "static") + _gate("alpha", "test"), "used twice"),

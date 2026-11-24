@@ -22,7 +22,7 @@ the newest rotation is kept.
 
 A record holds the time, the process id, the purpose (`plan`, `step 2`,
 `health`, or the kind when nothing more specific applies), the kind
-(`model`, `mcp`, `web_search`, `github`, `marketplace`), the destination
+(`model`, `mcp`, `web_search`, `github`, `marketplace`, `verifier`), the destination
 host and port (never a user name or password from the URL), the HTTP status
 or the error class, the time taken, the bytes sent and received, and the
 input and output tokens when the provider reported them, and which run,
@@ -103,3 +103,10 @@ recorded in the ledger when RACT makes the request itself.
 Hooks, a repository's own MCP servers and the internal provider command
 are programs the repository supplies. RACT does not see what they send. They
 run only in a repository you trusted (`ract trust`); see THREAT_MODEL.md.
+
+A verifier adapter (VERIFIER_ADAPTERS.md) runs an outside checking tool as a
+ship gate. RACT makes no request for it. An adapter whose definition says it
+needs the network runs only with `ract ship check --allow-network <adapter>`,
+never under `--no-network`, and each such run leaves one ledger record of
+kind `verifier` with the adapter's name and no host: RACT does not see the
+tool's own connections, and does not confine them.
