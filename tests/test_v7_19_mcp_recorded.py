@@ -3,8 +3,9 @@
 Each request RACT sends to an MCP server leaves one ``mcp.server.call``
 (a usable answer) or ``mcp.server.failed`` (none, with RACT's own reason)
 in the run's trace, and each stdio server process RACT starts leaves one
-``mcp.server.started``. The events carry digests and sizes, never the tool
-arguments, the result or the server's own words. An HTTP request is also
+``mcp.server.started``. The events carry names, ids and sizes, never the
+tool arguments (not even a digest of them), the result or the server's own
+words. An HTTP request is also
 in the egress ledger; a stdio server is a local process, not another host,
 so it has no ledger record. Both transports are faked at the adapter's own
 seams: ``_run_server`` for stdio, the inner httpx transport for HTTP.
@@ -21,11 +22,13 @@ import httpx
 import pytest
 
 from ract import egress_ledger
+from ract.hook_system import HookInterrupted
 from ract.mcp_adapter import (
     MAX_REPLY_BYTES,
     McpToolRegistry,
     SseMcpClient,
     StdioMcpClient,
+    _ServerOverCap,
 )
 from ract.trace import clear_writer, set_writer
 from ract.trace.verify import cold_verify
@@ -71,6 +74,8 @@ def trace(tmp_path: Path) -> Any:
 
 
 def _events(path: Path) -> list[dict[str, Any]]:
+    if not path.exists():
+        return []  # the writer makes the file at its first event
     lines = path.read_text(encoding="utf-8").splitlines()
     return [json.loads(line) for line in lines if line.strip()]
 
@@ -103,6 +108,10 @@ def _http(content: bytes, content_type: str = "application/json") -> SseMcpClien
             200, headers={"content-type": content_type}, content=content
         )
 
+    return _http_with(handler)
+
+
+def _http_with(handler: Any) -> SseMcpClient:
     client = SseMcpClient("https://mcp.example.invalid/rpc")
     client._client = egress_ledger.client(
         "mcp", transport=httpx.MockTransport(handler), follow_redirects=False
@@ -113,9 +122,9 @@ def _http(content: bytes, content_type: str = "application/json") -> SseMcpClien
 def _check_common(payload: dict[str, Any], transport: str) -> None:
     assert payload["transport"] == transport
     assert payload["method"] == "tools/call"
-    digest = payload["request_digest"]
-    assert isinstance(digest, str) and len(digest) == 64
-    int(digest, 16)
+    # A digest of the request would let a reader test guesses at the
+    # arguments, so there is none.
+    assert "request_digest" not in payload
     assert isinstance(payload["ms"], int) and payload["ms"] >= 0
     assert isinstance(payload["request_id"], int)
 
@@ -235,8 +244,6 @@ def test_a_refused_stdio_reply_is_a_failed_call_in_racts_words(
 def test_an_over_cap_stdio_reply_is_a_failed_call(
     trace: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from ract.mcp_adapter import _ServerOverCap
-
     registry = _stdio(monkeypatch, _ServerOverCap("out"))
     assert not registry.call_tool("files/read", {}).is_ok()
     events = _mcp(trace)
@@ -348,3 +355,280 @@ def test_the_kinds_are_registered_and_documented() -> None:
     events_md = (root / "docs" / "EVENTS.md").read_text(encoding="utf-8")
     for kind in MCP_KINDS:
         assert f"`{kind}`" in events_md
+
+
+# ------------------------------------------------------ every reason code
+
+
+def _notice() -> str:
+    return json.dumps({"jsonrpc": "2.0", "method": "notifications/progress"})
+
+
+# Replies a server of either transport can give that RACT refuses.
+_REPLY_CASES = [
+    (
+        _rpc({"resultType": "input_required", "inputRequests": {}}),
+        "input_required",
+    ),
+    (_rpc(5), "not_object"),
+    (_rpc({"resultType": SERVER_MARK}), "unknown_result_type"),
+    (_notice(), "no_response"),
+    (_rpc({"content": 7}), "malformed_result"),
+    (_rpc({"content": []}, request_id=True), "other_id"),
+]
+
+
+def _stdio_raising(exc: BaseException) -> Any:
+    def fake(argv: list[str], **_kw: Any) -> Any:
+        raise exc
+
+    return fake
+
+
+def _stdio_exit(argv: list[str], **_kw: Any) -> Any:
+    return subprocess.CompletedProcess(argv, 1, "", SERVER_MARK)
+
+
+def _stdio_reply(reply: str) -> Any:
+    def fake(argv: list[str], **_kw: Any) -> Any:
+        return subprocess.CompletedProcess(argv, 0, reply + "\n", "")
+
+    return fake
+
+
+@pytest.mark.parametrize(
+    ("fake", "reason"),
+    [
+        (_stdio_raising(subprocess.TimeoutExpired(["x"], 1)), "timeout"),
+        (_stdio_raising(HookInterrupted()), "interrupted"),
+        (_stdio_exit, "exit_code"),
+        (_stdio_raising(_ServerOverCap("err")), "errors_over_cap"),
+        (_stdio_raising(RuntimeError(SERVER_MARK)), "client_error"),
+    ]
+    + [(_stdio_reply(reply), reason) for reply, reason in _REPLY_CASES],
+)
+def test_each_stdio_reason_code(
+    trace: Path, monkeypatch: pytest.MonkeyPatch, fake: Any, reason: str
+) -> None:
+    monkeypatch.setattr("ract.mcp_adapter._run_server", fake)
+    registry = McpToolRegistry()
+    registry.register("files", StdioMcpClient("server-program"))
+    assert not registry.call_tool("files/read", {}).is_ok()
+    events = _mcp(trace)
+    assert events[-1]["kind"] == "mcp.server.failed"
+    assert events[-1]["payload"]["reason"] == reason
+    assert events[-1]["payload"]["transport"] == "stdio"
+    assert SERVER_MARK not in json.dumps(events)
+
+
+def _answer(status: int, **kw: Any) -> Any:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(status, **kw)
+
+    return handler
+
+
+def _raise(exc: Exception) -> Any:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise exc
+
+    return handler
+
+
+_JSON = {"content-type": "application/json"}
+
+
+@pytest.mark.parametrize(
+    ("handler", "reason"),
+    [
+        (
+            _answer(302, headers={"location": "https://other.invalid/x"}),
+            "redirect",
+        ),
+        (_answer(401), "authorization"),
+        (
+            _answer(
+                500,
+                headers={"content-type": "text/plain"},
+                content=SERVER_MARK.encode(),
+            ),
+            "http_status",
+        ),
+        (_raise(httpx.ConnectError(SERVER_MARK)), "unreachable"),
+        (_raise(RuntimeError(SERVER_MARK)), "client_error"),
+    ]
+    + [
+        (_answer(200, headers=_JSON, content=reply.encode()), reason)
+        for reply, reason in _REPLY_CASES
+    ],
+)
+def test_each_http_reason_code(trace: Path, handler: Any, reason: str) -> None:
+    registry = McpToolRegistry()
+    registry.register("remote", _http_with(handler))
+    assert not registry.call_tool("remote/search", {}).is_ok()
+    events = _mcp(trace)
+    assert [e["kind"] for e in events] == ["mcp.server.failed"]
+    assert events[0]["payload"]["reason"] == reason
+    assert events[0]["payload"]["transport"] == "http"
+    assert SERVER_MARK not in json.dumps(events)
+
+
+def test_an_http_call_a_header_rule_refuses_is_not_sent(trace: Path) -> None:
+    client = _http_with(_raise(AssertionError("nothing is sent")))
+    client._schemas = {
+        "search": {
+            "type": "object",
+            "properties": {"q": {"type": "string", "x-mcp-header": "Q"}},
+        }
+    }
+    registry = McpToolRegistry()
+    registry.register("remote", client)
+    assert not registry.call_tool("remote/search", {"q": {"a": 1}}).is_ok()
+    [event] = _mcp(trace)
+    assert event["kind"] == "mcp.server.failed"
+    assert event["payload"]["reason"] == "not_sent"
+    assert event["payload"]["reply_bytes"] is None
+
+
+def test_an_http_call_the_offline_switch_refuses(
+    trace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("RACT_NO_NETWORK", "1")
+    registry = McpToolRegistry()
+    registry.register("remote", _http_with(_raise(AssertionError("no"))))
+    assert not registry.call_tool("remote/search", {}).is_ok()
+    [event] = _mcp(trace)
+    assert event["kind"] == "mcp.server.failed"
+    assert event["payload"]["reason"] == "refused_no_network"
+
+
+# ------------------------------------------ the arguments leave no trace
+
+
+def test_no_event_field_depends_on_the_arguments(
+    trace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fields(pin: str) -> list[tuple[str, dict[str, Any]]]:
+        registry = _stdio(monkeypatch, _rpc({"content": []}) + "\n")
+        before = len(_mcp(trace))
+        assert registry.call_tool("files/unlock", {"pin": pin}).is_ok()
+        out = []
+        for event in _mcp(trace)[before:]:
+            payload = dict(event["payload"])
+            payload.pop("ms", None)
+            out.append((event["kind"], payload))
+        return out
+
+    assert fields("0000") == fields("4821")
+
+
+# ---------------------------------------------------- concurrent calls
+
+
+def test_two_threads_on_one_client_keep_their_own_records(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import threading
+    import time
+
+    from ract.trace.sink import ListSink
+
+    def fake(argv: list[str], *, input: str, **_kw: Any) -> Any:
+        request = json.loads(input)
+        if request["params"]["name"] == "slow":
+            time.sleep(0.4)
+            return subprocess.CompletedProcess(argv, 1, "", "boom")
+        time.sleep(0.05)
+        reply = _rpc({"content": []}, request_id=request["id"]) + "\n"
+        return subprocess.CompletedProcess(argv, 0, reply, "")
+
+    monkeypatch.setattr("ract.mcp_adapter._run_server", fake)
+    sink = ListSink(RUN_ID)
+    set_writer(sink, force=True)
+    out: dict[str, bool] = {}
+    try:
+        registry = McpToolRegistry()
+        registry.register("files", StdioMcpClient("server-program"))
+
+        def slow_call() -> None:
+            out["slow"] = registry.call_tool("files/slow", {}).is_ok()
+
+        slow = threading.Thread(target=slow_call)
+        slow.start()
+        time.sleep(0.1)
+        out["fast"] = registry.call_tool("files/fast", {}).is_ok()
+        slow.join()
+    finally:
+        clear_writer()
+    assert out == {"slow": False, "fast": True}
+    ends = {
+        e.payload["tool"]: (e.kind, e.payload["outcome"])
+        for e in sink.events
+        if e.kind in ("mcp.server.call", "mcp.server.failed")
+    }
+    assert ends == {
+        "slow": ("mcp.server.failed", "failed"),
+        "fast": ("mcp.server.call", "ok"),
+    }
+
+
+# ------------------------------------------- interrupts and a failing trace
+
+
+def test_an_interrupt_after_sending_is_recorded_and_raised(
+    trace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = StdioMcpClient("server-program")
+    client.server_name = "files"
+    monkeypatch.setattr(
+        "ract.mcp_adapter._run_server", _stdio_raising(KeyboardInterrupt())
+    )
+    with pytest.raises(KeyboardInterrupt):
+        client.call_tool("read", {})
+    [event] = _mcp(trace)
+    assert event["kind"] == "mcp.server.failed"
+    assert event["payload"]["reason"] == "interrupted"
+    # Nothing of the interrupted call is left to confuse the next one.
+    monkeypatch.setattr(
+        "ract.mcp_adapter._run_server",
+        _stdio_reply(_rpc({"content": []}, request_id=2)),
+    )
+    assert client.call_tool("read", {}).is_ok()
+    last = _mcp(trace)[-1]
+    assert last["kind"] == "mcp.server.call"
+    assert last["payload"]["request_id"] == 2
+
+
+def test_a_trace_that_fails_after_the_call_ran_denies_it_and_says_so(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[tuple[str, dict[str, Any]]] = []
+
+    class Failing:
+        def emit(self, kind: str, payload: dict[str, Any], **_kw: Any) -> None:
+            if kind == "mcp.server.call":
+                raise OSError("disk full")
+            seen.append((kind, payload))
+
+    ran: list[int] = []
+
+    def fake(argv: list[str], *, input: str, **_kw: Any) -> Any:
+        ran.append(1)
+        request = json.loads(input)
+        reply = _rpc({"content": []}, request_id=request["id"]) + "\n"
+        return subprocess.CompletedProcess(argv, 0, reply, "")
+
+    monkeypatch.setattr("ract.mcp_adapter._run_server", fake)
+    set_writer(Failing(), force=True)
+    try:
+        registry = McpToolRegistry()
+        registry.register("files", StdioMcpClient("server-program"))
+        result = registry.call_tool("files/write", {})
+    finally:
+        clear_writer()
+    assert ran == [1]
+    assert not result.is_ok()
+    said = "the call ran, but recording it failed"
+    assert said in (result.error or "")
+    [denied] = [p for k, p in seen if k == "extension.denied"]
+    assert said in denied["failure"]

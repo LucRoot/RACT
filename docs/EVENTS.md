@@ -1194,8 +1194,9 @@ that cannot be reached, and an MCP answer that is malformed or larger than
 8 MiB, or answers another JSON-RPC request id (an id of 1.0 or true is not
 the id 1), and a hook or stdio server
 stopped because its turn was interrupted (that is a denial with no
-override question). A clean deny from a hook is a verdict, not a failure, and is not
-recorded here. Fields: `extension_kind` (string: `policy_hook`,
+override question), and an MCP call whose `mcp.server.*` event the trace
+could not take. A clean deny from a hook is a verdict, not a failure,
+and is not recorded here. Fields: `extension_kind` (string: `policy_hook`,
 `model_hook` or `mcp_server`), `extension` (string, at most 64 characters:
 the hook or server name), `failure` (string, at most 300 characters,
 redacted), `action` (string, at most 200 characters: `step <n>`,
@@ -1279,8 +1280,9 @@ send. Outside a run nothing is written.
   process has run, so a program that could not be started has none. An
   HTTP server is not started by RACT and has none.
 - `mcp.server.call`: the request got a usable answer.
-- `mcp.server.failed`: it did not. The call is denied, as
-  `extension.denied` also records.
+- `mcp.server.failed`: it did not. For `tools/call` the call is
+  denied, and `extension.denied` records that too; a failed
+  `tools/list` writes no `extension.denied`.
 
 Fields of all three: `server` (string: the server's name in the config,
 cut to 128 characters, hidden characters escaped; empty for a client
@@ -1289,12 +1291,10 @@ used outside the registry), `transport` (`stdio` or `http`), `method`
 128 characters and escaped, or null for `tools/list`), `request_id`
 (int, the JSON-RPC id RACT sent).
 
-`mcp.server.call` and `mcp.server.failed` add `request_digest` (hex:
-SHA-256 of the request as JSON with sorted keys and no spaces, after the
-outbound secret scan; null if it could not be serialised), `reply_bytes`
-(int: bytes of the reply read, or null when none was read), `outcome`
-(`ok`, `tool_error` for an answer with `isError`, or `failed`) and `ms`
-(int, the time taken). `mcp.server.failed` adds `reason`, a code RACT
+`mcp.server.call` and `mcp.server.failed` add `reply_bytes` (int:
+bytes of the reply read, or null when none was read), `outcome` (`ok`,
+`tool_error` for an answer with `isError`, or `failed`) and `ms` (int,
+the time taken). `mcp.server.failed` adds `reason`, a code RACT
 writes, never the server's words: `not_started`, `timeout`,
 `interrupted`, `exit_code`, `output_over_cap` (past 8 MiB),
 `errors_over_cap`, `no_message`, `server_request`, `other_id`,
@@ -1302,18 +1302,30 @@ writes, never the server's words: `not_started`, `timeout`,
 `no_response`, `not_sent` (an HTTP header rule refused the call),
 `unreachable`, `redirect`, `authorization`, `http_status`,
 `refused_no_network`, `client_error` or `malformed_result` (a result
-that is not a tool list or tool result).
+that is not a tool list or tool result). `interrupted` also covers an
+interrupt (Ctrl-C) after the request reached the server's process or
+connection; the interrupt is then raised as before.
 
 The arguments, the result and the server's text are never in these
-events. An HTTP request is also in the egress ledger as kind `mcp`
-(EGRESS.md); a stdio request goes to a local process and is not.
+events, nor is any digest of the request: most of its fields are known,
+so a digest would let a reader of the trace test guesses at the
+arguments.
+
+If the trace cannot take one of these events, a `tools/call` fails
+closed: it is denied with the failure "the call ran, but recording it
+failed" (or "the call could not be recorded" when the request had not
+reached the server), and `extension.denied` records that failure. A
+`tools/list` whose event cannot be written raises an error to its
+caller instead of returning tools.
+
+An HTTP request is also in the egress ledger as kind `mcp` (EGRESS.md);
+a stdio request goes to a local process and is not.
 
 ```json
 {
   "server": "files", "transport": "stdio", "method": "tools/call",
-  "tool": "read", "request_id": 1, "request_digest": "5d1e...",
-  "reply_bytes": 84, "outcome": "failed", "ms": 12,
-  "reason": "other_id"
+  "tool": "read", "request_id": 1, "reply_bytes": 84,
+  "outcome": "failed", "ms": 12, "reason": "other_id"
 }
 ```
 

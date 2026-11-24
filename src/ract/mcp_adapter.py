@@ -19,13 +19,15 @@ follows no redirect; and a server's tool annotations are never read.
 """
 
 import base64
-import hashlib
+import itertools
 import json
 import os
 import re
 import subprocess
 import sys
 import time
+from collections.abc import Callable
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -357,26 +359,34 @@ def _interpret(
 _NAME_CAP = 128
 
 
-def _request_digest(payload: dict[str, Any]) -> str | None:
-    """SHA-256 of the request as JSON with sorted keys and no spaces, or None."""
-    try:
-        text = json.dumps(
-            payload,
-            sort_keys=True,
-            ensure_ascii=False,
-            separators=(",", ":"),
-            default=str,
-        )
-    except (TypeError, ValueError, RecursionError):
-        return None
-    return hashlib.sha256(text.encode("utf-8", errors="surrogatepass")).hexdigest()
+# The record of the request in flight on this thread. No digest of the
+# request is kept: its fields are mostly known, so a digest would let a
+# reader of the trace test guesses at the arguments.
+_IN_FLIGHT: ContextVar[dict[str, Any] | None] = ContextVar(
+    "ract_mcp_in_flight", default=None
+)
+
+
+class McpRecordFailed(Exception):
+    """The trace could not take an MCP event, so the call is denied.
+
+    ``ran`` is True when the request had already reached the server.
+    """
+
+    def __init__(self, cause: str) -> None:
+        super().__init__(cause)
+        self.cause = cause
+        self.ran = False
 
 
 def _emit(kind: Any, payload: dict[str, Any]) -> None:
     """Write one ``mcp.server.*`` event to the run's trace (none outside a run)."""
     from ract.trace import sink  # noqa: PLC0415
 
-    sink.emit(kind, payload)
+    try:
+        sink.emit(kind, payload)
+    except Exception as exc:
+        raise McpRecordFailed(type(exc).__name__) from exc
 
 
 def _counted(chunks: Any, seen: list[int]) -> Any:
@@ -560,8 +570,6 @@ class McpAdapter:
     # The server's name in the config; the registry sets it when it
     # registers the client, and the trace records it.
     server_name = ""
-    # The request in flight, until its outcome is written to the trace.
-    _pending: dict[str, Any] | None = None
 
     def list_tools(self) -> Rooted[list[dict[str, Any]]]:
         """Return the list of tools exposed by the server."""
@@ -572,11 +580,43 @@ class McpAdapter:
         raise NotImplementedError
 
     # -------------------------------------------------- the trace
+    #
+    # The record of a request lives in a context variable that each
+    # list_tools and call_tool sets and resets, so two threads on one
+    # client never share it.
+
+    def _recording(self, do: Callable[[], Rooted[Any]]) -> Rooted[Any]:
+        """Run one request with its own record and write its outcome.
+
+        A writer that fails while recording raises ``McpRecordFailed``,
+        saying whether the request had reached the server. An interrupt
+        (any other ``BaseException``) after the request reached the
+        server is recorded as failed with ``interrupted``, then raised.
+        """
+        token = _IN_FLIGHT.set(None)
+        try:
+            try:
+                result = do()
+            except McpRecordFailed:
+                raise
+            except Exception as exc:
+                self._raised(exc)
+                raise
+            except BaseException:
+                self._interrupted()
+                raise
+            return self._recorded(result)
+        except McpRecordFailed as exc:
+            record = _IN_FLIGHT.get()
+            exc.ran = bool(record is not None and record.get("sent"))
+            raise
+        finally:
+            _IN_FLIGHT.reset(token)
 
     def _open_record(
         self, request_id: int, method: str, payload: dict[str, Any]
     ) -> dict[str, Any]:
-        """Start the trace record of one request: its digest, never its text."""
+        """Start the trace record of one request: names and ids, never its text."""
         params = payload.get("params")
         name = params.get("name") if isinstance(params, dict) else None
         record: dict[str, Any] = {
@@ -588,11 +628,13 @@ class McpAdapter:
                 if method == "tools/call" and isinstance(name, str)
                 else None
             ),
-            "request_digest": _request_digest(payload),
             "reply_bytes": None,
             "reason": None,
+            # True once the request is handed to the server's process or
+            # connection.
+            "sent": False,
         }
-        self._pending = record
+        _IN_FLIGHT.set(record)
         return record
 
     def _fields(self, record: dict[str, Any]) -> dict[str, Any]:
@@ -608,10 +650,12 @@ class McpAdapter:
         """Say that a server process was started for this request."""
         _emit("mcp.server.started", self._fields(record))
 
-    def _refused(self, code: str, failed: Rooted[Any]) -> Rooted[Any]:
+    @staticmethod
+    def _refused(code: str, failed: Rooted[Any]) -> Rooted[Any]:
         """*failed*, with RACT's own *code* for it kept for the trace."""
-        if self._pending is not None:
-            self._pending["reason"] = code
+        record = _IN_FLIGHT.get()
+        if record is not None:
+            record["reason"] = code
         return failed
 
     def _recorded(self, result: Rooted[Any]) -> Rooted[Any]:
@@ -621,10 +665,10 @@ class McpAdapter:
         ``mcp.server.failed`` with RACT's own reason code, never the
         server's words. Nothing is written when no request was made.
         """
-        record = self._pending
-        self._pending = None
-        if record is None:
+        record = _IN_FLIGHT.get()
+        if record is None or record.get("written"):
             return result
+        record["written"] = True
         ok = result.is_ok()
         if not ok:
             outcome = "failed"
@@ -634,7 +678,6 @@ class McpAdapter:
             outcome = "ok"
         payload = {
             **self._fields(record),
-            "request_digest": record["request_digest"],
             "reply_bytes": record["reply_bytes"],
             "outcome": outcome,
             "ms": max(0, int((time.monotonic() - record["began"]) * 1000)),
@@ -647,13 +690,30 @@ class McpAdapter:
 
     def _raised(self, exc: BaseException) -> None:
         """Record the request in flight as failed because the client raised."""
-        if self._pending is None:
+        record = _IN_FLIGHT.get()
+        if record is None:
             return
         refused = isinstance(exc, egress_ledger.NetworkRefused)
-        self._pending["reason"] = "refused_no_network" if refused else "client_error"
+        record["reason"] = "refused_no_network" if refused else "client_error"
         self._recorded(
             _failed(type(exc).__name__, "MCP client answers.", "mcp_adapter")
         )
+
+    def _interrupted(self) -> None:
+        """Record a request stopped by an interrupt after it was sent."""
+        record = _IN_FLIGHT.get()
+        if record is None or not record.get("sent"):
+            return
+        record["reason"] = "interrupted"
+        try:
+            self._recorded(_failed("interrupted", "MCP client answers.", "mcp_adapter"))
+        except McpRecordFailed as exc:
+            # The interrupt is what the caller must see; say this once.
+            print(
+                f"[mcp] the interrupted call was not recorded: {exc.cause}",
+                file=sys.stderr,
+                flush=True,
+            )
 
     @staticmethod
     def _scanned(params: dict[str, Any], destination: str) -> dict[str, Any]:
@@ -767,11 +827,11 @@ class StdioMcpClient(McpAdapter):
         )
         self.cwd = Path(cwd) if cwd else None
         self.timeout_seconds = MCP_STDIO_TIMEOUT_SECONDS
-        self._request_id = 0
+        # One id per request, also when two threads share the client.
+        self._ids = itertools.count(1)
 
     def _next_id(self) -> int:
-        self._request_id += 1
-        return self._request_id
+        return next(self._ids)
 
     def _rpc(
         self, method: str, params: dict[str, Any] | None = None
@@ -787,6 +847,7 @@ class StdioMcpClient(McpAdapter):
         }
         record = self._open_record(request_id, method, payload)
         where = "mcp_adapter.stdio"
+        record["sent"] = True
         try:
             proc = _run_server(
                 [self.command, *self.args],
@@ -887,22 +948,16 @@ class StdioMcpClient(McpAdapter):
         )
 
     def list_tools(self) -> Rooted[list[dict[str, Any]]]:
-        try:
-            listed = self._tools_of(self._rpc("tools/list"), "mcp_adapter.stdio")
-        except Exception as exc:
-            self._raised(exc)
-            raise
-        return self._recorded(listed)
+        return self._recording(
+            lambda: self._tools_of(self._rpc("tools/list"), "mcp_adapter.stdio")
+        )
 
     def call_tool(self, name: str, arguments: dict[str, Any]) -> Rooted[McpToolResult]:
-        try:
-            result = self._call_result(
+        return self._recording(
+            lambda: self._call_result(
                 name, self._rpc("tools/call", {"name": name, "arguments": arguments})
             )
-        except Exception as exc:
-            self._raised(exc)
-            raise
-        return self._recorded(result)
+        )
 
 
 class SseMcpClient(McpAdapter):
@@ -928,14 +983,14 @@ class SseMcpClient(McpAdapter):
         self.url = url
         self.headers = headers or {}
         self.timeout = timeout
-        self._request_id = 0
+        # One id per request, also when two threads share the client.
+        self._ids = itertools.count(1)
         self._client: httpx.Client | None = None
         # Input schemas from this server's last tool list, for Mcp-Param headers.
         self._schemas: dict[str, Any] = {}
 
     def _next_id(self) -> int:
-        self._request_id += 1
-        return self._request_id
+        return next(self._ids)
 
     @property
     def client(self) -> httpx.Client:
@@ -963,7 +1018,7 @@ class SseMcpClient(McpAdapter):
             "method": method,
             "params": sent,
         }
-        self._open_record(request_id, method, payload)
+        record = self._open_record(request_id, method, payload)
         request_headers = {
             "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream",
@@ -992,6 +1047,7 @@ class SseMcpClient(McpAdapter):
         if extra_headers:
             request_headers.update(extra_headers)
         where = "mcp_adapter.sse"
+        record["sent"] = True
         try:
             with self.client.stream(
                 "POST",
@@ -1045,8 +1101,9 @@ class SseMcpClient(McpAdapter):
         try:
             return self._read_counted(response, seen)
         finally:
-            if self._pending is not None:
-                self._pending["reply_bytes"] = seen[0]
+            record = _IN_FLIGHT.get()
+            if record is not None:
+                record["reply_bytes"] = seen[0]
 
     def _read_counted(
         self, response: Any, seen: list[int]
@@ -1107,28 +1164,24 @@ class SseMcpClient(McpAdapter):
         return messages, None, None
 
     def list_tools(self) -> Rooted[list[dict[str, Any]]]:
-        try:
-            listed = self._tools_of(self._rpc("tools/list"), "mcp_adapter.sse")
-        except Exception as exc:
-            self._raised(exc)
-            raise
+        return self._recording(self._list_and_keep_schemas)
+
+    def _list_and_keep_schemas(self) -> Rooted[list[dict[str, Any]]]:
+        listed = self._tools_of(self._rpc("tools/list"), "mcp_adapter.sse")
         if listed.is_ok():
             self._schemas = {
                 tool["name"]: tool.get("inputSchema")
                 for tool in listed.unwrap()
                 if isinstance(tool, dict) and isinstance(tool.get("name"), str)
             }
-        return self._recorded(listed)
+        return listed
 
     def call_tool(self, name: str, arguments: dict[str, Any]) -> Rooted[McpToolResult]:
-        try:
-            result = self._call_result(
+        return self._recording(
+            lambda: self._call_result(
                 name, self._rpc("tools/call", {"name": name, "arguments": arguments})
             )
-        except Exception as exc:
-            self._raised(exc)
-            raise
-        return self._recorded(result)
+        )
 
 
 def _offered(tool: dict[str, Any]) -> dict[str, Any]:
@@ -1437,6 +1490,19 @@ class McpToolRegistry:
         # failure of the server: the model sees that answer.
         try:
             result: Any = adapter.call_tool(tool_name, arguments)
+        except McpRecordFailed as exc:
+            # Fail closed: a call the trace cannot hold is denied, even
+            # when the server already did its work.
+            result = _failed(
+                (
+                    "the call ran, but recording it failed"
+                    if exc.ran
+                    else "the call could not be recorded"
+                )
+                + f" ({exc.cause})",
+                f"MCP server '{server_name}' answers the call.",
+                "mcp_tool_registry.call_tool",
+            )
         except Exception as exc:  # noqa: BLE001 -- an adapter that raises is a failure
             result = _failed(
                 f"the MCP server's client failed ({type(exc).__name__})",
