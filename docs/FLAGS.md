@@ -45,6 +45,7 @@ Each flag is listed once, with the first command that accepts it and the first l
 | `--deep` | `ract audit` | Run slower checks (consolidate scan, mutation-score drift). |
 | `--diff` | `ract run-fingerprint` | Second receipt JSON to diff against. |
 | `--draft` | `ract release create` | Create as draft |
+| `--drop` | `ract promote` | remove the held change, its ref and any claim on it; applies nothing |
 | `--dry-run` | `ract consolidate scan` | Show proposals without enqueueing them. |
 | `--egress` | `ract doctor` | Show what left this machine in the last 7 days (the egress ledger) and the sites exempt from the secret scan. |
 | `--env` | `ract doctor` | List the RACT_* environment variables: names, classes and whether each is set. Values are never shown. |

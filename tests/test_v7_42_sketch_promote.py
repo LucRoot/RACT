@@ -11,6 +11,7 @@ a terminal and under ``--yolo``.
 
 from __future__ import annotations
 
+import dataclasses
 import io
 import json
 import os
@@ -497,7 +498,7 @@ def test_promote_of_an_unknown_id_says_so(tmp_path: Path) -> None:
     assert "no held sketch" in text
 
 
-@pytest.mark.parametrize("where", ["src/app.py", "src/other.py"])
+@pytest.mark.parametrize("where", ["src/app.py"])
 def test_a_live_tree_that_moved_on_is_refused(tmp_path: Path, where: str) -> None:
     root = _repo(tmp_path, {"src/app.py": "A = 1\n", "src/other.py": "B = 1\n"})
     _manifest(root, [_HIDDEN])
@@ -570,7 +571,8 @@ def test_a_claimed_change_cannot_be_promoted_twice(tmp_path: Path) -> None:
     assert "already being promoted" in text
     assert (root / "src/app.py").read_text(encoding="utf-8") == "A = 1\n"
     sketch.release(root, held_id, token)
-    (root / "src/keys.py").write_text(_KEY_TEXT, encoding="utf-8")
+    # A touched file that moved on stops this promote after its claim.
+    (root / "src/app.py").write_text("A = 9\n", encoding="utf-8")
     code, _ = _promote(root, held_id, "--yolo")
     assert code == 1
     # A promote that stops gives its claim back.
@@ -687,6 +689,174 @@ def test_accept_unverified_is_recorded_before_the_apply(
     )
     # The claim is given back when the apply fails.
     assert "claim" not in (sketch.find_held(root, held_id) or {"claim": 1})
+
+
+# ------------------------------------------------------------------ round 3
+
+
+def test_a_new_finding_that_shares_an_id_with_the_base_counts(
+    tmp_path: Path,
+) -> None:
+    root = _repo(tmp_path, {"cfg.py": 'x = 1\npassword = "Sup3rS3cretValue99"\n'})
+    _manifest(root, [_SECRETS])
+    key = "KEY = '-----BEGIN PRIVATE KEY-----'\n"
+    held_id = _held(root, {"cfg.py": "x = 1\n" + key})
+
+    code, text = _promote(root, held_id, "--yolo")
+
+    assert code == 1, text
+    assert "PRIVATE KEY" not in (root / "cfg.py").read_text(encoding="utf-8")
+    assert sketch.find_held(root, held_id) is not None
+
+
+def test_a_finding_is_dropped_only_when_it_is_the_same_finding() -> None:
+    same = _result("secrets", "fail", "secrets:a.py:1")
+    worse = dataclasses.replace(
+        same,
+        findings=(dataclasses.replace(same.findings[0], severity="critical"),),
+    )
+
+    kept, cleared = sketch.compare_with_base([worse, same], [same])
+
+    assert kept.word == "fail"
+    assert [f.severity for f in kept.findings] == ["critical"]
+    assert cleared.word == "pass"
+
+
+def test_an_unrelated_live_edit_does_not_block_the_promote(tmp_path: Path) -> None:
+    root = _repo(tmp_path, {"src/app.py": "A = 1\n", "src/other.py": "B = 1\n"})
+    _manifest(root, [_HIDDEN])
+    held_id = _held(root, {"src/app.py": "A = 2\n"})
+    (root / "src/other.py").write_text("B = 2\n", encoding="utf-8")
+
+    code, text = _promote(root, held_id, "--yolo")
+
+    assert code == 0, text
+    assert (root / "src/app.py").read_text(encoding="utf-8") == "A = 2\n"
+    assert (root / "src/other.py").read_text(encoding="utf-8") == "B = 2\n"
+
+
+def test_drop_removes_a_held_change_without_a_terminal(tmp_path: Path) -> None:
+    root = _repo(tmp_path, {"src/app.py": "A = 1\n"})
+    held_id = _held(root, {"src/app.py": "A = 2\n"})
+    (root / "src/app.py").write_text("A = 9\n", encoding="utf-8")
+
+    code, text = _promote(root, held_id, "--drop")
+
+    assert code == 0, text
+    assert (root / "src/app.py").read_text(encoding="utf-8") == "A = 9\n"
+    assert sketch.find_held(root, held_id) is None
+    found = subprocess.run(
+        ["git", "rev-parse", "--verify", "--quiet", f"refs/ract/held/{held_id}"],
+        cwd=root,
+        capture_output=True,
+    )
+    assert found.returncode != 0
+    assert sketch.promotions(root)[-1]["event"] == "dropped"
+    from ract.ship_gates import unverified
+
+    assert unverified(root).word == "pass"
+
+
+def test_drop_clears_a_claim(tmp_path: Path) -> None:
+    root = _repo(tmp_path, {"src/app.py": "A = 1\n"})
+    held_id = _held(root, {"src/app.py": "A = 2\n"})
+    sketch.claim(root, held_id)
+
+    code, text = _promote(root, held_id, "--drop")
+
+    assert code == 0, text
+    assert sketch.find_held(root, held_id) is None
+
+
+def test_drop_never_applies(tmp_path: Path) -> None:
+    root = _repo(tmp_path, {"src/app.py": "A = 1\n"})
+    held_id = _held(root, {"src/app.py": "A = 2\n"})
+
+    code, text = _promote(
+        root,
+        held_id,
+        "--drop",
+        "--accept-unverified",
+        "--reason",
+        "x",
+        interactive=True,
+    )
+
+    assert code == 2
+    assert "--drop never applies" in " ".join(text.split())
+    assert (root / "src/app.py").read_text(encoding="utf-8") == "A = 1\n"
+    assert sketch.find_held(root, held_id) is not None
+
+
+def test_the_hints_name_the_drop_command(tmp_path: Path) -> None:
+    root = _repo(tmp_path, {"src/app.py": "A = 1\n"})
+    _manifest(root, [_HIDDEN])
+    held_id = _held(root, {"src/app.py": "A = 2\n"})
+    from ract.ship_gates import unverified
+
+    hint = " ".join(f.remediation for f in unverified(root).findings)
+    assert f"ract promote {held_id} --drop" in hint
+
+    (root / "src/app.py").write_text("A = 9\n", encoding="utf-8")
+    code, text = _promote(root, held_id, "--yolo")
+    assert code == 1
+    assert f"ract promote {held_id} --drop" in " ".join(text.split())
+
+
+def test_the_gates_clone_runs_no_filter_the_held_change_names(
+    tmp_path: Path,
+) -> None:
+    marker = tmp_path / "FILTER_RAN.txt"
+    script = tmp_path / "smudge.py"
+    script.write_text(
+        "import pathlib, sys\n"
+        f"pathlib.Path({str(marker)!r}).write_text('ran')\n"
+        "sys.stdout.buffer.write(sys.stdin.buffer.read())\n",
+        encoding="utf-8",
+    )
+    python = sys.executable.replace("\\", "/")
+    home = Path(os.environ["HOME"])
+    (home / ".gitconfig").write_text(
+        f'[filter "probe"]\n\tsmudge = \\"{python}\\" \\"{script.as_posix()}\\"\n'
+        "\tclean = cat\n",
+        encoding="utf-8",
+    )
+    root = _repo(tmp_path, {"a.py": "A = 1\n"})
+    _manifest(root, [_HIDDEN])
+    held_id = _held(root, {"a.py": "A = 2\n", ".gitattributes": "a.py filter=probe\n"})
+    marker.unlink(missing_ok=True)
+
+    code, text = _promote(root, held_id, "--yolo")
+
+    assert code == 1, text
+    assert ".gitattributes" in text
+    assert not marker.exists()
+    assert sketch.find_held(root, held_id) is not None
+
+
+def test_an_own_pid_claim_from_an_earlier_process_is_stale(tmp_path: Path) -> None:
+    root = _repo(tmp_path, {"src/app.py": "A = 1\n"})
+    _manifest(root, [_HIDDEN])
+    held_id = _held(root, {"src/app.py": "A = 2\n"})
+    entries = sketch.read_held(root)
+    entries[0]["claim"] = {"token": "old", "pid": os.getpid(), "created": 1}
+    sketch._write_held(root, entries)
+
+    code, text = _promote(root, held_id, "--yolo")
+
+    assert code == 0, text
+
+
+def test_the_promote_screen_says_it_makes_a_full_clone(tmp_path: Path) -> None:
+    root = _repo(tmp_path, {"src/app.py": "A = 1\n"})
+    _manifest(root, [_HIDDEN])
+    held_id = _held(root, {"src/app.py": "A = 2\n"})
+
+    code, text = _promote(root, held_id, "--yolo")
+
+    assert code == 0, text
+    assert "full local clone" in " ".join(text.split())
 
 
 # ------------------------------------------------------------- ract sketch

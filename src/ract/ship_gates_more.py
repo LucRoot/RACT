@@ -225,7 +225,8 @@ def unverified(root: Path) -> Any:
                 if entry.get("files")
                 else "(no files)",
                 0,
-                f"promote {_clean(str(entry.get('id', '?')))} through the ship gates or discard it",
+                f"run `ract promote {_clean(str(entry.get('id', '?')))}`, or remove it "
+                f"with `ract promote {_clean(str(entry.get('id', '?')))} --drop`",
             )
         )
     if not findings:

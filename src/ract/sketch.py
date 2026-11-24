@@ -186,13 +186,14 @@ def _append_promotion(root: Path | str, record: dict[str, Any]) -> None:
 # -------------------------------------------------------------------- git
 
 
-def _git(root: Path, *args: str) -> Any:
+def _git(root: Path, *args: str, extra_env: dict[str, str] | None = None) -> Any:
     from ract.git_run import run_git
 
     return run_git(
         "-C",
         str(root),
         *args,
+        extra_env=extra_env,
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -296,7 +297,10 @@ def _claim_live(claim: Any) -> bool:
     if claim.get("system", _SYSTEM) != _SYSTEM:
         return True  # made on the other system; its pid means nothing here
     if stored.pid == os.getpid():
-        return True
+        from ract.executor.process_identity import capture_identity
+
+        mine = capture_identity(os.getpid())
+        return stored.creation_time_ns == (mine.creation_time_ns if mine else 0)
     return same_process(stored, current_identity(stored.pid)) and _running(stored.pid)
 
 
@@ -358,6 +362,21 @@ def _plain_path(name: Any) -> bool:
     return isinstance(name, str) and bool(name) and not name.startswith("(")
 
 
+def _same_finding_key(finding: Any) -> str:
+    """What makes two findings the same one: every field, as its digest.
+
+    The id is gate, path and line, so a worse finding on the same line has
+    the same id; its severity, category or evidence differs, and so does
+    this key. A finding that cannot be keyed counts as new.
+    """
+    from ract.ship_finding import finding_digest
+
+    try:
+        return finding_digest(finding)
+    except Exception as exc:  # noqa: BLE001 -- unkeyable: count it, never drop it
+        return f"unkeyed:{id(finding)}:{type(exc).__name__}"
+
+
 def compare_with_base(
     results: Iterable[Any],
     base: Iterable[Any],
@@ -366,8 +385,9 @@ def compare_with_base(
 ) -> list[Any]:
     """The gate results of the change, with what the base already had not counted.
 
-    A finding is dropped only when a finding with the identical id is in the
-    same gate's result on the base. Every other finding counts. A gate that
+    A finding is dropped only when the same finding (the same id, severity,
+    category, evidence and every other field) is in the same gate's result
+    on the base. Every other finding counts. A gate that
     fails, warns or does not run with nothing new is not counted only when
     the base ended the same way; a gate that newly fails or newly does not
     run counts. A gate in *forced* (one that would run held code) counts as
@@ -380,8 +400,8 @@ def compare_with_base(
         if result.gate.id in forced or result.word == "pass" or before is None:
             out.append(result)
             continue
-        known = {f.id for f in before.findings}
-        new = tuple(f for f in result.findings if f.id not in known)
+        known = {_same_finding_key(f) for f in before.findings}
+        new = tuple(f for f in result.findings if _same_finding_key(f) not in known)
         dropped = len(result.findings) - len(new)
         counted = f"{dropped} finding(s) already in the base, not counted"
         if new:
@@ -404,6 +424,17 @@ class Verdict:
     notes: list[str] = dataclasses.field(default_factory=list)
 
 
+# The gates' clone reads no user or system git config: a held .gitattributes
+# cannot name a filter driver the operator configured, and LFS does not smudge.
+CLONE_ENV = {
+    "GIT_CONFIG_GLOBAL": os.devnull,
+    "GIT_CONFIG_SYSTEM": os.devnull,
+    "GIT_CONFIG_NOSYSTEM": "1",
+    "GIT_LFS_SKIP_SMUDGE": "1",
+}
+_NO_LFS = ("-c", "filter.lfs.smudge=", "-c", "filter.lfs.process=")
+
+
 class _Copy:
     """A clone of the live repository with no link back to it, removed on exit.
 
@@ -423,6 +454,7 @@ class _Copy:
 
         try:
             done = run_git(
+                *_NO_LFS,
                 "clone",
                 "--no-local",
                 "--no-hardlinks",
@@ -432,6 +464,7 @@ class _Copy:
                 str(self.tree),
                 capture_output=True,
                 timeout=600,
+                extra_env=CLONE_ENV,
             )
             if done.returncode != 0:
                 raise SketchError("git could not copy the repository for the gates")
@@ -440,7 +473,7 @@ class _Copy:
                 ("fetch", "--quiet", "--no-tags", "origin", f"+{ref}:{ref}"),
                 ("remote", "remove", "origin"),
             ):
-                if _git(self.tree, *args).returncode != 0:
+                if _git(self.tree, *_NO_LFS, *args, extra_env=CLONE_ENV).returncode:
                     raise SketchError(
                         "git could not copy the held change for the gates"
                     )
@@ -450,10 +483,20 @@ class _Copy:
         return self
 
     def checkout(self, commit: str) -> bool:
-        done = _git(self.tree, "checkout", "--quiet", "--force", "--detach", commit)
+        done = _git(
+            self.tree,
+            *_NO_LFS,
+            "checkout",
+            "--quiet",
+            "--force",
+            "--detach",
+            commit,
+            extra_env=CLONE_ENV,
+        )
         if done.returncode != 0:
             return False
-        return _git(self.tree, "clean", "-ffdxq").returncode == 0
+        clean = _git(self.tree, "clean", "-ffdxq", extra_env=CLONE_ENV)
+        return clean.returncode == 0
 
     def __exit__(self, *exc: object) -> None:
         try:
@@ -489,6 +532,15 @@ def run_gates(root: Path, held_id: str, before: str, after: str) -> Verdict:
             f"the change edits {', '.join(control)}, which chooses what the "
             "gates run, so no gate is run on it",
         )
+    attributes = sorted(p for p in paths if p.rpartition("/")[2] == ".gitattributes")
+    if attributes:
+        # Attributes choose git's filters and conversions, which run when
+        # files are written; the change is left for a person to review.
+        return Verdict(
+            False,
+            f"the change edits {', '.join(attributes)}, which chooses the git "
+            "filters run when files are written, so no gate is run on it",
+        )
     try:
         manifest = load_manifest(root, ship_check.builtin_ids())
     except ManifestError as exc:
@@ -509,7 +561,10 @@ def run_gates(root: Path, held_id: str, before: str, after: str) -> Verdict:
     gates = tuple(
         g for g in manifest.gates if not (g.kind == "builtin" and g.id == "unverified")
     )
-    notes: list[str] = []
+    notes: list[str] = [
+        "the gates run in a full local clone of the repository, made for "
+        "each promote and removed after; on a large repository this may be slow"
+    ]
     if len(gates) < len(manifest.gates):
         notes.append(
             "unverified: left out here; it fails on any held change, and "
@@ -736,6 +791,11 @@ def promote_command(
         "never with --yolo, and recorded",
     )
     parser.add_argument(
+        "--drop",
+        action="store_true",
+        help="remove the held change, its ref and any claim on it; applies nothing",
+    )
+    parser.add_argument(
         "--reason",
         default="",
         help="why the change is accepted unverified (needed by --accept-unverified)",
@@ -747,6 +807,14 @@ def promote_command(
     repo = (Path(root) if root is not None else args.config.resolve().parent).resolve()
     person = _interactive() if interactive is None else interactive
     reason = " ".join(args.reason.split())[:500]
+    if args.drop:
+        if args.accept_unverified:
+            _say(
+                stream,
+                "refused: --drop never applies; it cannot be used with --accept-unverified",
+            )
+            return EXIT_USAGE
+        return _drop(repo, args.id, stream)
     if args.accept_unverified:
         if not reason:
             _say(
@@ -815,21 +883,65 @@ def promote_command(
             release(repo, args.id, token)
 
 
+def _drop(repo: Path, held_id: str, stream: TextIO) -> int:
+    """``ract promote <id> --drop``: remove a held change; nothing is applied."""
+    try:
+        with _locked(repo):
+            entries = read_held(repo)
+            entry = next((e for e in entries if e.get("id") == held_id), None)
+            if entry is None or not _ID.fullmatch(held_id):
+                _say(stream, f"no held sketch {held_id} in this repository")
+                return EXIT_USAGE
+            _write_held(repo, [e for e in entries if e.get("id") != held_id])
+            _append_promotion(
+                repo,
+                {
+                    "event": "dropped",
+                    "id": held_id,
+                    "time": _now(),
+                    "files": list(entry.get("files", [])),
+                },
+            )
+    except SketchError as exc:
+        _say(stream, f"{exc}; nothing was dropped")
+        return EXIT_USAGE
+    _git(repo, "update-ref", "-d", HELD_REF + held_id)
+    _say(stream, f"dropped: {held_id}; nothing was applied to your files")
+    return EXIT_DONE
+
+
 def _tree_of(repo: Path, commit: str) -> str | None:
     found = _git(repo, "rev-parse", "--verify", "--quiet", f"{commit}^{{tree}}")
     return found.stdout.strip() if found.returncode == 0 else None
 
 
-def _moved_on(repo: Path, before: str) -> str | None:
-    """Why the live tree is not the change's base any more, or None when it is."""
-    from ract.executor.worktree import WorktreeError, take_snapshot
+def _moved_on(repo: Path, before: str, after: str) -> str | None:
+    """Why a file the change touches is not as it was at its base, or None.
 
+    Only the files the held change touches are compared; an unrelated edit in
+    the live tree does not block a promote. Each live file is hashed the way
+    git would store it and compared with its blob at the base; a file absent
+    at the base must be absent now.
+    """
     try:
-        now = take_snapshot(repo)
-    except WorktreeError as exc:
-        return f"the live tree could not be read ({exc})"
-    if _tree_of(repo, now.sha) != _tree_of(repo, before):
-        return "a file differs from the base the change was made on"
+        paths = changed_paths(repo, before, after)
+    except SketchError as exc:
+        return str(exc)
+    for path in paths:
+        base = _git(repo, "rev-parse", "--verify", "--quiet", f"{before}:{path}")
+        base_blob = base.stdout.strip() if base.returncode == 0 else ""
+        live = repo / path
+        if live.is_symlink() or (live.exists() and not live.is_file()):
+            return f"{path} is not a plain file now"
+        if not live.exists():
+            if base_blob:
+                return f"{path} was removed"
+            continue
+        if not base_blob:
+            return f"{path} was added"
+        now = _git(repo, "hash-object", "--", path)
+        if now.returncode != 0 or now.stdout.strip() != base_blob:
+            return f"{path} changed"
     return None
 
 
@@ -846,13 +958,13 @@ def _promote_claimed(
     _say(stream, f"promote: {args.id} ({LABEL})")
     _say(stream, "files: " + ", ".join(str(f) for f in entry.get("files", [])))
     print("", file=stream)
-    moved = _moved_on(repo, before)
+    moved = _moved_on(repo, before, after)
     if moved is not None:
         _say(
             stream,
             f"not promoted: your files have moved on since the sketch ({moved}). "
             "The change is not applied onto a different base; it stays held. "
-            "Sketch it again from here.",
+            f"Sketch it again, or remove it with ract promote {args.id} --drop.",
         )
         return EXIT_NOT_PROMOTED, False
     verdict = run_gates(repo, args.id, before, after)
