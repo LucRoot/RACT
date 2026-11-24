@@ -1,0 +1,25 @@
+# A Python security analyser. RACT only starts it when it is already
+# installed and on PATH; RACT never installs it. It runs in the project
+# folder on "." and writes its JSON report. The license is the one its
+# own package metadata states.
+name: bandit
+kind: other
+source: https://bandit.readthedocs.io/
+license: Apache-2.0
+version_probe: [bandit, --version]
+run: [bandit, -f, json, -r, "."]
+network: none
+output: json
+map:
+  findings: /results
+  id: /test_id
+  severity: /issue_severity
+  category: /test_name
+  file: /filename
+  line: /line_number
+  remediation: /issue_text
+  severities:
+    LOW: low
+    MEDIUM: medium
+    HIGH: high
+  fail_at: medium

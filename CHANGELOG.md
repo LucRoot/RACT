@@ -303,8 +303,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   is written into the findings, the report and the egress ledger. Definitions in `.ract/verifiers/*.yaml`
   are a new trust item kind, `adapter`, hashed byte for byte. `ract doctor --adapters` lists each
   adapter, whether its tool is found, its version, network need and declared license. This build ships
-  only a contract-test fixture adapter; see docs/VERIFIER_ADAPTERS.md, which also states the license
-  policy: invoke, never bundle, and a third-party tool keeps its own terms.
+  a contract-test fixture adapter and the two built-in tool adapters below; see
+  docs/VERIFIER_ADAPTERS.md, which also states the license policy: invoke, never bundle, and a
+  third-party tool keeps its own terms.
+- Two built-in verifier adapters (v0.7 WP7): one for a GitHub
+  Actions workflow auditor (MIT) and one for a Python security analyser
+  (Apache-2.0), named in the table in docs/VERIFIER_ADAPTERS.md. Both
+  are package data, declare no network need, run in the project folder
+  without `--allow-commands`, and fail a gate at medium or above. The
+  workflow auditor runs with its own offline flag and writes SARIF. RACT
+  starts a tool only when it is already on `PATH`; otherwise the gate is
+  `not_run`. The Python analyser's own list of files it could not parse
+  is not read, so its pass does not mean every file was read. The tests
+  use output built by hand from each tool's documented format; the live
+  tests run only where the tool is installed. Both licenses await the
+  operator's confirmation (ADR-0053).
 
 ### Changed
 

@@ -59,9 +59,11 @@ field map and nothing in it is evaluated.
 
 Built-in definitions ship as package data under
 `src/ract/verifier_definitions/` and are covered by the source digest.
-This build ships one: `contract-fixture`, used only by RACT's own
-contract tests. Its tool name belongs to no real tool, so on a user's
-machine its gate is `not_run`.
+This build ships three: `contract-fixture`, used only by RACT's own
+contract tests, and two definitions for third-party tools, listed with
+their licenses in `docs/VERIFIER_ADAPTERS.md`. The fixture's tool name
+belongs to no real tool, so on a user's machine its gate is `not_run`.
+A tool that is not on `PATH` makes its gate `not_run` too.
 
 ### D3. A repository adapter is a command the repository chose
 
@@ -152,9 +154,12 @@ conclusion RACT cannot make.
    tool's terms when they install it.
 2. **RACT ships only data-only definitions.** A packaged definition
    holds a tool's name, its argument lists, a field map and a short
-   license id. It holds none of the tool's code, data or text. Today
-   the only packaged definition is the contract-test fixture, which
-   names no real tool and is under RACT's own terms.
+   license id. It holds none of the tool's code, data or text. This
+   build packages the contract-test fixture, which names no real tool
+   and is under RACT's own terms, and two definitions for third-party
+   tools. One declares MIT and one Apache-2.0, each as the tool's own
+   package metadata states it. Neither tool has a database. Both
+   licenses await the operator's confirmation.
 3. **The `license` field is a declaration, not a check.** It records
    what the definition's author declared; for a packaged definition
    the operator confirms it (see Consequences). The doctor shows it as
@@ -216,3 +221,5 @@ ships with RACT, or before a guide recommends one:
 1. Confirm or correct points 1 to 3 of the license reading.
 2. Confirm the list of license kinds that need care, and whether any
    kind should be refused outright for a packaged definition.
+3. Confirm the declared license and the offline behavior of the two
+   packaged tool definitions listed in `docs/VERIFIER_ADAPTERS.md`.

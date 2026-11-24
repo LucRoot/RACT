@@ -153,9 +153,9 @@ def test_a_definition_over_the_cap_is_refused_before_parsing() -> None:
         parse_definition(big.encode(), "test")
 
 
-def test_the_built_in_definitions_are_only_the_fixture() -> None:
+def test_the_built_in_definitions_are_the_fixture_and_two_tools() -> None:
     builtin = verifier_adapters.builtin_definitions()
-    assert list(builtin) == [FIXTURE]
+    assert sorted(builtin) == ["bandit", FIXTURE, "zizmor"]
     fixture = builtin[FIXTURE]
     assert fixture.network == "none"
     assert "fixture" in fixture.source
@@ -573,7 +573,7 @@ def test_doctor_lists_each_adapter_without_starting_an_untrusted_tool(
     assert by_name[FIXTURE]["version"] == "9.9"
     assert by_name["sample-auditor"]["version"] is None
     assert "not trusted" in by_name["sample-auditor"]["note"]
-    assert started == [FIXTURE]
+    assert sorted(started) == ["bandit", FIXTURE, "zizmor"]
     assert by_name["sample-auditor"]["license"] == "Apache-2.0"
     assert by_name["sample-auditor"]["network"] == "none"
     for width in (80, 60, 40):
@@ -598,4 +598,5 @@ def test_doctor_adapters_flag_prints_the_list(
         == 0
     )
     rows = json.loads(capsys.readouterr().out)["adapters"]
-    assert rows[0]["name"] == FIXTURE and rows[0]["found"] is False
+    by_name = {row["name"]: row for row in rows}
+    assert by_name[FIXTURE]["found"] is False

@@ -10,9 +10,10 @@ as instructions.
 
 - Built-in definitions ship inside the package
   (`src/ract/verifier_definitions/*.yaml`) and are covered by the source
-  digest. This build ships one: `contract-fixture`, a fixture for RACT's own
-  contract tests. No real tool has its tool name, so on your machine its gate
-  is `not_run`.
+  digest. This build ships three: two for real tools (see "The built-in
+  tool definitions" below) and `contract-fixture`, a fixture for RACT's own
+  contract tests. No real tool has the fixture's tool name, so on your
+  machine its gate is `not_run`.
 - A repository can add definitions in `.ract/verifiers/*.yaml`. Each file is a
   trust item of kind `adapter`, hashed byte for byte: it is used only after
   `ract trust` (or `--trust-project` for one run), and any change to it asks
@@ -31,6 +32,42 @@ as instructions.
 
 Adding an adapter is one definition file plus a recorded sample of the
 tool's output for its test.
+
+## The built-in tool definitions
+
+| Name     | Checks                   | License    | Network |
+|----------|--------------------------|------------|---------|
+| `zizmor` | GitHub Actions workflows | MIT        | none    |
+| `bandit` | Python source            | Apache-2.0 | none    |
+
+- RACT starts each tool only when it is already installed and on `PATH`;
+  otherwise the gate is `not_run`. RACT never installs either tool.
+- Each runs in the project folder on `.`, without `--allow-commands`,
+  because the definition comes with RACT, not with the repository.
+- The license is the one the tool's own package metadata states. It
+  awaits the operator's confirmation (ADR-0053). Neither tool has a
+  database, so neither definition has `offline_data`.
+- `zizmor` runs as `zizmor --offline --format sarif .`. Its SARIF level
+  grades a finding: `error` is high, `warning` medium, `note` low and
+  `none` info. The tool writes both its informational and its low
+  findings as `note`, so both are low here. In SARIF mode the tool exits
+  0 even with findings, so the gate grades them by level. It exits 3 when
+  it finds nothing to audit, and the gate is then not a pass.
+- `bandit` runs as `bandit -f json -r .`. Its levels `LOW`, `MEDIUM` and
+  `HIGH` are low, medium and high. The tool exits 1 whenever it reports a
+  finding, so a run with only low findings warns. A file it could not
+  parse is listed in its own `errors` list, which RACT does not read: a
+  pass does not mean every file was read. A large tree inside the
+  project, such as a virtual environment, can push its report past the
+  1 MiB cap, and the gate is then `not_run`.
+- For both, a finding at medium or above fails the gate.
+- Each tool reads its own configuration from the repository and honours
+  its own ignore comments, as its documentation describes (`zizmor.yml`
+  or `.github/zizmor.yml`; a `.bandit` file under the project). A
+  repository can therefore quiet its own findings.
+- The tests check both definitions against output built by hand from
+  each tool's documented format, not against a recorded run. Their live
+  tests run only where the tool is installed.
 
 ## The format
 

@@ -1,0 +1,26 @@
+# A GitHub Actions workflow auditor. RACT only starts it when it is
+# already installed and on PATH; RACT never installs it. It runs with
+# its own offline flag in the project folder and writes SARIF, whose
+# lines start at 1. The license is the one its own package metadata
+# states.
+name: zizmor
+kind: workflow
+source: https://docs.zizmor.sh/
+license: MIT
+version_probe: [zizmor, --version]
+run: [zizmor, --offline, --format, sarif, "."]
+network: none
+output: json
+map:
+  findings: /runs/*/results
+  id: /ruleId
+  severity: /level
+  file: /locations/0/physicalLocation/artifactLocation/uri
+  line: /locations/0/physicalLocation/region/startLine
+  remediation: /message/text
+  severities:
+    none: info
+    note: low
+    warning: medium
+    error: high
+  fail_at: medium

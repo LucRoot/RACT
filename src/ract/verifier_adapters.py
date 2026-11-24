@@ -14,9 +14,10 @@ or a screen holds it. Nothing in it is evaluated. Severity is the adapter table'
 the table does not know is graded at the definition's ``fail_at``
 level, with a note.
 
-Built-in definitions ship as package data in ``ract/verifier_definitions``; this build ships only
-the contract-test fixture. A definition in a repository (``.ract/verifiers/*.yaml``) is a trust
-item of kind ``adapter``, hashed byte for byte: it is used only once the repository is trusted.
+Built-in definitions ship as package data in ``ract/verifier_definitions``; this build ships the
+contract-test fixture and two definitions for third-party tools. A definition in a repository
+(``.ract/verifiers/*.yaml``) is a trust item of kind ``adapter``, hashed byte for byte: it is
+used only once the repository is trusted.
 An adapter runs only when its tool is on ``PATH`` (a tool that is missing is ``not_run``); RACT
 never installs a tool and never downloads a database. An adapter that needs the network runs only
 with ``--allow-network <adapter>``, and ``--no-network`` wins over that flag.
