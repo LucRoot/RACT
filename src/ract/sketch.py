@@ -8,14 +8,18 @@ under ``refs/ract/held/<id>`` so git keeps it, and it is listed in the user
 state folder with the label ``unverified``. The ``unverified`` ship gate
 reads that list, so ``ract ship check`` fails while a change is held.
 
-``ract promote <id>`` runs the gates of the project's own ``ract.ship.yaml``
-(read from the live project and trusted, never from the held change) on a
-temporary checkout of the held change, and counts only the findings in the
-files the change touches. When the gates pass it applies the change through
-the per-hunk review and the digest-checked apply of a normal run. With
-``--accept-unverified --reason "<text>"`` a person at a terminal may apply a
-change whose gates did not pass; that is refused without a terminal and
-under ``--yolo``, and it is recorded in the state folder.
+``ract promote <id>`` takes the gates of the project's own ``ract.ship.yaml``
+(read from the live project and trusted, never from the held change). It
+runs the built-in ones on a clone of the repository with no link back to
+the live ``.git``, once on the held change and once on its base, and counts
+only what the change adds. A held change is not run before review: command
+gates, repository adapter gates and the coverage and mutation gates are not
+run, and leave the change unverified. When the gates pass, the change is
+applied through the per-hunk review and the digest-checked apply of a normal
+run, and only onto the base it was made on. With ``--accept-unverified
+--reason "<text>"`` a person at a terminal may apply a change whose gates did
+not pass; that is refused without a terminal and under ``--yolo``, and it is
+recorded in the state folder before anything is applied.
 """
 
 from __future__ import annotations
@@ -271,55 +275,124 @@ def _now() -> str:
     return _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds")
 
 
+# ------------------------------------------------------------- the claim
+
+
+def _claim_live(claim: Any) -> bool:
+    """True while the process that claimed a held change still runs."""
+    from ract.executor.process_identity import (
+        ProcessIdentity,
+        current_identity,
+        same_process,
+    )
+    from ract.executor.worktree import _SYSTEM, _running
+
+    if not isinstance(claim, dict):
+        return False
+    try:
+        stored = ProcessIdentity(int(claim["pid"]), int(claim["created"]))
+    except (KeyError, TypeError, ValueError):
+        return False  # an unreadable claim vouches for nothing
+    if claim.get("system", _SYSTEM) != _SYSTEM:
+        return True  # made on the other system; its pid means nothing here
+    if stored.pid == os.getpid():
+        return True
+    return same_process(stored, current_identity(stored.pid)) and _running(stored.pid)
+
+
+def claim(root: Path | str, held_id: str) -> str:
+    """Claim a held change for one promote; return the claim's token.
+
+    The claim is taken under the lock, so two promotes of one change cannot
+    both go through. Raises ``SketchError`` when the change is not held or a
+    running promote holds it.
+    """
+    from ract.executor.process_identity import capture_identity
+    from ract.executor.worktree import _SYSTEM
+
+    with _locked(root):
+        entries = read_held(root)
+        entry = next((e for e in entries if e.get("id") == held_id), None)
+        if entry is None:
+            raise SketchError(f"no held sketch {held_id} in this repository")
+        if _claim_live(entry.get("claim")):
+            raise SketchError(f"{held_id} is already being promoted by another ract")
+        token = secrets.token_hex(8)
+        identity = capture_identity(os.getpid())
+        entry["claim"] = {
+            "token": token,
+            "pid": os.getpid(),
+            "created": identity.creation_time_ns if identity else 0,
+            "system": _SYSTEM,
+        }
+        _write_held(root, entries)
+    return token
+
+
+def release(root: Path | str, held_id: str, token: str) -> None:
+    """Give back a claim this promote took; a change no longer held is fine."""
+    with _locked(root):
+        entries = read_held(root)
+        for entry in entries:
+            held_claim = entry.get("claim")
+            if (
+                entry.get("id") == held_id
+                and isinstance(held_claim, dict)
+                and held_claim.get("token") == token
+            ):
+                del entry["claim"]
+                _write_held(root, entries)
+                return
+
+
 # ------------------------------------------------------------- the gates
+
+# Said for every gate that would run the project's own code on a held tree:
+# a command gate, a repository adapter gate, and the coverage and mutation
+# gates, which run a command the project configures.
+NOT_RUN_HELD = "a held change is not run before review"
+RUNS_PROJECT_CODE = frozenset({"coverage", "mutation"})
 
 
 def _plain_path(name: Any) -> bool:
-    """A finding's file that names a path in the tree, not a label like (command output)."""
-    return (
-        isinstance(name, str)
-        and bool(name)
-        and not name.startswith("(")
-        and not name.startswith("/")
-        and ":" not in name
-    )
+    return isinstance(name, str) and bool(name) and not name.startswith("(")
 
 
-def scope_results(
-    results: Iterable[Any], scope: set[str] | frozenset[str]
+def compare_with_base(
+    results: Iterable[Any],
+    base: Iterable[Any],
+    *,
+    forced: set[str] | frozenset[str] = frozenset(),
 ) -> list[Any]:
-    """The gate results with only the findings in *scope* (the changed files) counted.
+    """The gate results of the change, with what the base already had not counted.
 
-    A finding that names another file of the tree is not counted. A gate
-    whose every finding was outside the scope passes, unless its note says
-    files were left unread, which stays a warning. A result with no finding
-    (a failed command, a gate that did not run) is kept exactly: nothing is
-    inferred from a gate that says nothing about files.
+    A finding is dropped only when a finding with the identical id is in the
+    same gate's result on the base. Every other finding counts. A gate that
+    fails, warns or does not run with nothing new is not counted only when
+    the base ended the same way; a gate that newly fails or newly does not
+    run counts. A gate in *forced* (one that would run held code) counts as
+    it is.
     """
+    by_id = {r.gate.id: r for r in base}
     out: list[Any] = []
     for result in results:
-        findings = tuple(result.findings)
-        inside = tuple(
-            f for f in findings if not _plain_path(f.file) or f.file in scope
-        )
-        outside = len(findings) - len(inside)
-        if not outside:
+        before = by_id.get(result.gate.id)
+        if result.gate.id in forced or result.word == "pass" or before is None:
             out.append(result)
             continue
-        counted = f"{outside} finding(s) outside the changed files, not counted"
-        if inside:
-            out.append(
-                dataclasses.replace(
-                    result, findings=inside, note=f"{result.note}; {counted}"
-                )
-            )
-            continue
-        unread = "could not be read" in result.note or "were not read" in result.note
-        word = result.word
-        if word in ("fail", "warn"):
-            word = "warn" if unread else "pass"
-        note = counted + (f"; {result.note}" if unread else "")
-        out.append(dataclasses.replace(result, word=word, findings=(), note=note))
+        known = {f.id for f in before.findings}
+        new = tuple(f for f in result.findings if f.id not in known)
+        dropped = len(result.findings) - len(new)
+        counted = f"{dropped} finding(s) already in the base, not counted"
+        if new:
+            note = f"{result.note}; {counted}" if dropped else result.note
+            out.append(dataclasses.replace(result, findings=new, note=note))
+        elif before.word == result.word:
+            note = counted if dropped else f"{result.word} on the base too, not counted"
+            note += f"; {result.note}" if result.note else ""
+            out.append(dataclasses.replace(result, word="pass", findings=(), note=note))
+        else:
+            out.append(result)
     return out
 
 
@@ -331,10 +404,78 @@ class Verdict:
     notes: list[str] = dataclasses.field(default_factory=list)
 
 
-def run_gates(root: Path, before: str, after: str, *, allow_commands: bool) -> Verdict:
-    """Run the trusted manifest's gates on a checkout of *after*, scoped to its changes."""
-    from ract import trust
-    from ract.ship_check import CheckResult, builtin_ids, run_check
+class _Copy:
+    """A clone of the live repository with no link back to it, removed on exit.
+
+    ``git clone --no-local --no-hardlinks`` copies the objects, the held ref
+    is fetched by name, and the remote is removed, so nothing run in the
+    copy can reach the live ``.git`` through it.
+    """
+
+    def __init__(self, root: Path, held_id: str) -> None:
+        self.root = root
+        self.held_id = held_id
+        self.folder = Path(tempfile.mkdtemp(prefix="ract-promote-"))
+        self.tree = self.folder / "tree"
+
+    def __enter__(self) -> _Copy:
+        from ract.git_run import run_git
+
+        try:
+            done = run_git(
+                "clone",
+                "--no-local",
+                "--no-hardlinks",
+                "--no-checkout",
+                "--quiet",
+                str(self.root),
+                str(self.tree),
+                capture_output=True,
+                timeout=600,
+            )
+            if done.returncode != 0:
+                raise SketchError("git could not copy the repository for the gates")
+            ref = HELD_REF + self.held_id
+            for args in (
+                ("fetch", "--quiet", "--no-tags", "origin", f"+{ref}:{ref}"),
+                ("remote", "remove", "origin"),
+            ):
+                if _git(self.tree, *args).returncode != 0:
+                    raise SketchError(
+                        "git could not copy the held change for the gates"
+                    )
+        except BaseException:
+            self.__exit__()
+            raise
+        return self
+
+    def checkout(self, commit: str) -> bool:
+        done = _git(self.tree, "checkout", "--quiet", "--force", "--detach", commit)
+        if done.returncode != 0:
+            return False
+        return _git(self.tree, "clean", "-ffdxq").returncode == 0
+
+    def __exit__(self, *exc: object) -> None:
+        try:
+            # Git writes its objects read-only; Windows will not remove those.
+            for folder, _dirs, files in os.walk(self.folder):
+                for name in files:
+                    os.chmod(os.path.join(folder, name), 0o600)
+            shutil.rmtree(self.folder)
+        except OSError as error:
+            print(
+                f"note: the gates' copy was not removed: {self.folder} ({error})",
+                file=sys.stderr,
+            )
+
+
+def run_gates(root: Path, held_id: str, before: str, after: str) -> Verdict:
+    """Run the trusted manifest's built-in gates on a copy of the held change.
+
+    The same gates run on the change and on its base, and only what the
+    change adds counts. Nothing the project's own code would run is run.
+    """
+    from ract import ship_check, trust, verifier_adapters
     from ract.ship_manifest import MANIFEST_NAME, Manifest, ManifestError, load_manifest
 
     try:
@@ -349,7 +490,7 @@ def run_gates(root: Path, before: str, after: str, *, allow_commands: bool) -> V
             "gates run, so no gate is run on it",
         )
     try:
-        manifest = load_manifest(root, builtin_ids())
+        manifest = load_manifest(root, ship_check.builtin_ids())
     except ManifestError as exc:
         return Verdict(False, f"{MANIFEST_NAME} is not valid: {exc}")
     if manifest is None:
@@ -364,8 +505,7 @@ def run_gates(root: Path, before: str, after: str, *, allow_commands: bool) -> V
             f"{MANIFEST_NAME} is not trusted here (or changed since); review it, "
             "then run `ract trust`",
         )
-    # The unverified gate looks for held changes; the one being promoted is
-    # one, so it is left out here and named.
+    # The unverified gate fails on any held change, and this is one.
     gates = tuple(
         g for g in manifest.gates if not (g.kind == "builtin" and g.id == "unverified")
     )
@@ -377,29 +517,60 @@ def run_gates(root: Path, before: str, after: str, *, allow_commands: bool) -> V
         )
     if not gates:
         return Verdict(False, f"{MANIFEST_NAME} has no gate to run on a held change")
-    checked = Manifest(path=manifest.path, digest=manifest.digest, gates=gates)
-    folder = Path(tempfile.mkdtemp(prefix="ract-promote-"))
-    tree = folder / "tree"
-    added = _git(root, "worktree", "add", "--detach", "--quiet", str(tree), after)
-    try:
-        if added.returncode != 0:
-            return Verdict(False, "git could not check out the held change")
-        result = run_check(
-            tree, checked, allow_commands=allow_commands, adapters=adapters
+    builtin_adapters = (
+        adapters.builtin
+        if adapters is not None
+        else verifier_adapters.builtin_definitions()
+    )
+    forced = {
+        g.id
+        for g in gates
+        if g.kind == "command"
+        or (g.kind == "adapter" and g.id not in builtin_adapters)
+        or (g.kind == "builtin" and g.id in RUNS_PROJECT_CODE)
+    }
+    registry = dict(ship_check.BUILTINS)
+    for gate_id in RUNS_PROJECT_CODE:
+        registry[gate_id] = lambda _root: ship_check.GateOutcome(
+            "not_run", note=NOT_RUN_HELD
         )
-    finally:
-        removed = _git(root, "worktree", "remove", "--force", str(tree))
-        if removed.returncode != 0:
-            print(
-                f"note: the temporary checkout was not removed: {tree}",
-                file=sys.stderr,
-            )
-        _git(root, "worktree", "prune")
-        shutil.rmtree(folder, ignore_errors=True)
-    scoped = CheckResult(results=scope_results(result.results, set(paths)))
-    if scoped.passed:
-        return Verdict(True, "every blocking gate passed", scoped.results, notes)
-    return Verdict(False, "a blocking gate did not pass", scoped.results, notes)
+    only_builtin = verifier_adapters.AdapterSet(builtin=dict(builtin_adapters))
+    checked = Manifest(path=manifest.path, digest=manifest.digest, gates=gates)
+
+    def gated(tree: Path) -> list[Any]:
+        result = ship_check.run_check(
+            tree,
+            checked,
+            registry,
+            allow_commands=False,
+            adapters=only_builtin,
+        )
+        return [
+            dataclasses.replace(r, word="not_run", findings=(), note=NOT_RUN_HELD)
+            if r.gate.id in forced
+            else r
+            for r in result.results
+        ]
+
+    try:
+        with _Copy(root, held_id) as copy:
+            if not copy.checkout(after):
+                return Verdict(False, "git could not check out the held change")
+            changed = gated(copy.tree)
+            if not copy.checkout(before):
+                return Verdict(False, "git could not check out the change's base")
+            base = gated(copy.tree)
+    except ship_check.GateOutOfTime:
+        return Verdict(False, "a gate ran out of time, so it did not run", [], notes)
+    except SketchError as exc:
+        return Verdict(False, str(exc), [], notes)
+    results = compare_with_base(changed, base, forced=forced)
+    blocked = [r for r in results if r.gate.blocking and r.word != "pass"]
+    if not blocked:
+        return Verdict(True, "every blocking gate passed", results, notes)
+    if all(r.gate.id in forced for r in blocked):
+        return Verdict(False, NOT_RUN_HELD, results, notes)
+    return Verdict(False, "a blocking gate did not pass", results, notes)
 
 
 # ------------------------------------------------------------- the screens
@@ -541,9 +712,13 @@ def promote_command(
     parser = argparse.ArgumentParser(
         prog="ract promote",
         description=(
-            "Run the ship gates of ract.ship.yaml on a held sketch, counting "
-            "only the findings in the files it changes, then apply it through "
-            "the review. Nothing is applied when a blocking gate does not pass."
+            "Run the built-in ship gates of ract.ship.yaml on a copy of a held "
+            "sketch and on its base, count only what the sketch adds, then "
+            "apply it through the review. Command gates, repository adapter "
+            "gates and the coverage and mutation gates are not run: a held "
+            "change is not run before review, so those gates leave it "
+            "unverified. A change whose gates did not pass is applied only "
+            "when a person at a terminal accepts it unverified, with a reason."
         ),
     )
     parser.add_argument("id", help="the held sketch, as ract sketch printed it")
@@ -552,12 +727,6 @@ def promote_command(
         "--yolo",
         action="store_true",
         help="apply without the per-hunk review; the gates still run",
-    )
-    parser.add_argument(
-        "--allow-commands",
-        dest="allow_commands",
-        action="store_true",
-        help="run the manifest's command gates (they run the project's own program)",
     )
     parser.add_argument(
         "--accept-unverified",
@@ -632,11 +801,61 @@ def promote_command(
             "nothing was promoted",
         )
         return EXIT_USAGE
+    try:
+        token = claim(repo, args.id)
+    except SketchError as exc:
+        _say(stream, f"not promoted: {exc}")
+        return EXIT_NOT_PROMOTED
+    done = False
+    try:
+        code, done = _promote_claimed(repo, args, entry, reason, stream, reviewer)
+        return code
+    finally:
+        if not done:
+            release(repo, args.id, token)
 
+
+def _tree_of(repo: Path, commit: str) -> str | None:
+    found = _git(repo, "rev-parse", "--verify", "--quiet", f"{commit}^{{tree}}")
+    return found.stdout.strip() if found.returncode == 0 else None
+
+
+def _moved_on(repo: Path, before: str) -> str | None:
+    """Why the live tree is not the change's base any more, or None when it is."""
+    from ract.executor.worktree import WorktreeError, take_snapshot
+
+    try:
+        now = take_snapshot(repo)
+    except WorktreeError as exc:
+        return f"the live tree could not be read ({exc})"
+    if _tree_of(repo, now.sha) != _tree_of(repo, before):
+        return "a file differs from the base the change was made on"
+    return None
+
+
+def _promote_claimed(
+    repo: Path,
+    args: argparse.Namespace,
+    entry: dict[str, Any],
+    reason: str,
+    stream: TextIO,
+    reviewer: Any,
+) -> tuple[int, bool]:
+    """The promote of a claimed change: (exit code, whether the change left the list)."""
+    before, after = str(entry["before"]), str(entry["after"])
     _say(stream, f"promote: {args.id} ({LABEL})")
     _say(stream, "files: " + ", ".join(str(f) for f in entry.get("files", [])))
     print("", file=stream)
-    verdict = run_gates(repo, before, after, allow_commands=args.allow_commands)
+    moved = _moved_on(repo, before)
+    if moved is not None:
+        _say(
+            stream,
+            f"not promoted: your files have moved on since the sketch ({moved}). "
+            "The change is not applied onto a different base; it stays held. "
+            "Sketch it again from here.",
+        )
+        return EXIT_NOT_PROMOTED, False
+    verdict = run_gates(repo, args.id, before, after)
     for result in verdict.results:
         _say(stream, f"{result.gate.id}: {result.word}", indent="  ")
         if result.note:
@@ -655,8 +874,7 @@ def promote_command(
                 "or at a terminal pass --accept-unverified --reason "
                 '"<text>" to apply it unverified.',
             )
-            return EXIT_NOT_PROMOTED
-        _say(stream, f"accepted {LABEL} by a person at a terminal: {reason}")
+            return EXIT_NOT_PROMOTED, False
     return _apply(repo, args, entry, verdict, reason, stream, reviewer)
 
 
@@ -668,37 +886,84 @@ def _apply(
     reason: str,
     stream: TextIO,
     reviewer: Any,
-) -> int:
+) -> tuple[int, bool]:
     """Review (unless --yolo) and apply the held change, then record it."""
-    from ract import undo_backup
+    from ract import turn_context, undo_backup
+    from ract.executor import worktree
     from ract.executor.substrate_adapter import review_commit
-    from ract.executor.worktree import WorktreeError, apply_commit_to_working_tree
     from ract.review_hunks import ReviewStopped
 
     before, after = str(entry["before"]), str(entry["after"])
+    accepted = bool(args.accept_unverified and not verdict.passed)
+    answers: dict[str, dict[str, str]] = {}
+    partial = False
     with undo_backup.turn(repo, announce=lambda line: _say(stream, f"note: {line}")):
         apply_to = after
         if not args.yolo:
-            if reviewer is None:
+            ask = reviewer
+            if ask is None:
                 from ract.approval_callback import console_proposed_reviewer
 
-                reviewer = console_proposed_reviewer
+                ask = console_proposed_reviewer
+
+            def recording(path: str, old: bytes | None, new: bytes | None) -> Any:
+                nonlocal partial
+                decision = ask(path, old, new)
+                answers[path] = {str(k): str(v) for k, v in decision.answers.items()}
+                partial = partial or decision.content != new
+                return decision
+
             try:
-                apply_to = review_commit(repo, before, after, reviewer)
+                apply_to = review_commit(repo, before, after, recording)
             except ReviewStopped:
                 _say(
                     stream,
                     "the review ended without an answer; nothing was applied and "
                     "the change stays held",
                 )
-                return EXIT_NOT_PROMOTED
-            except WorktreeError as exc:
+                return EXIT_NOT_PROMOTED, False
+            except worktree.WorktreeError as exc:
                 _say(stream, f"not applied: {exc}; the change stays held")
-                return EXIT_NOT_PROMOTED
-        outcome = apply_commit_to_working_tree(repo, before, apply_to)
+                return EXIT_NOT_PROMOTED, False
+            if _tree_of(repo, apply_to) == _tree_of(repo, before):
+                _say(
+                    stream,
+                    "the review kept nothing; nothing was applied and the change "
+                    "stays held",
+                )
+                return EXIT_NOT_PROMOTED, False
+        if accepted:
+            # Recorded before anything reaches the files.
+            _append_promotion(
+                repo,
+                {
+                    "event": "accepted",
+                    "id": entry["id"],
+                    "time": _now(),
+                    "reason": reason,
+                    "gates_reason": verdict.reason,
+                },
+            )
+            turn_context.report(
+                "notice",
+                {
+                    "level": "warning",
+                    "text": (
+                        f"{entry['id']}: accepted unverified by a person at a "
+                        f"terminal: {reason}"
+                    ),
+                },
+            )
+            _say(stream, f"accepted {LABEL} by a person at a terminal: {reason}")
+        outcome = worktree.apply_commit_to_working_tree(repo, before, apply_to)
         if outcome.applied:
             undo_backup.keep_base(repo, before)
     applied = [p for p in outcome.applied if not _is_sidecar(p)]
+    if not applied:
+        _say(stream, "nothing was applied; the change stays held")
+        for path, why in outcome.skipped.items():
+            _say(stream, f"{path}: {why}", indent="  ")
+        return EXIT_NOT_PROMOTED, False
     record = {
         "id": entry["id"],
         "time": _now(),
@@ -706,9 +971,11 @@ def _apply(
         "gates": [{"id": r.gate.id, "word": r.word} for r in verdict.results],
         "gates_passed": verdict.passed,
         "gates_reason": verdict.reason,
-        "accepted_unverified": bool(args.accept_unverified and not verdict.passed),
+        "accepted_unverified": accepted,
         "reason": reason if args.accept_unverified else "",
         "reviewed": not args.yolo,
+        "hunks": answers,
+        "partial": partial,
         "applied": applied,
         "skipped": dict(outcome.skipped),
         "patch": outcome.patch_path,
@@ -719,21 +986,30 @@ def _apply(
         _append_promotion(repo, record)
     _git(repo, "update-ref", "-d", HELD_REF + str(entry["id"]))
     _say(stream, f"promoted: {entry['id']}")
-    _say(stream, "applied: " + (", ".join(applied) or "nothing"))
-    if record["accepted_unverified"]:
+    _say(stream, "applied: " + ", ".join(applied))
+    if partial:
+        _say(
+            stream,
+            "the gates judged the whole change; the review kept only part of "
+            "it, and that part was not gated on its own",
+        )
+    if accepted:
         _say(stream, f"recorded as accepted {LABEL}: {reason}")
     if outcome.skipped:
         left = "; ".join(f"{p} ({why})" for p, why in outcome.skipped.items())
         _say(stream, f"left as they are: {left}")
         if outcome.patch_path:
             _say(stream, f"their changes are saved in {outcome.patch_path}")
-        return EXIT_NOT_PROMOTED
-    return EXIT_DONE
+        return EXIT_NOT_PROMOTED, True
+    return EXIT_DONE, True
 
 
 __all__ = [
     "LABEL",
+    "NOT_RUN_HELD",
     "SketchError",
+    "claim",
+    "compare_with_base",
     "find_held",
     "held_changes",
     "held_state_path",
@@ -741,7 +1017,7 @@ __all__ = [
     "promote_command",
     "promotions",
     "read_held",
+    "release",
     "run_gates",
-    "scope_results",
     "sketch_command",
 ]

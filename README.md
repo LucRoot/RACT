@@ -200,7 +200,7 @@ module_10, Lens A M8 closure).
 - `ract setup`: Check this machine, choose a local or cloud model, and write a working ract.yaml.
 - `ract ship`: Run the gates in ract.ship.yaml (`check`), write the evidence `report`, record a person's `approve` at a terminal, and `verify` a report with or without its approval; never deploys, publishes or pushes.
 - `ract sketch`: Make a change as a sketch: held, not applied, and labelled unverified until it is promoted.
-- `ract promote`: Run the ship gates on a held sketch's changed files, then apply it through the review; --accept-unverified --reason works at a terminal only.
+- `ract promote`: Run the built-in ship gates on a held sketch and its base, then apply what passes through the review; --accept-unverified --reason works at a terminal only.
 - `ract undo`: Reverse the last RACT turn: restore the files it replaced, remove the files it created.
 - `ract redo`: Reverse the last undo.
 - `ract skills`: List and inspect builtin and installed skills.

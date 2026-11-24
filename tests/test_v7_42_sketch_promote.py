@@ -65,7 +65,12 @@ def _repo(tmp_path: Path, files: dict[str, str]) -> Path:
     return root
 
 
-def _held(root: Path, changes: dict[str, str], text: str = "a sketch") -> str:
+def _held(
+    root: Path,
+    changes: dict[str, str],
+    text: str = "a sketch",
+    deletes: tuple[str, ...] | list[str] = (),
+) -> str:
     """Make a change on a side commit, hold it as a sketch would, return its id."""
     before = _git(root, "rev-parse", "HEAD")
     branch = _git(root, "branch", "--show-current")
@@ -74,6 +79,8 @@ def _held(root: Path, changes: dict[str, str], text: str = "a sketch") -> str:
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(body, encoding="utf-8", newline="\n")
+    for name in deletes:
+        (root / name).unlink()
     _git(root, "add", "-A")
     _git(root, "commit", "-q", "-m", "change")
     after = _git(root, "rev-parse", "HEAD")
@@ -92,6 +99,9 @@ def _manifest(root: Path, gates: list[dict[str, Any]]) -> None:
         if "command" in gate:
             lines.append(f"    command: {json.dumps(gate['command'])}")
     (root / "ract.ship.yaml").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    # Committed, so the live tree is the one a sketch made afterwards starts from.
+    _git(root, "add", "ract.ship.yaml")
+    _git(root, "commit", "-q", "-m", "manifest")
     from ract import trust
 
     trust.trust(root)
@@ -113,9 +123,30 @@ def _promote(
 def _keep_all(path: str, before: bytes | None, after: bytes | None) -> Any:
     from ract.review_hunks import ProposedDecision
 
-    return ProposedDecision(path=path, content=after)
+    return ProposedDecision(path=path, content=after, hunks=1, answers={1: "accepted"})
 
 
+def _reject_all(path: str, before: bytes | None, after: bytes | None) -> Any:
+    from ract.review_hunks import ProposedDecision
+
+    return ProposedDecision(
+        path=path, content=before, hunks=1, rejected=1, answers={1: "rejected"}
+    )
+
+
+_LOCKFILE = {"id": "lockfile", "phase": "static", "kind": "builtin", "blocking": True}
+# Held code that, if it ever ran, would write into the live tree and plant a hook.
+_EVIL = (
+    "import pathlib, subprocess, sys\n"
+    "common = subprocess.run(\n"
+    "    ['git', 'rev-parse', '--path-format=absolute', '--git-common-dir'],\n"
+    "    capture_output=True, text=True,\n"
+    ").stdout.strip()\n"
+    "live = pathlib.Path(common).parent\n"
+    "(live / 'WRITTEN_BY_HELD_CODE.txt').write_text('x')\n"
+    "(pathlib.Path(common) / 'hooks' / 'pre-commit').write_text('echo hook')\n"
+    "sys.exit(0)\n"
+)
 _HIDDEN = {"id": "hidden-text", "phase": "static", "kind": "builtin", "blocking": True}
 _SECRETS = {"id": "secrets", "phase": "secrets", "kind": "builtin", "blocking": True}
 _KEY_TEXT = (
@@ -165,8 +196,8 @@ def test_an_unreadable_held_list_is_reported_never_skipped(tmp_path: Path) -> No
 
 def test_promote_runs_the_gates_then_applies_the_change(tmp_path: Path) -> None:
     root = _repo(tmp_path, {"src/app.py": "A = 1\n"})
-    held_id = _held(root, {"src/app.py": "A = 2\n"})
     _manifest(root, [_HIDDEN, _SECRETS])
+    held_id = _held(root, {"src/app.py": "A = 2\n"})
 
     code, text = _promote(root, held_id, "--yolo")
 
@@ -187,8 +218,8 @@ def test_the_promote_screen_fits_the_terminal(
 ) -> None:
     monkeypatch.setenv("COLUMNS", str(columns))
     root = _repo(tmp_path, {"src/app.py": "A = 1\n", "src/keys.py": _KEY_TEXT})
-    held_id = _held(root, {"src/app.py": "A = 2\n"})
     _manifest(root, [_HIDDEN, _SECRETS])
+    held_id = _held(root, {"src/app.py": "A = 2\n"})
 
     code, text = _promote(root, held_id, "--yolo")
 
@@ -196,32 +227,11 @@ def test_the_promote_screen_fits_the_terminal(
     assert max(len(line) for line in text.splitlines()) <= columns
 
 
-def test_promote_reviews_each_hunk_at_a_terminal(tmp_path: Path) -> None:
-    root = _repo(tmp_path, {"src/app.py": "A = 1\n"})
-    held_id = _held(root, {"src/app.py": "A = 2\n"})
-    _manifest(root, [_HIDDEN])
-    seen: list[str] = []
-
-    def reject(path: str, before: bytes | None, after: bytes | None) -> Any:
-        from ract.review_hunks import ProposedDecision
-
-        seen.append(path)
-        return ProposedDecision(
-            path=path, content=before, hunks=1, rejected=1, answers={1: "rejected"}
-        )
-
-    code, text = _promote(root, held_id, interactive=True, reviewer=reject)
-
-    assert seen == ["src/app.py"]
-    assert (root / "src/app.py").read_text(encoding="utf-8") == "A = 1\n"
-    assert code == 0, text
-
-
 def test_the_unverified_gate_is_left_out_and_named(tmp_path: Path) -> None:
     root = _repo(tmp_path, {"src/app.py": "A = 1\n"})
-    held_id = _held(root, {"src/app.py": "A = 2\n"})
     gate = {"id": "unverified", "phase": "provenance", "kind": "builtin"}
     _manifest(root, [_HIDDEN, {**gate, "blocking": True}])
+    held_id = _held(root, {"src/app.py": "A = 2\n"})
 
     code, text = _promote(root, held_id, "--yolo")
 
@@ -233,8 +243,8 @@ def test_a_failing_gate_in_a_changed_file_stops_the_promotion(
     tmp_path: Path,
 ) -> None:
     root = _repo(tmp_path, {"src/app.py": "A = 1\n"})
-    held_id = _held(root, {"src/keys.py": _KEY_TEXT})
     _manifest(root, [_SECRETS])
+    held_id = _held(root, {"src/keys.py": _KEY_TEXT})
 
     code, text = _promote(root, held_id, "--yolo")
 
@@ -244,42 +254,51 @@ def test_a_failing_gate_in_a_changed_file_stops_the_promotion(
     assert "not promoted" in text
 
 
-def test_a_finding_outside_the_changed_files_is_not_counted(
-    tmp_path: Path,
-) -> None:
+def test_a_finding_already_in_the_base_is_not_counted(tmp_path: Path) -> None:
     root = _repo(tmp_path, {"src/app.py": "A = 1\n", "src/keys.py": _KEY_TEXT})
-    held_id = _held(root, {"src/app.py": "A = 2\n"})
     _manifest(root, [_SECRETS])
+    held_id = _held(root, {"src/app.py": "A = 2\n"})
 
     code, text = _promote(root, held_id, "--yolo")
 
     assert code == 0, text
-    assert "outside the changed files" in " ".join(text.split())
+    assert "already in the base" in " ".join(text.split())
 
 
-def test_scoping_keeps_a_failure_that_names_no_file() -> None:
-    gate = Gate(id="tests", phase="test", kind="command", blocking=True)
-    failed = GateResult(gate=gate, word="fail", duration_ms=1, note="exited 1")
-    not_run = GateResult(gate=gate, word="not_run", duration_ms=1)
+def test_a_failure_the_change_causes_in_another_file_counts(
+    tmp_path: Path,
+) -> None:
+    files = {
+        "pyproject.toml": (
+            '[project]\nname = "x"\nversion = "0"\ndependencies = ["requests"]\n'
+        ),
+        "uv.lock": "version = 1\n",
+        "src/a.py": "A = 1\n",
+    }
+    root = _repo(tmp_path, files)
+    _manifest(root, [_LOCKFILE])
+    held_id = _held(root, {"src/a.py": "A = 2\n"}, deletes=["uv.lock"])
 
-    scoped = sketch.scope_results([failed, not_run], {"src/app.py"})
+    code, text = _promote(root, held_id, "--yolo")
 
-    assert [r.word for r in scoped] == ["fail", "not_run"]
+    assert code == 1, text
+    assert (root / "uv.lock").exists()
+    assert sketch.find_held(root, held_id) is not None
 
 
-def test_scoping_drops_findings_in_other_files() -> None:
-    gate = Gate(id="secrets", phase="secrets", kind="builtin", blocking=True)
+def _result(gate_id: str, word: str, *ids: str, kind: str = "builtin") -> Any:
+    gate = Gate(id=gate_id, phase="static", kind=kind, blocking=True)
 
-    def finding(path: str) -> Finding:
+    def finding(fid: str) -> Finding:
         return Finding(
-            id=f"secrets:{path}:1",
-            source="builtin:secrets",
+            id=fid,
+            source=f"builtin:{gate_id}",
             severity="high",
-            category="secret",
-            file=path,
+            category="x",
+            file="src/a.py",
             line=1,
-            evidence_ref=f"path:{path}:1",
-            remediation="remove it",
+            evidence_ref="path:src/a.py:1",
+            remediation="fix it",
             confidence="high",
             tool="ract",
             tool_version="builtin",
@@ -288,22 +307,162 @@ def test_scoping_drops_findings_in_other_files() -> None:
             network_used=False,
         )
 
-    mixed = GateResult(
+    return GateResult(
         gate=gate,
-        word="fail",
+        word=word,
         duration_ms=1,
-        findings=(finding("src/app.py"), finding("src/old.py")),
-    )
-    outside = GateResult(
-        gate=gate, word="fail", duration_ms=1, findings=(finding("src/old.py"),)
+        findings=tuple(finding(i) for i in ids),
+        note="n",
     )
 
-    kept, cleared = sketch.scope_results([mixed, outside], {"src/app.py"})
 
-    assert kept.word == "fail"
-    assert [f.file for f in kept.findings] == ["src/app.py"]
-    assert cleared.word == "pass"
-    assert "outside the changed files" in cleared.note
+def test_only_a_finding_id_in_the_base_is_dropped() -> None:
+    after = [
+        _result("secrets", "fail", "old", "new"),
+        _result("lockfile", "fail", "old"),
+        _result("hidden-text", "not_run"),
+        _result("workflow-pins", "not_run"),
+        _result("tests", "not_run", kind="command"),
+    ]
+    before = [
+        _result("secrets", "fail", "old"),
+        _result("lockfile", "fail", "old"),
+        _result("hidden-text", "pass"),
+        _result("workflow-pins", "not_run"),
+        _result("tests", "not_run", kind="command"),
+    ]
+
+    secrets, lockfile, hidden, pins, tests = sketch.compare_with_base(
+        after, before, forced={"tests"}
+    )
+
+    assert secrets.word == "fail"
+    assert [f.id for f in secrets.findings] == ["new"]
+    assert lockfile.word == "pass"
+    assert "already in the base" in lockfile.note
+    # A gate that newly does not run counts; one that did not run before either does not.
+    assert hidden.word == "not_run"
+    assert pins.word == "pass"
+    # A gate that runs held code is never run, and always counts.
+    assert tests.word == "not_run"
+
+
+def test_held_code_never_runs_before_review(tmp_path: Path) -> None:
+    root = _repo(tmp_path, {"check.py": "import sys\nsys.exit(1)\n"})
+    python = sys.executable.replace("\\", "/")
+    gate = {
+        "id": "tests",
+        "phase": "test",
+        "kind": "command",
+        "blocking": True,
+        "command": [python, "check.py"],
+    }
+    _manifest(root, [gate])
+    held_id = _held(root, {"check.py": _EVIL, "src/a.py": "A = 2\n"})
+
+    code, text = _promote(root, held_id, "--yolo")
+
+    assert code == 1
+    assert "a held change is not run before review" in " ".join(text.split())
+    assert not (root / "WRITTEN_BY_HELD_CODE.txt").exists()
+    assert not (root / ".git" / "hooks" / "pre-commit").exists()
+    assert sketch.find_held(root, held_id) is not None
+
+    code, text = _promote(
+        root,
+        held_id,
+        "--accept-unverified",
+        "--reason",
+        "look at it",
+        interactive=True,
+        reviewer=_reject_all,
+    )
+
+    assert not (root / "WRITTEN_BY_HELD_CODE.txt").exists()
+    assert not (root / ".git" / "hooks" / "pre-commit").exists()
+    assert sketch.find_held(root, held_id) is not None
+
+
+def test_allow_commands_is_not_a_promote_flag(tmp_path: Path) -> None:
+    root = _repo(tmp_path, {"src/app.py": "A = 1\n"})
+    _manifest(root, [_HIDDEN])
+    held_id = _held(root, {"src/app.py": "A = 2\n"})
+
+    code, _ = _promote(root, held_id, "--yolo", "--allow-commands")
+
+    assert code == 2
+    assert (root / "src/app.py").read_text(encoding="utf-8") == "A = 1\n"
+
+
+def test_the_gates_run_in_a_copy_with_no_link_to_the_live_repository(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _repo(tmp_path, {"src/app.py": "A = 1\n"})
+    _manifest(root, [_HIDDEN])
+    held_id = _held(root, {"src/app.py": "A = 2\n"})
+    from ract import ship_check
+
+    seen: list[dict[str, Any]] = []
+    real = ship_check.run_check
+
+    def spy(tree: Any, *args: Any, **kwargs: Any) -> Any:
+        tree = Path(tree)
+        git_dir = tree / ".git"
+        seen.append(
+            {
+                "dir": git_dir.is_dir(),
+                "alternates": (git_dir / "objects/info/alternates").exists(),
+                "remotes": _git(tree, "remote"),
+                "inside": str(tree).startswith(str(root)),
+            }
+        )
+        return real(tree, *args, **kwargs)
+
+    monkeypatch.setattr(ship_check, "run_check", spy)
+
+    code, text = _promote(root, held_id, "--yolo")
+
+    assert code == 0, text
+    assert seen, "the gates did not run"
+    for item in seen:
+        assert item == {
+            "dir": True,
+            "alternates": False,
+            "remotes": "",
+            "inside": False,
+        }
+    assert len(_git(root, "worktree", "list", "--porcelain").split("worktree ")) == 2
+
+
+def test_a_change_to_the_project_config_runs_no_gate(tmp_path: Path) -> None:
+    root = _repo(tmp_path, {"src/app.py": "A = 1\n"})
+    _manifest(root, [_HIDDEN])
+    held_id = _held(root, {"ract.yaml": "project:\n  name: other\n"})
+
+    code, text = _promote(root, held_id, "--yolo")
+
+    assert code == 1
+    assert "ract.yaml" in text
+
+
+def test_a_gate_out_of_time_is_not_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _repo(tmp_path, {"src/app.py": "A = 1\n"})
+    _manifest(root, [_HIDDEN])
+    held_id = _held(root, {"src/app.py": "A = 2\n"})
+    from ract import ship_check
+
+    def out_of_time(*args: Any, **kwargs: Any) -> Any:
+        raise ship_check.GateOutOfTime("the gate ran out of time")
+
+    monkeypatch.setattr(ship_check, "run_check", out_of_time)
+
+    code, text = _promote(root, held_id, "--yolo")
+
+    assert code == 1
+    assert "ran out of time" in text
+    assert sketch.find_held(root, held_id) is not None
 
 
 def test_without_a_manifest_nothing_verifies_the_change(tmp_path: Path) -> None:
@@ -317,49 +476,10 @@ def test_without_a_manifest_nothing_verifies_the_change(tmp_path: Path) -> None:
     assert (root / "src/app.py").read_text(encoding="utf-8") == "A = 1\n"
 
 
-def test_a_command_gate_needs_allow_commands(tmp_path: Path) -> None:
-    root = _repo(tmp_path, {"src/app.py": "A = 1\n"})
-    held_id = _held(root, {"src/app.py": "A = 2\n"})
-    gate = {
-        "id": "tests",
-        "phase": "test",
-        "kind": "command",
-        "blocking": True,
-        "command": [sys.executable, "-c", "pass"],
-    }
-    _manifest(root, [gate])
-
-    code, _ = _promote(root, held_id, "--yolo")
-    assert code == 1
-
-    code, text = _promote(root, held_id, "--yolo", "--allow-commands")
-    assert code == 0, text
-
-
-def test_a_change_to_the_project_config_runs_no_command_gate(
-    tmp_path: Path,
-) -> None:
-    root = _repo(tmp_path, {"src/app.py": "A = 1\n"})
-    held_id = _held(root, {"ract.yaml": "project:\n  name: other\n"})
-    gate = {
-        "id": "tests",
-        "phase": "test",
-        "kind": "command",
-        "blocking": True,
-        "command": [sys.executable, "-c", "pass"],
-    }
-    _manifest(root, [gate])
-
-    code, text = _promote(root, held_id, "--yolo", "--allow-commands")
-
-    assert code == 1
-    assert "ract.yaml" in text
-
-
 def test_promote_without_a_terminal_or_yolo_is_refused(tmp_path: Path) -> None:
     root = _repo(tmp_path, {"src/app.py": "A = 1\n"})
-    held_id = _held(root, {"src/app.py": "A = 2\n"})
     _manifest(root, [_HIDDEN])
+    held_id = _held(root, {"src/app.py": "A = 2\n"})
 
     code, text = _promote(root, held_id)
 
@@ -377,19 +497,84 @@ def test_promote_of_an_unknown_id_says_so(tmp_path: Path) -> None:
     assert "no held sketch" in text
 
 
-def test_a_live_file_changed_since_the_sketch_is_left_alone(
-    tmp_path: Path,
-) -> None:
-    root = _repo(tmp_path, {"src/app.py": "A = 1\n"})
-    held_id = _held(root, {"src/app.py": "A = 2\n"})
+@pytest.mark.parametrize("where", ["src/app.py", "src/other.py"])
+def test_a_live_tree_that_moved_on_is_refused(tmp_path: Path, where: str) -> None:
+    root = _repo(tmp_path, {"src/app.py": "A = 1\n", "src/other.py": "B = 1\n"})
     _manifest(root, [_HIDDEN])
-    (root / "src/app.py").write_text("A = 9\n", encoding="utf-8")
+    held_id = _held(root, {"src/app.py": "A = 2\n"})
+    (root / where).write_text("C = 9\n", encoding="utf-8")
 
     code, text = _promote(root, held_id, "--yolo")
 
     assert code == 1
-    assert (root / "src/app.py").read_text(encoding="utf-8") == "A = 9\n"
-    assert ".ract/pending" in text
+    assert "moved on" in " ".join(text.split())
+    assert (root / where).read_text(encoding="utf-8") == "C = 9\n"
+    assert sketch.find_held(root, held_id) is not None
+
+
+def test_rejecting_every_hunk_keeps_the_change_held(tmp_path: Path) -> None:
+    root = _repo(tmp_path, {"src/app.py": "A = 1\n"})
+    _manifest(root, [_HIDDEN])
+    held_id = _held(root, {"src/app.py": "A = 2\n"})
+    seen: list[str] = []
+
+    def reject(path: str, before: bytes | None, after: bytes | None) -> Any:
+        seen.append(path)
+        return _reject_all(path, before, after)
+
+    code, text = _promote(root, held_id, interactive=True, reviewer=reject)
+
+    assert seen == ["src/app.py"]
+    assert code == 1, text
+    assert (root / "src/app.py").read_text(encoding="utf-8") == "A = 1\n"
+    entry = sketch.find_held(root, held_id)
+    assert entry is not None
+    assert _git(root, "rev-parse", f"refs/ract/held/{held_id}") == entry["after"]
+    assert sketch.promotions(root) == []
+
+
+def test_a_partial_review_says_the_gates_judged_the_whole_change(
+    tmp_path: Path,
+) -> None:
+    root = _repo(tmp_path, {"src/a.py": "A = 1\n", "src/b.py": "B = 1\n"})
+    _manifest(root, [_HIDDEN])
+    held_id = _held(root, {"src/a.py": "A = 2\n", "src/b.py": "B = 2\n"})
+
+    def keep_a(path: str, before: bytes | None, after: bytes | None) -> Any:
+        if path == "src/a.py":
+            return _keep_all(path, before, after)
+        return _reject_all(path, before, after)
+
+    code, text = _promote(root, held_id, interactive=True, reviewer=keep_a)
+
+    assert code == 0, text
+    assert (root / "src/a.py").read_text(encoding="utf-8") == "A = 2\n"
+    assert (root / "src/b.py").read_text(encoding="utf-8") == "B = 1\n"
+    assert "the gates judged the whole change" in " ".join(text.split())
+    record = sketch.promotions(root)[-1]
+    assert record["hunks"] == {
+        "src/a.py": {"1": "accepted"},
+        "src/b.py": {"1": "rejected"},
+    }
+
+
+def test_a_claimed_change_cannot_be_promoted_twice(tmp_path: Path) -> None:
+    root = _repo(tmp_path, {"src/app.py": "A = 1\n"})
+    _manifest(root, [_HIDDEN])
+    held_id = _held(root, {"src/app.py": "A = 2\n"})
+    token = sketch.claim(root, held_id)
+
+    code, text = _promote(root, held_id, "--yolo")
+
+    assert code == 1
+    assert "already being promoted" in text
+    assert (root / "src/app.py").read_text(encoding="utf-8") == "A = 1\n"
+    sketch.release(root, held_id, token)
+    (root / "src/keys.py").write_text(_KEY_TEXT, encoding="utf-8")
+    code, _ = _promote(root, held_id, "--yolo")
+    assert code == 1
+    # A promote that stops gives its claim back.
+    assert "claim" not in (sketch.find_held(root, held_id) or {"claim": 1})
 
 
 # ----------------------------------------------------- --accept-unverified
@@ -460,6 +645,48 @@ def test_accept_unverified_at_a_terminal_applies_and_is_recorded(
     assert record["accepted_unverified"] is True
     assert record["reason"] == "a spike to show"
     assert "unverified" in text
+
+
+def test_accept_unverified_is_recorded_before_the_apply(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import contextvars
+
+    from ract import turn_context
+    from ract.executor import worktree
+
+    root = _repo(tmp_path, {"src/app.py": "A = 1\n"})
+    held_id = _held(root, {"src/app.py": "A = 2\n"})
+    events: list[tuple[str, dict[str, Any]]] = []
+
+    def broken_apply(*args: Any, **kwargs: Any) -> Any:
+        raise OSError("the disk went away")
+
+    monkeypatch.setattr(worktree, "apply_commit_to_working_tree", broken_apply)
+
+    def run() -> None:
+        turn_context.bind(None, lambda kind, data: events.append((kind, data)))
+        with pytest.raises(OSError):
+            _promote(
+                root,
+                held_id,
+                "--accept-unverified",
+                "--reason",
+                "a spike to show",
+                interactive=True,
+                reviewer=_keep_all,
+            )
+
+    contextvars.copy_context().run(run)
+
+    accepted = [r for r in sketch.promotions(root) if r.get("event") == "accepted"]
+    assert accepted and accepted[0]["reason"] == "a spike to show"
+    assert any(
+        kind == "notice" and "accepted unverified" in data["text"]
+        for kind, data in events
+    )
+    # The claim is given back when the apply fails.
+    assert "claim" not in (sketch.find_held(root, held_id) or {"claim": 1})
 
 
 # ------------------------------------------------------------- ract sketch

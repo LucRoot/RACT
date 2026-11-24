@@ -24,24 +24,42 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   that cannot use step worktrees (no git repository, or
   `substrate_loop: false`) is refused before it writes. An
   answer step in a sketch does not see the held change.
-- `ract promote <id>` runs the gates of the project's own
-  `ract.ship.yaml`, read from the live project and trusted,
-  on a temporary checkout of the held change. Only findings
-  in the files the change touches are counted; a gate result
-  with no finding (a failed command, a gate that did not run)
-  is kept as it is. The `unverified` gate is left out, since
-  the change being promoted is a held one. A change that
-  edits `ract.yaml` or `ract.ship.yaml` runs no gate. When
-  every blocking gate passes, the change goes through the
+- `ract promote <id>` takes the gates of the project's own
+  `ract.ship.yaml`, read from the live project and trusted.
+  It refuses (exit 1) when your files have moved on from the
+  base the sketch was made on, so a change is never applied
+  onto a different base. It runs the built-in gates on a
+  clone of the repository made with
+  `git clone --no-local --no-hardlinks`, whose remote is
+  removed, so it has no link back to the live `.git`; the
+  clone is removed afterwards. The gates run once on the
+  held change and once on its base. A finding counts unless
+  a finding with the identical id is in the base, and a gate
+  that newly fails or newly does not run counts. A held
+  change is not run before review: command gates,
+  repository adapter gates and the coverage and mutation
+  gates are not run, which leaves the change unverified.
+  The `unverified` gate is left out and named, since the
+  change being promoted is a held one. A change that edits
+  `ract.yaml` or `ract.ship.yaml` runs no gate. When every
+  blocking gate passes, the change goes through the
   per-hunk review and the digest-checked apply of a normal
-  run; `--yolo` skips the review, never the gates. Without a
-  terminal it is refused unless `--yolo` is given. Nothing is
-  applied when a gate does not pass (exit 1). With
-  `--accept-unverified --reason "<text>"` a person at a
-  terminal may apply it anyway; this is refused headless and
-  under `--yolo` (exit 3), needs a reason (exit 2), and is
-  recorded in `promotions.jsonl` in the state folder. The
-  provenance sidecars do not carry the `unverified` label.
+  run; `--yolo` skips the review, never the gates. The
+  gates judge the whole change: when the review keeps only
+  part of it, that part is not gated on its own, the screen
+  says so, and the record keeps each hunk's answer. When
+  the review keeps nothing, or nothing can be applied, the
+  change stays held (exit 1). Without a terminal it is
+  refused unless `--yolo` is given. A change whose blocking
+  gates did not pass is applied only with
+  `--accept-unverified --reason "<text>"`, by a person at a
+  terminal; this is refused headless and under `--yolo`
+  (exit 3), needs a reason (exit 2), and is recorded in
+  `promotions.jsonl` in the state folder, with a `notice`
+  event, before anything is applied. A promote claims the
+  held change under a lock first, so two promotes of one
+  change cannot both go through. The provenance sidecars do
+  not carry the `unverified` label.
 - `ract release create` can require an approved ship report.
   `ract release create` publishes a release to GitHub when a
   person runs it; this check is opt-in and off by default. The
