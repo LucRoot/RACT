@@ -153,6 +153,41 @@ Every harness operation returns a `Rooted` result. Common failure modes:
   a notify hook may have an `on` key, and it must be a plain dotted name.
 - Wrap `Harness` in a UI, scheduler, or CI step.
 
+## Tool gate
+
+A model's tool call goes through `run_tool` (`src/ract/tools/__init__.py`).
+It checks in this order, pinned as `GATE_CHAIN`, and the first stage that
+refuses stops the call:
+
+1. live trace: a run whose trace has failed runs no tool;
+2. registered tool: the name must be a known tool;
+3. argument schema: the arguments must fit the tool's model, which
+   forbids extra keys;
+4. tier: the tool's tier, raised by the paths a write touches; a tier-3
+   call outside a step that carries a tier-3 grant is denied here;
+5. prepare: the tool reads what a tier-2 question will show, or refuses;
+6. approval: a tier-2 call runs only on the operator's own yes (an
+   answer of `True`); no answer, a no, or any other value denies it;
+7. decision event: the gate's decision is written to the run's trace as
+   `policy.decided` before the tool runs; a trace that cannot be written
+   stops the call;
+8. run: the tool runs; a tier-3 tool checks its command against the
+   user, project and session rules and asks the operator inside its run;
+9. outbound scan and cap: the result passes the outbound scan, is
+   capped, and is labeled as untrusted repository content.
+
+The chain has no extension slot and no audit stage: policy hooks run once
+per step in the executor, before the step, not once per tool call.
+
+A tool that says it changes nothing (tier 0, or `mutates` false) may not
+take an argument the write tools use (`WRITE_FIELDS`); such a tool is
+refused when it is defined. `schema_digest()` is the SHA-256 of what a
+model is shown of the tools: each name and the JSON schema of its
+arguments. The command runner and the sandbox backend are not in it.
+No run step calls `schema_digest()` yet. It is not the
+`tool_schema_digest` of a `model.request` event, which covers the tool
+schemas one request sends.
+
 ## Status
 
 The harness is the primary integration surface and is covered by end-to-end CLI and unit tests. See `docs/ARCHITECTURE.md` for the system boundaries and contracts.

@@ -1190,6 +1190,42 @@ rule that decided, or empty), `reason` (string, at most 300 characters),
 `argv_digest` (string, SHA-256 of the command's canonical JSON; the command
 itself is in the command record, not here).
 
+The tool gate (`run_tool` in `src/ract/tools/__init__.py`) also writes one
+for each call it decides on, before the tool runs: an allow just before the
+run, or a deny when a tier-3 call has no grant in its step or a tier-2 call
+has no yes from the operator. A call refused for its name, its arguments or
+by the tool's own prepare writes none. Its `layer` is `tool_gate` (the
+tool's tier decided), `operator` (the operator answered a tier-2 question)
+or `none` (nobody could answer); its `rule` is `tier 0` to `tier 3`, or
+`tier-2 approval`; its `argv_digest` is empty, and it adds `tool` (string,
+the tool's name), `tier` (string, `T0` to `T3`, the call's tier after the
+paths it touches raised it) and `args_digest` (string, SHA-256 of the
+validated arguments' canonical JSON, or empty if they cannot be
+serialised). A tier-3 tool that the gate allowed then writes its own
+decision on its command, as above.
+
+### `review.disagreed`
+
+Added in schema_version 12. Emitted by the review stage
+(`src/ract/review/stage.py`) once for a step review whose kept findings
+include at least one `defect`: the REVIEWER says the step the editor
+finished breaks its goal or its checks. It is written beside the step's
+result and changes nothing; the step's own result and the turn's
+verification still decide whether the step is done. Fields: `n` (int, the
+step as shown), `reviewer` (string), `path` (string, the reviewed file),
+`defects` (list of objects: `path` (string), `line` (int), `claim_digest`
+(string, SHA-256 of the claim's UTF-8 text; the claim itself is in
+`review.finished`, not here)).
+
+```json
+{
+  "n": 1,
+  "reviewer": "reviewed by the same model",
+  "path": "src/calc.py",
+  "defects": [{"path": "src/calc.py", "line": 2, "claim_digest": "9f2c..."}]
+}
+```
+
 ### `check.copied`
 
 Added in schema_version 12. Emitted by `src/ract/check_copy.py` once for
@@ -1554,7 +1590,7 @@ Each stage of a turn emits the kinds in its row. The session kinds are the close
 | Sandbox | none | `sandbox.granted`, `sandbox.denied`, `sandbox.unenforced`, `sandbox.env_scrubbed`, `process.reaped` |
 | Step | `step.started`, `step.finished` | `step.started`, `step.committed`, `step.rolled_back` |
 | Write | `diff.proposed`, `diff.reviewed`, `change.applied` | `rootknot.created`, `rootknot.verified` |
-| Verify | `review.started`, `review.finished` | none emitted; `verification.started` and `verification.finished` are reserved, not emitted |
+| Verify | `review.started`, `review.finished` | review.disagreed (section under v0.7); `verification.started` and `verification.finished` are reserved, not emitted |
 | Assumptions | none | `assumption.proposed`, `assumption.discharged`, `assumption.violated` |
 | Summary | `turn.finished`, `cost.updated`, `error.surfaced`, `notice` | `auction.proposal` |
 | Trace | none | the trace file itself; `ract trace replay` reads it |

@@ -369,8 +369,39 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the tool lists what it could not read; a non-empty list there, or a
   value that is missing or not a list, keeps the gate from a pass, and
   the note counts the items.
+- The tool gate's order is pinned as `GATE_CHAIN` in
+  `src/ract/tools/__init__.py` and described in
+  `docs/HARNESS.md`: live trace, registered tool, argument
+  schema, tier, prepare, approval, decision event, run,
+  outbound scan and cap. The chain has no extension slot and
+  no audit stage.
+- The tool gate writes its decision on each call to the run's
+  trace as `policy.decided` before the tool runs: an allow, or
+  a deny for a tier-3 call with no grant in its step or a
+  tier-2 call with no yes. The event adds `tool`, `tier` and
+  `args_digest` (the arguments by digest, never as text). A
+  trace that cannot be written stops the call before the tool
+  runs.
+- A tool that says it changes nothing may not take an argument
+  the write tools use (`content`, `old`, `new`, `patch`,
+  `destination`, `expected_digest`, `create`, `replace_all`);
+  it is refused when it is defined.
+- `schema_digest()` in `src/ract/tools/__init__.py` gives the
+  SHA-256 of each tool's name and argument schema, the part a
+  model is shown. The command runner and the sandbox backend
+  are not in it. No run step calls it yet.
+- New trace event `review.disagreed`: a review whose kept
+  findings include a `defect` records each such finding's
+  path, line and claim digest beside the step's result. It
+  changes nothing about whether the step is done.
 
 ### Changed
+
+- A tier-2 tool call runs only when the approval answer is
+  exactly `True`. Before, any truthy value from the approval
+  callback let it run. The callbacks RACT sets return a bool,
+  so this changes nothing for them; a callback that relays
+  text is now refused.
 
 - Hidden characters are escaped or refused by one set of rules (`src/ract/hidden_text.py`), shared by
   the `hidden-text` ship gate, the trust prompt, the approval and session screens, streamed replies
