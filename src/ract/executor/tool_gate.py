@@ -595,10 +595,9 @@ def _default_event_sink(kind: str, payload: dict[str, Any]) -> None:
 #   fence, memory fingerprint, historian. Not a tool call in the
 #   security-sense; they never accept model-controlled arguments.
 # - "provider-transport": the LLM provider transport layer
-#   (:mod:`ract.providers.internal_provider`, MCP stdio subprocess in
-#   :mod:`ract.mcp_adapter`). These are the wire layer under a higher-
-#   level gate (Executor MCP tool_call path IS gated); double-gating
-#   would emit two tool.invocation.pre events per call.
+#   (:mod:`ract.providers.internal_provider`). This is the wire
+#   layer under a higher-level gate; double-gating would emit two
+#   tool.invocation.pre events per call.
 # - "operator-invoked-diagnostic": operator-facing diagnostic /
 #   maintenance tools (lint/format repair, mutation runner, benchmark,
 #   coverage delta, eval runner, patchdiff analyzer, test failure
@@ -675,17 +674,14 @@ _EXEMPT_SITES: dict[str, str] = {
         "environment). The callers pass fixed git argv; the model's git calls still "
         "go through SubstrateLoop.invoke_tool and the git tools."
     ),
-    "mcp_adapter.py": (
-        "provider-transport: StdioMcpClient subprocess is the MCP "
-        "transport under Executor's MCP tool_call path. That path "
-        "IS gated at the Executor boundary; gating the transport "
-        "too would emit two tool.invocation.pre events per call."
-    ),
     # ---- operator-invoked-diagnostic ---------------------------------
     # hook_system.py is no longer listed: since V7-17 it starts hooks through
     # process_group.spawn (the process-group primitive above), not subprocess.
     # repl.py is no longer listed either: the ! shell escape also runs through
     # process_group.spawn now, so the file holds no direct subprocess call.
+    # mcp_adapter.py is no longer listed: a stdio MCP server starts through
+    # hook_system's bounded runner, which uses process_group.spawn, so the
+    # file holds no direct subprocess call.
     "test_failure_diagnoser.py": (
         "operator-invoked-diagnostic: pytest re-run for failure "
         "diagnosis. Operator-invoked, not model tool_use."
