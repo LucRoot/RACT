@@ -59,6 +59,8 @@ ALLOWED_IMPORT_ROOTS = {
     "getpass",
     # stdlib: the hidden-text scan looks up pictographic ranges by bisection
     "bisect",
+    # stdlib: the trace item key tells "already exists" from other link errors
+    "errno",
     "html",
     "socket",
     "re",
