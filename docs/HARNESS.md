@@ -239,17 +239,27 @@ command added later is refused until it is listed:
   `/restore`, `/rewind`, `/test` and `/spec` are refused;
 - the read-only verbs `status`, `doctor` and `report`, `trace inspect`,
   `trace verify` and `trace diff`, and `config validate` and
-  `config diff`; an argument that writes a file (`--output`, `--out`,
-  `--output-dir`, `--apply`, `--prune-step-branches`) is refused;
+  `config diff`. For `trace` and `config` the subcommand must come
+  first. Every argument that starts with `-` must be one of that verb's
+  listed flags, matched exactly, never by a shortened form: `status`
+  takes `--json` and `--markdown`; `report` takes `--last`, `--session`
+  and `--format`; `trace` takes `--json`, `--model-view`,
+  `--against-workspace` and `--cold`; `config` takes `--config`,
+  `--baseline` and `--json`. `doctor` runs only without flags;
 - no `!` command.
 
 A refusal says why and how to leave plan mode.
 
 The plan of a successful plan mode turn is written to
 `plans/<name>.md` in the project, where `<name>` is the first 16
-characters of the plan's hash, the hash its approval is kept under; the
-file holds the full hash and one numbered line per step, with control
-characters escaped. It is a file, not part of the conversation, so it
+characters of the plan's hash, the hash its approval is kept under. The
+hash is SHA-256 over every field of every step (the action, the target,
+the provider hint, the tool call and whether it is an agent step), the
+plan's assumption, confidence and whether it was planned, the intent
+and the profile. The file shows the full hash and each of those fields
+on its own line, with control characters escaped; a tool call shows its
+server, tool and arguments, cut at 2000 characters with a note that the
+whole of it is in the hash. It is a file, not part of the conversation, so it
 survives compaction, and a later turn reads it with the read tools. It
 is not part of the project context a step is given: the project's
 top-level `plans` folder is skipped there. The whole plan, its profile
@@ -259,14 +269,17 @@ another mode) writes no plan file.
 
 Approving a plan is the operator's act at a terminal, and it switches
 the mode. `/approve <name>` reads `plans/<name>.md` as untrusted input
-and refuses it when no plan of that name was planned here, or when the
-file is not exactly the text of the plan kept in the user state folder
-(a plan file changed after planning). It then records the approval in
-the user state folder under the plan's full hash, switches to `default`
-mode and runs that plan through the plan override, so the planner is
-not asked again and the plan that runs is the plan the file shows. A
-plan approved under one profile is refused by a run under another.
-Without a terminal `/approve` is refused.
+and refuses it when no plan of that name was planned here, when the
+plan kept in the user state folder no longer has the hash it was kept
+under, or when the file is not exactly the text of that plan (a plan
+file or kept plan changed after planning). It then records the approval
+in the user state folder under the plan's full hash, switches to
+`default` mode and runs that plan through the plan override, so the
+planner is not asked again and the plan that runs is the plan whose
+every field the file shows. That run does not ask the plan question
+again; each step still asks as `default` mode does. A plan approved
+under one profile is refused by a run under another. Without a terminal
+`/approve` is refused.
 
 Leaving plan mode without approving is also the operator's act at a
 terminal: `/mode default`, `/mode auto-accept` or `/set dry-run off` is

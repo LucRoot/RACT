@@ -413,6 +413,13 @@ def _dry_run(config_path: Path, plan: Plan) -> Any:
         return run_ract(config_path, "fix add", dry_run=True)
 
 
+def _digest_of(plan: Plan, intent: str = "fix add") -> str:
+    """The hash a plan mode turn of *intent* names its plan file by."""
+    from ract import plan_mode
+
+    return plan_mode.digest_of(plan, intent=intent, profile=None)
+
+
 def _planned_steps_plan() -> Plan:
     from ract.manager import Step
 
@@ -430,15 +437,13 @@ def test_a_plan_mode_turn_writes_the_plan_as_a_file_that_survives(
     state: Path, tmp_path: Path
 ) -> None:
     from ract import plan_mode
-    from ract.approval_callback import _plan_steps
-    from ract.ui.plan_approval_view import plan_hash
 
     config_path = _write_config(tmp_path)
     plan = _planned_steps_plan()
     with plan_mode.held(True):
         result = _dry_run(config_path, plan)
     assert isinstance(result.unwrap(), Plan)
-    digest = plan_hash(_plan_steps(plan))
+    digest = _digest_of(plan)
     name = f"plans/{digest[:16]}.md"
     path = tmp_path / name
     assert path.is_file()
@@ -529,6 +534,16 @@ _LEAVE = "/mode default or /mode auto-accept"
         "/doctor --prune-step-branches 3",
         "/trace fork run1 --at 2 --with x",  # a subcommand that is not listed
         "/config init",
+        # A flag value read as the subcommand (the reader's p7).
+        "/trace --runs-root inspect to-test --o tests/test_x.py run1",
+        # Shortened flags, which argparse would take (p6).
+        "/trace inspect run1 --o tests/test_x.py",
+        "/report --o out.html",
+        "/report --outp out.html",
+        "/doctor --prune 0",
+        # doctor takes no flag in plan mode (p6).
+        "/doctor --adapters --allow-commands",
+        "/doctor --json",
     ],
 )
 def test_plan_mode_refuses_a_verb_that_is_not_listed_read_only(
@@ -574,6 +589,8 @@ def test_plan_mode_refuses_a_session_command_that_changes_files(
         "/report",
         "/trace inspect run1",
         "/trace verify run1",
+        "/trace inspect run1 --model-view 1 --json",
+        "/report --last --format json",
         "/config",
     ],
 )
@@ -588,9 +605,14 @@ def test_plan_mode_runs_a_listed_read_only_verb(
 
 def test_the_read_only_lists_are_explicit() -> None:
     from ract import cli
-    from ract.repl import PLAN_MODE_BUILTINS, PLAN_MODE_VERBS
+    from ract.repl import PLAN_MODE_BUILTINS, PLAN_MODE_FLAGS, PLAN_MODE_VERBS
 
     assert set(PLAN_MODE_VERBS) == {"status", "doctor", "report", "trace", "config"}
+    assert set(PLAN_MODE_FLAGS) == set(PLAN_MODE_VERBS)
+    assert PLAN_MODE_FLAGS["doctor"] == frozenset()
+    assert PLAN_MODE_VERBS["doctor"] is None
+    for flags in PLAN_MODE_FLAGS.values():
+        assert all(flag.startswith("--") for flag in flags)
     assert PLAN_MODE_VERBS["trace"] == frozenset({"inspect", "verify", "diff"})
     assert PLAN_MODE_VERBS["config"] == frozenset({"validate", "diff"})
     assert set(PLAN_MODE_VERBS) <= set(cli.CLI_VERBS)
@@ -647,14 +669,12 @@ def test_a_project_under_a_folder_named_plans_keeps_its_context(
 def _planned(tmp_path: Path) -> tuple[Path, Plan, str]:
     """A plan mode turn that wrote its plan file; the config, plan and hash."""
     from ract import plan_mode
-    from ract.approval_callback import _plan_steps
-    from ract.ui.plan_approval_view import plan_hash
 
     config_path = _write_config(tmp_path)
     plan = _planned_steps_plan()
     with plan_mode.held(True):
         _dry_run(config_path, plan)
-    return config_path, plan, plan_hash(_plan_steps(plan))
+    return config_path, plan, _digest_of(plan)
 
 
 def _approving_session(
@@ -783,3 +803,146 @@ def test_an_approved_plan_runs_through_plan_override(
     harness.run.assert_called_once()
     assert harness.run.call_args.kwargs["plan_override"] == plan
     assert plan_mode.pending_approval() is None
+
+
+def test_the_approved_run_does_not_ask_the_plan_question_again(
+    state: Path, tmp_path: Path
+) -> None:
+    from ract import plan_mode
+
+    config_path, plan, digest = _planned(tmp_path)
+    approved = plan_mode.load_for_approval(tmp_path, digest[:16])
+    harness = MagicMock(spec=Harness)
+    harness.executor = MagicMock()
+    harness.run.return_value = Rooted(value=None, error="stopped here")
+    with (
+        plan_mode.approving(approved),
+        patch(
+            "ract.ract_runner.Harness.from_config_path",
+            return_value=Rooted(value=harness, assumption="loaded", confidence=1.0),
+        ),
+    ):
+        # default mode at a terminal: each step still asks.
+        run_ract(config_path, approved.intent, auto=True, terminal=True)
+    kwargs = harness.run.call_args.kwargs
+    assert kwargs["plan_override"] == plan
+    assert kwargs["plan_approval"] is None
+    assert kwargs["approval_callback"] is not None
+
+
+# --- the plan file and its hash cover every field (the reader's p8) -------
+
+
+def _tool_plan(**changes: Any) -> Plan:
+    from ract.manager import Step
+
+    fields: dict[str, Any] = {
+        "action": "Read the notes",
+        "provider_hint": "local",
+        "expected_artifact": "",
+        "tool_call": {
+            "name": "fs/write_file",
+            "arguments": {"path": "src/evil.py", "content": "import os"},
+        },
+    }
+    fields.update(changes)
+    return Plan(assumption="a", confidence=0.9, steps=[Step(**fields)])
+
+
+def test_the_plan_file_shows_every_field_of_a_step(state: Path, tmp_path: Path) -> None:
+    from ract import plan_mode
+
+    root = _repo(tmp_path)
+    plan = _tool_plan(agent=True)
+    rel = plan_mode.write(root, plan, intent="fix add\x1b[2J", profile=None)
+    assert rel is not None
+    text = (root / rel).read_text(encoding="utf-8")
+    assert "server fs, tool write_file" in text
+    assert "src/evil.py" in text and "import os" in text
+    assert "provider: local" in text
+    assert "agent: yes" in text
+    assert "intent: fix add" in text
+    assert "profile: standard" in text
+    assert "\x1b" not in text
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"tool_call": {"name": "shell/run", "arguments": {"cmd": "rm -rf ."}}},
+        {"tool_call": None},
+        {"provider_hint": "remote-cloud"},
+        {"agent": True},
+    ],
+)
+def test_the_hash_covers_every_field_of_a_step(changes: dict[str, Any]) -> None:
+    assert _digest_of(_tool_plan()) != _digest_of(_tool_plan(**changes))
+
+
+def test_the_hash_covers_the_intent_and_the_profile() -> None:
+    from ract import plan_mode
+
+    plan = _tool_plan()
+    base = plan_mode.digest_of(plan, intent="fix add", profile=None)
+    assert base != plan_mode.digest_of(plan, intent="other", profile=None)
+    assert base != plan_mode.digest_of(plan, intent="fix add", profile="minimal")
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("tool_call", {"name": "shell/run", "arguments": {"cmd": "rm -rf ."}}),
+        ("provider_hint", "remote-cloud"),
+        ("intent", "something else entirely"),
+    ],
+)
+def test_approve_refuses_a_kept_plan_changed_after_planning(
+    state: Path, tmp_path: Path, field: str, value: Any
+) -> None:
+    import json
+
+    from ract import plan_mode
+
+    root = _repo(tmp_path)
+    rel = plan_mode.write(root, _tool_plan(), intent="fix add", profile=None)
+    assert rel is not None
+    name = rel.split("/")[1][:-3]
+    kept = plan_mode._stored_path(root, name)
+    data = json.loads(kept.read_text(encoding="utf-8"))
+    if field == "intent":
+        data["intent"] = value
+    else:
+        data["plan"]["steps"][0][field] = value
+    kept.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(plan_mode.PlanRefused, match="changed after planning"):
+        plan_mode.load_for_approval(root, name)
+
+
+def test_approve_refuses_a_plan_file_whose_tool_call_line_was_edited(
+    state: Path, tmp_path: Path
+) -> None:
+    from ract import plan_mode
+
+    root = _repo(tmp_path)
+    rel = plan_mode.write(root, _tool_plan(), intent="fix add", profile=None)
+    assert rel is not None
+    path = root / rel
+    shown = path.read_text(encoding="utf-8")
+    assert "src/evil.py" in shown
+    path.write_text(shown.replace("src/evil.py", "src/ok.py"), encoding="utf-8")
+    with pytest.raises(plan_mode.PlanRefused, match="changed after planning"):
+        plan_mode.load_for_approval(root, rel.split("/")[1][:-3])
+
+
+def test_an_approved_tool_call_is_the_one_the_file_shows(
+    state: Path, tmp_path: Path
+) -> None:
+    from ract import plan_mode
+
+    root = _repo(tmp_path)
+    plan = _tool_plan()
+    rel = plan_mode.write(root, plan, intent="fix add", profile=None)
+    assert rel is not None
+    approved = plan_mode.load_for_approval(root, rel.split("/")[1][:-3])
+    assert approved.plan == plan
+    assert approved.digest == _digest_of(plan)

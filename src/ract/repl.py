@@ -90,9 +90,15 @@ PLAN_MODE_VERBS: dict[str, frozenset[str] | None] = {
     "trace": frozenset({"inspect", "verify", "diff"}),
     "config": frozenset({"validate", "diff"}),
 }
-PLAN_MODE_WRITE_FLAGS = frozenset(
-    {"--output", "--out", "--output-dir", "--prune-step-branches", "--apply"}
-)
+# The only flags each verb may take in plan mode, matched exactly: argparse
+# takes a shortened flag, so a prefix is never enough. doctor takes none.
+PLAN_MODE_FLAGS: dict[str, frozenset[str]] = {
+    "status": frozenset({"--json", "--markdown"}),
+    "doctor": frozenset(),
+    "report": frozenset({"--last", "--session", "--format"}),
+    "trace": frozenset({"--json", "--model-view", "--against-workspace", "--cold"}),
+    "config": frozenset({"--config", "--baseline", "--json"}),
+}
 PLAN_MODE_LEAVE = (
     "to leave plan mode, type /mode default or /mode auto-accept at a "
     "terminal, or /approve <name> to run a plan in plans/"
@@ -2363,15 +2369,20 @@ class ReplSession:
         if verb not in PLAN_MODE_VERBS:
             return f"/{verb} is not one of the read-only commands it runs"
         subcommands = PLAN_MODE_VERBS[verb]
+        rest = args
         if subcommands is not None:
-            first = next((a for a in args if not a.startswith("-")), "")
-            if first not in subcommands:
+            # The subcommand comes first, so no flag value is read as one.
+            if not args or args[0] not in subcommands:
                 listed = ", ".join(sorted(subcommands))
-                return f"/{verb} runs only {listed} in it"
-        for arg in args:
+                return f"/{verb} must start with one of: {listed}"
+            rest = args[1:]
+        allowed = PLAN_MODE_FLAGS[verb]
+        for arg in rest:
             flag = arg.split("=", 1)[0]
-            if flag in PLAN_MODE_WRITE_FLAGS:
-                return f"{flag} writes a file"
+            if arg.startswith("-") and flag not in allowed:
+                if not allowed:
+                    return f"/{verb} takes no flag here"
+                return f"/{verb} takes only {', '.join(sorted(allowed))} here"
         return None
 
     def _refuse_in_plan_mode(self, why: str) -> None:

@@ -154,24 +154,98 @@ def allowed(spec: Any, args: Any, root: Path | str) -> tuple[bool, str]:
     return False, "plan mode writes only .md files directly in plans/"
 
 
-def text(steps: list[Any], digest: str) -> str:
-    """The plan file's text: its hash and one numbered line per step."""
+def _hashed(plan: Any, intent: str, profile: str | None) -> dict[str, Any]:
+    """What a plan's hash covers: every field of every step, the intent, the profile."""
+    from ract.plan_serializers import plan_to_dict
+    from ract.profiles import STANDARD
+
+    return {
+        "intent": intent,
+        "profile": profile or STANDARD,
+        "plan": plan_to_dict(plan),
+    }
+
+
+def digest_of(plan: Any, *, intent: str, profile: str | None) -> str:
+    """SHA-256 of the canonical JSON of the plan, its intent and its profile.
+
+    Every field a step runs with is in it (the action, the target, the
+    provider hint, the tool call and whether it is an agent step), with
+    the plan's assumption, confidence and whether it was planned. The
+    plan file is named by its first 16 characters.
+    """
+    from ract.canonical import dumps_jcs
+
+    return hashlib.sha256(dumps_jcs(_hashed(plan, intent, profile))).hexdigest()
+
+
+def _shown(value: Any) -> str:
+    """*value* on one line, with control characters escaped."""
     from ract.session_events import safe_text
+
+    return safe_text(" ".join(str(value).split()))
+
+
+def _tool_line(tool_call: Any) -> str:
+    """A tool call as one line: its server, tool and arguments, escaped and capped."""
+    from ract.canonical import dumps_jcs
+
+    if tool_call is None:
+        return "tool call: none"
+    if not isinstance(tool_call, dict):
+        return f"tool call: {_cap(_shown(tool_call))}"
+    server, _, tool = str(tool_call.get("name", "")).rpartition("/")
+    others = {k: v for k, v in tool_call.items() if k not in ("name", "arguments")}
+
+    def as_json(value: Any) -> str:
+        try:
+            return dumps_jcs(value).decode("utf-8")
+        except (TypeError, ValueError):
+            return repr(value)
+
+    line = (
+        f"tool call: server {_shown(server) or 'none'}, tool {_shown(tool)}, "
+        f"arguments {_cap(_shown(as_json(tool_call.get('arguments'))))}"
+    )
+    if others:
+        line += f", other fields {_cap(_shown(as_json(others)))}"
+    return line
+
+
+def _cap(value: str, limit: int = 2000) -> str:
+    if len(value) <= limit:
+        return value
+    return value[:limit] + f" [cut at {limit} characters; all of it is in the hash]"
+
+
+def text(plan: Any, digest: str, intent: str, profile: str | None) -> str:
+    """The plan file's text: its hash and every field the hash covers, one per line."""
+    from ract.profiles import STANDARD
 
     lines = [
         f"# Plan {digest[:16]}",
         "",
-        "Written in plan mode. The full hash of this plan,",
-        "which an approval of it is kept under:",
+        "Written in plan mode. Every field below is in the full hash",
+        "of this plan, which an approval of it is kept under:",
         digest,
         "",
-        f"/approve {digest[:16]} at a terminal runs this plan.",
+        f"/approve {digest[:16]} at a terminal runs exactly this plan.",
+        "",
+        f"intent: {_cap(_shown(intent))}",
+        f"profile: {_shown(profile or STANDARD)}",
+        f"assumption: {_cap(_shown(plan.assumption))}",
+        f"confidence: {float(plan.confidence)!r}",
+        f"planned: {'yes' if getattr(plan, 'planned', True) else 'no'}",
         "",
     ]
-    for step in steps:
-        action = safe_text(" ".join(str(step.action).split()))
-        target = f" ({safe_text(str(step.target))})" if step.target else ""
-        lines.append(f"{step.n}. {action}{target}")
+    for n, step in enumerate(plan.steps, start=1):
+        lines += [
+            f"{n}. {_cap(_shown(step.action))}",
+            f"   target: {_shown(step.expected_artifact) or 'none'}",
+            f"   provider: {_shown(step.provider_hint) or 'none'}",
+            f"   agent: {'yes' if getattr(step, 'agent', False) else 'no'}",
+            f"   {_tool_line(step.tool_call)}",
+        ]
     return "\n".join(lines) + "\n"
 
 
@@ -199,14 +273,15 @@ def write(
     printed) when the plans folder is not a folder in the project or a
     file cannot be written; the turn still ends with its plan.
     """
-    from ract.approval_callback import _plan_steps
     from ract.atomic_write import write_atomic
     from ract.plan_serializers import plan_to_dict
-    from ract.ui.plan_approval_view import plan_hash
     from ract.workspace_path import WorkspacePathRefused, require_workspace_path
 
-    steps = _plan_steps(plan)
-    digest = plan_hash(steps, profile=profile)
+    try:
+        digest = digest_of(plan, intent=intent, profile=profile)
+    except (TypeError, ValueError) as exc:
+        print(f"[plan mode] the plan was not written: {_masked(exc)}", flush=True)
+        return None
     rel = f"{PLANS_DIR}/{digest[:16]}.md"
     if not is_plan_file(root, rel):
         print(f"[plan mode] {rel} is not in the project's plans folder", flush=True)
@@ -223,7 +298,8 @@ def write(
         write_atomic(kept, json.dumps(stored).encode("utf-8"))
         full = require_workspace_path(root, rel, purpose="write")
         full.parent.mkdir(exist_ok=True)
-        write_atomic(full, text(steps, digest).encode("utf-8"))
+        shown = text(plan, digest, intent, profile)
+        write_atomic(full, shown.encode("utf-8"))
     except (OSError, TypeError, ValueError, WorkspacePathRefused) as exc:
         print(
             f"[plan mode] the plan was not written to {rel}: {_masked(exc)}", flush=True
@@ -237,14 +313,14 @@ def load_for_approval(root: Path | str, name: str) -> Approved:
 
     *name* is the 16 characters of the file's name. The plan file is read
     as untrusted input (no link, size capped). The whole plan kept in the
-    user state folder when it was planned must have the hash the file
-    names, and the file must be exactly the text that plan gives, so the
-    plan that runs is the plan the operator read. A file changed after
-    planning is refused; plan again.
+    user state folder when it was planned must still have the hash it
+    was kept under, which covers every field of every step, its intent
+    and its profile, and the file must be exactly the text that plan
+    gives, so the plan that runs is the plan the operator read, field by
+    field. A plan file or kept plan changed after planning is refused;
+    plan again.
     """
-    from ract.approval_callback import _plan_steps
     from ract.plan_serializers import plan_from_dict
-    from ract.ui.plan_approval_view import plan_hash
     from ract.untrusted_file import UntrustedFileRefused, read_untrusted
 
     if not re.fullmatch(r"[0-9a-f]{16}", name):
@@ -271,18 +347,18 @@ def load_for_approval(root: Path | str, name: str) -> Approved:
         intent = str(stored["intent"])
         if profile is not None and not isinstance(profile, str):
             raise TypeError("the profile is not a name")
-        steps = _plan_steps(plan)
-        computed = plan_hash(steps, profile=profile)
+        computed = digest_of(plan, intent=intent, profile=profile)
+        expected = text(plan, digest, intent, profile)
     except (KeyError, TypeError, ValueError, AttributeError) as exc:
         print(f"[plan mode] the kept plan was not read: {_masked(exc)}", flush=True)
         raise PlanRefused(missing) from None
     if computed != digest or not digest.startswith(name):
-        raise PlanRefused(missing)
+        raise PlanRefused(changed)
     try:
         written = shown.decode("utf-8")
     except UnicodeDecodeError:
         raise PlanRefused(changed) from None
-    if written != text(steps, digest):
+    if written != expected:
         raise PlanRefused(changed)
     return Approved(digest=digest, plan=plan, profile=profile, intent=intent)
 
@@ -308,14 +384,13 @@ def approving(approved: Approved) -> Iterator[None]:
 def take_approved(profile: str | None) -> Approved | None:
     """The approved plan for this run, taken once; PlanRefused under another profile."""
     global _pending
-    from ract.approval_callback import _plan_steps
-    from ract.ui.plan_approval_view import plan_hash
 
     with _lock:
         approved, _pending = _pending, None
     if approved is None:
         return None
-    if plan_hash(_plan_steps(approved.plan), profile=profile) != approved.digest:
+    again = digest_of(approved.plan, intent=approved.intent, profile=profile)
+    if again != approved.digest:
         raise PlanRefused(
             "the approved plan was planned under another profile; plan again"
         )
@@ -337,6 +412,7 @@ __all__ = [
     "PlanRefused",
     "allowed",
     "approving",
+    "digest_of",
     "held",
     "in_plans_folder",
     "is_plan_file",

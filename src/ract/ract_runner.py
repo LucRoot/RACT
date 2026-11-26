@@ -1009,6 +1009,10 @@ def _run_ract(
             error="an approved plan cannot run as a resumed run; run it alone",
         )
     override = approved.plan if approved is not None else resumed_plan
+    if approved is not None:
+        # The operator approved this plan with /approve: the plan question is
+        # not asked again for this run; each step still asks as its mode does.
+        plan_approval = None
     if checkpoint is None:
         result = _execute_once(override)
     else:
