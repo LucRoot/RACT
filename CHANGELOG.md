@@ -519,7 +519,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   way.
 - Warning: a headless run in `default` mode now lists its
   refusals in `denials`, which is no longer empty where it
-  was.
+  was. With `--fail-on-denial`, a run in a repository you
+  have not trusted that has any extension now exits 3
+  before any work, since each skipped extension is a
+  denial.
+- A policy hook's refusal in a headless run now exits 3,
+  refused by policy: an ask nobody approved, a step or MCP
+  tool call not approved, or a model request a
+  before-request hook denied. These exited 1 before.
+- In the interactive session, a policy hook's ask, the
+  allow-once question, an MCP tool call, MCP tool
+  definitions and a resume after a model change cannot be
+  asked yet. They are denied as before, and now recorded
+  with `by: no-channel`.
 - Every question nobody could answer is now listed in
   `denials`, as tier `T2`: a refused plan or step
   (`default-mode plan`, `default-mode change`), a policy

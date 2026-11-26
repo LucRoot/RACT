@@ -112,6 +112,13 @@ UNANSWERED_RULES = {
     "plan": "default-mode plan",
 }
 
+# The kinds with no rule above and no tier rule of their own ("tier2",
+# "tier3" record theirs), and why nobody is ever left unasked by them.
+UNANSWERED_EXEMPT = {
+    "git_init": "offered only when a person approves the steps (--auto)",
+    "review": "the reviewer is set only when a person approves the steps (--auto)",
+}
+
 
 def unanswered(kind: str, action: str) -> None:
     """A question of *kind* nobody could answer: record it as a denial.
@@ -127,7 +134,10 @@ def unanswered(kind: str, action: str) -> None:
 
     # A kind with no rule of its own is still listed, never dropped.
     rule = UNANSWERED_RULES.get(kind, "unanswered question")
-    turn_context.record_denial("T2", action, rule=rule)
+    # A person at the session's terminal was there; the session has no way
+    # to put this question to them yet, so it is denied with no channel.
+    by = "no-channel" if turn_context.person_at_terminal() else "unattended"
+    turn_context.record_denial("T2", action, rule=rule, by=by)
 
 
 def at_step(n: int) -> None:

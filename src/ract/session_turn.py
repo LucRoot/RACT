@@ -330,6 +330,13 @@ _EXIT_CODES: tuple[tuple[re.Pattern[str], int], ...] = (
         re.compile(r"\brefused\b|not written: path refused|Preflight validation", re.I),
         3,
     ),
+    # A policy hook's refusal (exit 3, refused by policy): an ask nobody
+    # approved, a step or MCP tool call not approved, a model request a
+    # before-request hook denied.
+    (
+        re.compile(r"\bnot approved\b|the model request was denied by", re.I),
+        3,
+    ),
 )
 
 
@@ -536,6 +543,7 @@ def run_turn(
         runs=step_runs,
         write_lock=request.write_lock,
         queued=request.queued,
+        terminal=request.terminal,
     )
     # V7-08: the egress ledger attributes this turn's requests to it.
     egress_ledger.set_run(f"{stream.session}:{turn}")

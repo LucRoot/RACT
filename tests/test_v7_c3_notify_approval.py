@@ -1018,6 +1018,18 @@ def test_every_kind_of_question_has_a_headless_denial_or_a_reason() -> None:
     assert not set(HEADLESS_DENIAL) & set(NOT_ASKED_HEADLESS)
 
 
+def test_every_kind_has_a_rule_a_tier_or_a_stated_exemption() -> None:
+    """Both directions: a new kind with no rule and no reason fails here."""
+    rules = set(approval_notice.UNANSWERED_RULES)
+    exempt = approval_notice.UNANSWERED_EXEMPT
+    assert set(approval_notice.KINDS) == rules | {"tier2", "tier3"} | set(exempt)
+    assert not rules & set(exempt)
+    assert not rules & {"tier2", "tier3"}
+    assert set(exempt) == set(NOT_ASKED_HEADLESS)
+    for kind, reason in exempt.items():
+        assert isinstance(reason, str) and len(reason.split()) >= 4, kind
+
+
 def test_each_headless_path_records_its_denial() -> None:
     functions = _functions()
     for kind, sites in HEADLESS_DENIAL.items():

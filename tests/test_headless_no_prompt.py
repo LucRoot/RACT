@@ -463,3 +463,95 @@ def test_bare_skips_extensions_without_a_denial(
     _asking_repo(tmp_path, fake_model_server, monkeypatch)
     _code, result = _json_run("--bare")
     assert "untrusted extension" not in [d["rule"] for d in result["denials"]]
+
+
+# ----------------------------- who was there: unattended or no channel
+
+
+def _resolved_by(terminal: bool | None) -> list[str]:
+    """The `by` of the denial an unanswered policy ask records."""
+    import contextvars
+
+    seen: list[tuple[str, dict[str, Any]]] = []
+
+    def body() -> None:
+        reporter = lambda kind, data: seen.append((kind, data))  # noqa: E731
+        if terminal is None:
+            turn_context.bind(threading.Event(), reporter)
+        else:
+            turn_context.bind(threading.Event(), reporter, terminal=terminal)
+        try:
+            assert hook_system.ask_operator("why [y/N]", kind="policy_ask") is None
+        finally:
+            turn_context.bind(None)
+
+    contextvars.copy_context().run(body)
+    return [d["by"] for kind, d in seen if kind == "approval.resolved"]
+
+
+def test_a_session_at_a_terminal_records_no_channel(no_asking: list[str]) -> None:
+    """A person is there, but the session cannot ask this question yet."""
+    assert _resolved_by(True) == ["no-channel"]
+
+
+def test_a_headless_run_records_unattended(no_asking: list[str]) -> None:
+    assert _resolved_by(False) == ["unattended"]
+    assert _resolved_by(None) == ["unattended"]
+
+
+def test_the_turn_binds_whether_a_person_is_at_the_terminal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``TurnRequest.terminal`` reaches the turn's context (the REPL sets it)."""
+    from ract.session_events import EventStream
+    from ract.session_turn import TurnRequest, run_turn
+
+    config = tmp_path / "ract.yaml"
+    config.write_text("providers: {}\n", encoding="utf-8")
+    present: list[bool] = []
+
+    def fake_run(*_args: Any, **_kwargs: Any) -> Any:
+        present.append(turn_context.person_at_terminal())
+        raise RuntimeError("stop here")
+
+    monkeypatch.setattr(ract_runner, "run_ract", fake_run)
+    for terminal in (True, False):
+        request = TurnRequest(
+            config=config,
+            intent="x",
+            session_id=None,
+            resume=False,
+            write_lock=threading.RLock(),
+            terminal=terminal,
+        )
+        run_turn(EventStream(session="s"), request, turn=1, cancel=threading.Event())
+    assert present == [True, False]
+
+
+# ------------------------------ a policy refusal exits 3, refused by policy
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        "Step 1 not approved: policy hook guard asks: the schema changes",
+        "the model request was not approved: policy hook g asks; nothing was sent",
+        "the model request was denied by policy hook g; nothing was sent",
+        "MCP tool call fs/read not approved: nobody could be asked in this run",
+        "Step 1 refused by policy hook guard: no",
+    ],
+)
+def test_a_policy_refusal_is_exit_3(error: str) -> None:
+    from ract.session_turn import exit_code_for
+
+    assert exit_code_for(error) == 3
+
+
+def test_a_headless_policy_ask_nobody_answers_exits_3(
+    tmp_path: Path, fake_model_server: Any, monkeypatch: Any, no_asking: list[str]
+) -> None:
+    _asking_repo(tmp_path, fake_model_server, monkeypatch)
+    code, result = _json_run("--accept-edits", "--trust-project")
+    assert code == result["exit_code"] == 3
+    assert result["error"]["kind"] == "refused"
+    assert result["outcome"] == "refused"
