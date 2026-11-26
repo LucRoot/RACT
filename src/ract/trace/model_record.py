@@ -3,7 +3,10 @@
 ``context.assembled`` lists what went into a request, ``model.request`` digests
 the request body exactly as sent (after the outbound secret scan), and
 ``model.response`` digests the reply exactly as received. Digests and counts
-only: no prompt or response text is written. Every emit goes through the run's
+only: no prompt or response text is written. The message items of
+``context.assembled`` are keyed digests (HMAC-SHA256 under the project's
+item key, :mod:`ract.trace.item_key`), so a short message cannot be
+guessed and confirmed from the trace. Every emit goes through the run's
 trace sink, which redacts and caps it (``ract.trace.run_trace``); without a run
 writer the events are dropped. :func:`ract.trace.run_trace.require_trace` is
 called before each request, so a run whose trace failed sends nothing more.
@@ -21,6 +24,7 @@ from __future__ import annotations
 import hashlib
 import math as _math
 import re
+from dataclasses import dataclass, field
 from typing import Any
 
 from ract.canonical import dumps_jcs
@@ -154,21 +158,28 @@ def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _prefix_digest(system_parts: list[bytes], tool_bytes: bytes) -> str:
-    """SHA-256 of the request's static prefix, each part length-prefixed.
+def _prefix_digest(
+    system_parts: list[bytes], tool_bytes: bytes, key: bytes | None = None
+) -> str:
+    """The digest of the request's static prefix, each part length-prefixed.
 
     Each system part (a system message's content, already tagged by the
     caller: ``s`` and its text, or ``j`` and its canonical JSON), then the
     encoded tool schemas, is written as an 8-byte big-endian length
     followed by its bytes, after an 8-byte count of system parts. Two
     different splits of the same bytes give different input, so they
-    cannot give the same digest.
+    cannot give the same digest. With *key* it is an HMAC-SHA256 under
+    it (what the recorder writes); without, a plain SHA-256.
     """
     framed = [len(system_parts).to_bytes(8, "big")]
     for part in [*system_parts, tool_bytes]:
         framed.append(len(part).to_bytes(8, "big"))
         framed.append(part)
-    return _sha256(b"".join(framed))
+    if key is None:
+        return _sha256(b"".join(framed))
+    from ract.trace import item_key  # noqa: PLC0415
+
+    return item_key.digest(key, b"".join(framed))
 
 
 def redact_short(text: str, limit: int = 120) -> str:
@@ -178,25 +189,36 @@ def redact_short(text: str, limit: int = 120) -> str:
     return redaction.body(" ".join(str(text).split()), limit)
 
 
-def context_items(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def message_bytes(content: Any, what: str) -> bytes:
+    """The bytes a message item digests: text as UTF-8, anything else as canonical JSON."""
+    if isinstance(content, str):
+        return _text_bytes(content, what)
+    return _encode_or_refuse(content, what)
+
+
+def context_items(messages: list[dict[str, Any]], key: bytes) -> list[dict[str, Any]]:
     """The manifest of one request's messages: a digest and a size each, never the text.
 
-    Hostile content (a lone surrogate, a NaN, a deep nest) is refused in
-    words (:class:`RequestRefused`), never a traceback (V7-11).
+    Each digest is an HMAC-SHA256 under *key*, the project's item key
+    (:mod:`ract.trace.item_key`), marked with ``alg`` and the key's id, so
+    a short message cannot be guessed and confirmed from the trace. Hostile
+    content (a lone surrogate, a NaN, a deep nest) is refused in words
+    (:class:`RequestRefused`), never a traceback (V7-11).
     """
+    from ract.trace import item_key  # noqa: PLC0415
+
+    ident = item_key.key_id(key)
     items: list[dict[str, Any]] = []
     for index, message in enumerate(messages):
         role = str(message.get("role", ""))
-        content = message.get("content", "")
-        if isinstance(content, str):
-            data = _text_bytes(content, f"message {index}'s content")
-        else:
-            data = _encode_or_refuse(content, f"message {index}'s content")
+        data = message_bytes(message.get("content", ""), f"message {index}'s content")
         items.append(
             {
                 "source": _ROLE_SOURCE.get(role, "history"),
                 "pointer": f"messages/{index}",
-                "sha256": _sha256(data),
+                "sha256": item_key.digest(key, data),
+                "alg": item_key.ALG,
+                "key_id": ident,
                 "bytes": len(data),
                 "trust": _ROLE_TRUST.get(role, "external"),
                 "attestation": "unattested",
@@ -205,15 +227,78 @@ def context_items(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return items
 
 
+def _item_key_for_record() -> bytes:
+    """The key this request's digests are made under.
+
+    With a run writer, the item key of the project the trace is filed
+    under (the same project digest as its run folder; for a writer with no
+    such file, the folder the run was started for, else the current
+    folder), made on first use and kept on the writer for its replies. A
+    key that cannot be made or read stops the request before anything is
+    kept or written (D6), and the reason names the key's path. With no
+    writer nothing is recorded, so a key used once and dropped is enough,
+    and no key is made on disk.
+    """
+    import secrets  # noqa: PLC0415
+    from pathlib import Path  # noqa: PLC0415
+
+    from ract.trace import item_key  # noqa: PLC0415
+    from ract.trace.run_trace import TraceUnavailable  # noqa: PLC0415
+
+    writer = sink.current_writer()
+    if writer is None:
+        return secrets.token_bytes(item_key.KEY_BYTES)
+    held = getattr(writer, "_ract_item_key", None)
+    if isinstance(held, bytes):
+        return held
+    trace = getattr(writer, "path", None)
+    path = item_key.key_path_for_trace(trace) if trace is not None else None
+    if path is None:
+        path = item_key.key_path(getattr(writer, "repo_root", None) or Path.cwd())
+    try:
+        key = item_key.create_key(path)
+    except item_key.ItemKeyUnavailable as exc:
+        # Masked whole, then cut long enough to keep the key's path.
+        reason = f"the trace's item key cannot be used: {redact_short(str(exc), 600)}"
+        if hasattr(writer, "failure"):
+            writer.failure = reason
+        raise TraceUnavailable(reason) from None
+    try:
+        writer._ract_item_key = key
+    except AttributeError as exc:
+        # A writer that takes no attribute reads the key again next time.
+        print(f"[model_record] the item key is not kept: {exc}", flush=True)
+    return key
+
+
+def _reply_key() -> bytes:
+    """The key a reply's digest is made under: the one its request used.
+
+    Never raises: a reply is recorded in error paths too. When the run's
+    key cannot be had here (no request was recorded first), a key used
+    once is enough, since nothing can then check the reply's digest.
+    """
+    import secrets  # noqa: PLC0415
+
+    from ract.trace import item_key  # noqa: PLC0415
+
+    held = getattr(sink.current_writer(), "_ract_item_key", None)
+    if isinstance(held, bytes):
+        return held
+    return secrets.token_bytes(item_key.KEY_BYTES)
+
+
 def _keep_body(
-    body: bytes, digest: str
+    body: bytes, digest: str, key: bytes
 ) -> tuple[bool, str | None, str | None, str | None]:
     """Keep *body* in the body store when the run asked for it.
 
-    Returns (kept, ref, reason, body_digest); ``body_digest`` is the digest of the
-    body exactly as stored (after the redactor), which the trace records so that
-    a later check never trusts the stored file for anything.
+    Returns (kept, ref, reason, body_digest); ``body_digest`` is the keyed
+    digest (under *key*) of the body exactly as stored (after the redactor),
+    which the trace records so that a later check never trusts the stored
+    file for anything.
     """
+    from ract.trace import item_key  # noqa: PLC0415
     import json  # noqa: PLC0415
 
     from ract.redaction import redact  # noqa: PLC0415
@@ -262,7 +347,11 @@ def _keep_body(
     except OSError as exc:
         writer.failure = f"the prompt store cannot be written to {folder}: {exc}"
         raise TraceUnavailable(writer.failure) from exc
-    return True, name, None, _sha256(clean.encode("utf-8"))
+    return True, name, None, item_key.digest(key, clean.encode("utf-8"))
+
+
+class BodyMissing(ValueError):
+    """No kept body file is in this machine's body store (no link, nothing there)."""
 
 
 def load_body(run_id_hex: str, name: str) -> dict[str, Any]:
@@ -278,7 +367,11 @@ def load_body(run_id_hex: str, name: str) -> dict[str, Any]:
         raise ValueError("a kept body is named by a run id and a request digest")
     root = prompts_root()
     path = root / run_id_hex / name
-    if _is_link(root) or _is_link(path.parent) or _is_link(path) or not path.is_file():
+    linked = _is_link(root) or _is_link(path.parent) or _is_link(path)
+    if not linked and not path.exists():
+        # Nothing there at all: a trace read away from its state folder.
+        raise BodyMissing(f"no kept body {name}")
+    if linked or not path.is_file():
         raise ValueError(f"no kept body {name}")
     if path.stat().st_size > MAX_BODY_FILE_BYTES:
         raise ValueError(f"the kept body {name} is over the size cap")
@@ -302,7 +395,15 @@ def load_body(run_id_hex: str, name: str) -> dict[str, Any]:
 # any other key is reported by ``ract verify --run``.
 MODEL_EVENT_KEYS = {
     "context.assembled": frozenset(
-        {"step_id", "items", "template_digest", "prefix_digest", "total_bytes"}
+        {
+            "step_id",
+            "items",
+            "template_digest",
+            "template_digest_alg",
+            "prefix_digest",
+            "prefix_digest_alg",
+            "total_bytes",
+        }
     ),
     "model.request": frozenset(
         {
@@ -310,6 +411,8 @@ MODEL_EVENT_KEYS = {
             "model",
             "adapter",
             "request_digest",
+            "request_digest_alg",
+            "key_id",
             "context_digest",
             "tool_schema_digest",
             "purpose",
@@ -318,9 +421,12 @@ MODEL_EVENT_KEYS = {
             "body_ref",
             "body_reason",
             "body_digest",
+            "body_digest_alg",
         }
     ),
-    "model.response": frozenset({"finish_reason", "usage", "response_digest"}),
+    "model.response": frozenset(
+        {"finish_reason", "usage", "response_digest", "response_digest_alg"}
+    ),
     "model.hook": frozenset(
         {
             "phase",
@@ -328,7 +434,9 @@ MODEL_EVENT_KEYS = {
             "request_id",
             "attempt",
             "request_digest",
+            "request_digest_alg",
             "response_digest",
+            "response_digest_alg",
             "verdict",
             "reason",
             "failure",
@@ -338,18 +446,55 @@ MODEL_EVENT_KEYS = {
 }
 
 
+@dataclass
+class KeptBodyReport:
+    """What the check of a trace's kept bodies found.
+
+    ``matched`` counts the bodies whose digest matches the trace's record.
+    ``mismatched`` holds each failure in words: a body that does not match
+    or cannot be read as a body record, and a model event with keys outside
+    its record. ``not_checked`` holds each body that could not be checked,
+    with the reason: its key is missing, unreadable, not found for the
+    trace or not the run's, its digest form is not known, or no body file
+    is there (a trace copied away from its state folder). A body not
+    checked is never a pass and never a mismatch.
+    """
+
+    matched: int = 0
+    mismatched: list[str] = field(default_factory=list)
+    not_checked: list[str] = field(default_factory=list)
+
+
 def verify_kept_bodies(trace: Any) -> list[str]:
-    """Problems with the kept bodies of a run's trace: each against the trace's own digest.
+    """The failures of :func:`check_kept_bodies`, in words; empty when none.
+
+    A body that could not be checked is not a failure, so it is not here.
+    """
+    return check_kept_bodies(trace).mismatched
+
+
+def check_kept_bodies(trace: Any) -> KeptBodyReport:
+    """Each kept body of a run's trace against the trace's own digest.
 
     For every ``model.request`` that says a body was kept, the body is read as
     untrusted data and its digest compared with ``body_digest`` in the trace, the
     digest of the body as it was stored (redacted or not); nothing in the stored
-    file, its ``redacted`` flag included, decides whether it is checked. Empty
-    when all match.
+    file, its ``redacted`` flag included, decides whether it is checked.
+
+    A digest marked ``hmac-sha256/v1`` is checked under the item key of the
+    project the trace is filed under; when that key is missing, cannot be
+    read or is not the run's, the body is not checked, never a pass. A
+    digest with no mark is a plain SHA-256 (a log written before keyed
+    digests).
     """
+    from ract.trace import item_key  # noqa: PLC0415
     from ract.trace.writer import EventReader  # noqa: PLC0415
 
-    problems: list[str] = []
+    report = KeptBodyReport()
+    problems = report.mismatched
+    not_checked = report.not_checked
+    key: bytes | None = None
+    key_problem = ""
     for event in EventReader.read_all_events(trace):
         allowed = MODEL_EVENT_KEYS.get(event.kind)
         if allowed is not None:
@@ -363,24 +508,62 @@ def verify_kept_bodies(trace: Any) -> list[str]:
         ref = str(event.payload.get("body_ref"))
         # The digest of the body as stored, from the trace (not the file); a log
         # written before body_digest existed falls back to the request digest.
-        expected = str(
-            event.payload.get("body_digest") or event.payload.get("request_digest")
-        )
+        if event.payload.get("body_digest"):
+            expected = str(event.payload.get("body_digest"))
+            form = event.payload.get("body_digest_alg")
+        else:
+            expected = str(event.payload.get("request_digest"))
+            form = event.payload.get("request_digest_alg")
+        if form is not None and form != item_key.ALG:
+            not_checked.append(
+                f"{ref}: not checked (the body digest's form "
+                f"{redact_short(str(form), 40)} is not known)"
+            )
+            continue
+        if form is not None and key is None:
+            if not key_problem:
+                try:
+                    key = item_key.load_for_trace(trace)
+                except item_key.ItemKeyUnavailable as exc:
+                    key_problem = redact_short(str(exc), 600)
+            if key is None:
+                not_checked.append(f"{ref}: not checked ({key_problem})")
+                continue
+        recorded_id = event.payload.get("key_id")
+        if key is not None and form is not None and recorded_id is not None:
+            if str(recorded_id) != item_key.key_id(key):
+                not_checked.append(
+                    f"{ref}: not checked (the item key of this project is not "
+                    "the one the run used)"
+                )
+                continue
         # V7-11: every exception from a kept body is a refusal for that
         # body, in words -- the body file is untrusted (a file of 5000
         # "[" must not surface as a RecursionError traceback), and the
         # other findings survive.
         try:
             record = load_body(event.run_id.hex(), ref)
-            matched = _sha256(str(record["body"]).encode("utf-8")) == expected
+            data = str(record["body"]).encode("utf-8")
+            if form is not None and key is not None:
+                matched = item_key.matches(key, data, expected)
+            else:
+                matched = _sha256(data) == expected
+        except BodyMissing:
+            not_checked.append(
+                f"{ref}: not checked (no kept body file is in this machine's "
+                "body store)"
+            )
+            continue
         except Exception as exc:  # noqa: BLE001 -- one refusal per kept body
             problems.append(
                 f"{ref}: refused ({redact_short(f'{type(exc).__name__}: {exc}')})"
             )
             continue
-        if not matched:
+        if matched:
+            report.matched += 1
+        else:
             problems.append(f"{ref}: does not match the body digest in the trace")
-    return problems
+    return report
 
 
 def redacted_kept_bodies(trace: Any) -> int:
@@ -400,11 +583,21 @@ def redacted_kept_bodies(trace: Any) -> int:
     return count
 
 
-def body_matches(record: dict[str, Any]) -> bool:
-    """True when a kept, unredacted body still digests to its request digest."""
+def body_matches(record: dict[str, Any], key: bytes | None = None) -> bool:
+    """True when a kept, unredacted body still digests to its request digest.
+
+    With *key*, the keyed digest the recorder writes; without, a plain
+    SHA-256 (a body kept before keyed digests).
+    """
     if record.get("redacted"):
         return False
-    return _sha256(str(record["body"]).encode("utf-8")) == record["request_digest"]
+    data = str(record["body"]).encode("utf-8")
+    recorded = str(record["request_digest"])
+    if key is None:
+        return _sha256(data) == recorded
+    from ract.trace import item_key  # noqa: PLC0415
+
+    return item_key.matches(key, data, recorded)
 
 
 def record_request(
@@ -427,10 +620,12 @@ def record_request(
     recorded, and nothing else raises.
     """
     require_trace()
+    # The item key first: without it nothing is kept or written.
+    key = _item_key_for_record()
     # Encode (or refuse) first: a refused request keeps no body and
     # writes no event.
     try:
-        items = context_items(messages)
+        items = context_items(messages, key)
         context_digest = _sha256(_encode_or_refuse(items, "the request manifest"))
         tool_schema_digest: str | None = None
         tool_bytes = b""
@@ -459,13 +654,17 @@ def record_request(
         system = b"".join(system_parts)
         # V7-R18: the static prefix (system text, then the tool schemas in the order
         # given). Appended conversation does not change it; a prefix change does.
-        prefix_digest = _prefix_digest(prefix_parts, tool_bytes)
+        prefix_digest = _prefix_digest(prefix_parts, tool_bytes, key)
     except RequestRefused as exc:
         writer = sink.current_writer()
         if writer is not None and hasattr(writer, "failure"):
             writer.failure = f"the request could not be recorded: {exc}"
         raise
-    digest = _sha256(body)
+    from ract.trace import item_key  # noqa: PLC0415
+
+    # Keyed: for the internal provider the body is the user's last message,
+    # which a plain digest would let anyone holding the trace confirm.
+    digest = item_key.digest(key, body)
     # V7-R22: the before-request hooks see a copy, after the digest is taken;
     # a denial (RequestDenied) stops here, before anything is kept or sent.
     from ract import model_hooks  # noqa: PLC0415
@@ -477,15 +676,17 @@ def record_request(
         request_digest=digest,
         body=body,
     )
-    kept, ref, reason, body_digest = _keep_body(body, digest)
+    kept, ref, reason, body_digest = _keep_body(body, digest, key)
     try:
         sink.emit(
             "context.assembled",
             {
                 "step_id": None,
                 "items": items,
-                "template_digest": _sha256(system),
+                "template_digest": item_key.digest(key, system),
+                "template_digest_alg": item_key.ALG,
                 "prefix_digest": prefix_digest,
+                "prefix_digest_alg": item_key.ALG,
                 "total_bytes": sum(item["bytes"] for item in items),
             },
         )
@@ -496,6 +697,10 @@ def record_request(
                 "model": model,
                 "adapter": {"name": adapter, "version": ADAPTER_RECORD_VERSION},
                 "request_digest": digest,
+                "request_digest_alg": item_key.ALG,
+                # Names the key without revealing it, so a check under
+                # another key says unavailable, not a mismatch.
+                "key_id": item_key.key_id(key),
                 "context_digest": context_digest,
                 "tool_schema_digest": tool_schema_digest,
                 "purpose": purpose,
@@ -504,6 +709,7 @@ def record_request(
                 "body_ref": ref,
                 "body_reason": reason,
                 "body_digest": body_digest,
+                "body_digest_alg": item_key.ALG if body_digest else None,
             },
         )
     except Exception as exc:
@@ -529,13 +735,17 @@ def record_response(raw: bytes, parsed: Any) -> None:
         "output_tokens": usage.output_tokens,
         "reported": usage.reported,
     }
-    response_digest = _sha256(raw)
+    from ract.trace import item_key  # noqa: PLC0415
+
+    # Keyed under the request's key, so a short reply cannot be confirmed.
+    response_digest = item_key.digest(_reply_key(), raw)
     sink.emit(
         "model.response",
         {
             "finish_reason": finish,
             "usage": dict(counts),
             "response_digest": response_digest,
+            "response_digest_alg": item_key.ALG,
         },
     )
     # V7-R22: the after-request hooks observe a copy, after the record is written.

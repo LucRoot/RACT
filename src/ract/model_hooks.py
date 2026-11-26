@@ -9,8 +9,10 @@ capped and redacted.
 What the hook gets is a copy, as one JSON object on its stdin and as
 ``RACT_*`` names: the request id, the attempt number, the provider, the
 model and the request digest; after the request also the response digest
-and the token usage. It never gets the request or reply text unless its
-own declaration says ``model_body: true``.
+and the token usage. Both digests are the trace's: HMAC-SHA256 under the
+project's item key, so a hook cannot confirm a guess at the text with
+them. It never gets the request or reply text unless its own declaration
+says ``model_body: true``.
 
 A hook cannot change the trace, the request or the reply. The request is
 digested before a hook runs and sent as those bytes, the trace is written
@@ -35,6 +37,7 @@ from contextvars import ContextVar
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 from ract.hook_system import AFTER_REQUEST, BEFORE_REQUEST, HookManager
+from ract.trace.item_key import ALG
 
 Question = Callable[[str], Optional[bool]]
 
@@ -187,7 +190,13 @@ def _record(phase: str, event: Dict[str, Any], results: List[Dict[str, Any]]) ->
                 "request_id": str(event.get("request_id", "")),
                 "attempt": int(event.get("attempt") or 0),
                 "request_digest": str(event.get("request_digest", "")),
+                # Both digests come from the recorder, keyed under the
+                # project's item key (ract.trace.item_key).
+                "request_digest_alg": ALG if event.get("request_digest") else None,
                 "response_digest": event.get("response_digest"),
+                "response_digest_alg": (
+                    ALG if event.get("response_digest") is not None else None
+                ),
                 "verdict": verdict,
                 "reason": reason[:300],
                 "failure": str(result.get("failure") or "")[:300],

@@ -252,6 +252,8 @@ class RunTraceWriter(JsonlEventWriter):
         self.failure: str | None = None
         # ADR-0051 D4: the body store is off unless the run asks for it.
         self.keep_prompts = False
+        # Set by run_trace: the project whose item key digests the messages.
+        self.repo_root: Path | None = None
         try:
             self._size = self.path.stat().st_size
         except FileNotFoundError:
@@ -351,6 +353,9 @@ def run_trace(
             f"the trace at {path} cannot be reopened: {exc}. Nothing was run."
         ) from exc
     writer.keep_prompts = keep_prompts
+    # The project the run is for: the message items of its requests are
+    # digested under this project's item key (ract.trace.item_key).
+    writer.repo_root = Path(repo_root)
     sink.set_writer(writer)
     try:
         yield writer

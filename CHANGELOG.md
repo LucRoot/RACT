@@ -549,6 +549,62 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `ract -p --help` and docs/EVENTS_SESSION.md say that
   exit 0 means the run finished, not that the work is
   correct.
+- The model record's digests are keyed. Each message
+  item's `sha256`, `template_digest`, `prefix_digest`,
+  `request_digest`, `body_digest` and `response_digest`
+  (and the two digests of `model.hook`) are now an
+  HMAC-SHA256 under a key kept for each project in the user
+  state folder, each marked `hmac-sha256/v1` (an item's
+  `alg`, else a `<field>_alg` field). `model.request` and
+  each item carry a `key_id` that names the key without
+  revealing it. A plain digest of a short text, such as the
+  plan request or the internal provider's body (the user's
+  last message), could be guessed and confirmed from a
+  trace. `context_digest` and `tool_schema_digest` stay
+  plain SHA-256: the first covers the keyed item list, the
+  second can confirm a guess at the tool schemas offered.
+  The key is 32 random bytes made on first use, written to
+  a temporary file and linked into place (or, where a hard
+  link fails, moved by a rename that refuses to replace) so
+  it is whole or absent, `0700`/`0600` on POSIX and an
+  owner-only protected access list on Windows (said on
+  stderr when it cannot be set; an older key folder gets it
+  on first read), never in the project, never in a trace
+  and never shown. A reader finds it from the folder the
+  trace is filed under, never from the current folder. A
+  key that cannot be made or read stops the request before
+  anything is kept or written, and the error names the
+  key's path; a short key file says it can be deleted to
+  start a new key. A field with no mark is a plain SHA-256
+  as before, so an older log reads and verifies as it did.
+  The event envelope is unchanged.
+- `ract trace inspect --model-view` checks a keyed body
+  digest under the trace's project key, and says
+  `MODEL_VIEW_UNAVAILABLE`, never OK, when that key is
+  missing, unreadable or not the run's. Such a body, or one
+  with no body file on this machine (a copied trace), is
+  never a match and never a failure: the replay checklist
+  says `unavailable` with the reason, and `ract verify
+  --run` lists it under `could not check`, which does not
+  change the exit code, so the chain's verdict stands. A
+  body that does not match still fails. The view also
+  compares a request's message items with its kept body
+  and says `pass`, `fail` (exit 1) or `unavailable` with
+  the reason. The items must name each message exactly
+  once. It is `unavailable`, never a pass, when no body was
+  kept, the body was redacted or is the internal provider's
+  raw text, a keyed item's key is missing, unreadable or
+  not the run's, or the trace's hash chain does not verify.
+  `--json` gives it as `model_view.manifest`, and each
+  request's digest forms.
+- `ract trace inspect --against-workspace` says when the run
+  recorded no workspace item, so nothing was compared: no
+  producer records one, so on a real trace it now says so
+  instead of reading as a check. `--json` adds
+  `workspace_items_recorded` and `workspace_compared`. A
+  keyed workspace item is compared under the project's key,
+  and listed as not compared when the key is not there.
+
 - A step request now puts the project context and the
   target file before the operator's notes typed during the
   turn, and the notes just before the task, so the part

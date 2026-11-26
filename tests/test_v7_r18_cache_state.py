@@ -394,8 +394,10 @@ def _recorded_step(
 def test_the_step_system_text_is_constant_so_the_prefix_digest_is_too(
     tmp_path: Path, sentinel_guard: list[list[dict[str, Any]]]
 ) -> None:
-    one, digest_one = _recorded_step(["a"], "context one", tmp_path / "r1")
-    two, digest_two = _recorded_step([], "another context", tmp_path / "r2")
+    # The prefix digest is keyed under the project's key, so both requests
+    # are recorded for one project and compared there.
+    one, digest_one = _recorded_step(["a"], "context one", tmp_path / "r")
+    two, digest_two = _recorded_step([], "another context", tmp_path / "r")
     assert one[0]["role"] == two[0]["role"] == "system"
     assert one[0]["content"] == two[0]["content"]
     assert digest_one == digest_two

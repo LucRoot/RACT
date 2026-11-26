@@ -127,7 +127,7 @@ def _rootknot_line(events: list[Event]) -> CheckLine:
 
 
 def _digest_line(path: Path, events: list[Event]) -> CheckLine:
-    from ract.trace.model_record import verify_kept_bodies  # noqa: PLC0415
+    from ract.trace.model_record import check_kept_bodies  # noqa: PLC0415
 
     name = CHECK_NAMES[2]
     requests = [ev for ev in events if ev.kind == "model.request"]
@@ -140,15 +140,23 @@ def _digest_line(path: Path, events: list[Event]) -> CheckLine:
         return CheckLine(
             name, "unavailable", "no request body was kept, so no digest can be checked"
         )
-    problems = verify_kept_bodies(path)
-    if problems:
-        first = problems[0]
+    report = check_kept_bodies(path)
+    if report.mismatched:
+        first = report.mismatched[0]
         ref, sep, _ = first.partition(": ")
         if sep and ref.endswith(".json"):
             return CheckLine(
                 name, "fail", f"the kept request body {ref} does not match its digest"
             )
         return CheckLine(name, "fail", f"the request digests do not hold: {first}")
+    if report.not_checked:
+        # A body that could not be checked (its key is missing or not the
+        # run's, or no body file is here) is neither a pass nor a failure.
+        return CheckLine(
+            name,
+            "unavailable",
+            f"{report.matched} of {len(kept)} kept checked; {report.not_checked[0]}",
+        )
     return CheckLine(name, "pass", f"{len(kept)} kept")
 
 

@@ -568,10 +568,12 @@ def verify_run(repo: Path, run_id: str, runs_root: Path, report: VerifyReport) -
         # Every exception from a kept body is a refusal for that body (V7-11);
         # the wrapper refuses the whole check only if the walk itself fails.
         from ract import redaction  # noqa: PLC0415 -- used in the fallback below
-        from ract.trace.model_record import verify_kept_bodies  # noqa: PLC0415
+        from ract.trace.model_record import check_kept_bodies  # noqa: PLC0415
 
+        not_checked: list[str] = []
         try:
-            problems = verify_kept_bodies(log_path)
+            kept = check_kept_bodies(log_path)
+            problems, not_checked = kept.mismatched, kept.not_checked
         except Exception as exc:  # noqa: BLE001 -- a refusal in words, never a traceback
             problems = [
                 f"the kept bodies could not be checked ({type(exc).__name__}: "
@@ -580,6 +582,11 @@ def verify_run(repo: Path, run_id: str, runs_root: Path, report: VerifyReport) -
         if problems:
             report.trace_line += f"; kept bodies: {'; '.join(problems)}"
             report.trace_failed = True
+        # A kept body that could not be checked (its key is missing or not
+        # the run's, or no body file is here, as for a copied trace) is
+        # named under could not check; the chain's verdict stands alone.
+        for item in not_checked:
+            report.could_not_check.append(f"kept body {item}")
 
     else:
         report.trace_line = (
@@ -626,8 +633,12 @@ def verify_command(argv: list[str]) -> int:
         description=(
             "Check a range of commits and/or a run: every changed line "
             "attributed to a signed step, each Rootknot verified, and the "
-            "run's trace chain verified when the run has one. Offline; "
-            "reads only local files."
+            "run's trace chain verified when the run has one. A kept "
+            "request body that does not match its digest fails the run; one "
+            "that cannot be checked (no key for the trace's project, or no "
+            "body file here, as for a copied trace) is listed under could "
+            "not check and does not change the exit code. Offline; reads "
+            "only local files."
         ),
     )
     parser.add_argument(
@@ -637,7 +648,12 @@ def verify_command(argv: list[str]) -> int:
         metavar="FROM..TO",
         help="Two commits; every line changed between them is checked.",
     )
-    parser.add_argument("--run", dest="run_id", default=None, help="A run id.")
+    parser.add_argument(
+        "--run",
+        dest="run_id",
+        default=None,
+        help="A run id: its trace chain and its kept request bodies are checked.",
+    )
     parser.add_argument(
         "--strict",
         action="store_true",
