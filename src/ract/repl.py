@@ -48,10 +48,67 @@ from ract.workspace_state import StateDirRefused, check_state_path
 _CONFIG_AWARE_VERBS = frozenset({"doctor", "report"})
 _STRAY_ANSWERS = frozenset({"y", "n", "yes", "no"})
 
+# V7-R20: in plan mode only these session commands and CLI verbs run. Each
+# list is explicit, so a command added later is refused in plan mode until
+# it is listed here. A verb maps to the subcommands it may run (None: any
+# of them), and an argument that writes a file is refused for every verb.
+PLAN_MODE_BUILTINS = frozenset(
+    {
+        "help",
+        "exit",
+        "quit",
+        "run",
+        "plan",
+        "ask",
+        "loop",
+        "set",
+        "settings",
+        "session",
+        "context",
+        "sessions",
+        "resume",
+        "config",
+        "providers",
+        "model",
+        "doctor",
+        "report",
+        "cost",
+        "mode",
+        "permissions",
+        "queue",
+        "diff",
+        "checkpoint",
+        "clear",
+        "todo",
+        "approve",
+    }
+)
+PLAN_MODE_VERBS: dict[str, frozenset[str] | None] = {
+    "status": None,
+    "doctor": None,
+    "report": None,
+    "trace": frozenset({"inspect", "verify", "diff"}),
+    "config": frozenset({"validate", "diff"}),
+}
+PLAN_MODE_WRITE_FLAGS = frozenset(
+    {"--output", "--out", "--output-dir", "--prune-step-branches", "--apply"}
+)
+PLAN_MODE_LEAVE = (
+    "to leave plan mode, type /mode default or /mode auto-accept at a "
+    "terminal, or /approve <name> to run a plan in plans/"
+)
+
 HELP_ROWS: tuple[tuple[str, str], ...] = (
     ("<text>", "Run the text as an intent (same as /run <text>)."),
     ("/run <intent>", "Plan and execute an intent."),
-    ("/plan <intent>", "Plan only. Shows the plan, writes nothing."),
+    (
+        "/plan <intent>",
+        "Plan only: no step runs. In plan mode the plan is also written to plans/.",
+    ),
+    (
+        "/approve <name>",
+        "Approve plans/<name>.md from plan mode, leave plan mode and run that plan.",
+    ),
     ("/ask <question>", "Answer a question. No plan, and no file is written."),
     ("/loop <intent>", "Run the quality-anchored loop until done or regressed."),
     (
@@ -277,6 +334,8 @@ class ReplSession:
             "spec": self._cmd_spec,
             # Operator order 2026-11-03 A3: the granted test command, no shortcut.
             "test": self._cmd_test,
+            # V7-R20: approve a plan mode plan, which leaves plan mode and runs it.
+            "approve": self._cmd_approve,
         }
         self._events: Any = None
         self._renderer: Any = None
@@ -422,6 +481,9 @@ class ReplSession:
         (the line, the folder, the exit code, the time) in the user state
         folder.
         """
+        if self.state.dry_run:
+            self._refuse_in_plan_mode("a ! command runs outside the tool gate")
+            return True
         if not command:
             self._console.print("usage: !<command>  (runs it in this project, as you)")
             return True
@@ -593,6 +655,9 @@ class ReplSession:
         name, args = parts[0].lower(), parts[1:]
         handler = self._builtins.get(name)
         if handler is not None:
+            if self.state.dry_run and name not in PLAN_MODE_BUILTINS:
+                self._refuse_in_plan_mode(f"/{name} can change files")
+                return True
             return handler(args)
         if name in self._verbs:
             self._run_verb(name, args)
@@ -1029,9 +1094,11 @@ class ReplSession:
     # ask|allowlist) are two settings; each text names which one it is.
     _MODE_TEXT = {
         "plan": (
-            "File changes: plan: the planner proposes; no step runs, tools "
-            "only read, and only the plan is written, to plans/; leaving "
-            "plan mode needs you at a terminal"
+            "File changes: plan: each turn is planned and no step runs; the "
+            "plan is written to plans/<name>.md; a tool may read, and write "
+            "only .md files in plans/; only listed read-only commands run. "
+            "/approve <name> at a terminal runs a plan; /mode at a terminal "
+            "leaves plan mode"
         ),
         "default": "File changes: default: RACT asks before each step that changes a file",
         "auto-accept": (
@@ -1264,6 +1331,56 @@ class ReplSession:
         if not (leaving and self.state.dry_run) or sys.stdin.isatty():
             return False
         self._console.error("leaving plan mode needs you at a terminal")
+        return True
+
+    def _cmd_approve(self, args: list[str]) -> bool:
+        """``/approve <name>``: approve ``plans/<name>.md``, leave plan mode, run it.
+
+        V7-R20: approving a plan is the operator's act at a terminal. The
+        file must be exactly the plan planned here (``plan_mode``); the
+        approval is kept under the plan's hash in the user state folder,
+        the mode becomes default, and that plan runs through the plan
+        override, so the planner is not asked again.
+        """
+        from ract import plan_approval_store, plan_mode
+
+        if len(args) != 1:
+            self._console.error("usage: /approve <name>  (a plan file in plans/)")
+            return True
+        if not sys.stdin.isatty():
+            self._console.error("approving a plan needs you at a terminal")
+            return True
+        root = self.state.config.resolve().parent
+        try:
+            approved = plan_mode.load_for_approval(root, args[0])
+        except plan_mode.PlanRefused as exc:
+            self._console.error(escape(str(exc)))
+            return True
+        try:
+            plan_approval_store.remember(
+                root, self.state.session_id, approved.digest, []
+            )
+        except (OSError, ValueError) as exc:
+            from ract import redaction
+
+            shown = safe_text(redaction.body(str(exc), 300))
+            self._console.error(
+                "the approval was not recorded, so the plan does not run: "
+                f"{escape(shown)}"
+            )
+            return True
+        self.state.dry_run = False
+        self.state.auto = True
+        if self._events is not None:
+            self._events.emit(
+                "mode.changed",
+                {"mode": "default", "tier3": self._tier3_now(), "by": "operator"},
+            )
+        self._print_wrapped(
+            f"Approved plans/{approved.digest[:16]}.md. " + self._MODE_TEXT["default"]
+        )
+        with plan_mode.approving(approved):
+            self._run_intent(approved.intent or "run the approved plan")
         return True
 
     def _cmd_mode(self, args: list[str]) -> bool:
@@ -1910,19 +2027,25 @@ class ReplSession:
         # interrupted turn had finished.
         done = threading.Event()
         box: dict[str, int] = {}
+        from ract import plan_mode
+
+        # V7-R20: the worker holds plan mode itself, so a turn stopped with
+        # Ctrl-C whose worker is still running stays held until it ends.
+        plan_on = self.state.dry_run
 
         def work() -> None:
             # Package T: an error the turn raises (a locked or unsnapshottable
             # file, for one) is one sentence on the console, not a thread
             # traceback that the interpreter prints after the prompt returns.
             try:
-                box["code"] = run_turn(
-                    self._events,
-                    request,
-                    turn=turn_no,
-                    cancel=cancel,
-                    queued=getattr(self, "_from_queue", False),
-                )
+                with plan_mode.held(plan_on):
+                    box["code"] = run_turn(
+                        self._events,
+                        request,
+                        turn=turn_no,
+                        cancel=cancel,
+                        queued=getattr(self, "_from_queue", False),
+                    )
             except Exception as exc:
                 box["code"] = 1
                 try:
@@ -2233,7 +2356,32 @@ class ReplSession:
             self.state.session_started = True
         return code
 
+    def _plan_mode_verb_refusal(self, verb: str, args: list[str]) -> str | None:
+        """Why plan mode refuses ``/<verb> <args>``, or None when it may run."""
+        if not self.state.dry_run:
+            return None
+        if verb not in PLAN_MODE_VERBS:
+            return f"/{verb} is not one of the read-only commands it runs"
+        subcommands = PLAN_MODE_VERBS[verb]
+        if subcommands is not None:
+            first = next((a for a in args if not a.startswith("-")), "")
+            if first not in subcommands:
+                listed = ", ".join(sorted(subcommands))
+                return f"/{verb} runs only {listed} in it"
+        for arg in args:
+            flag = arg.split("=", 1)[0]
+            if flag in PLAN_MODE_WRITE_FLAGS:
+                return f"{flag} writes a file"
+        return None
+
+    def _refuse_in_plan_mode(self, why: str) -> None:
+        self._console.error(f"refused in plan mode: {escape(why)}; {PLAN_MODE_LEAVE}")
+
     def _run_verb(self, verb: str, args: list[str]) -> int:
+        why = self._plan_mode_verb_refusal(verb, args)
+        if why is not None:
+            self._refuse_in_plan_mode(why)
+            return 1
         argv = [verb, *args]
         if verb in _CONFIG_AWARE_VERBS and "--config" not in args:
             argv += ["--config", str(self.state.config)]

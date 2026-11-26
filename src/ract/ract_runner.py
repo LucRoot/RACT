@@ -857,7 +857,9 @@ def _run_ract(
                 # V7-R20: the plan of a plan mode turn is a file in plans/.
                 plan = result.unwrap()
                 if isinstance(plan, Plan):
-                    written = plan_mode.write(config_path.parent, plan, profile=profile)
+                    written = plan_mode.write(
+                        config_path.parent, plan, profile=profile, intent=intent
+                    )
                     if written is not None:
                         print(f"note: the plan is in {written}", flush=True)
             if memory_arena is not None:
@@ -984,11 +986,34 @@ def _run_ract(
             ),
         )
 
+    from ract import plan_mode
+
+    # V7-R20: a plan the operator approved with /approve runs as it is,
+    # through the plan override; it is taken once, by this run.
+    try:
+        approved = plan_mode.take_approved(profile)
+    except plan_mode.PlanRefused as exc:
+        return Rooted(
+            value=None,
+            assumption="The approved plan is the plan this run runs.",
+            confidence=0.0,
+            provenance=["ract_runner.run_ract", "plan_mode"],
+            error=str(exc),
+        )
+    if approved is not None and resumed_plan is not None:
+        return Rooted(
+            value=None,
+            assumption="A run runs one plan.",
+            confidence=0.0,
+            provenance=["ract_runner.run_ract", "plan_mode"],
+            error="an approved plan cannot run as a resumed run; run it alone",
+        )
+    override = approved.plan if approved is not None else resumed_plan
     if checkpoint is None:
-        result = _execute_once()
+        result = _execute_once(override)
     else:
         with run_checkpoint.recording(checkpoint):
-            result = _execute_once(resumed_plan)
+            result = _execute_once(override)
         if result.is_ok():
             checkpoint.complete()
     # LR:: An interrupted turn's worker can still be waiting on the model

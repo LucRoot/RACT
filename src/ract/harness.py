@@ -267,7 +267,7 @@ def _curate_context(
     execution step as if it were project source, and the model obeyed it by
     returning another plan instead of the requested file.
     """
-    from ract import held_out
+    from ract import held_out, plan_mode
 
     candidates: list[tuple[Path, float, str]] = []
     # verify.held_out: a held-out check is never given to a model.
@@ -284,6 +284,11 @@ def _curate_context(
         if file_path.suffix.lower() not in _CONTEXT_SUFFIXES:
             continue
         if any(part in _CONTEXT_IGNORE_DIRS for part in file_path.parts):
+            continue
+        # V7-R20: a plan file is the model's own earlier text, not project
+        # source. Only the project's own top-level plans folder is skipped,
+        # so a project inside a folder named plans keeps its context.
+        if plan_mode.in_plans_folder(project_dir, file_path):
             continue
         if file_path.name.lower() in _CONTEXT_IGNORE_FILES:
             continue

@@ -187,42 +187,6 @@ refuses stops the call:
 The chain has no extension slot and no audit stage: policy hooks run once
 per step in the executor, before the step, not once per tool call.
 
-### Plan mode
-
-`/mode plan` in the REPL turns plan mode on. Each turn in plan mode is
-sent as a dry run, and while any turn of the REPL runs in plan mode
-(`/loop` and `/ask` too), the process holds plan mode
-(`ract.plan_mode.held`) and the tool gate applies it to every call that
-passes through `run_tool`:
-
-- a tool that changes nothing and is tier 0 (a read tool) runs;
-- a write runs only when every path it touches, read as the file system
-  reads it (links followed), is a `.md` file directly in the project's
-  `plans` folder (`plans/<name>.md`); it then goes on through the rest of
-  the chain;
-- every other write, and every command (a tier-3 tool), is denied, with
-  a `policy.decided` deny whose `layer` is `plan_mode` and `rule` is
-  `plan mode`.
-
-Plan mode is held from the REPL's mode alone, which only a line the
-operator types changes. It is applied in `run_tool` only: the
-executor's own tier-2 file writes and MCP tool calls are outside it,
-and a dry run starts no step, so it makes neither.
-
-The plan of a successful plan mode turn is written to
-`plans/<hash>.md` in the project, where `<hash>` is the first 16
-characters of the plan's hash, the hash its approval is kept under; the
-file holds the full hash and one numbered line per step, with control
-characters escaped. It is a file, not part of the conversation, so it
-survives compaction, and a later turn reads it with the read tools. A
-dry run outside plan mode (`ract run --dry-run`, or `/plan` in another
-mode) writes no plan file.
-
-Leaving plan mode is the operator's act at a terminal: `/mode default`,
-`/mode auto-accept` or `/set dry-run off` is refused when standard input
-is not a terminal. The next turn plans again, and in `default` mode a
-plan of two or more steps that changes a file asks for approval.
-
 A tool that says it changes nothing (tier 0, or `mutates` false) may not
 take an argument the write tools use (`WRITE_FIELDS`); such a tool is
 refused when it is defined. The names checked are the ones a model is
@@ -236,6 +200,77 @@ arguments. The command runner and the sandbox backend are not in it.
 No run step calls `schema_digest()` yet. It is not the
 `tool_schema_digest` of a `model.request` event, which covers the tool
 schemas one request sends.
+
+### Plan mode
+
+`/mode plan` in the REPL turns plan mode on. Each turn in plan mode is
+sent as a dry run: it is planned and no step runs. While a turn of the
+REPL runs in plan mode (`/ask` too), the process holds plan mode
+(`ract.plan_mode.held`) and the tool gate applies it to every call that
+passes through `run_tool`:
+
+- a tool that changes nothing and is tier 0 (a read tool) runs;
+- a write runs only when every path it touches, read as the file system
+  reads it (links followed), is a `.md` file directly in the project's
+  `plans` folder (`plans/<name>.md`); it then goes on through the rest
+  of the chain. The folder name is compared exactly where the file
+  system tells cases apart, and without case on Windows and macOS;
+- every other write, and every command (a tier-3 tool), is denied, with
+  a `policy.decided` deny whose `layer` is `plan_mode` and `rule` is
+  `plan mode`.
+
+Plan mode is per process. It is held from the REPL's mode alone, which
+only a line the operator types changes, and only in the process of
+that REPL: a `ract run` in another process is not held. A hold is a
+count: plan mode is on while any hold is open, so a hold that is not
+for plan mode inside one changes nothing. A turn's worker thread holds
+plan mode itself, so a turn stopped with Ctrl-C whose worker still
+runs stays held until the worker ends. Plan mode is applied in
+`run_tool` only: the executor's own tier-2 file writes and MCP tool
+calls are outside it, and a dry run starts no step, so it makes
+neither.
+
+In plan mode the REPL runs only commands on explicit lists, so a
+command added later is refused until it is listed:
+
+- session commands that show or set the session (`/help`, `/settings`,
+  `/set`, `/mode`, `/diff`, `/cost`, `/checkpoint` and the like) and the
+  turn commands, which are held as above; `/undo`, `/redo`, `/review`,
+  `/restore`, `/rewind`, `/test` and `/spec` are refused;
+- the read-only verbs `status`, `doctor` and `report`, `trace inspect`,
+  `trace verify` and `trace diff`, and `config validate` and
+  `config diff`; an argument that writes a file (`--output`, `--out`,
+  `--output-dir`, `--apply`, `--prune-step-branches`) is refused;
+- no `!` command.
+
+A refusal says why and how to leave plan mode.
+
+The plan of a successful plan mode turn is written to
+`plans/<name>.md` in the project, where `<name>` is the first 16
+characters of the plan's hash, the hash its approval is kept under; the
+file holds the full hash and one numbered line per step, with control
+characters escaped. It is a file, not part of the conversation, so it
+survives compaction, and a later turn reads it with the read tools. It
+is not part of the project context a step is given: the project's
+top-level `plans` folder is skipped there. The whole plan, its profile
+and its intent are also kept in the user state folder under the same
+name. A dry run outside plan mode (`ract run --dry-run`, or `/plan` in
+another mode) writes no plan file.
+
+Approving a plan is the operator's act at a terminal, and it switches
+the mode. `/approve <name>` reads `plans/<name>.md` as untrusted input
+and refuses it when no plan of that name was planned here, or when the
+file is not exactly the text of the plan kept in the user state folder
+(a plan file changed after planning). It then records the approval in
+the user state folder under the plan's full hash, switches to `default`
+mode and runs that plan through the plan override, so the planner is
+not asked again and the plan that runs is the plan the file shows. A
+plan approved under one profile is refused by a run under another.
+Without a terminal `/approve` is refused.
+
+Leaving plan mode without approving is also the operator's act at a
+terminal: `/mode default`, `/mode auto-accept` or `/set dry-run off` is
+refused when standard input is not a terminal.
 
 ## Status
 

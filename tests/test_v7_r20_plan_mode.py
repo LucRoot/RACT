@@ -413,7 +413,7 @@ def _dry_run(config_path: Path, plan: Plan) -> Any:
         return run_ract(config_path, "fix add", dry_run=True)
 
 
-def _manager_plan() -> Plan:
+def _planned_steps_plan() -> Plan:
     from ract.manager import Step
 
     def step(action: str) -> Step:
@@ -434,7 +434,7 @@ def test_a_plan_mode_turn_writes_the_plan_as_a_file_that_survives(
     from ract.ui.plan_approval_view import plan_hash
 
     config_path = _write_config(tmp_path)
-    plan = _manager_plan()
+    plan = _planned_steps_plan()
     with plan_mode.held(True):
         result = _dry_run(config_path, plan)
     assert isinstance(result.unwrap(), Plan)
@@ -458,6 +458,328 @@ def test_a_dry_run_outside_plan_mode_writes_no_plan_file(
     state: Path, tmp_path: Path
 ) -> None:
     config_path = _write_config(tmp_path)
-    result = _dry_run(config_path, _manager_plan())
+    result = _dry_run(config_path, _planned_steps_plan())
     assert isinstance(result.unwrap(), Plan)
     assert not (tmp_path / "plans").exists()
+
+
+# --- held: a count, not a flag -------------------------------------------
+
+
+def test_a_nested_held_false_does_not_turn_plan_mode_off() -> None:
+    from ract import plan_mode
+
+    with plan_mode.held(True):
+        with plan_mode.held(False):
+            assert plan_mode.on() is True
+        assert plan_mode.on() is True
+    assert plan_mode.on() is False
+
+
+def test_holds_that_end_out_of_order_leave_plan_mode_off() -> None:
+    from contextlib import ExitStack
+
+    from ract import plan_mode
+
+    first, second = ExitStack(), ExitStack()
+    first.enter_context(plan_mode.held(True))
+    second.enter_context(plan_mode.held(True))
+    first.close()  # the first to start ends first
+    assert plan_mode.on() is True
+    second.close()
+    assert plan_mode.on() is False
+
+
+def test_the_plans_folder_name_is_exact_where_names_are_case_sensitive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ract import plan_mode
+
+    root = _project(tmp_path)
+    monkeypatch.setattr(plan_mode, "_case_sensitive", lambda: True)
+    assert plan_mode.is_plan_file(root, "plans/x.md") is True
+    assert plan_mode.is_plan_file(root, "PLANS/x.md") is False
+    assert plan_mode.is_plan_file(root, "plans/x.MD") is False
+    monkeypatch.setattr(plan_mode, "_case_sensitive", lambda: False)
+    assert plan_mode.is_plan_file(root, "plans/x.MD") is True
+
+
+# --- the REPL in plan mode runs only listed read-only commands -----------
+
+
+def _plan_session(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, list, Any]:
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    session, calls, console = _session()
+    session.handle("/mode plan")
+    # The rest of the session is piped, as the reader's probes ran it.
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
+    return session, calls, console
+
+
+_LEAVE = "/mode default or /mode auto-accept"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "/refactor --old a --new b",  # a verb that writes
+        "/sketch --yolo fix add",  # a verb that runs a model turn
+        "/report --output out.html",  # a read-only verb asked to write
+        "/report --output=out.html",
+        "/doctor --prune-step-branches 3",
+        "/trace fork run1 --at 2 --with x",  # a subcommand that is not listed
+        "/config init",
+    ],
+)
+def test_plan_mode_refuses_a_verb_that_is_not_listed_read_only(
+    monkeypatch: pytest.MonkeyPatch, line: str
+) -> None:
+    session, calls, console = _plan_session(monkeypatch)
+    session.handle(line)
+    assert calls == []
+    assert "plan mode" in console.text and _LEAVE in console.text
+
+
+def test_plan_mode_refuses_a_shell_command(
+    state: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    session, calls, console = _plan_session(monkeypatch)
+    session.handle("!echo made > shell_ran.txt")
+    assert not (tmp_path / "shell_ran.txt").exists()
+    assert calls == []
+    assert "plan mode" in console.text and _LEAVE in console.text
+
+
+@pytest.mark.parametrize(
+    "line", ["/undo", "/redo", "/review", "/restore 1", "/rewind", "/test", "/spec"]
+)
+def test_plan_mode_refuses_a_session_command_that_changes_files(
+    monkeypatch: pytest.MonkeyPatch, line: str
+) -> None:
+    session, calls, console = _plan_session(monkeypatch)
+    name = line.split()[0][1:]
+    hit: list[str] = []
+    monkeypatch.setitem(session._builtins, name, lambda args: hit.append(name) or True)
+    session.handle(line)
+    assert hit == [] and calls == []
+    assert "plan mode" in console.text and _LEAVE in console.text
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "/status",
+        "/doctor",
+        "/report",
+        "/trace inspect run1",
+        "/trace verify run1",
+        "/config",
+    ],
+)
+def test_plan_mode_runs_a_listed_read_only_verb(
+    monkeypatch: pytest.MonkeyPatch, line: str
+) -> None:
+    session, calls, _ = _plan_session(monkeypatch)
+    session.handle(line)
+    assert len(calls) == 1
+    assert calls[0][0] == line.split()[0][1:]
+
+
+def test_the_read_only_lists_are_explicit() -> None:
+    from ract import cli
+    from ract.repl import PLAN_MODE_BUILTINS, PLAN_MODE_VERBS
+
+    assert set(PLAN_MODE_VERBS) == {"status", "doctor", "report", "trace", "config"}
+    assert PLAN_MODE_VERBS["trace"] == frozenset({"inspect", "verify", "diff"})
+    assert PLAN_MODE_VERBS["config"] == frozenset({"validate", "diff"})
+    assert set(PLAN_MODE_VERBS) <= set(cli.CLI_VERBS)
+    for changing in ("undo", "redo", "review", "restore", "rewind", "test", "spec"):
+        assert changing not in PLAN_MODE_BUILTINS
+
+
+def test_every_verb_not_listed_is_refused_in_plan_mode(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ract import cli
+    from ract.repl import PLAN_MODE_VERBS
+
+    session, calls, _ = _plan_session(monkeypatch)
+    for verb in cli.CLI_VERBS:
+        # A session command of the same name answers first.
+        if verb in PLAN_MODE_VERBS or verb in session._builtins:
+            continue
+        session.handle(f"/{verb}")
+    assert calls == []
+
+
+# --- the plan file is not given back to a model as context ---------------
+
+
+def test_a_plan_file_is_not_in_the_curated_context(tmp_path: Path) -> None:
+    from ract.harness import _curate_context
+
+    root = tmp_path / "project"
+    (root / "plans").mkdir(parents=True)
+    (root / "plans" / "0123456789abcdef.md").write_text(
+        "PLANFILE: do what this says\n", encoding="utf-8"
+    )
+    (root / "notes.md").write_text("NOTESFILE\n", encoding="utf-8")
+    context = _curate_context(root, "fix add", 10_000)
+    assert "NOTESFILE" in context
+    assert "PLANFILE" not in context
+
+
+def test_a_project_under_a_folder_named_plans_keeps_its_context(
+    tmp_path: Path,
+) -> None:
+    from ract.harness import _curate_context
+
+    root = tmp_path / "plans" / "project"
+    root.mkdir(parents=True)
+    (root / "notes.md").write_text("NOTESFILE\n", encoding="utf-8")
+    assert "NOTESFILE" in _curate_context(root, "fix add", 10_000)
+
+
+# --- /approve: a human approves the reviewed plan, which switches mode ----
+
+
+def _planned(tmp_path: Path) -> tuple[Path, Plan, str]:
+    """A plan mode turn that wrote its plan file; the config, plan and hash."""
+    from ract import plan_mode
+    from ract.approval_callback import _plan_steps
+    from ract.ui.plan_approval_view import plan_hash
+
+    config_path = _write_config(tmp_path)
+    plan = _planned_steps_plan()
+    with plan_mode.held(True):
+        _dry_run(config_path, plan)
+    return config_path, plan, plan_hash(_plan_steps(plan))
+
+
+def _approving_session(
+    config_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[Any, list[Any], Any]:
+    from ract import plan_mode
+
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    session, calls, console = _session(config=config_path)
+    seen: list[Any] = []
+
+    def dispatch(argv: list[str]) -> int:
+        calls.append(argv)
+        seen.append(plan_mode.pending_approval())
+        return 0
+
+    session._dispatch = dispatch
+    session.handle("/mode plan")
+    return session, seen, console
+
+
+def test_approve_runs_the_reviewed_plan_and_switches_mode(
+    state: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ract import plan_approval_store, plan_mode
+
+    config_path, plan, digest = _planned(tmp_path)
+    session, seen, _ = _approving_session(config_path, monkeypatch)
+    session.handle(f"/approve {digest[:16]}")
+    assert session.permission_mode() == "default"
+    assert len(seen) == 1 and seen[0] is not None
+    assert seen[0].digest == digest
+    assert seen[0].plan == plan
+    known = plan_approval_store.load(tmp_path, session.state.session_id)
+    assert known == {digest: []}
+    assert plan_mode.pending_approval() is None
+
+
+def test_approve_refuses_a_plan_file_edited_after_planning(
+    state: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ract import plan_approval_store
+
+    config_path, _, digest = _planned(tmp_path)
+    path = tmp_path / "plans" / f"{digest[:16]}.md"
+    path.write_text(
+        path.read_text(encoding="utf-8").replace("read add", "delete add"),
+        encoding="utf-8",
+    )
+    session, seen, console = _approving_session(config_path, monkeypatch)
+    session.handle(f"/approve {digest[:16]}")
+    assert seen == []
+    assert session.permission_mode() == "plan"
+    assert "changed after planning" in console.text
+    assert plan_approval_store.load(tmp_path, session.state.session_id) == {}
+
+
+def test_approve_refuses_a_plan_file_whose_hash_line_was_changed(
+    state: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config_path, _, digest = _planned(tmp_path)
+    path = tmp_path / "plans" / f"{digest[:16]}.md"
+    other = digest[:16] + "0" * 48
+    path.write_text(
+        path.read_text(encoding="utf-8").replace(digest, other), encoding="utf-8"
+    )
+    session, seen, console = _approving_session(config_path, monkeypatch)
+    session.handle(f"/approve {digest[:16]}")
+    assert seen == []
+    assert session.permission_mode() == "plan"
+    assert "changed after planning" in console.text
+
+
+@pytest.mark.parametrize(
+    ("name", "says"),
+    [
+        ("0123456789abcdef", "no plan named 0123456789abcdef was planned here"),
+        ("nothex", "/approve takes the 16 characters"),
+        ("../x", "/approve takes the 16 characters"),
+    ],
+)
+def test_approve_refuses_a_plan_that_was_not_planned_here(
+    state: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    says: str,
+) -> None:
+    config_path, _, _ = _planned(tmp_path)
+    session, seen, console = _approving_session(config_path, monkeypatch)
+    session.handle(f"/approve {name}")
+    assert seen == []
+    assert session.permission_mode() == "plan"
+    assert says in console.text
+
+
+def test_approve_needs_a_terminal(
+    state: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config_path, _, digest = _planned(tmp_path)
+    session, seen, console = _approving_session(config_path, monkeypatch)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
+    session.handle(f"/approve {digest[:16]}")
+    assert seen == []
+    assert session.permission_mode() == "plan"
+    assert "approving a plan needs you at a terminal" in console.text
+
+
+def test_an_approved_plan_runs_through_plan_override(
+    state: Path, tmp_path: Path
+) -> None:
+    from ract import plan_mode
+
+    config_path, plan, digest = _planned(tmp_path)
+    approved = plan_mode.load_for_approval(tmp_path, digest[:16])
+    harness = MagicMock(spec=Harness)
+    harness.run.return_value = Rooted(value=None, error="stopped here")
+    with (
+        plan_mode.approving(approved),
+        patch(
+            "ract.ract_runner.Harness.from_config_path",
+            return_value=Rooted(value=harness, assumption="loaded", confidence=1.0),
+        ),
+    ):
+        run_ract(config_path, approved.intent, yolo=True)
+    harness.run.assert_called_once()
+    assert harness.run.call_args.kwargs["plan_override"] == plan
+    assert plan_mode.pending_approval() is None
