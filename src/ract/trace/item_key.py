@@ -18,12 +18,14 @@ cannot carry it away, and no ignore rule is needed.
 
 The recorder makes the key on first use: 32 bytes from :mod:`secrets`,
 written to a temporary file in the same folder, flushed to disk, then put
-in place with a hard link that fails when a key is already there, so a key
-file is either whole or absent and two creators agree on one key. On POSIX
+in place with a hard link that fails when a key is already there (or,
+where a hard link fails, a rename that refuses to replace), so a key file
+is either whole or absent and two creators agree on one key. On POSIX
 the folder is ``0700`` and the file ``0600``; on Windows the folder is
 given a protected access list that grants only the user of the current
-process token, a best effort that says so on stderr when it fails. A reader
-only ever reads it. Every error names the key's path, or the trace's when
+process token, a best effort that says so on stderr when it fails. A key
+folder an older build left without this protection gets it the first time
+a process reads the key. A reader never makes a key. Every error names the key's path, or the trace's when
 no key can be found for it; nothing here prints or returns the key to a
 caller that writes it anywhere.
 """
@@ -107,6 +109,9 @@ def read_key(path: Path) -> bytes:
             f"the item key at {path} or its folder is a link or junction, so "
             "it is not read"
         )
+    if path.parent.is_dir():
+        # A folder an older build made without its protection gets it now.
+        _protect_once(path.parent)
     data = b""
     for attempt in range(_SHORT_RETRIES):
         if not path.exists():
@@ -216,7 +221,7 @@ def _protect_windows(path: Path) -> None:
                 raise OSError(ctypes.get_last_error(), "SetFileSecurityW")  # type: ignore[attr-defined]
         finally:
             kernel32.LocalFree(descriptor)
-    except (OSError, AttributeError, ValueError) as exc:
+    except Exception as exc:  # noqa: BLE001 -- best effort: any failure is a note
         _note(
             f"the access list of {path} was not limited to you "
             f"({type(exc).__name__}: {exc}); it keeps the rights of the user "
@@ -229,6 +234,62 @@ def _protect(path: Path) -> None:
         _protect_windows(path)
     else:
         path.chmod(0o700 if path.is_dir() else 0o600)
+
+
+# The key folders this process has already given their protection.
+_PROTECTED: set[str] = set()
+
+
+def _protect_once(folder: Path) -> None:
+    """Protect a key folder an older build left unprotected, once per process.
+
+    Best effort: on POSIX a folder that others can reach is made ``0700``;
+    on Windows the protected access list is set once per process. Any
+    failure is a note on stderr, and the key is still read.
+    """
+    name = os.path.normcase(os.path.realpath(folder))
+    if name in _PROTECTED:
+        return
+    _PROTECTED.add(name)
+    try:
+        if os.name == "nt":
+            _protect_windows(folder)
+        elif folder.stat().st_mode & 0o077:
+            folder.chmod(0o700)
+    except Exception as exc:  # noqa: BLE001 -- best effort: any failure is a note
+        _note(f"the key folder {folder} was not protected ({type(exc).__name__})")
+
+
+def _rename_no_replace(source: Path, target: Path) -> None:
+    """Move *source* to *target*; :class:`FileExistsError` when *target* is there.
+
+    Windows' rename never replaces. On POSIX the plain rename does, so the
+    C library's rename that refuses to replace is used (``renameat2`` with
+    ``RENAME_NOREPLACE`` on Linux, ``renamex_np`` with ``RENAME_EXCL`` on
+    macOS); where neither exists the key is not made, rather than risk two
+    keys.
+    """
+    if os.name == "nt":
+        os.rename(source, target)
+        return
+    import ctypes  # noqa: PLC0415
+    import errno  # noqa: PLC0415
+
+    libc = ctypes.CDLL(None, use_errno=True)
+    src, dst = os.fsencode(source), os.fsencode(target)
+    if hasattr(libc, "renameat2"):
+        # AT_FDCWD is -100; RENAME_NOREPLACE is 1.
+        result = libc.renameat2(-100, src, -100, dst, 1)
+    elif hasattr(libc, "renamex_np"):
+        # RENAME_EXCL is 4.
+        result = libc.renamex_np(src, dst, 4)
+    else:
+        raise OSError(errno.ENOSYS, "no rename here refuses to replace a file")
+    if result != 0:
+        code = ctypes.get_errno()
+        if code == errno.EEXIST:
+            raise FileExistsError(code, os.strerror(code))
+        raise OSError(code, os.strerror(code))
 
 
 def create_key(path: Path) -> bytes:
@@ -245,6 +306,7 @@ def create_key(path: Path) -> bytes:
             return read_key(path)
         # Before the key is written, so the key file is born under it.
         _protect(folder)
+        _PROTECTED.add(os.path.normcase(os.path.realpath(folder)))
         temp = folder / f".{KEY_FILE}.{os.getpid()}.{secrets.token_hex(4)}.tmp"
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
         handle = os.open(temp, flags, 0o600)
@@ -264,11 +326,10 @@ def create_key(path: Path) -> bytes:
             except FileExistsError:
                 pass
             except OSError:
-                if os.name != "nt":
-                    raise
+                # No hard link here, for any reason: a rename that never
+                # replaces, on every platform.
                 try:
-                    # Windows: a rename fails when the key is already there.
-                    os.rename(temp, path)
+                    _rename_no_replace(temp, path)
                 except FileExistsError:
                     pass
         finally:

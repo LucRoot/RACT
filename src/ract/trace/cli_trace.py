@@ -653,13 +653,18 @@ def cmd_verify(args: argparse.Namespace) -> int:
     # V7-12: a kept body whose bytes no longer match the digest the trace
     # recorded makes the run not verified, whatever the chain says: the
     # record of what the model saw is part of the evidence.
-    from ract.trace.model_record import verify_kept_bodies  # noqa: PLC0415
+    from ract.trace.model_record import check_kept_bodies  # noqa: PLC0415
 
     body_problems: list[str] = []
+    body_not_checked: list[str] = []
     try:
-        body_problems = verify_kept_bodies(log_path) or []
+        kept = check_kept_bodies(log_path)
+        body_problems, body_not_checked = kept.mismatched, kept.not_checked
     except Exception as exc:  # noqa: BLE001 -- a hostile body is a refusal, not a crash
         body_problems = [f"the kept bodies could not be checked ({type(exc).__name__})"]
+    if body_not_checked:
+        # Not a failure and not a pass: said, and the chain's verdict stands.
+        payload["kept_bodies_not_checked"] = body_not_checked
     if body_problems:
         payload["kept_body_problems"] = body_problems
         if result.status in {"VALID", "TORN_TAIL"}:
@@ -685,6 +690,8 @@ def cmd_verify(args: argparse.Namespace) -> int:
         print(f"  reason: {result.reason}")
         if body_problems:
             print(f"  kept bodies: not verified ({'; '.join(body_problems[:2])})")
+        if body_not_checked:
+            print(f"  kept bodies not checked: {'; '.join(body_not_checked[:2])}")
         _print_checklist(checklist)
     if body_problems and result.status in {"VALID", "TORN_TAIL"}:
         # The chain holds but a kept body does not match: not verified (1),

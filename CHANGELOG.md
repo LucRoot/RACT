@@ -502,10 +502,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   plain SHA-256: the first covers the keyed item list, the
   second can confirm a guess at the tool schemas offered.
   The key is 32 random bytes made on first use, written to
-  a temporary file and linked into place so it is whole or
-  absent, `0700`/`0600` on POSIX and an owner-only
-  protected access list on Windows (said on stderr when it
-  cannot be set), never in the project, never in a trace
+  a temporary file and linked into place (or, where a hard
+  link fails, moved by a rename that refuses to replace) so
+  it is whole or absent, `0700`/`0600` on POSIX and an
+  owner-only protected access list on Windows (said on
+  stderr when it cannot be set; an older key folder gets it
+  on first read), never in the project, never in a trace
   and never shown. A reader finds it from the folder the
   trace is filed under, never from the current folder. A
   key that cannot be made or read stops the request before
@@ -517,8 +519,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `ract trace inspect --model-view` checks a keyed body
   digest under the trace's project key, and says
   `MODEL_VIEW_UNAVAILABLE`, never OK, when that key is
-  missing, unreadable or not the run's; `ract verify --run`
-  then reports the body as not checked. The view also
+  missing, unreadable or not the run's. Such a body, or one
+  with no body file on this machine (a copied trace), is
+  never a match and never a failure: the replay checklist
+  says `unavailable` with the reason, and `ract verify
+  --run` lists it under `could not check`, which does not
+  change the exit code, so the chain's verdict stands. A
+  body that does not match still fails. The view also
   compares a request's message items with its kept body
   and says `pass`, `fail` (exit 1) or `unavailable` with
   the reason. The items must name each message exactly

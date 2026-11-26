@@ -24,6 +24,7 @@ from __future__ import annotations
 import hashlib
 import math as _math
 import re
+from dataclasses import dataclass, field
 from typing import Any
 
 from ract.canonical import dumps_jcs
@@ -349,6 +350,10 @@ def _keep_body(
     return True, name, None, item_key.digest(key, clean.encode("utf-8"))
 
 
+class BodyMissing(ValueError):
+    """No kept body file is in this machine's body store (no link, nothing there)."""
+
+
 def load_body(run_id_hex: str, name: str) -> dict[str, Any]:
     """A kept body, read as untrusted data (D4): checked name, no link, size cap, closed schema."""
     import json  # noqa: PLC0415
@@ -362,7 +367,11 @@ def load_body(run_id_hex: str, name: str) -> dict[str, Any]:
         raise ValueError("a kept body is named by a run id and a request digest")
     root = prompts_root()
     path = root / run_id_hex / name
-    if _is_link(root) or _is_link(path.parent) or _is_link(path) or not path.is_file():
+    linked = _is_link(root) or _is_link(path.parent) or _is_link(path)
+    if not linked and not path.exists():
+        # Nothing there at all: a trace read away from its state folder.
+        raise BodyMissing(f"no kept body {name}")
+    if linked or not path.is_file():
         raise ValueError(f"no kept body {name}")
     if path.stat().st_size > MAX_BODY_FILE_BYTES:
         raise ValueError(f"the kept body {name} is over the size cap")
@@ -437,25 +446,53 @@ MODEL_EVENT_KEYS = {
 }
 
 
+@dataclass
+class KeptBodyReport:
+    """What the check of a trace's kept bodies found.
+
+    ``matched`` counts the bodies whose digest matches the trace's record.
+    ``mismatched`` holds each failure in words: a body that does not match
+    or cannot be read as a body record, and a model event with keys outside
+    its record. ``not_checked`` holds each body that could not be checked,
+    with the reason: its key is missing, unreadable, not found for the
+    trace or not the run's, its digest form is not known, or no body file
+    is there (a trace copied away from its state folder). A body not
+    checked is never a pass and never a mismatch.
+    """
+
+    matched: int = 0
+    mismatched: list[str] = field(default_factory=list)
+    not_checked: list[str] = field(default_factory=list)
+
+
 def verify_kept_bodies(trace: Any) -> list[str]:
-    """Problems with the kept bodies of a run's trace: each against the trace's own digest.
+    """The failures of :func:`check_kept_bodies`, in words; empty when none.
+
+    A body that could not be checked is not a failure, so it is not here.
+    """
+    return check_kept_bodies(trace).mismatched
+
+
+def check_kept_bodies(trace: Any) -> KeptBodyReport:
+    """Each kept body of a run's trace against the trace's own digest.
 
     For every ``model.request`` that says a body was kept, the body is read as
     untrusted data and its digest compared with ``body_digest`` in the trace, the
     digest of the body as it was stored (redacted or not); nothing in the stored
-    file, its ``redacted`` flag included, decides whether it is checked. Empty
-    when all match.
+    file, its ``redacted`` flag included, decides whether it is checked.
 
     A digest marked ``hmac-sha256/v1`` is checked under the item key of the
-    project the trace is filed under; when that key is missing or cannot be
-    read, the body is not checked and that is a problem, never a pass. A
+    project the trace is filed under; when that key is missing, cannot be
+    read or is not the run's, the body is not checked, never a pass. A
     digest with no mark is a plain SHA-256 (a log written before keyed
     digests).
     """
     from ract.trace import item_key  # noqa: PLC0415
     from ract.trace.writer import EventReader  # noqa: PLC0415
 
-    problems: list[str] = []
+    report = KeptBodyReport()
+    problems = report.mismatched
+    not_checked = report.not_checked
     key: bytes | None = None
     key_problem = ""
     for event in EventReader.read_all_events(trace):
@@ -478,7 +515,7 @@ def verify_kept_bodies(trace: Any) -> list[str]:
             expected = str(event.payload.get("request_digest"))
             form = event.payload.get("request_digest_alg")
         if form is not None and form != item_key.ALG:
-            problems.append(
+            not_checked.append(
                 f"{ref}: not checked (the body digest's form "
                 f"{redact_short(str(form), 40)} is not known)"
             )
@@ -490,12 +527,12 @@ def verify_kept_bodies(trace: Any) -> list[str]:
                 except item_key.ItemKeyUnavailable as exc:
                     key_problem = redact_short(str(exc), 600)
             if key is None:
-                problems.append(f"{ref}: not checked ({key_problem})")
+                not_checked.append(f"{ref}: not checked ({key_problem})")
                 continue
         recorded_id = event.payload.get("key_id")
         if key is not None and form is not None and recorded_id is not None:
             if str(recorded_id) != item_key.key_id(key):
-                problems.append(
+                not_checked.append(
                     f"{ref}: not checked (the item key of this project is not "
                     "the one the run used)"
                 )
@@ -511,14 +548,22 @@ def verify_kept_bodies(trace: Any) -> list[str]:
                 matched = item_key.matches(key, data, expected)
             else:
                 matched = _sha256(data) == expected
+        except BodyMissing:
+            not_checked.append(
+                f"{ref}: not checked (no kept body file is in this machine's "
+                "body store)"
+            )
+            continue
         except Exception as exc:  # noqa: BLE001 -- one refusal per kept body
             problems.append(
                 f"{ref}: refused ({redact_short(f'{type(exc).__name__}: {exc}')})"
             )
             continue
-        if not matched:
+        if matched:
+            report.matched += 1
+        else:
             problems.append(f"{ref}: does not match the body digest in the trace")
-    return problems
+    return report
 
 
 def redacted_kept_bodies(trace: Any) -> int:

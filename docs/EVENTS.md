@@ -18,7 +18,8 @@ every iteration included. A process holds one run writer at a time: a run
 started inside another run writes into the outer run's trace, and one that asks
 to keep bodies turns the body store on for the rest of the outer run.
 `ract verify --run` also checks each kept body against the body digest in the
-trace (`body_digest`, the digest of the body as stored), and, for a trace in
+trace (`body_digest`, the digest of the body as stored; a body it cannot
+check is listed under `could not check`), and, for a trace in
 the user state folder, that every event of the trace belongs to the run it is
 filed under. The egress ledger, the signed sidecars
 and the rootknot store keep their records, and `--output-format
@@ -1132,12 +1133,16 @@ The key is 32 random bytes kept in the user state folder under
 `keys/<project digest>/trace/items.key`, where `<project digest>` is the
 name of the project's trace folder (`runs/<project digest>/<run id>`). It
 is made on first use: written to a temporary file in that folder, flushed
-to disk, then linked into place without replacing a key already there, so
-a key file is whole or absent and two runs that start together share one
-key. On POSIX the folder is readable by its owner only (`0700`, the file
-`0600`); on Windows the folder gets a protected access list for the user
-of the running process only, and when that cannot be set RACT says so on
-stderr and goes on with the folder's inherited rights. The key is never in
+to disk, then linked into place without replacing a key already there
+(where a hard link fails, by a rename that refuses to replace: Windows'
+own rename, or the C library's on Linux and macOS; with neither, no key
+is made), so a key file is whole or absent and two runs that start
+together share one key. On POSIX the folder is readable by its owner
+only (`0700`, the file `0600`); on Windows the folder gets a protected
+access list for the user of the running process only, and when that
+cannot be set RACT says so on stderr and goes on with the folder's
+inherited rights. A key folder an older build left without this is given
+it the first time a process reads the key, as a best effort. The key is never in
 the project, never written to a trace and never shown. `model.request`
 carries `key_id`, the first 16 hex characters of an HMAC of a fixed label
 under the key, which names the key without revealing it; message items
@@ -1237,9 +1242,17 @@ digest of the kept body exactly as stored, after the redactor, which
 `ract verify --run` compares the stored file with), `body_digest_alg`
 (null when no body was kept). `ract verify --run` and `trace inspect`
 check a keyed body digest under the key of the project the trace is filed
-under; a missing or unreadable key, or one whose id is not `key_id`, is
-`unavailable` in `trace inspect` and a problem (not verified) in
-`ract verify --run`, never a match.
+under. A body that does not match fails the run. A body that cannot be
+checked, because its key is missing, unreadable or not the one named by
+`key_id`, its digest form is not known, or no body file is on this
+machine (a trace copied away from its state folder), is never a match and
+never a failure: `trace inspect` says `MODEL_VIEW_UNAVAILABLE`, the replay
+checklist says `unavailable` with the reason, `ract trace verify` lists
+it as not checked, and `ract verify --run` lists it under `could not
+check`. The chain's verdict stands on its own, and the exit code follows
+the rule of `ract verify`: it is 0 only when everything that could be
+checked holds, and the report names what could not be checked, which
+does not change the exit code.
 
 ```json
 {

@@ -125,7 +125,9 @@ Every harness operation returns a `Rooted` result. Common failure modes:
   (`.ract/hooks/before-request_<name>.json`) runs around each model request of a run. It gets, on
   its stdin as one JSON object and as `RACT_*` names, the request id, the attempt number, the
   provider, the model and the request digest, and after the request the response digest and the
-  token usage. It never gets the request or reply text unless its `permissions` say
+  token usage. Both digests are the trace's keyed ones (HMAC-SHA256 under the project's item key,
+  docs/EVENTS.md "Keyed and plain digests"), so a hook cannot confirm a guess at the text with
+  them. It never gets the request or reply text unless its `permissions` say
   `"model_body": true`; any other hook or MCP server that declares `model_body` is refused. The
   request is digested before a hook runs and sent as those bytes, and the trace is written by RACT,
   so a hook cannot change the trace, the request or the reply: its output is ignored, except that a

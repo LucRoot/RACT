@@ -175,8 +175,13 @@ def test_the_body_check_is_unavailable_without_the_key(repo: Path) -> None:
     assert code == 0
     assert view["result"] == "MODEL_VIEW_UNAVAILABLE"
     assert "key" in view["reason"]
-    problems = verify_kept_bodies(trace)
-    assert problems and "key" in problems[0]
+    # Not checked, so neither a match nor a failure.
+    from ract.trace.model_record import check_kept_bodies
+
+    report = check_kept_bodies(trace)
+    assert report.matched == 0 and report.mismatched == []
+    assert report.not_checked and "key" in report.not_checked[0]
+    assert verify_kept_bodies(trace) == []
 
 
 # -- the key is found from the trace, not the current folder ---------------
