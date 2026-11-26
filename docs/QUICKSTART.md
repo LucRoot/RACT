@@ -73,10 +73,11 @@ shows `ract>`. Both are the same session.
 | Command | What it does |
 |---------|--------------|
 | `<text>` or `/run <intent>` | Plan and execute the intent. |
-| `/plan <intent>` | Plan only. Nothing is written. |
+| `/plan <intent>` | Plan only; no step runs. In plan mode the plan is also written to `plans/<name>.md`. |
+| `/approve <name>` | At a terminal, in plan mode: approve `plans/<name>.md`, switch to `default` mode and run exactly that plan. |
 | `/ask <question>` | Answer a question. No plan, and nothing is written. |
 | `/cost [--by purpose\|step\|role]` | Requests, tokens and bytes this session sent off the machine; `--by` groups the model requests by purpose, plan step or role. |
-| `/mode plan\|default\|auto-accept` | `plan` proposes and writes nothing; `default` (the starting mode) asks before each change; `auto-accept` applies changes without asking. The mode is in the status line. |
+| `/mode plan\|default\|auto-accept` | `plan` proposes, runs no step and writes only the plan, to `plans/<name>.md`, and runs only read-only commands (leaving it needs a terminal); `default` (the starting mode) asks before each change; `auto-accept` applies changes without asking. The mode is in the status line. |
 | `/undo`, `/redo` | Reverse the last turn's file changes, or the last undo. |
 | `/checkpoint`, `/restore N` | List the checkpoints, numbered, newest first; go back to checkpoint N by reversing every later turn, newest first. A file you changed since is skipped and named, and the walk stops there. |
 | `/rewind` | The turns that changed files, by what you asked, numbered; type a number to go back to that turn, Enter to keep everything. Esc Esc at the prompt runs it where the prompt uses readline (not in the Windows console, where Esc clears the line). |

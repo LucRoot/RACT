@@ -10,6 +10,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Plan mode is held by the tool gate, in the REPL's own
+  process. While a REPL turn runs in plan mode, `run_tool`
+  lets read tools run and lets a write run only to `.md`
+  files directly in the project's `plans` folder; any other
+  write and any command is denied, with a `policy.decided`
+  deny from the `plan_mode` layer. In plan mode the REPL runs
+  only listed read-only commands and verbs, each with an
+  exact list of flags (`doctor` with none), and no `!`
+  command. The plan of a plan mode turn is written to
+  `plans/<name>.md`, named by a hash over every field of
+  every step, the intent and the profile, and shows each of
+  them; it is a file that survives compaction and is not
+  given to a step as project context. `/approve <name>` at a
+  terminal checks that the file is the plan planned here,
+  records the approval, switches to `default` mode and runs
+  exactly that plan without asking the plan question again.
+  Leaving plan mode with `/mode` or `/set dry-run off` is
+  refused without a terminal.
 - `ract sketch "<description>"` makes a change as a sketch.
   It runs one turn with the purpose and checks of a new
   built-in `sketch` playbook added to the description; the

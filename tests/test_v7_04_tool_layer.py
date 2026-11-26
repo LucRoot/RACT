@@ -145,6 +145,7 @@ def test_gate_chain_order_is_pinned() -> None:
         "live trace",
         "registered tool",
         "argument schema",
+        "plan mode",
         "tier",
         "prepare",
         "approval",

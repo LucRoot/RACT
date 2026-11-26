@@ -1304,12 +1304,14 @@ itself is in the command record, not here).
 
 The tool gate (`run_tool` in `src/ract/tools/__init__.py`) also writes one
 for each call it decides on, before the tool runs: an allow just before the
-run, or a deny when a tier-3 call has no grant in its step or a tier-2 call
-has no yes from the operator. A call refused for its name, its arguments or
-by the tool's own prepare writes none. Its `layer` is `tool_gate` (the
-tool's tier decided), `operator` (the operator answered a tier-2 question)
-or `none` (nobody could answer); its `rule` is `tier 0` to `tier 3`, or
-`tier-2 approval`; its `argv_digest` is empty, and it adds `tool` (string,
+run, or a deny when plan mode refuses the call (V7-R20), a tier-3 call
+has no grant in its step or a tier-2 call has no yes from the operator. A
+call refused for its name, its arguments or by the tool's own prepare
+writes none. Its `layer` is `tool_gate` (the tool's tier decided),
+`plan_mode` (plan mode denied it), `operator` (the operator answered a
+tier-2 question) or `none` (nobody could answer); its `rule` is `tier 0`
+to `tier 3`, `plan mode`, or `tier-2 approval`; its `argv_digest` is
+empty, and it adds `tool` (string,
 the tool's name), `tier` (string, `T0` to `T3`, the call's tier after the
 paths it touches raised it), `args_bytes` (int, the byte length of the
 validated arguments' canonical JSON, or -1 when they cannot be

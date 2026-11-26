@@ -6,7 +6,8 @@ Pydantic model that forbids extra keys, so a model cannot slip in a field
 the tool never asked for, and a tool that changes nothing may not take a
 write tool's argument (``WRITE_FIELDS``). ``run_tool`` is the one way to
 call a tool. It checks in the order ``GATE_CHAIN`` names: the trace, the
-name, the arguments, the tier, the tool's prepare, the tier-2 approval;
+name, the arguments, plan mode (``ract.plan_mode.allowed``, V7-R20), the
+tier, the tool's prepare, the tier-2 approval;
 then it records its decision (``policy.decided``), runs the tool, passes
 the text through the outbound scan (S-022), caps it, and labels it as
 untrusted repository content before anything could reach a model.
@@ -168,6 +169,7 @@ GATE_CHAIN: tuple[str, ...] = (
     "live trace",
     "registered tool",
     "argument schema",
+    "plan mode",
     "tier",
     "prepare",
     "approval",
@@ -321,6 +323,17 @@ def run_tool(
         )
     try:
         tier = _call_tier(spec, args, Path(root))
+        from ract import plan_mode  # V7-R20
+
+        if plan_mode.on():
+            ok, why = plan_mode.allowed(spec, args, Path(root))
+            if not ok:
+                _record_decision(
+                    name, args, tier, "deny", "plan_mode", "plan mode", why
+                )
+                raise ToolDenied(
+                    f"{name} is denied in plan mode: {why}", plan_mode.HINT
+                )
         if tier is CapabilityTier.TIER_3_EXTERNAL:
             # B-112 (ADR-0048 D6): only inside a step that carries the tier-3
             # context (the grant, the operator who answers); the tool then

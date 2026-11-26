@@ -193,12 +193,14 @@ refuses stops the call:
 2. registered tool: the name must be a known tool;
 3. argument schema: the arguments must fit the tool's model, which
    forbids extra keys;
-4. tier: the tool's tier, raised by the paths a write touches; a tier-3
+4. plan mode: while a plan mode turn runs, `ract.plan_mode.allowed`
+   decides (see "Plan mode" below); a call it refuses is denied here;
+5. tier: the tool's tier, raised by the paths a write touches; a tier-3
    call outside a step that carries a tier-3 grant is denied here;
-5. prepare: the tool reads what a tier-2 question will show, or refuses;
-6. approval: a tier-2 call runs only on the operator's own yes (an
+6. prepare: the tool reads what a tier-2 question will show, or refuses;
+7. approval: a tier-2 call runs only on the operator's own yes (an
    answer of `True`); no answer, a no, or any other value denies it;
-7. decision event: the gate's decision is written to the run's trace as
+8. decision event: the gate's decision is written to the run's trace as
    `policy.decided` before the tool runs, with the arguments recorded by
    length only. Each `run_tool` call adds one trace event, and a tier-3
    call one more (its own command decision); a call refused for its
@@ -207,10 +209,10 @@ refuses stops the call:
    decision on record. Calls that do not pass through `run_tool` write
    no such event: the executor's own tier-2 file writes and MCP tool
    calls;
-8. run: the tool runs; a tier-3 tool checks its command against the
+9. run: the tool runs; a tier-3 tool checks its command against the
    user, project and session rules and asks the operator inside its run;
-9. outbound scan and cap: the result passes the outbound scan, is
-   capped, and is labeled as untrusted repository content.
+10. outbound scan and cap: the result passes the outbound scan, is
+    capped, and is labeled as untrusted repository content.
 
 The chain has no extension slot and no audit stage: policy hooks run once
 per step in the executor, before the step, not once per tool call.
@@ -228,6 +230,90 @@ arguments. The command runner and the sandbox backend are not in it.
 No run step calls `schema_digest()` yet. It is not the
 `tool_schema_digest` of a `model.request` event, which covers the tool
 schemas one request sends.
+
+### Plan mode
+
+`/mode plan` in the REPL turns plan mode on. Each turn in plan mode is
+sent as a dry run: it is planned and no step runs. While a turn of the
+REPL runs in plan mode (`/ask` too), the process holds plan mode
+(`ract.plan_mode.held`) and the tool gate applies it to every call that
+passes through `run_tool`:
+
+- a tool that changes nothing and is tier 0 (a read tool) runs;
+- a write runs only when every path it touches, read as the file system
+  reads it (links followed), is a `.md` file directly in the project's
+  `plans` folder (`plans/<name>.md`); it then goes on through the rest
+  of the chain. The folder name is compared exactly where the file
+  system tells cases apart, and without case on Windows and macOS;
+- every other write, and every command (a tier-3 tool), is denied, with
+  a `policy.decided` deny whose `layer` is `plan_mode` and `rule` is
+  `plan mode`.
+
+Plan mode is per process. It is held from the REPL's mode alone, which
+only a line the operator types changes, and only in the process of
+that REPL: a `ract run` in another process is not held. A hold is a
+count: plan mode is on while any hold is open, so a hold that is not
+for plan mode inside one changes nothing. A turn's worker thread holds
+plan mode itself, so a turn stopped with Ctrl-C whose worker still
+runs stays held until the worker ends. Plan mode is applied in
+`run_tool` only: the executor's own tier-2 file writes and MCP tool
+calls are outside it, and a dry run starts no step, so it makes
+neither.
+
+In plan mode the REPL runs only commands on explicit lists, so a
+command added later is refused until it is listed:
+
+- session commands that show or set the session (`/help`, `/settings`,
+  `/set`, `/mode`, `/diff`, `/cost`, `/checkpoint` and the like) and the
+  turn commands, which are held as above; `/undo`, `/redo`, `/review`,
+  `/restore`, `/rewind`, `/test` and `/spec` are refused;
+- the read-only verbs `status`, `doctor` and `report`, `trace inspect`,
+  `trace verify` and `trace diff`, and `config validate` and
+  `config diff`. For `trace` and `config` the subcommand must come
+  first. Every argument that starts with `-` must be one of that verb's
+  listed flags, matched exactly, never by a shortened form: `status`
+  takes `--json` and `--markdown`; `report` takes `--last`, `--session`
+  and `--format`; `trace` takes `--json`, `--model-view`,
+  `--against-workspace` and `--cold`; `config` takes `--config`,
+  `--baseline` and `--json`. `doctor` runs only without flags;
+- no `!` command.
+
+A refusal says why and how to leave plan mode.
+
+The plan of a successful plan mode turn is written to
+`plans/<name>.md` in the project, where `<name>` is the first 16
+characters of the plan's hash, the hash its approval is kept under. The
+hash is SHA-256 over every field of every step (the action, the target,
+the provider hint, the tool call and whether it is an agent step), the
+plan's assumption, confidence and whether it was planned, the intent
+and the profile. The file shows the full hash and each of those fields
+on its own line, with control characters escaped; a tool call shows its
+server, tool and arguments, cut at 2000 characters with a note that the
+whole of it is in the hash. It is a file, not part of the conversation, so it
+survives compaction, and a later turn reads it with the read tools. It
+is not part of the project context a step is given: the project's
+top-level `plans` folder is skipped there. The whole plan, its profile
+and its intent are also kept in the user state folder under the same
+name. A dry run outside plan mode (`ract run --dry-run`, or `/plan` in
+another mode) writes no plan file.
+
+Approving a plan is the operator's act at a terminal, and it switches
+the mode. `/approve <name>` reads `plans/<name>.md` as untrusted input
+and refuses it when no plan of that name was planned here, when the
+plan kept in the user state folder no longer has the hash it was kept
+under, or when the file is not exactly the text of that plan (a plan
+file or kept plan changed after planning). It then records the approval
+in the user state folder under the plan's full hash, switches to
+`default` mode and runs that plan through the plan override, so the
+planner is not asked again and the plan that runs is the plan whose
+every field the file shows. That run does not ask the plan question
+again; each step still asks as `default` mode does. A plan approved
+under one profile is refused by a run under another. Without a terminal
+`/approve` is refused.
+
+Leaving plan mode without approving is also the operator's act at a
+terminal: `/mode default`, `/mode auto-accept` or `/set dry-run off` is
+refused when standard input is not a terminal.
 
 ## Status
 
