@@ -99,6 +99,47 @@ def bound(folder: Path | str | None, session_id: str | None) -> Iterator[None]:
         _bound.reset(token)
 
 
+# The rule each question is listed under in the result's `denials` when
+# nobody could be asked. The tier questions record their own rule.
+UNANSWERED_RULES = {
+    "policy_ask": "policy-hook ask",
+    "model_request_ask": "policy-hook ask",
+    "allow_once": "extension allow-once",
+    "mcp_tool_call": "mcp tool call",
+    "mcp_tools": "mcp tool definitions",
+    "resume": "resume after a change",
+    "step": "default-mode change",
+    "plan": "default-mode plan",
+}
+
+# The kinds with no rule above and no tier rule of their own ("tier2",
+# "tier3" record theirs), and why nobody is ever left unasked by them.
+UNANSWERED_EXEMPT = {
+    "git_init": "offered only when a person approves the steps (--auto)",
+    "review": "the reviewer is set only when a person approves the steps (--auto)",
+}
+
+
+def unanswered(kind: str, action: str) -> None:
+    """A question of *kind* nobody could answer: record it as a denial.
+
+    The other half of :func:`requested`: where a question cannot be shown
+    (a headless run, or no terminal), it resolves as denied, and this is
+    the one call that lists it in the result's `denials`, as tier ``T2``
+    under the kind's rule. *action* is escaped, masked, then cut by
+    :func:`ract.turn_context.record_denial`. ``--fail-on-denial`` stops the
+    run on it.
+    """
+    from ract import turn_context  # noqa: PLC0415
+
+    # A kind with no rule of its own is still listed, never dropped.
+    rule = UNANSWERED_RULES.get(kind, "unanswered question")
+    # A person at the session's terminal was there; the session has no way
+    # to put this question to them yet, so it is denied with no channel.
+    by = "no-channel" if turn_context.person_at_terminal() else "unattended"
+    turn_context.record_denial("T2", action, rule=rule, by=by)
+
+
 def at_step(n: int) -> None:
     """Note the step now running, for the next question's notice."""
     _step.set(int(n))

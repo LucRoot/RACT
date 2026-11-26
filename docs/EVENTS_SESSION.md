@@ -242,8 +242,8 @@ local model has not produced a token yet.
 
 | Kind | `data` fields |
 |---|---|
-| `approval.requested` | `id` (string), `tier` (`T2` or `T3`), `rule` (string, id of the policy rule that requires the approval), `action` (string, the exact command or change, control characters escaped), `reason` (string, labeled as the model's), `facts` (object: `cwd`, `network`, `sandbox_enforced`, `env_names`, `limits`), `choices` (list of `once`, `session`, `always`, `deny`) |
-| `approval.resolved` | `id`, `choice` (one of `choices`, or `denied` when nobody could answer), `by` (`operator-tty`, `signed-record`, `unattended`) |
+| `approval.requested` | `id` (string), `tier` (`T2` or `T3`), `rule` (string, id of the policy rule that requires the approval), `action` (string, the exact command or change; for a denial nobody could answer, control and hidden characters escaped, then secrets masked, then cut to 200 characters), `reason` (string, labeled as the model's), `facts` (object: `cwd`, `network`, `sandbox_enforced`, `env_names`, `limits`), `choices` (list of `once`, `session`, `always`, `deny`) |
+| `approval.resolved` | `id`, `choice` (one of `choices`, or `denied` when nobody could answer), `by` (`operator-tty`, `signed-record`, `unattended`, or `no-channel`: a person is at the session's terminal but the session cannot put this question to them yet) |
 | `review.started` | `n` (number, the step), `reviewer` (string: "reviewed by the same model" or a provider name), `path` (string) |
 | `review.finished` | `n`, `reviewer`, `path`, `status` (`done`, `skipped`, `stopped` or `failed`), `note` (string, when not `done`: why, such as "review stopped: token budget"), `shown`, `downgraded` (numbers), `dropped` (object: reason to count), `claims_cut` (number), `findings` (list of `{path, line, severity, claim}`, each checked against the repository; advice only, never a verdict) |
 | `plan.approval_requested` | `plan_hash` (string, sha256 of the canonical JSON of each step's `n`, `action` and `target`, computed over the plan's own text before control characters are replaced; under a run with a profile that is not the standard one the hash is over `{"profile": ..., "steps": [...]}` with the same step entries, so the operator approves the plan under that profile, and the standard profile's bytes are unchanged), `steps` (as in `plan.proposed`) |
@@ -253,6 +253,12 @@ No model output can produce `approval.resolved` (ADR-0048 Invariant A-1).
 No prompt resolves on a timer: an unanswered approval waits. In a headless
 run every approval resolves at once as `denied` with `by: unattended`, and
 the denial is recorded in the result (`denials`).
+
+In the interactive session some questions cannot be asked yet: a policy
+hook's ask, the allow-once question after an extension failed, an MCP
+tool call, MCP tool definitions not yet approved, and a resume after a
+model change. With a person at the terminal they are denied at once with
+`by: no-channel`, not asked.
 
 ### Cost and context
 
@@ -305,6 +311,40 @@ sequences, so `ract -p "..." > out.txt` gives a clean file.
 | 5 | interrupted (SIGINT, Ctrl-C) |
 | 6 | the provider was unavailable |
 | 143 | terminated by SIGTERM (Ctrl-Break on Windows) |
+
+An exit code 0 means the run finished, not that the work is correct. The
+result says what was checked (`verification`) and what was refused
+(`denials`); a script that needs the work checked reads those.
+
+### Nobody is asked
+
+A headless run never waits for an answer. Every action that would ask a
+person for approval resolves at once as `denied` (`by: unattended`) and
+is listed in the result's `denials`. The rules, beside the tier rules
+(`tier-2 write`, a tier-3 rule id):
+
+| Rule | The question nobody could answer |
+|---|---|
+| `default-mode plan` | run a plan that changes files |
+| `default-mode change` | run a step that changes a file |
+| `policy-hook ask` | a policy hook asked before a step or a model request |
+| `extension allow-once` | allow an action once although an extension failed |
+| `mcp tool call` | run an MCP tool call |
+| `mcp tool definitions` | offer MCP tools whose definitions are not approved |
+| `resume after a change` | resume a run after its provider or model changed |
+| `untrusted extension` | load an extension of a repository not trusted |
+
+Each of these is tier `T2`. An extension left out with `--bare` is the
+operator's choice and is not listed. The action text has control and
+hidden characters escaped, then secrets masked, then is cut to 200
+characters.
+
+`--no-prompt` states this mode. It cannot be combined with
+`--accept-edits` or `--trust-project`, which approve in advance what a
+person would be asked: the run ends before any turn with exit code 2
+(`error.kind` `usage`). Without those two flags `ract -p` already works
+this way. `--fail-on-denial` ends the run at the first denial of any
+rule above with exit code 3, an untrusted extension included.
 
 ### The result object: `ract.result/1`
 

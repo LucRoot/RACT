@@ -657,6 +657,10 @@ class ToolPins:
             print("\n".join(out), file=sys.stderr, flush=True)
             answer = self.ask("[a]pprove these definitions, [s]kip (default s): ")
         if answer is None:
+            from ract import approval_notice  # noqa: PLC0415
+
+            # Nobody could review them: a denial the result lists.
+            approval_notice.unanswered("mcp_tools", f"{server}: {', '.join(page)}")
             print(
                 f"note: MCP server {shown} {what}, so they are not offered or "
                 f"callable this run: {names}. To review them, run "

@@ -66,6 +66,8 @@ _extensions_off: ContextVar[bool] = ContextVar(
     "ract_repository_extensions_off", default=False
 )
 _write_lock: ContextVar[Any] = ContextVar("ract_turn_write_lock", default=None)
+# A person is at the terminal of the session running this turn.
+_terminal: ContextVar[bool] = ContextVar("ract_turn_terminal", default=False)
 # B-149: external text (a fetched page, a search result) put in front of the
 # model since the operator last approved a proposal, as "fetched page from x".
 _external: ContextVar[list[str] | None] = ContextVar("ract_turn_external", default=None)
@@ -132,8 +134,13 @@ def bind(
     runs: list[Any] | None = None,
     write_lock: Any = None,
     queued: Callable[[], list[str]] | None = None,
+    terminal: bool = False,
 ) -> None:
     """Make the turn's cancel event, reporter, written list and write lock current.
+
+    ``terminal`` is True when a person is at the terminal of the session
+    that runs the turn (the REPL passes ``sys.stdin.isatty()``); a headless
+    run leaves it False.
 
     ``written`` collects the workspace-relative paths RACT wrote into the
     operator's files during the turn (``record_written``). ``write_lock`` is
@@ -153,6 +160,12 @@ def bind(
     _write_lock.set(write_lock)
     _queued.set(queued)
     _external.set([])
+    _terminal.set(bool(terminal) and reporter is not None)
+
+
+def person_at_terminal() -> bool:
+    """True in a session turn with a person at its terminal (a reporter bound)."""
+    return _terminal.get() and _reporter.get() is not None
 
 
 def note_external(origin: str, where: str) -> None:
@@ -456,35 +469,79 @@ def cancelled_within(seconds: float) -> bool:
     return bool(event is not None and event.wait(seconds))
 
 
-def record_denial(tier: str, action: str, *, rule: str = "", reason: str = "") -> None:
+def record_denial(
+    tier: str,
+    action: str,
+    *,
+    rule: str = "",
+    reason: str = "",
+    by: str = "unattended",
+) -> None:
     """An approval nobody could answer, resolved at once as denied (B-193).
 
     In a headless run and under ``--yolo`` nobody is asked. The request and
     its resolution (``by: unattended``) are still emitted, so the result lists
-    the denial and ``--fail-on-denial`` can end the run on it. No model
-    output reaches the resolution: it is decided here, by the harness.
+    the denial and ``--fail-on-denial`` can end the run on it. ``by`` is
+    ``no-channel`` when a person is at the session's terminal but the
+    question cannot be put to them there. No model output reaches the
+    resolution: it is decided here, by the harness.
     """
+    for kind, data in denial_events(tier, action, rule=rule, reason=reason, by=by):
+        report(kind, data)
+
+
+# The longest action text a denial keeps.
+DENIED_ACTION_LIMIT = 200
+
+
+def denied_action(action: str) -> str:
+    """*action* as a denial records it: escaped, then masked, then cut.
+
+    Escaping comes first, so the stored text is at most
+    ``DENIED_ACTION_LIMIT`` characters even when hidden characters grow into
+    escapes. Masking comes before the cut, so a secret at the cut is never
+    left half shown.
+    """
+    from ract import redaction
+    from ract.session_events import safe_text
+
+    shown = " ".join(safe_text(action).split())
+    return redaction.body(shown, DENIED_ACTION_LIMIT)
+
+
+def denial_events(
+    tier: str,
+    action: str,
+    *,
+    rule: str = "",
+    reason: str = "",
+    by: str = "unattended",
+) -> list[tuple[str, dict[str, Any]]]:
+    """The ``approval.requested`` and ``approval.resolved`` pair of one denial."""
     import uuid
 
+    from ract import redaction
     from ract.session_events import safe_text
 
     approval_id = f"a-{uuid.uuid4().hex[:12]}"
-    report(
-        "approval.requested",
-        {
-            "id": approval_id,
-            "tier": tier,
-            "rule": rule,
-            "action": safe_text(action),
-            "reason": safe_text(reason),
-            "facts": {},
-            "choices": ["once", "deny"],
-        },
-    )
-    report(
-        "approval.resolved",
-        {"id": approval_id, "choice": "denied", "by": "unattended"},
-    )
+    return [
+        (
+            "approval.requested",
+            {
+                "id": approval_id,
+                "tier": tier,
+                "rule": rule,
+                "action": denied_action(action),
+                "reason": redaction.redact(safe_text(reason)),
+                "facts": {},
+                "choices": ["once", "deny"],
+            },
+        ),
+        (
+            "approval.resolved",
+            {"id": approval_id, "choice": "denied", "by": by},
+        ),
+    ]
 
 
 def report(kind: str, data: dict[str, Any]) -> None:

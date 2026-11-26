@@ -510,6 +510,45 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- `ract -p` takes `--no-prompt`: every action that would
+  ask a person is denied and listed in the result's
+  `denials`, and nothing is approved for the run. With
+  `--accept-edits` or `--trust-project`, which approve in
+  advance, it ends before any turn with exit code 2.
+  Without those two flags `ract -p` already works this
+  way.
+- Warning: a headless run in `default` mode now lists its
+  refusals in `denials`, which is no longer empty where it
+  was. With `--fail-on-denial`, a run in a repository you
+  have not trusted that has any extension now exits 3
+  before any work, since each skipped extension is a
+  denial.
+- A policy hook's refusal in a headless run now exits 3,
+  refused by policy: an ask nobody approved, a step or MCP
+  tool call not approved, or a model request a
+  before-request hook denied. These exited 1 before.
+- In the interactive session, a policy hook's ask, the
+  allow-once question, an MCP tool call, MCP tool
+  definitions and a resume after a model change cannot be
+  asked yet. They are denied as before, and now recorded
+  with `by: no-channel`.
+- Every question nobody could answer is now listed in
+  `denials`, as tier `T2`: a refused plan or step
+  (`default-mode plan`, `default-mode change`), a policy
+  hook's ask (`policy-hook ask`), the allow-once question
+  after an extension failed (`extension allow-once`), an
+  MCP tool call (`mcp tool call`), MCP tool definitions
+  not yet approved (`mcp tool definitions`), a resume
+  after a model change (`resume after a change`) and each
+  extension skipped because the repository is not trusted
+  (`untrusted extension`; not with `--bare`).
+  `--fail-on-denial` stops at the first of them. Every
+  denied action text is escaped, then masked for secrets,
+  then cut to 200 characters. The `ract.result/1` schema
+  is unchanged.
+- `ract -p --help` and docs/EVENTS_SESSION.md say that
+  exit 0 means the run finished, not that the work is
+  correct.
 - A step request now puts the project context and the
   target file before the operator's notes typed during the
   turn, and the notes just before the task, so the part

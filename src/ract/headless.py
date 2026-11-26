@@ -15,7 +15,14 @@ the run with exit 2 (B-093), and ``--no-stdin`` skips it.
 
 Exit codes: 0 done, 1 the task failed, 2 usage or configuration error,
 3 refused, 4 budget (reserved), 5 interrupted (SIGINT), 6 provider
-unavailable, 143 terminated (SIGTERM, or Ctrl-Break on Windows).
+unavailable, 143 terminated (SIGTERM, or Ctrl-Break on Windows). Exit 0
+means the run finished, not that the work is correct.
+
+No approval is ever asked here: each one resolves at once as denied and is
+listed in the result's ``denials`` (``approval_notice.unanswered``), as is
+each extension skipped because the repository is not trusted. ``--no-prompt`` states that mode and
+refuses the flags that approve in advance (``--accept-edits``,
+``--trust-project``).
 """
 
 from __future__ import annotations
@@ -175,7 +182,9 @@ def _parser() -> argparse.ArgumentParser:
             "skips the read). Exit codes: 0 done; 1 the task or its tests failed; "
             "2 usage, configuration or a stalled stdin; 3 refused by policy or tier "
             "(and the first denial with --fail-on-denial); 4 a budget was used up; "
-            "5 interrupted; 6 the provider was unavailable; 143 terminated."
+            "5 interrupted; 6 the provider was unavailable; 143 terminated. "
+            "Exit 0 means the run finished, not that the work is correct: "
+            "read the result's verification and denials."
         ),
     )
     parser.add_argument(
@@ -275,6 +284,13 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="exit 3 at the first action nobody could approve (tier 2 or tier 3)",
     )
+    parser.add_argument(
+        "--no-prompt",
+        dest="no_prompt",
+        action="store_true",
+        help="deny and list every action that would ask a person (as ract -p "
+        "already does; refuses flags that approve in advance)",
+    )
     parser.add_argument("--allowed-tools", default=None, help=argparse.SUPPRESS)
     parser.add_argument("--json-schema", default=None, help=argparse.SUPPRESS)
     parser.add_argument("--max-budget-usd", default=None, help=argparse.SUPPRESS)
@@ -289,6 +305,24 @@ def _unsupported(args: argparse.Namespace) -> str | None:
     """
     if args.max_turns < 1:
         return "--max-turns must be 1 or more"
+    if args.no_prompt:
+        # Fail closed: each of these approves, in advance, what a person
+        # would be asked, and --no-prompt promises nothing is approved.
+        given = [
+            flag
+            for flag, on in (
+                ("--accept-edits", args.accept_edits),
+                ("--trust-project", args.trust_project),
+            )
+            if on
+        ]
+        if given:
+            verb = "approve" if len(given) > 1 else "approves"
+            return (
+                "--no-prompt denies every action that would ask a person, "
+                f"and {' and '.join(given)} {verb} such actions in advance; "
+                "they cannot be combined"
+            )
     if args.allowed_tools is not None:
         return (
             "--allowed-tools: a headless run has no interactive approver, so "
@@ -820,6 +854,18 @@ def _run(
             },
         },
     )
+    if not args.bare:
+        # An extension skipped because the repository is not trusted would
+        # have been a question at a terminal (the trust prompt): one denial
+        # each, so a reader of the result sees it. --bare is the operator's
+        # own choice and is not a denial.
+        from ract.turn_context import denial_events
+
+        for ext in skipped:
+            for kind, data in denial_events(
+                "T2", f"{ext['kind']} {ext['name']}", rule="untrusted extension"
+            ):
+                stream.emit(kind, data, turn=1)
     worker = threading.Thread(target=work, name="ract-headless-turn", daemon=True)
     worker.start()
     try:

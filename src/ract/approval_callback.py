@@ -606,6 +606,19 @@ def refuse_plan_needing_approval(plan: Plan):
     sentence = plan_gate.headless_refusal(_plan_steps(plan), mode="default")
     if sentence is None:
         return None
+    # The refused plan is a denial the result lists, as every approval
+    # nobody could answer is.
+    targets = [
+        step.expected_artifact
+        for step in plan.steps
+        if step.expected_artifact and not getattr(step, "agent", False)
+    ]
+    n = len(plan.steps)
+    approval_notice.unanswered(
+        "plan",
+        f"a plan of {n} step{'s' if n != 1 else ''} that changes "
+        + (", ".join(targets) if targets else "files"),
+    )
     return plan_gate.Resolution("refused", error=sentence)
 
 
@@ -632,8 +645,17 @@ def refuse_changes_callback(step: Step) -> bool:
     only at plan approval, which a replayed plan skips.
     """
     if getattr(step, "agent", False):
-        return False
-    return not step.expected_artifact and step.tool_call is None
+        allowed = False
+    else:
+        allowed = not step.expected_artifact and step.tool_call is None
+    if not allowed:
+        # The refusal is listed in the result's denials (headless contract).
+        target = "" if getattr(step, "agent", False) else step.expected_artifact
+        # The file first, so the cut never takes it.
+        approval_notice.unanswered(
+            "step", (f"{target}: " if target else "") + step.action
+        )
+    return allowed
 
 
 def yolo_approval_callback(_step: Step) -> bool:
