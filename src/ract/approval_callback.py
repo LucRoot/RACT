@@ -614,29 +614,12 @@ def refuse_plan_needing_approval(plan: Plan):
         if step.expected_artifact and not getattr(step, "agent", False)
     ]
     n = len(plan.steps)
-    _record_unattended_denial(
+    approval_notice.unanswered(
+        "plan",
         f"a plan of {n} step{'s' if n != 1 else ''} that changes "
         + (", ".join(targets) if targets else "files"),
-        rule="default-mode plan",
     )
     return plan_gate.Resolution("refused", error=sentence)
-
-
-# The longest denied action kept in the record; it is masked first.
-_DENIED_ACTION_LIMIT = 200
-
-
-def _record_unattended_denial(action: str, *, rule: str) -> None:
-    """A change nobody could approve, recorded as a tier-2 denial.
-
-    The text comes from the plan, so known secrets and secret shapes are
-    masked over the whole text before it is cut: cut first, a value at the
-    cut would pass half masked.
-    """
-    from ract import redaction, turn_context
-
-    shown = redaction.body(" ".join(action.split()), _DENIED_ACTION_LIMIT)
-    turn_context.record_denial("T2", shown, rule=rule)
 
 
 def auto_approval_callback(step: Step) -> bool:
@@ -669,9 +652,8 @@ def refuse_changes_callback(step: Step) -> bool:
         # The refusal is listed in the result's denials (headless contract).
         target = "" if getattr(step, "agent", False) else step.expected_artifact
         # The file first, so the cut never takes it.
-        _record_unattended_denial(
-            (f"{target}: " if target else "") + step.action,
-            rule="default-mode change",
+        approval_notice.unanswered(
+            "step", (f"{target}: " if target else "") + step.action
         )
     return allowed
 

@@ -977,3 +977,83 @@ def test_a_site_that_reads_before_it_announces_is_found(tmp_path: Path) -> None:
     )
     node = ast.parse(source).body[0]
     assert _announce_lines(node)[0] > _read_lines(node)[0]
+
+
+# ------------------------------- where nobody is asked, the denial is listed
+
+# For each kind of question, the function that records the denial when
+# nobody can be asked (headless): it calls ``approval_notice.unanswered``
+# or ``turn_context.record_denial``, so the result lists it in `denials`.
+HEADLESS_DENIAL: dict[str, list[str]] = {
+    "policy_ask": ["hook_system.py:ask_operator"],
+    "model_request_ask": ["hook_system.py:ask_operator"],
+    "allow_once": ["hook_system.py:ask_operator"],
+    "mcp_tool_call": ["hook_system.py:ask_operator"],
+    "mcp_tools": ["mcp_tool_pins.py:ToolPins._ask_page"],
+    "resume": ["ract_runner.py:_terminal_yes"],
+    "step": ["approval_callback.py:refuse_changes_callback"],
+    "plan": ["approval_callback.py:refuse_plan_needing_approval"],
+    "tier2": ["tools/__init__.py:run_tool", "executor/steps.py:Executor._ask_tier_2"],
+    "tier3": ["tools/tests_tool.py:run_under_rule"],
+}
+
+# Questions a headless run never reaches, and why.
+NOT_ASKED_HEADLESS = {
+    "git_init": "offered only when a person approves the steps (--auto)",
+    "review": "the reviewer is set only when a person approves the steps (--auto)",
+}
+
+RECORDERS = {"unanswered", "record_denial"}
+
+
+def _records_a_denial(node: ast.AST) -> bool:
+    return any(
+        isinstance(call, ast.Call) and _name(call.func) in RECORDERS
+        for call in ast.walk(node)
+    )
+
+
+def test_every_kind_of_question_has_a_headless_denial_or_a_reason() -> None:
+    assert set(HEADLESS_DENIAL) | set(NOT_ASKED_HEADLESS) == set(approval_notice.KINDS)
+    assert not set(HEADLESS_DENIAL) & set(NOT_ASKED_HEADLESS)
+
+
+def test_each_headless_path_records_its_denial() -> None:
+    functions = _functions()
+    for kind, sites in HEADLESS_DENIAL.items():
+        for site in sites:
+            assert site in functions, f"{kind}: {site} is gone; update the list"
+            assert _records_a_denial(functions[site]), f"{kind}: {site}"
+
+
+def test_each_terminal_question_asked_through_operator_ask_records() -> None:
+    """A site that asks through ``operator_ask`` inherits its recording."""
+    via_operator_ask = {
+        kind
+        for kind, sites in HEADLESS_DENIAL.items()
+        if sites == ["hook_system.py:ask_operator"]
+    }
+    functions = _functions()
+    for site, kinds in SITES.items():
+        for kind in kinds & via_operator_ask:
+            calls = [
+                call
+                for call in ast.walk(functions[site])
+                if isinstance(call, ast.Call)
+                and _name(call.func) == "operator_ask"
+                and call.args
+                and isinstance(call.args[0], ast.Constant)
+                and call.args[0].value == kind
+            ]
+            assert calls, f"{site} asks {kind} without operator_ask"
+
+
+def test_every_unanswered_kind_names_a_rule() -> None:
+    rules = approval_notice.UNANSWERED_RULES
+    assert set(rules) <= set(approval_notice.KINDS)
+    assert {
+        "policy_ask": "policy-hook ask",
+        "allow_once": "extension allow-once",
+        "mcp_tool_call": "mcp tool call",
+        "mcp_tools": "mcp tool definitions",
+    }.items() <= rules.items()

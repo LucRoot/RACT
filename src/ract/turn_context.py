@@ -464,27 +464,57 @@ def record_denial(tier: str, action: str, *, rule: str = "", reason: str = "") -
     the denial and ``--fail-on-denial`` can end the run on it. No model
     output reaches the resolution: it is decided here, by the harness.
     """
+    for kind, data in denial_events(tier, action, rule=rule, reason=reason):
+        report(kind, data)
+
+
+# The longest action text a denial keeps.
+DENIED_ACTION_LIMIT = 200
+
+
+def denied_action(action: str) -> str:
+    """*action* as a denial records it: escaped, then masked, then cut.
+
+    Escaping comes first, so the stored text is at most
+    ``DENIED_ACTION_LIMIT`` characters even when hidden characters grow into
+    escapes. Masking comes before the cut, so a secret at the cut is never
+    left half shown.
+    """
+    from ract import redaction
+    from ract.session_events import safe_text
+
+    shown = " ".join(safe_text(action).split())
+    return redaction.body(shown, DENIED_ACTION_LIMIT)
+
+
+def denial_events(
+    tier: str, action: str, *, rule: str = "", reason: str = ""
+) -> list[tuple[str, dict[str, Any]]]:
+    """The ``approval.requested`` and ``approval.resolved`` pair of one denial."""
     import uuid
 
+    from ract import redaction
     from ract.session_events import safe_text
 
     approval_id = f"a-{uuid.uuid4().hex[:12]}"
-    report(
-        "approval.requested",
-        {
-            "id": approval_id,
-            "tier": tier,
-            "rule": rule,
-            "action": safe_text(action),
-            "reason": safe_text(reason),
-            "facts": {},
-            "choices": ["once", "deny"],
-        },
-    )
-    report(
-        "approval.resolved",
-        {"id": approval_id, "choice": "denied", "by": "unattended"},
-    )
+    return [
+        (
+            "approval.requested",
+            {
+                "id": approval_id,
+                "tier": tier,
+                "rule": rule,
+                "action": denied_action(action),
+                "reason": redaction.redact(safe_text(reason)),
+                "facts": {},
+                "choices": ["once", "deny"],
+            },
+        ),
+        (
+            "approval.resolved",
+            {"id": approval_id, "choice": "denied", "by": "unattended"},
+        ),
+    ]
 
 
 def report(kind: str, data: dict[str, Any]) -> None:

@@ -150,7 +150,8 @@ the work is correct: read `verification` and `denials` in the result.
 The JSON schema is in `docs/EVENTS_SESSION.md`.
 
 Nobody is asked in a headless run. An action that would ask a person
-is denied and listed in the result's `denials`. `--no-prompt` names
+is denied and listed in the result's `denials`, an extension of a
+repository you have not trusted included. `--no-prompt` names
 this mode; with `--accept-edits` or `--trust-project` it stops with
 exit 2.
 

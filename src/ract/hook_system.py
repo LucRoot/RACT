@@ -269,6 +269,11 @@ def ask_operator(question: str, *, kind: str) -> bool | None:
     from ract import approval_notice, turn_context  # noqa: PLC0415
 
     if turn_context.has_reporter() or not (sys.stdin.isatty() and sys.stdout.isatty()):
+        # Nobody can be asked: the question resolves as denied and is listed.
+        action = question.strip()
+        if action.endswith("[y/N]"):
+            action = action[: -len("[y/N]")].rstrip()
+        approval_notice.unanswered(kind, action)
         return None
     from ract import console_interrupt  # noqa: PLC0415
 

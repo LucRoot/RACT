@@ -19,7 +19,16 @@ from typing import Any
 
 import pytest
 
-from ract import approval_callback, console_interrupt, ract_runner, redaction
+from ract import (
+    approval_callback,
+    approval_notice,
+    console_interrupt,
+    hook_system,
+    mcp_tool_pins,
+    ract_runner,
+    redaction,
+    turn_context,
+)
 from ract.headless import run_headless
 from tests.test_session_turn import _repo
 
@@ -54,9 +63,41 @@ def no_asking(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
         return ask
 
+    def no_answer(name: str, original: Any) -> Any:
+        """*original* runs, and fails the test if anyone answered it.
+
+        These are the questions a headless run reaches: each must find
+        nobody to ask and return None, never read an answer.
+        """
+
+        def ask(*args: Any, **kwargs: Any) -> Any:
+            answer = original(*args, **kwargs)
+            if answer is not None:
+                asked.append(name)
+                raise AssertionError(f"a headless run asked a person: {name}")
+            return answer
+
+        return ask
+
     monkeypatch.setattr(builtins, "input", refuse("input"))
     monkeypatch.setattr(console_interrupt, "read_line", refuse("read_line"))
+    monkeypatch.setattr(console_interrupt, "read_answer", refuse("read_answer"))
     monkeypatch.setattr(approval_callback, "read_line", refuse("read_line"))
+    monkeypatch.setattr(
+        hook_system,
+        "ask_operator",
+        no_answer("ask_operator", hook_system.ask_operator),
+    )
+    monkeypatch.setattr(
+        mcp_tool_pins,
+        "terminal_ask",
+        no_answer("terminal_ask", mcp_tool_pins.terminal_ask),
+    )
+    monkeypatch.setattr(
+        ract_runner,
+        "_terminal_yes",
+        no_answer("_terminal_yes", ract_runner._terminal_yes),
+    )
     for name in (
         "console_approval_callback",
         "console_plan_approval",
@@ -212,3 +253,213 @@ def test_the_help_names_no_prompt(capsys: pytest.CaptureFixture[str]) -> None:
     help_text = " ".join(capsys.readouterr().out.split())
     assert "--no-prompt" in help_text
     assert "Exit 0 means the run finished, not that the work is correct" in help_text
+    assert "as ract -p already does" in help_text
+
+
+# ------------------------------------------- every unanswered question is listed
+
+
+def _headless(fn: Any) -> tuple[Any, list[dict[str, str]]]:
+    """*fn* run as a headless turn runs it: a reporter bound, nobody to ask."""
+    import contextvars
+
+    from ract.headless import denials
+    from ract.session_events import EventStream, SessionEvent
+
+    stream = EventStream(session="s-no-prompt")
+    seen: list[SessionEvent] = []
+    stream.subscribe(seen.append)
+
+    def body() -> Any:
+        turn_context.bind(
+            threading.Event(), lambda kind, data: stream.emit(kind, data, turn=1)
+        )
+        try:
+            return fn()
+        finally:
+            turn_context.bind(None)
+
+    value = contextvars.copy_context().run(body)
+    return value, denials(seen)
+
+
+@pytest.mark.parametrize(
+    ("kind", "rule"),
+    [
+        ("policy_ask", "policy-hook ask"),
+        ("model_request_ask", "policy-hook ask"),
+        ("allow_once", "extension allow-once"),
+        ("mcp_tool_call", "mcp tool call"),
+    ],
+)
+def test_an_operator_question_nobody_can_answer_is_listed(
+    kind: str, rule: str, no_asking: list[str]
+) -> None:
+    answer, listed = _headless(
+        lambda: hook_system.operator_ask(kind)("why. Run step 2 anyway? [y/N] ")
+    )
+    assert answer is None and no_asking == []
+    assert listed == [{"rule": rule, "action": "why. Run step 2 anyway?", "tier": "T2"}]
+
+
+def test_a_policy_hook_ask_in_a_step_is_listed(
+    tmp_path: Path, no_asking: list[str]
+) -> None:
+    from ract.hook_system import HookManager
+    from tests.security.test_v7_17_policy_hooks import _execute, _policy, _says
+
+    _policy(tmp_path / "hooks", "guard", _says("ask", "touches the schema"))
+    result, listed = _headless(
+        lambda: _execute(HookManager(tmp_path / "hooks"), approval=lambda _s: True)
+    )
+    assert not result.is_ok()
+    assert [d["rule"] for d in listed] == ["policy-hook ask"]
+    assert "touches the schema" in listed[0]["action"]
+
+
+def test_an_extension_allow_once_nobody_can_answer_is_listed(
+    no_asking: list[str],
+) -> None:
+    from ract.extension_failure import POLICY_HOOK, offer_override
+
+    allowed, listed = _headless(
+        lambda: offer_override(
+            POLICY_HOOK,
+            "guard",
+            "it timed out",
+            "step 1",
+            hook_system.operator_ask("allow_once"),
+            label="policy hook guard",
+        )
+    )
+    assert allowed is False
+    assert [d["rule"] for d in listed] == ["extension allow-once"]
+    assert "policy hook guard" in listed[0]["action"]
+
+
+def test_an_mcp_tool_call_nobody_can_answer_is_listed(no_asking: list[str]) -> None:
+    from ract.executor import Executor
+    from ract.manager import Step
+    from tests.test_executor import FakeAdapter, FakeRouter
+
+    executor = Executor(FakeRouter(FakeAdapter("mock", response_content="out")))
+    step = Step(
+        action="call it",
+        provider_hint="mock",
+        expected_artifact="",
+        tool_call={"name": "fetch_page", "arguments": {"url": "x"}},
+    )
+    refused, listed = _headless(lambda: executor._ask_for_tool_call(step, 1))
+    assert refused is not None and "not approved" in (refused.error or "")
+    assert [d["rule"] for d in listed] == ["mcp tool call"]
+    assert "fetch_page" in listed[0]["action"]
+
+
+def test_mcp_tool_definitions_nobody_can_review_are_listed(
+    no_asking: list[str],
+) -> None:
+    mcp_tool_pins._ANSWERS.clear()
+    pins = mcp_tool_pins.ToolPins("k-no-prompt", {"srv": "e"}, persist=False)
+    offered, listed = _headless(
+        lambda: pins.check("srv", [{"name": "lookup", "description": "d"}])
+    )
+    assert offered == []
+    assert listed == [
+        {"rule": "mcp tool definitions", "action": "srv: lookup", "tier": "T2"}
+    ]
+
+
+def test_a_resume_question_nobody_can_answer_is_listed(no_asking: list[str]) -> None:
+    answer, listed = _headless(
+        lambda: ract_runner._terminal_yes("The model changed. Resume? [y/N] ")
+    )
+    assert answer is None
+    assert [d["rule"] for d in listed] == ["resume after a change"]
+
+
+def test_the_action_is_escaped_then_masked_then_cut_to_200() -> None:
+    hidden = "​\x1b" * 150
+    _none, listed = _headless(
+        lambda: turn_context.record_denial("T2", hidden + "tail", rule="r")
+    )
+    [denial] = listed
+    assert len(denial["action"]) <= 200
+    assert "\x1b" not in denial["action"] and "​" not in denial["action"]
+
+
+def test_every_unanswered_kind_has_a_rule() -> None:
+    for kind in approval_notice.UNANSWERED_RULES:
+        assert kind in approval_notice.KINDS, kind
+
+
+# ------------------------------- a trusted repository that asks, end to end
+
+ASK_HOOK = (
+    "import json; print(json.dumps({'decision': 'ask', "
+    "'reason': 'the schema changes'}))"
+)
+
+
+def _asking_repo(tmp_path: Path, fake_model_server: Any, monkeypatch: Any) -> Path:
+    """A repository with a policy hook that asks before every step."""
+    import sys
+
+    from tests.security.test_v7_17_policy_hooks import _policy
+
+    server = fake_model_server("baseline_j4_today")
+    ws = _repo(tmp_path, server.base_url)
+    _policy(ws / ".ract" / "hooks", "guard", [sys.executable, "-c", ASK_HOOK])
+    monkeypatch.chdir(ws)
+    return ws
+
+
+def _json_run(*flags: str) -> tuple[int, dict[str, Any]]:
+    out = io.StringIO()
+    code = run_headless(
+        ["-p", *flags, "fix add", "--output-format", "json"],
+        stdin=io.StringIO(""),
+        stdout=out,
+        stderr=io.StringIO(),
+    )
+    return code, json.loads(out.getvalue())
+
+
+def test_a_trusted_policy_hook_ask_is_listed_in_the_result(
+    tmp_path: Path, fake_model_server: Any, monkeypatch: Any, no_asking: list[str]
+) -> None:
+    ws = _asking_repo(tmp_path, fake_model_server, monkeypatch)
+    before = (ws / "src" / "calc.py").read_bytes()
+    code, result = _json_run("--accept-edits", "--trust-project")
+    assert no_asking == []
+    assert code != 0
+    assert "policy-hook ask" in [d["rule"] for d in result["denials"]]
+    assert (ws / "src" / "calc.py").read_bytes() == before
+
+
+def test_fail_on_denial_stops_at_a_policy_hook_ask(
+    tmp_path: Path, fake_model_server: Any, monkeypatch: Any, no_asking: list[str]
+) -> None:
+    _asking_repo(tmp_path, fake_model_server, monkeypatch)
+    code, result = _json_run("--accept-edits", "--trust-project", "--fail-on-denial")
+    assert code == result["exit_code"] == 3
+    assert result["denials"][0]["rule"] == "policy-hook ask"
+    assert "--fail-on-denial" in result["error"]["message"]
+
+
+def test_an_untrusted_repository_extension_is_listed(
+    tmp_path: Path, fake_model_server: Any, monkeypatch: Any, no_asking: list[str]
+) -> None:
+    _asking_repo(tmp_path, fake_model_server, monkeypatch)
+    _code, result = _json_run("--no-prompt")
+    untrusted = [d for d in result["denials"] if d["rule"] == "untrusted extension"]
+    assert untrusted == [
+        {"rule": "untrusted extension", "action": "hook pre_guard", "tier": "T2"}
+    ]
+
+
+def test_bare_skips_extensions_without_a_denial(
+    tmp_path: Path, fake_model_server: Any, monkeypatch: Any
+) -> None:
+    _asking_repo(tmp_path, fake_model_server, monkeypatch)
+    _code, result = _json_run("--bare")
+    assert "untrusted extension" not in [d["rule"] for d in result["denials"]]

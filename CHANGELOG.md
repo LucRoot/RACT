@@ -517,12 +517,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   advance, it ends before any turn with exit code 2.
   Without those two flags `ract -p` already works this
   way.
-- A change the headless `default` mode refuses is now
-  listed in `denials` (it was not): a refused plan with
-  rule `default-mode plan`, a refused step with rule
-  `default-mode change`, both tier `T2`. The action text
-  is masked for secrets, then cut to 200 characters. The
-  `ract.result/1` schema is unchanged.
+- Warning: a headless run in `default` mode now lists its
+  refusals in `denials`, which is no longer empty where it
+  was.
+- Every question nobody could answer is now listed in
+  `denials`, as tier `T2`: a refused plan or step
+  (`default-mode plan`, `default-mode change`), a policy
+  hook's ask (`policy-hook ask`), the allow-once question
+  after an extension failed (`extension allow-once`), an
+  MCP tool call (`mcp tool call`), MCP tool definitions
+  not yet approved (`mcp tool definitions`), a resume
+  after a model change (`resume after a change`) and each
+  extension skipped because the repository is not trusted
+  (`untrusted extension`; not with `--bare`).
+  `--fail-on-denial` stops at the first of them. Every
+  denied action text is escaped, then masked for secrets,
+  then cut to 200 characters. The `ract.result/1` schema
+  is unchanged.
 - `ract -p --help` and docs/EVENTS_SESSION.md say that
   exit 0 means the run finished, not that the work is
   correct.

@@ -314,18 +314,31 @@ result says what was checked (`verification`) and what was refused
 
 A headless run never waits for an answer. Every action that would ask a
 person for approval resolves at once as `denied` (`by: unattended`) and
-is listed in the result's `denials`. That includes a change the
-`default` mode refused because the run has no terminal to ask: a refused
-plan is listed with rule `default-mode plan`, a refused step with rule
-`default-mode change`, both as tier `T2`. The action text is masked for
-secrets, then cut to 200 characters.
+is listed in the result's `denials`. The rules, beside the tier rules
+(`tier-2 write`, a tier-3 rule id):
+
+| Rule | The question nobody could answer |
+|---|---|
+| `default-mode plan` | run a plan that changes files |
+| `default-mode change` | run a step that changes a file |
+| `policy-hook ask` | a policy hook asked before a step or a model request |
+| `extension allow-once` | allow an action once although an extension failed |
+| `mcp tool call` | run an MCP tool call |
+| `mcp tool definitions` | offer MCP tools whose definitions are not approved |
+| `resume after a change` | resume a run after its provider or model changed |
+| `untrusted extension` | load an extension of a repository not trusted |
+
+Each of these is tier `T2`. An extension left out with `--bare` is the
+operator's choice and is not listed. The action text has control and
+hidden characters escaped, then secrets masked, then is cut to 200
+characters.
 
 `--no-prompt` states this mode. It cannot be combined with
 `--accept-edits` or `--trust-project`, which approve in advance what a
 person would be asked: the run ends before any turn with exit code 2
 (`error.kind` `usage`). Without those two flags `ract -p` already works
-this way. `--fail-on-denial` still ends the run at the first denial with
-exit code 3.
+this way. `--fail-on-denial` ends the run at the first denial of any
+rule above with exit code 3, an untrusted extension included.
 
 ### The result object: `ract.result/1`
 

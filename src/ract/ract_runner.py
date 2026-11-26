@@ -190,6 +190,8 @@ def _notify_folder(harness: Any) -> Path | None:
 def _terminal_yes(question: str) -> bool | None:
     """The operator's answer at a terminal, or None when no one can be asked."""
     if turn_context.has_reporter() or not (sys.stdin.isatty() and sys.stdout.isatty()):
+        # Nobody can be asked: the resume is denied and listed.
+        approval_notice.unanswered("resume", question)
         return None
     from ract.console_interrupt import read_answer
 
