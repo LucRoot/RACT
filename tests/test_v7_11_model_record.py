@@ -59,13 +59,24 @@ def test_every_model_request_is_recorded_around_the_call(
 def test_the_request_digest_covers_the_body_as_sent(
     tmp_path: Path, fake_model_server
 ) -> None:  # noqa: ANN001
-    server, _ws, events, _trace = _run(tmp_path, fake_model_server)
+    server, _ws, events, trace = _run(tmp_path, fake_model_server)
     digests = [e.payload["request_digest"] for e in events if e.kind == "model.request"]
-    sent = [
-        hashlib.sha256(json.dumps(r.body).encode("utf-8")).hexdigest()
-        for r in server.chat_requests
-    ]
+    key = _project_key(trace)
+    sent = [_mac(key, json.dumps(r.body).encode("utf-8")) for r in server.chat_requests]
     assert digests == sent
+
+
+def _project_key(trace: Path) -> bytes:
+    """The item key of the project the trace is filed under (read, never made)."""
+    from ract.trace import item_key
+
+    return item_key.load_for_trace(trace)
+
+
+def _mac(key: bytes, data: bytes) -> str:
+    import hmac
+
+    return hmac.new(key, data, hashlib.sha256).hexdigest()
 
 
 def test_the_record_holds_digests_and_counts_never_the_text(
@@ -188,7 +199,8 @@ def test_a_streamed_reply_is_recorded_over_the_bytes_received(tmp_path: Path) ->
         "model.response",
     ]
     response = events[-1].payload
-    assert response["response_digest"] == hashlib.sha256(data).hexdigest()
+    assert response["response_digest"] == _mac(_project_key(writer.path), data)
+    assert response["response_digest_alg"] == "hmac-sha256/v1"
     assert response["finish_reason"] == "stop"
     assert response["usage"] == {
         "input_tokens": 7,
@@ -220,8 +232,12 @@ def test_the_internal_command_provider_is_recorded(tmp_path: Path) -> None:
         "model.request",
         "model.response",
     ]
-    assert events[1].payload["request_digest"] == hashlib.sha256(b"hello").hexdigest()
-    assert events[2].payload["response_digest"] == hashlib.sha256(b"HELLO").hexdigest()
+    # Keyed under the project's item key: the body is the user's own text,
+    # so a plain digest would confirm a guess at it.
+    key = _project_key(writer.path)
+    assert events[1].payload["request_digest"] == _mac(key, b"hello")
+    assert events[1].payload["request_digest"] != hashlib.sha256(b"hello").hexdigest()
+    assert events[2].payload["response_digest"] == _mac(key, b"HELLO")
     assert events[2].payload["usage"]["reported"] is False
 
 
@@ -260,7 +276,9 @@ def test_a_kept_body_is_stored_and_matches_its_digest(tmp_path: Path) -> None:
     assert request["body_kept"] is True
     record = model_record.load_body("d" * 32, request["body_ref"])
     assert record["request_digest"] == request["request_digest"]
-    assert model_record.body_matches(record)
+    assert model_record.body_matches(record, _project_key(_writer.path))
+    # A plain check of a keyed record does not match.
+    assert not model_record.body_matches(record)
 
 
 def test_a_tampered_kept_body_no_longer_matches(tmp_path: Path) -> None:
@@ -272,7 +290,9 @@ def test_a_tampered_kept_body_no_longer_matches(tmp_path: Path) -> None:
     record = json.loads(path.read_text(encoding="utf-8"))
     record["body"] = record["body"].replace("a", "b")
     path.write_text(json.dumps(record), encoding="utf-8")
-    assert not model_record.body_matches(model_record.load_body("d" * 32, ref))
+    assert not model_record.body_matches(
+        model_record.load_body("d" * 32, ref), _project_key(_writer.path)
+    )
 
 
 def test_a_body_over_one_mib_is_not_kept(tmp_path: Path) -> None:

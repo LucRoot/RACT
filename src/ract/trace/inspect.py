@@ -141,6 +141,14 @@ class RequestRow:
     # The items of that same ``context.assembled`` (hostile values, read
     # only by check_manifest); empty when none was recorded.
     items: list[Any] = field(default_factory=list)
+    # The digest forms: "" for a plain SHA-256 (a log written before keyed
+    # digests), else the recorded mark, such as "hmac-sha256/v1".
+    request_digest_alg: str = ""
+    body_digest_alg: str = ""
+    prefix_digest_alg: str = ""
+    adapter: str = ""
+    # The id of the key the request's digests were made under ("" when none).
+    key_id: str = ""
 
 
 # V7-R18: how a request's system text and tool schemas (all the prefix digest
@@ -206,6 +214,9 @@ class RunView:
     halt_detail: str = ""
     halt_exit: int | None = None
     notes: list[str] = field(default_factory=list)
+    # The events file the view was read from: the key of a keyed digest is
+    # found from the project folder it is filed under, never the current one.
+    events_path: Path | None = None
     _by_step: dict[int, list[RequestRow]] = field(default_factory=dict, repr=False)
 
     def index_requests(self) -> None:
@@ -238,6 +249,7 @@ def view_from_events(events: list[Any], run_id: str = "") -> RunView:
     # V7-R18: the recorder writes context.assembled just before its
     # model.request; the digest waits here for that request.
     pending_prefix = ""
+    pending_prefix_alg = ""
     pending_items: list[Any] = []
     last_prefix: dict[tuple[str, str], str] = {}
     for event in events:
@@ -247,6 +259,7 @@ def view_from_events(events: list[Any], run_id: str = "") -> RunView:
             view.run_id = bytes(event.run_id).hex()
         if kind in _PREFIX_BOUNDARIES or kind.startswith("run."):
             pending_prefix = ""
+            pending_prefix_alg = ""
             pending_items = []
         if kind == "step.started":
             step = StepRow(
@@ -268,6 +281,7 @@ def view_from_events(events: list[Any], run_id: str = "") -> RunView:
         elif kind == "context.assembled":
             value = payload.get("prefix_digest")
             pending_prefix = value if isinstance(value, str) else ""
+            pending_prefix_alg = _text(payload.get("prefix_digest_alg"))
             listed = payload.get("items")
             pending_items = listed if isinstance(listed, list) else []
         elif kind == "model.request":
@@ -286,8 +300,24 @@ def view_from_events(events: list[Any], run_id: str = "") -> RunView:
                 model=_text(payload.get("model")),
                 prefix_digest=pending_prefix,
                 items=pending_items,
+                request_digest_alg=_text(payload.get("request_digest_alg")),
+                # The body digest's form; a log with no body digest checks
+                # the body against the request digest, so its form.
+                body_digest_alg=_text(
+                    payload.get("body_digest_alg")
+                    if _text(payload.get("body_digest"))
+                    else payload.get("request_digest_alg")
+                ),
+                prefix_digest_alg=pending_prefix_alg,
+                key_id=_text(payload.get("key_id")),
+                adapter=_text(
+                    adapter.get("name")
+                    if isinstance(adapter := payload.get("adapter"), dict)
+                    else adapter
+                ),
             )
             pending_prefix = ""
+            pending_prefix_alg = ""
             pending_items = []
             if row.prefix_digest:
                 key = (row.provider, row.model)
@@ -368,6 +398,7 @@ def load_run(events_path: Path, label: str = "") -> RunView:
     except (TraceDocumentRefused, OSError, MemoryError) as exc:
         raise InspectRefused(f"the trace could not be read: {exc}") from exc
     view = view_from_events(list(doc.events))
+    view.events_path = Path(events_path)
     view.label = label or view.run_id[:12] or "unknown"
     if doc.refusal_count:
         view.notes.append(f"{doc.refusal_count} line(s) of the trace were refused")
@@ -678,16 +709,49 @@ def check_body(view: RunView, request: RequestRow) -> BodyCheck:
     """
     if not request.body_kept:
         return BodyCheck(RESULT_UNAVAILABLE)
+    from ract.trace import item_key  # noqa: PLC0415
     from ract.trace.model_record import load_body  # noqa: PLC0415
 
+    key: bytes | None = None
+    form = request.body_digest_alg
+    if form and form != item_key.ALG:
+        return BodyCheck(
+            RESULT_UNAVAILABLE,
+            None,
+            f"the body digest names a form this version does not know: {_shown(form)}",
+        )
+    if form:
+        try:
+            key = _trace_key(view)
+        except item_key.ItemKeyUnavailable as exc:
+            return BodyCheck(RESULT_UNAVAILABLE, None, _shown(str(exc)))
+        if request.key_id and request.key_id != item_key.key_id(key):
+            return BodyCheck(
+                RESULT_UNAVAILABLE,
+                None,
+                "the item key of this project is not the one the run used",
+            )
     try:
         record = load_body(view.run_id, request.body_ref)
         body = str(record["body"]).encode("utf-8", "surrogatepass")
     except Exception as exc:  # noqa: BLE001 -- an unread body is a mismatch in words
         return BodyCheck(RESULT_MISMATCH, None, _shown(f"{type(exc).__name__}: {exc}"))
-    if hashlib.sha256(body).hexdigest() == request.body_digest:
-        return BodyCheck(RESULT_OK, len(body))
-    return BodyCheck(RESULT_MISMATCH, len(body))
+    if key is not None:
+        same = item_key.matches(key, body, request.body_digest)
+    else:
+        same = hashlib.sha256(body).hexdigest() == request.body_digest
+    return BodyCheck(RESULT_OK if same else RESULT_MISMATCH, len(body))
+
+
+def _trace_key(view: RunView) -> bytes:
+    """The item key of the project the view's trace is filed under; never made."""
+    from ract.trace import item_key  # noqa: PLC0415
+
+    if view.events_path is None:
+        raise item_key.ItemKeyUnavailable(
+            "the trace's file is not known, so the key of its project cannot be found"
+        )
+    return item_key.load_for_trace(view.events_path)
 
 
 MANIFEST_PASS = "pass"
@@ -719,18 +783,19 @@ def _message_index(pointer: str) -> int | None:
     return int(tail)
 
 
-def check_manifest(
-    view: RunView, request: RequestRow, workspace: Path
-) -> ManifestCheck | None:
+def check_manifest(view: RunView, request: RequestRow) -> ManifestCheck | None:
     """Compare a request's message items with its kept body; None when it has none.
 
     An item with no ``alg`` is a plain SHA-256 of the message (a log
     written before keyed items); an item with ``alg`` ``hmac-sha256/v1``
-    is an HMAC-SHA256 under the item key of the project at *workspace*,
-    read from the user state folder and never made here. When the body
-    was not kept, was redacted, cannot be read or holds no message list,
-    or when a keyed item's key is missing, unreadable or not the one the
-    run used, the result is ``unavailable`` with the reason.
+    is an HMAC-SHA256 under the item key of the project the trace is filed
+    under, read from the user state folder and never made here. The items
+    must name each message of the body exactly once (``messages/0`` to the
+    last); a missing, extra or repeated one is a ``fail``. When the body
+    was not kept, was redacted, cannot be read, holds no message list or is
+    the internal provider's raw text, or when a keyed item's key is
+    missing, unreadable or not the one the run used, the result is
+    ``unavailable`` with the reason.
     """
     from ract.trace import item_key  # noqa: PLC0415
     from ract.trace.model_record import (  # noqa: PLC0415
@@ -758,6 +823,11 @@ def check_manifest(
             "an item names a digest form this version does not know: "
             f"{_shown(unknown[0])}"
         )
+    if request.adapter == "InternalProvider":
+        return unavailable(
+            "the internal provider's body is the raw text of the last user "
+            "message, not a message list, so the messages cannot be compared"
+        )
     if not request.body_kept:
         return unavailable("no body was kept, so the messages cannot be compared")
     try:
@@ -781,15 +851,28 @@ def check_manifest(
     key = b""
     if keyed:
         try:
-            key = item_key.load(workspace)
+            key = _trace_key(view)
         except item_key.ItemKeyUnavailable as exc:
-            return unavailable(str(exc))
+            return unavailable(_shown(str(exc)))
         ident = item_key.key_id(key)
         if any(_text(item.get("key_id")) != ident for item in items if "alg" in item):
             return unavailable(
                 "the item key in the user state folder for this project is "
                 "not the one the run used"
             )
+    # Each message exactly once: a trimmed or repeated list must not pass.
+    indexes = [_message_index(_text(item.get("pointer"))) for item in items]
+    if sorted(i for i in indexes if i is not None) != list(range(len(messages))) or (
+        None in indexes
+    ):
+        return ManifestCheck(
+            MANIFEST_FAIL,
+            f"the {_noun(len(items), 'message item does', 'message items do')} "
+            f"not name each of the body's {len(messages):,} messages exactly once",
+            len(items),
+            keyed,
+            0,
+        )
     mismatched = 0
     for item in items:
         index = _message_index(_text(item.get("pointer")))
@@ -880,7 +963,15 @@ def render_model_view(
     else:
         out += _wrap(f"model view: run {label}, {where}", width, "", "  ")
         out += _wrap(f"request digest: {digest} (first 12 characters)", width, "", "  ")
-    if check.result == RESULT_UNAVAILABLE:
+    if check.result == RESULT_UNAVAILABLE and request.body_kept:
+        # Kept, but the digest cannot be checked here (its key is missing,
+        # unreadable or not found): never a pass.
+        out += _wrap(
+            f"body: kept, not checked ({_shown(check.reason)})", width, "", "  "
+        )
+        out.append(f"result: {RESULT_UNAVAILABLE}")
+        out += _wrap("this is not a pass: nothing was compared.", width)
+    elif check.result == RESULT_UNAVAILABLE:
         why = _NOT_KEPT.get(request.body_reason)
         if why is None and request.body_reason:
             why = f"not kept: {_shown(request.body_reason)}"
@@ -1027,8 +1118,9 @@ def compare_workspace(events_path: Path, workspace: Path) -> WorkspaceComparison
     compared (message items are not files). Each file is read as untrusted
     input: no link, nothing outside the workspace, under the size cap. An
     item with no ``alg`` is compared as a plain SHA-256 of the file; an
-    item with ``alg`` ``hmac-sha256/v1`` under the project's item key, and
-    when that key is missing or not the run's, the item is listed as not
+    item with ``alg`` ``hmac-sha256/v1`` under the item key of the project
+    the trace is filed under (never the current folder's), and when that
+    key is missing or not the run's, the item is listed as not
     compared, with the reason. No producer records a workspace item yet:
     every item RACT writes is a message.
     """
@@ -1086,7 +1178,7 @@ def compare_workspace(events_path: Path, workspace: Path) -> WorkspaceComparison
                 continue
             if form and key is None and not key_problem:
                 try:
-                    key = item_key.load(workspace)
+                    key = item_key.load_for_trace(events_path)
                 except item_key.ItemKeyUnavailable as exc:
                     key_problem = str(exc)
             if (
@@ -1147,6 +1239,10 @@ def _request_document(row: RequestRow) -> dict[str, Any]:
         "tokens_out": row.tokens_out,
         "prefix_digest": row.prefix_digest or None,
         "prefix": row.prefix,
+        # The digests' forms: null for a plain SHA-256 (an older log).
+        "request_digest_alg": row.request_digest_alg or None,
+        "body_digest_alg": row.body_digest_alg or None,
+        "prefix_digest_alg": row.prefix_digest_alg or None,
     }
 
 
@@ -1206,12 +1302,26 @@ def run_inspect(
             if rows
             else BodyCheck(RESULT_UNAVAILABLE)
         )
+        chain = ""
         if check.result == RESULT_OK:
-            problem = _chain_problem(events_path)
-            if problem:
-                check = BodyCheck(RESULT_MISMATCH, check.size, "", problem)
+            chain = _chain_problem(events_path)
+            if chain:
+                check = BodyCheck(RESULT_MISMATCH, check.size, "", chain)
         if rows:
-            manifest = check_manifest(view, rows[position - 1], root)
+            manifest = check_manifest(view, rows[position - 1])
+        if manifest is not None and manifest.result != MANIFEST_UNAVAILABLE:
+            # The manifest is read from the trace: a chain that does not
+            # verify cannot vouch for it, so it is never a pass or a fail.
+            chain = chain or _chain_problem(events_path)
+            if chain:
+                manifest = ManifestCheck(
+                    MANIFEST_UNAVAILABLE,
+                    f"the trace's hash chain does not verify ({_shown(chain)}), "
+                    "so its manifest cannot be trusted",
+                    manifest.items,
+                    manifest.keyed,
+                    0,
+                )
         if against_workspace:
             try:
                 comparison = compare_workspace(events_path, root)

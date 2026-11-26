@@ -1100,6 +1100,70 @@ of v0.7; the event envelope is unchanged, so every hash in an older log is
 unchanged, and a log written before 12 shows `MODEL_VIEW_UNAVAILABLE` for
 its requests. Producer: `src/ract/trace/model_record.py`.
 
+### Keyed and plain digests
+
+A plain SHA-256 of a short text confirms a guess at it to anyone holding
+the trace: the plan request, a tool result, a reply, or the whole body the
+internal provider sends, which is the user's last message. So the
+recorder writes these digests as an HMAC-SHA256 under the project's item
+key, each marked `hmac-sha256/v1`:
+
+- each message item's `sha256` (marked by the item's `alg`);
+- `template_digest` and `prefix_digest` of `context.assembled`
+  (`template_digest_alg`, `prefix_digest_alg`);
+- `request_digest` and `body_digest` of `model.request`
+  (`request_digest_alg`, `body_digest_alg`);
+- `response_digest` of `model.response` (`response_digest_alg`);
+- `request_digest` and `response_digest` of `model.hook`
+  (`request_digest_alg`, `response_digest_alg`), the same values a
+  model-request hook is given.
+
+Two digests stay plain SHA-256. `context_digest` covers the item list,
+whose message digests are keyed, so it confirms only a guess at that whole
+list, keyed digests included. `tool_schema_digest` covers the tool schemas
+sent, RACT's own and those of configured MCP servers; it confirms a guess
+at which tools, with which descriptions, a request offered. No field of
+these events is signed or checked away from this machine: `ract verify
+--run`, `ract trace inspect`, `ract trace diff` and the model-request hooks
+read them here, and `ract mcp serve` and the OpenTelemetry exporter pass
+them on as recorded.
+
+The key is 32 random bytes kept in the user state folder under
+`keys/<project digest>/trace/items.key`, where `<project digest>` is the
+name of the project's trace folder (`runs/<project digest>/<run id>`). It
+is made on first use: written to a temporary file in that folder, flushed
+to disk, then linked into place without replacing a key already there, so
+a key file is whole or absent and two runs that start together share one
+key. On POSIX the folder is readable by its owner only (`0700`, the file
+`0600`); on Windows the folder gets a protected access list for the user
+of the running process only, and when that cannot be set RACT says so on
+stderr and goes on with the folder's inherited rights. The key is never in
+the project, never written to a trace and never shown. `model.request`
+carries `key_id`, the first 16 hex characters of an HMAC of a fixed label
+under the key, which names the key without revealing it; message items
+carry it too.
+
+A reader finds the key from the folder the trace is filed under, never
+from the current folder or a config path, and never makes one. A trace
+kept anywhere else names no project, so its keyed digests are not
+checked. A key that cannot be made or read stops the request before
+anything is kept or written. Every key error names the key's path, or
+the trace's when no key can be found for it. A key file shorter than 32
+bytes is read again for half a second, then refused with its path and
+the advice that deleting it starts a new key, after which traces keyed
+with the old key show `unavailable`.
+
+A project folder that moves gets a new project digest, so its new runs get
+a new trace folder and a new key; its old traces stay under the old
+digest with the old key and still check. A trace folder moved by hand to
+the new digest needs `keys/<old digest>/trace` moved to
+`keys/<new digest>/trace` with it. `ract policy migrate-keys` does not
+carry it: it moves keys out of `.ract/`, and the item key was never there.
+
+A field with no `_alg` mark (an item with no `alg`) is a plain SHA-256, as
+every digest was before these marks: such a log reads and verifies as it
+did, and its digests can confirm a guess at the text they cover.
+
 ### `context.assembled`
 
 One per model request, before it. Fields: `step_id` (string or null),
@@ -1108,36 +1172,30 @@ One per model request, before it. Fields: `step_id` (string or null),
 path or an artifact pointer, never an absolute path), `sha256` (hex),
 `bytes` (int), `trust` (`owned`, `external` or `model`) and `attestation`
 (`ok` or `unattested`), and on a keyed item `alg` and `key_id`),
-`template_digest` (hex), `prefix_digest` (hex), `total_bytes` (int).
+`template_digest` (hex; of the system text), `template_digest_alg`,
+`prefix_digest` (hex), `prefix_digest_alg`, `total_bytes` (int).
 
 Every item RACT writes is a message, with the pointer `messages/<n>`. Its
-`sha256` field holds an HMAC-SHA256 of the message (text as UTF-8, any
-other content as canonical JSON) under the project's item key, and the
-item carries `"alg": "hmac-sha256/v1"` and `key_id`, the first 16 hex
-characters of an HMAC of a fixed label under the same key, which names
-the key without revealing it. A plain digest of a short message (the plan
-request, a tool result, a reply) could be guessed and confirmed from the
-trace; a keyed one cannot without the key. The key is 32 random bytes,
-made on first use, kept in the user state folder under
-`keys/<project digest>/trace/items.key`, never in the project, and never
-written to a trace or shown. A key that cannot be made or read stops the
-request before anything is kept or written. An item without `alg` is a
-plain SHA-256, as every item was before; such a log reads and verifies as
-it did. Two runs in different projects digest the same message
-differently, so `ract trace diff` shows them as different.
+`sha256` field holds the keyed digest of the message (text as UTF-8, any
+other content as canonical JSON), and the item carries
+`"alg": "hmac-sha256/v1"` and `key_id`. Two runs in different projects
+digest the same message differently, so `ract trace diff` shows them as
+different.
 
 `ract trace inspect --model-view` compares the message items of the
 request with its kept body: `pass`, `fail` (exit 1), or `unavailable`
-with the reason, which is never a pass. It is `unavailable` when no body
-was kept, the body was redacted when kept, the body holds no message
-list, an item names a form this version does not know, or a keyed item's
-key is missing, unreadable or not the one the run used. The key is read
-for the project in the current folder, and never made by a reader.
-`--against-workspace` compares only items that name a file inside the
-workspace; no producer records one, so it says that no workspace items
-were recorded and nothing was compared.
+with the reason, which is never a pass. The items must name each message
+of the body exactly once, `messages/0` to the last: a missing, extra or
+repeated item is a `fail`. It is `unavailable` when no body was kept, the
+body was redacted when kept, the body holds no message list, the request
+went to the internal provider (whose body is the raw text of the last
+user message), an item names a form this version does not know, a keyed
+item's key is missing, unreadable or not the one the run used, or the
+trace's hash chain does not verify. `--against-workspace` compares only
+items that name a file inside the workspace; no producer records one, so
+it says that no workspace items were recorded and nothing was compared.
 
-`prefix_digest` is the SHA-256 of the request's static prefix: an 8-byte
+`prefix_digest` is the keyed digest of the request's static prefix: an 8-byte
 big-endian count of system messages, then each system message's content
 and then the encoded tool schemas, in the order given, each written as an
 8-byte big-endian length followed by its bytes. A content that is text is
@@ -1157,8 +1215,8 @@ the plan request's system message, so they are in this digest.
 {
   "step_id": null,
   "items": [{"source": "system", "pointer": "messages/0", "sha256": "3f4c...", "alg": "hmac-sha256/v1", "key_id": "8d2e...", "bytes": 2048, "trust": "owned", "attestation": "unattested"}],
-  "template_digest": "9a1e...",
-  "prefix_digest": "5d07...",
+  "template_digest": "9a1e...", "template_digest_alg": "hmac-sha256/v1",
+  "prefix_digest": "5d07...", "prefix_digest_alg": "hmac-sha256/v1",
   "total_bytes": 2048
 }
 ```
@@ -1166,23 +1224,32 @@ the plan request's system message, so they are in this digest.
 ### `model.request`
 
 One per request, as sent. Fields: `provider` (string), `model` (string),
-`adapter` (object: `name`, `version`), `request_digest` (hex; SHA-256 of
-the request body bytes exactly as sent, after the outbound secret scan),
-`context_digest` (hex; of the `context.assembled` manifest),
-`tool_schema_digest` (hex or null), `purpose` (string), `attempt` (int,
-from 1), `body_kept` (bool), `body_ref` (string or null; the kept body's
-name in the body store, D4), `body_reason` (string or null; why a body the
-run asked to keep was not kept: `over_cap` past 1 MiB, or `link`),
-`body_digest` (hex or null; the digest of the kept body exactly as stored,
-after the redactor, which `ract verify --run` compares the stored file with).
+`adapter` (object: `name`, `version`), `request_digest` (hex; the keyed
+digest of the request body bytes exactly as sent, after the outbound
+secret scan), `request_digest_alg`, `key_id` (16 hex characters; names
+the key), `context_digest` (hex; plain SHA-256 of the `context.assembled`
+manifest), `tool_schema_digest` (hex or null; plain SHA-256), `purpose`
+(string), `attempt` (int, from 1), `body_kept` (bool), `body_ref` (string
+or null; the kept body's name in the body store, D4), `body_reason`
+(string or null; why a body the run asked to keep was not kept:
+`over_cap` past 1 MiB, or `link`), `body_digest` (hex or null; the keyed
+digest of the kept body exactly as stored, after the redactor, which
+`ract verify --run` compares the stored file with), `body_digest_alg`
+(null when no body was kept). `ract verify --run` and `trace inspect`
+check a keyed body digest under the key of the project the trace is filed
+under; a missing or unreadable key, or one whose id is not `key_id`, is
+`unavailable` in `trace inspect` and a problem (not verified) in
+`ract verify --run`, never a match.
 
 ```json
 {
   "provider": "local", "model": "fake-coder",
   "adapter": {"name": "openai_compatible", "version": "1"},
-  "request_digest": "c0ffee...", "context_digest": "beef...",
+  "request_digest": "c0ffee...", "request_digest_alg": "hmac-sha256/v1",
+  "key_id": "8d2e...", "context_digest": "beef...",
   "tool_schema_digest": null, "purpose": "plan", "attempt": 1,
-  "body_kept": false, "body_ref": null, "body_reason": null, "body_digest": null
+  "body_kept": false, "body_ref": null, "body_reason": null,
+  "body_digest": null, "body_digest_alg": null
 }
 ```
 
@@ -1192,10 +1259,12 @@ One per reply, as received. Fields: `finish_reason` (one of `stop`,
 `length`, `tool_calls`, `content_filter`, `error`, `unknown`), `usage`
 (object: `input_tokens` (int or null), `output_tokens` (int or null),
 `reported` (bool; false when the provider sent no usage, and then both
-counts are null, never zero)), `response_digest` (hex; SHA-256 of the
-response body bytes as the HTTP client hands them over: after it removes a
-`gzip` or `deflate` transfer encoding, so the digest covers the decoded reply,
-not the compressed bytes on the wire).
+counts are null, never zero)), `response_digest` (hex; the keyed digest,
+under the key of its request, of the response body bytes as the HTTP
+client hands them over: after it removes a `gzip` or `deflate` transfer
+encoding, so the digest covers the decoded reply, not the compressed bytes
+on the wire), `response_digest_alg`. Nothing checks a response digest
+against a reply: no reply body is kept.
 
 In this build `ract eval` makes no model request of its own, so an eval run
 records no `model.*` events and keeps no bodies; ADR-0051 D4's "always on in
@@ -1205,7 +1274,7 @@ records no `model.*` events and keeps no bodies; ADR-0051 D4's "always on in
 {
   "finish_reason": "stop",
   "usage": {"input_tokens": 812, "output_tokens": 64, "reported": true},
-  "response_digest": "a11ce..."
+  "response_digest": "a11ce...", "response_digest_alg": "hmac-sha256/v1"
 }
 ```
 
@@ -1353,7 +1422,8 @@ Fields: `phase` (`before-request` or `after-request`), `hook` (string, its
 name), `request_id` (string, 16 hex characters, made by the harness for
 the request; the after-request event carries the id of the request it
 answers), `attempt` (int), `request_digest` (hex, as in `model.request`),
-`response_digest` (hex, or null before the request), `verdict` (`allow`,
+`request_digest_alg`, `response_digest` (hex, or null before the request,
+as in `model.response`), `response_digest_alg` (null with it), `verdict` (`allow`,
 `deny` or `ask` for a before-request policy hook; `observed` for any other
 hook that ran, whose output and exit are ignored; `refused` for a hook that
 was not run), `reason` (string, at most 300 characters: `the hook denied

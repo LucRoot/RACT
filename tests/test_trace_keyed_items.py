@@ -385,9 +385,13 @@ def test_against_workspace_compares_a_keyed_workspace_item(repo: Path) -> None:
             "key_id": key_id(key),
         },
     ]
-    events = repo.parent / "ws" / "events.jsonl"
-    events.parent.mkdir()
-    writer = JsonlEventWriter(events, run_id=bytes.fromhex(RUN))
+    # Filed under the project in the user state folder, where the key is found.
+    from ract.trace.run_trace import trace_path
+
+    other = "f" * 32
+    events = trace_path(repo, other)
+    events.parent.mkdir(parents=True)
+    writer = JsonlEventWriter(events, run_id=bytes.fromhex(other))
     writer.emit("context.assembled", {"items": items})
     writer.close()
     changed, not_compared = workspace_changes(events, repo)

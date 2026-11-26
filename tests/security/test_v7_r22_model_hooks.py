@@ -120,8 +120,12 @@ def test_the_hook_receives_no_body_by_default(
     assert "body" not in given_before and "body" not in given_after
     assert SECRET_PROMPT not in before.read_text(encoding="utf-8")
     assert "a reply" not in after.read_text(encoding="utf-8")
-    digest = hashlib.sha256(sent[0]).hexdigest()
-    assert given_before["request_digest"] == digest
+    # The hook gets the recorded digest, which is keyed: it cannot confirm a
+    # guess at the request with it.
+    [request] = _of(events, "model.request")
+    assert given_before["request_digest"] == request["request_digest"]
+    assert len(given_before["request_digest"]) == 64
+    assert given_before["request_digest"] != hashlib.sha256(sent[0]).hexdigest()
     assert given_before["provider"] == provider.name and given_before["model"] == "m"
     assert given_before["attempt"] == 1 and len(given_before["request_id"]) == 16
     assert given_after["request_id"] == given_before["request_id"]
@@ -176,10 +180,13 @@ def test_a_hook_cannot_alter_the_recorded_digest(
     assert reply.is_ok()
     assert reply.unwrap()["choices"][0]["message"]["content"] == "a reply"
     assert len(sent) == 1 and SECRET_PROMPT.encode() in sent[0]
-    digest = hashlib.sha256(sent[0]).hexdigest()
     [request] = _of(events, "model.request")
-    assert request["request_digest"] == digest
+    digest = request["request_digest"]
+    assert digest != "0" * 64 and len(digest) == 64
     assert all(v["request_digest"] == digest for v in _of(events, "model.hook"))
+    assert all(
+        v["request_digest_alg"] == "hmac-sha256/v1" for v in _of(events, "model.hook")
+    )
     assert _of(events, "model.hook")[0]["verdict"] == "allow"
 
 

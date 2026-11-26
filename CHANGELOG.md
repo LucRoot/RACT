@@ -487,26 +487,47 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
-- The message items of `context.assembled` are keyed. Each
-  item's `sha256` is now an HMAC-SHA256 of the message under
-  a key kept for each project in the user state folder, and
-  the item carries `"alg": "hmac-sha256/v1"` and a `key_id`
-  that names the key without revealing it. A plain digest of
-  a short message, such as the plan request, could be
-  guessed and confirmed from a trace. The key is 32 random
-  bytes made on first use, owner-only on POSIX, never in the
-  project, never in a trace and never shown; a key that
-  cannot be made or read stops the request before anything
-  is kept or written. An item without `alg` is a plain
-  SHA-256 as before, so an older log reads and verifies as
-  it did. The event envelope is unchanged.
-- `ract trace inspect --model-view` compares a request's
-  message items with its kept body and says `pass`, `fail`
-  (exit 1) or `unavailable` with the reason. It is
-  `unavailable`, never a pass, when no body was kept, the
-  body was redacted, or a keyed item's key is missing,
-  unreadable or not the run's. `--json` gives it as
-  `model_view.manifest`.
+- The model record's digests are keyed. Each message
+  item's `sha256`, `template_digest`, `prefix_digest`,
+  `request_digest`, `body_digest` and `response_digest`
+  (and the two digests of `model.hook`) are now an
+  HMAC-SHA256 under a key kept for each project in the user
+  state folder, each marked `hmac-sha256/v1` (an item's
+  `alg`, else a `<field>_alg` field). `model.request` and
+  each item carry a `key_id` that names the key without
+  revealing it. A plain digest of a short text, such as the
+  plan request or the internal provider's body (the user's
+  last message), could be guessed and confirmed from a
+  trace. `context_digest` and `tool_schema_digest` stay
+  plain SHA-256: the first covers the keyed item list, the
+  second can confirm a guess at the tool schemas offered.
+  The key is 32 random bytes made on first use, written to
+  a temporary file and linked into place so it is whole or
+  absent, `0700`/`0600` on POSIX and an owner-only
+  protected access list on Windows (said on stderr when it
+  cannot be set), never in the project, never in a trace
+  and never shown. A reader finds it from the folder the
+  trace is filed under, never from the current folder. A
+  key that cannot be made or read stops the request before
+  anything is kept or written, and the error names the
+  key's path; a short key file says it can be deleted to
+  start a new key. A field with no mark is a plain SHA-256
+  as before, so an older log reads and verifies as it did.
+  The event envelope is unchanged.
+- `ract trace inspect --model-view` checks a keyed body
+  digest under the trace's project key, and says
+  `MODEL_VIEW_UNAVAILABLE`, never OK, when that key is
+  missing, unreadable or not the run's; `ract verify --run`
+  then reports the body as not checked. The view also
+  compares a request's message items with its kept body
+  and says `pass`, `fail` (exit 1) or `unavailable` with
+  the reason. The items must name each message exactly
+  once. It is `unavailable`, never a pass, when no body was
+  kept, the body was redacted or is the internal provider's
+  raw text, a keyed item's key is missing, unreadable or
+  not the run's, or the trace's hash chain does not verify.
+  `--json` gives it as `model_view.manifest`, and each
+  request's digest forms.
 - `ract trace inspect --against-workspace` says when the run
   recorded no workspace item, so nothing was compared: no
   producer records one, so on a real trace it now says so

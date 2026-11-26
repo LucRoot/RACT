@@ -315,7 +315,13 @@ def test_a_matching_body_on_a_broken_chain_is_not_called_ok(tmp_path: Path) -> N
     kept["body"] = forged
     store.write_text(json.dumps(kept), encoding="utf-8")
     old_digest = payload["payload"]["body_digest"]
-    new_digest = hashlib.sha256(forged.encode()).hexdigest()
+    # The body digest is keyed: the forger is given the project's key here,
+    # so only the broken chain can tell.
+    from ract.trace import item_key
+
+    key = item_key.load_for_trace(events)
+    new_digest = item_key.digest(key, forged.encode())
+    assert new_digest != hashlib.sha256(forged.encode()).hexdigest()
     lines[-1] = record_line.replace(
         f'"body_digest":"{old_digest}"', f'"body_digest":"{new_digest}"'
     )
