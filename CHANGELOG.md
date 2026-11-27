@@ -10,6 +10,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `ract trace export <run> --otel <file>` writes a run's
+  model requests and tool calls to a local file in the OTLP
+  JSON form, with the generative-AI attributes: model,
+  provider, input and output tokens (only when the provider
+  reported them), finish reason and tool name. Nothing else
+  from the trace is written: no digest, no key id, no tool
+  argument, no body reference, no prompt text, and no switch
+  adds prompt bodies. It opens no connection, refuses a path
+  on a network share, and exports only a trace whose hash
+  chain holds. A value it leaves out is named on stderr. The
+  attribute names live in one module,
+  `src/ract/trace/otel_genai.py`.
+
 - Plan mode is held by the tool gate, in the REPL's own
   process. While a REPL turn runs in plan mode, `run_tool`
   lets read tools run and lets a write run only to `.md`
@@ -528,6 +541,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- `OtlpExporter` sends only the attributes the file export
+  writes, where it used to pass every payload field on as
+  recorded, keyed digests and tool arguments included. Its
+  requests now go through the egress ledger's client (kind
+  `otel`), so each is recorded and the offline switch
+  refuses one to another host. A failed send is noted on
+  stderr, masked and then cut, and is not retried; the run
+  carries on. It no longer sets the global tracer provider,
+  and it uses neither the SDK's default resource nor
+  `OTEL_RESOURCE_ATTRIBUTES`. An endpoint that is not an
+  http or https URL with a host is refused when it is made.
+  Nothing in RACT installs it, as before.
 - `ract -p` takes `--no-prompt`: every action that would
   ask a person is denied and listed in the result's
   `denials`, and nothing is approved for the run. With

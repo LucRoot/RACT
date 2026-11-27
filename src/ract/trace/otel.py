@@ -1,150 +1,470 @@
-"""OpenTelemetry OTLP mirror for the event log.
+"""OpenTelemetry export of a run's trace (SUBSTRATE section 6.5).
 
-SUBSTRATE §6.5. Every event mirrors as a short-lived ``Span`` on the
-configured tracer provider. Export is opt-in: a run with no
-``otlp_endpoint`` in ``ract.yaml`` skips OTLP entirely and only writes
-the JSONL log.
+Two ways out, both opt-in and both built on one projection:
 
-Span shape follows the OpenTelemetry GenAI Semantic Conventions:
+- ``ract trace export <run> --otel <file>`` writes a local JSON file in
+  the OTLP JSON form. It opens no connection, and a path on a network
+  share is refused.
+- :class:`OtlpExporter` mirrors a live run's events to an OTLP/HTTP
+  endpoint the caller names. Nothing in RACT installs it: no
+  ``ract.yaml`` key and no flag names an endpoint. Its requests go
+  through the egress ledger's client, so each one is recorded and the
+  offline switch refuses one to a host that is not this machine.
 
-- Span name: the event ``kind`` (e.g. ``prompt.sent``).
-- Attributes: every scalar in the payload is projected as an attribute
-  under the ``ract.*`` namespace (nested containers are JSON-serialised
-  into a single attribute value so the span carries the same
-  information the JSONL line does without inventing a private
-  encoding).
-- Trace id: derived from ``run_id`` so all events in a run share a
-  trace.
-- Span parent: the event's ``parent_id`` when set, otherwise the
-  run-level root.
+The projection reads only what :mod:`ract.trace.otel_genai` names (the
+model, the provider, the token usage, the finish reason and the tool
+names) and writes one span per model request and one per tool call.
+Nothing else from the trace is exported: no digest, no key id, no tool
+argument, no body reference, no prompt text. There is no switch that
+adds prompt bodies.
 
-Reference sources:
-
-- OpenTelemetry Python SDK / OTLP HTTP exporter public repo:
-  ``https://github.com/open-telemetry/opentelemetry-python``.
-- OpenTelemetry GenAI Semantic Conventions SIG (multi-agent
-  conventions covering tasks, actions, agent teams, memory, artifact
-  tracking):
-  ``https://github.com/open-telemetry/semantic-conventions``.
-- OpenHands SDK per-iteration tracing pattern:
-  ``https://github.com/All-Hands-AI/OpenHands``.
+A failed send is noted on stderr, masked and then cut, and the run
+carries on. Nothing is retried.
 """
 
 from __future__ import annotations
 
+import builtins
+import hashlib
 import json
+import os
+import sys
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
+
+from ract.trace import otel_genai as names
 
 if TYPE_CHECKING:
     from ract.trace.events import Event
 
 
 # ---------------------------------------------------------------------------
-# Attribute projection
-# ---------------------------------------------------------------------------
-
-
-def _flatten(value: Any) -> Any:
-    """Return an OTLP-safe attribute value.
-
-    OpenTelemetry accepts bool/int/float/str and homogeneous sequences
-    of the same. Any nested structure JSON-serialises to a single string
-    attribute so the span still carries the payload's shape without
-    inventing a private encoding.
-    """
-    if isinstance(value, (bool, int, float, str)):
-        return value
-    if isinstance(value, (list, tuple)):
-        # Homogeneous scalar sequences pass through; anything else is
-        # JSON-serialised for reviewer legibility.
-        scalar_types = (bool, int, float, str)
-        if all(isinstance(v, scalar_types) for v in value):
-            return list(value)
-        return json.dumps(list(value), sort_keys=True)
-    if isinstance(value, dict):
-        return json.dumps(value, sort_keys=True)
-    return json.dumps(value, sort_keys=True, default=str)
-
-
-def event_to_span_attributes(event: "Event") -> dict[str, Any]:
-    """Project an ``Event`` into OpenTelemetry span attributes.
-
-    Attribute keys live under the ``ract.*`` namespace so a collector
-    can distinguish RACT events from other emitters sharing the same
-    OTLP endpoint. Every payload field lands under ``ract.payload.*``.
-    """
-    attrs: dict[str, Any] = {
-        "ract.event.id": event.id.hex(),
-        "ract.event.kind": event.kind,
-        "ract.event.timestamp_ns": event.timestamp_ns,
-        "ract.event.hash": event.hash.hex(),
-        "ract.event.prev_hash": event.prev_hash.hex(),
-        "ract.run.id": event.run_id.hex(),
-    }
-    if event.step_id is not None:
-        attrs["ract.step.id"] = event.step_id.hex()
-    if event.parent_id is not None:
-        attrs["ract.event.parent_id"] = event.parent_id.hex()
-    for key, value in event.payload.items():
-        attrs[f"ract.payload.{key}"] = _flatten(value)
-    return attrs
-
-
-# ---------------------------------------------------------------------------
-# Exporter wrapper
+# The projection
 # ---------------------------------------------------------------------------
 
 
 @dataclass
-class OtlpExporter:
-    """Small wrapper over ``opentelemetry-sdk``'s OTLP-HTTP exporter.
+class Span:
+    """One exported span: the only fields that leave the trace."""
 
-    The wrapper is opt-in — construction is a no-op that only becomes
-    active after ``install`` is called with a live tracer provider. A
-    run with no endpoint configured never calls ``install`` and the
-    OTLP wire is never touched.
+    name: str
+    kind: int
+    trace_id: bytes
+    span_id: bytes
+    start_ns: int
+    end_ns: int
+    attributes: dict[str, Any]
+
+
+def _trace_id(run_id: Any) -> bytes:
+    raw = bytes(run_id) if isinstance(run_id, (bytes, bytearray)) else b""
+    if len(raw) == 16 and any(raw):
+        return raw
+    return hashlib.sha256(raw).digest()[:16]
+
+
+def _span_id(event_id: Any) -> bytes:
+    raw = bytes(event_id) if isinstance(event_id, (bytes, bytearray)) else b""
+    return hashlib.sha256(b"span\0" + raw).digest()[:8]
+
+
+class Projector:
+    """Turns events into spans, one event at a time.
+
+    A ``model.response`` answers the latest request still waiting, as
+    ``ract trace inspect`` pairs them; a ``tool.invocation.post`` ends
+    the latest ``tool.invocation.pre`` of the same tool. Every value
+    that is not exported is counted in :attr:`notes`.
+    """
+
+    def __init__(self) -> None:
+        self.notes: names.Notes = {}
+        self.requests = 0
+        self.tools = 0
+        self._waiting: list[Span] = []
+        self._tool_starts: dict[str, list[int]] = {}
+
+    def _note(self, text: str) -> None:
+        self.notes[text] = self.notes.get(text, 0) + 1
+
+    def _time(self, event: Any) -> int:
+        value = getattr(event, "timestamp_ns", None)
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            self._note("an event time that is not a count")
+            return 0
+        return value
+
+    def feed(self, event: Any) -> list[Span]:
+        """The spans this event completes (often none)."""
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        kind = str(event.kind)
+        if kind == "model.request":
+            attrs = names.request_attributes(payload, self.notes)
+            now = self._time(event)
+            self._waiting.append(
+                Span(
+                    name=names.span_name(attrs),
+                    kind=names.KIND_CLIENT,
+                    trace_id=_trace_id(event.run_id),
+                    span_id=_span_id(event.id),
+                    start_ns=now,
+                    end_ns=now,
+                    attributes=attrs,
+                )
+            )
+            self.requests += 1
+            return []
+        if kind == "model.response":
+            if not self._waiting:
+                self._note("a reply with no request")
+                return []
+            span = self._waiting.pop()
+            span.attributes.update(names.response_attributes(payload, self.notes))
+            span.end_ns = max(self._time(event), span.start_ns)
+            return [span]
+        if kind == "tool.invocation.pre":
+            tool = payload.get("tool_id")
+            key = tool if isinstance(tool, str) else ""
+            self._tool_starts.setdefault(key, []).append(self._time(event))
+            return []
+        if kind == "tool.invocation.post":
+            attrs = names.tool_attributes(payload, self.notes)
+            tool = payload.get("tool_id")
+            starts = self._tool_starts.get(tool if isinstance(tool, str) else "")
+            end = self._time(event)
+            start = min(starts.pop(), end) if starts else end
+            self.tools += 1
+            return [
+                Span(
+                    name=names.span_name(attrs),
+                    kind=names.KIND_INTERNAL,
+                    trace_id=_trace_id(event.run_id),
+                    span_id=_span_id(event.id),
+                    start_ns=start,
+                    end_ns=end,
+                    attributes=attrs,
+                )
+            ]
+        return []
+
+    def finish(self) -> list[Span]:
+        """The requests no reply answered, exported without reply attributes."""
+        left, self._waiting = self._waiting, []
+        for _ in left:
+            self._note("a request with no reply")
+        return left
+
+
+def event_to_span_attributes(event: "Event") -> dict[str, Any]:
+    """The attributes one event gives on its own: only the names in ``otel_genai``."""
+    payload = event.payload if isinstance(event.payload, dict) else {}
+    notes: names.Notes = {}
+    kind = str(event.kind)
+    if kind == "model.request":
+        return names.request_attributes(payload, notes)
+    if kind == "model.response":
+        return names.response_attributes(payload, notes)
+    if kind == "tool.invocation.post":
+        return names.tool_attributes(payload, notes)
+    return {}
+
+
+# ---------------------------------------------------------------------------
+# The local file
+# ---------------------------------------------------------------------------
+
+
+def _otlp_value(value: Any) -> dict[str, Any]:
+    if isinstance(value, int) and not isinstance(value, bool):
+        return {"intValue": str(value)}
+    if isinstance(value, list):
+        return {"arrayValue": {"values": [_otlp_value(v) for v in value]}}
+    return {"stringValue": str(value)}
+
+
+def _otlp_attributes(attrs: dict[str, Any]) -> list[dict[str, Any]]:
+    return [{"key": k, "value": _otlp_value(v)} for k, v in attrs.items()]
+
+
+def otlp_document(spans: list[Span]) -> dict[str, Any]:
+    """The OTLP JSON form of *spans*: a resource, a scope and the spans."""
+    return {
+        "resourceSpans": [
+            {
+                "resource": {
+                    "attributes": _otlp_attributes(
+                        {names.SERVICE_NAME_ATTRIBUTE: names.SERVICE_NAME}
+                    )
+                },
+                "scopeSpans": [
+                    {
+                        "scope": {"name": names.SCOPE_NAME},
+                        "spans": [
+                            {
+                                "traceId": s.trace_id.hex(),
+                                "spanId": s.span_id.hex(),
+                                "name": s.name,
+                                "kind": s.kind,
+                                "startTimeUnixNano": str(s.start_ns),
+                                "endTimeUnixNano": str(s.end_ns),
+                                "attributes": _otlp_attributes(s.attributes),
+                            }
+                            for s in spans
+                        ],
+                    }
+                ],
+            }
+        ]
+    }
+
+
+class ExportRefused(ValueError):
+    """The export file is not written: the reason is in the message."""
+
+
+def _drive_is_remote(drive: str) -> bool:
+    if os.name != "nt" or len(drive) != 2 or drive[1] != ":":
+        return False
+    import ctypes  # noqa: PLC0415
+
+    drive_remote = 4
+    kernel = getattr(ctypes, "windll", None)
+    if kernel is None:
+        return False
+    return bool(kernel.kernel32.GetDriveTypeW(drive + "\\") == drive_remote)
+
+
+def check_local_target(target: str) -> Path:
+    """*target* as a local file path to write, or :class:`ExportRefused`.
+
+    A network share is refused, because writing there sends the export to
+    another machine. A folder, or a link or junction, is refused too.
+    """
+    from ract.workspace_path import _is_link_or_junction  # noqa: PLC0415
+
+    network = (
+        f"{target} is a network path; the export writes a local file only, "
+        "so it is not written"
+    )
+    if target.startswith(("\\\\", "//")):
+        raise ExportRefused(network)
+    path = Path(target)
+    try:
+        resolved = path.resolve(strict=False)
+    except (OSError, RuntimeError) as exc:
+        raise ExportRefused(
+            f"{target} cannot be resolved ({type(exc).__name__}); not written"
+        ) from exc
+    shown = str(resolved)
+    if shown.startswith("\\\\?\\"):
+        shown = shown[4:]
+        if shown.upper().startswith("UNC\\"):
+            raise ExportRefused(network)
+    if shown.startswith(("\\\\", "//")) or _drive_is_remote(resolved.drive):
+        raise ExportRefused(network)
+    if _is_link_or_junction(path):
+        raise ExportRefused(f"{target} is a link or junction; not written")
+    if path.is_dir():
+        raise ExportRefused(f"{target} is a folder; not written")
+    return path
+
+
+@dataclass
+class ExportSummary:
+    spans: int
+    requests: int
+    tools: int
+    notes: dict[str, int]
+
+
+def export_otel_file(events: list[Any], target: Path) -> ExportSummary:
+    """Write the OTLP JSON export of *events* to *target*, whole or not at all."""
+    from ract.atomic_write import write_atomic  # noqa: PLC0415
+
+    projector = Projector()
+    spans: list[Span] = []
+    for event in events:
+        spans.extend(projector.feed(event))
+    spans.extend(projector.finish())
+    data = json.dumps(otlp_document(spans), indent=2, ensure_ascii=True) + "\n"
+    write_atomic(target, data.encode("ascii"))
+    return ExportSummary(
+        spans=len(spans),
+        requests=projector.requests,
+        tools=projector.tools,
+        notes=dict(projector.notes),
+    )
+
+
+# ---------------------------------------------------------------------------
+# The OTLP mirror
+# ---------------------------------------------------------------------------
+
+
+class OtlpEndpointRefused(ValueError):
+    """The endpoint is not an http or https URL with a host."""
+
+
+def _note(text: str) -> None:
+    """One line on stderr: the text masked whole, then cut."""
+    from ract import redaction  # noqa: PLC0415
+    from ract.trace.shown import shown_line  # noqa: PLC0415
+
+    builtins.print(
+        shown_line(f"[ract] OpenTelemetry export: {redaction.body(text, 200)}"),
+        file=sys.stderr,
+        flush=True,
+    )
+
+
+@dataclass
+class OtlpExporter:
+    """Mirror a run's spans to an OTLP/HTTP endpoint the caller names.
+
+    Construction checks the endpoint and makes no connection. After
+    :meth:`install`, each span goes to a batch that the OpenTelemetry SDK
+    sends on its own thread, as one protobuf request through
+    ``egress_ledger.client("otel")``: the ledger records it, and the
+    offline switch refuses it when the host is not this machine. A send
+    that fails is noted on stderr and not retried; the run carries on.
+
+    What is sent: the resource attribute ``service.name``, the scope name
+    ``ract.trace``, and for each span its name, kind, start and end time,
+    the attributes of :mod:`ract.trace.otel_genai`, and the trace and
+    span ids the SDK makes. The SDK's default resource and the
+    ``OTEL_RESOURCE_ATTRIBUTES`` variable are not used.
     """
 
     endpoint: str
     headers: dict[str, str] = field(default_factory=dict)
-    service_name: str = "ract"
+    service_name: str = names.SERVICE_NAME
+    timeout_s: float = 5.0
+    transport: Any = None
     _installed: bool = field(default=False, init=False, repr=False)
     _tracer: Any = field(default=None, init=False, repr=False)
+    _provider: Any = field(default=None, init=False, repr=False)
+    _client: Any = field(default=None, init=False, repr=False)
+    _projector: Projector = field(default_factory=Projector, init=False, repr=False)
+    _noted: set[str] = field(default_factory=set, init=False, repr=False)
+    _started: int = field(default=0, init=False, repr=False)
+    _handled: int = field(default=0, init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        from ract.trace.shown import shown_line  # noqa: PLC0415
+
+        parts = urlsplit(self.endpoint) if isinstance(self.endpoint, str) else None
+        try:
+            host = parts.hostname if parts is not None else None
+        except ValueError:
+            host = None
+        if parts is None or parts.scheme not in ("http", "https") or not host:
+            raise OtlpEndpointRefused(
+                "the OTLP endpoint is not an http or https URL with a host: "
+                + shown_line(self.endpoint, limit=120)
+            )
+        self._host = host
 
     def install(self) -> None:
-        """Attach a ``BatchSpanProcessor`` with an OTLP-HTTP exporter.
-
-        Imports are local so the module imports cleanly whether or not
-        OpenTelemetry is installed at test time; the runtime dep is
-        declared in ``pyproject.toml`` per ADR-0015.
-        """
+        """Make the SDK's tracer and batch; the global provider is left alone."""
         if self._installed:
             return
-        from opentelemetry import trace
-        from opentelemetry.exporter.otlp.proto.http.trace_exporter import (
-            OTLPSpanExporter,
+        from opentelemetry.exporter.otlp.proto.common.trace_encoder import (
+            encode_spans,
         )
         from opentelemetry.sdk.resources import Resource
         from opentelemetry.sdk.trace import TracerProvider
-        from opentelemetry.sdk.trace.export import BatchSpanProcessor
-
-        resource = Resource.create({"service.name": self.service_name})
-        provider = TracerProvider(resource=resource)
-        exporter = OTLPSpanExporter(
-            endpoint=self.endpoint, headers=self.headers or None
+        from opentelemetry.sdk.trace.export import (
+            BatchSpanProcessor,
+            SpanExporter,
+            SpanExportResult,
         )
-        provider.add_span_processor(BatchSpanProcessor(exporter))
-        # Only set the global provider if none is set (respect a host
-        # that already installed one; adding our processor to a fresh
-        # provider is safer than replacing an existing one).
-        current = trace.get_tracer_provider()
-        # opentelemetry's default is ``ProxyTracerProvider``; we replace
-        # it, but leave any real user-installed provider alone.
-        if type(current).__name__ == "ProxyTracerProvider":
-            trace.set_tracer_provider(provider)
-        self._tracer = trace.get_tracer("ract.trace")
+
+        owner = self
+
+        class _LedgerSpanExporter(SpanExporter):  # type: ignore[misc]
+            def export(self, spans: Any) -> Any:
+                body = encode_spans(spans).SerializeToString()
+                ok = owner._send(body, len(spans))
+                return SpanExportResult.SUCCESS if ok else SpanExportResult.FAILURE
+
+            def shutdown(self) -> None:
+                owner._close_client()
+
+            def force_flush(self, timeout_millis: int = 30000) -> bool:
+                return True
+
+        resource = Resource({names.SERVICE_NAME_ATTRIBUTE: self.service_name})
+        provider = TracerProvider(resource=resource)
+        provider.add_span_processor(BatchSpanProcessor(_LedgerSpanExporter()))
+        self._provider = provider
+        self._tracer = provider.get_tracer(names.SCOPE_NAME)
         self._installed = True
+
+    def _send(self, body: bytes, count: int) -> bool:
+        """One request, never retried; a failure is noted and returns False."""
+        from ract import egress_ledger  # noqa: PLC0415
+
+        self._handled += count
+        try:
+            if self._client is None:
+                self._client = egress_ledger.client(
+                    "otel", timeout=self.timeout_s, transport=self.transport
+                )
+            response = self._client.post(
+                self.endpoint,
+                content=body,
+                headers={**self.headers, "content-type": "application/x-protobuf"},
+            )
+        except Exception as exc:  # noqa: BLE001 -- noted; the run carries on
+            _note(
+                f"{count} spans were not delivered to {self._host}: "
+                f"{type(exc).__name__}: {exc}"
+            )
+            return False
+        if not 200 <= response.status_code < 300:
+            _note(
+                f"the endpoint {self._host} answered {response.status_code}; "
+                f"{count} spans were not delivered"
+            )
+            return False
+        return True
+
+    def _close_client(self) -> None:
+        client, self._client = self._client, None
+        if client is not None:
+            try:
+                client.close()
+            except Exception as exc:  # noqa: BLE001
+                _note(f"the connection did not close: {type(exc).__name__}: {exc}")
+
+    def _say_new_notes(self) -> None:
+        for text in self._projector.notes:
+            if text not in self._noted:
+                self._noted.add(text)
+                _note(f"not exported: {text}")
+
+    def _start(self, span: Span) -> None:
+        from opentelemetry.context import Context
+        from opentelemetry.trace import SpanKind
+
+        from ract import egress_scan  # noqa: PLC0415
+
+        attrs, counts = egress_scan.scan_payload(dict(span.attributes))
+        egress_scan.notify(counts, "the OpenTelemetry endpoint")
+        kind = SpanKind.CLIENT if span.kind == names.KIND_CLIENT else SpanKind.INTERNAL
+        # The name is made from the scanned values, so it carries nothing
+        # the scan took out.
+        made = self._tracer.start_span(
+            names.span_name(attrs),
+            context=Context(),
+            kind=kind,
+            attributes=attrs,
+            start_time=span.start_ns,
+        )
+        made.end(end_time=span.end_ns)
+        self._started += 1
 
     def as_sink(self) -> Any:
         """Return a sink callable suitable for ``JsonlEventWriter.add_mirror``."""
@@ -155,24 +475,56 @@ class OtlpExporter:
         return _sink
 
     def mirror(self, event: "Event") -> None:
-        """Emit one event as a short-lived span on the tracer provider."""
+        """Hand one event to the projection; a finished span goes to the batch.
+
+        Never raises: a span that cannot be made is noted and the run
+        carries on.
+        """
+        if not self._installed or self._tracer is None:
+            return
+        try:
+            for span in self._projector.feed(event):
+                self._start(span)
+        except Exception as exc:  # noqa: BLE001 -- noted; the run carries on
+            _note(f"a span was not made: {type(exc).__name__}: {exc}")
+        self._say_new_notes()
+
+    def flush(self, timeout_ms: int = 10000) -> bool:
+        """Send what the batch holds now; False when it did not finish in time."""
+        if self._provider is None:
+            return True
+        return bool(self._provider.force_flush(timeout_ms))
+
+    def shutdown(self, timeout_ms: int = 10000) -> bool:
+        """Send the requests no reply answered and the batch, then stop.
+
+        Returns False, with a note, when a span was made but never handed
+        to a send (the batch was full or the time ran out).
+        """
         if not self._installed:
-            return
-        if self._tracer is None:  # pragma: no cover — install path sets it
-            return
-        with self._tracer.start_as_current_span(event.kind) as span:
-            for key, value in event_to_span_attributes(event).items():
-                span.set_attribute(key, value)
+            return True
+        try:
+            for span in self._projector.finish():
+                self._start(span)
+        except Exception as exc:  # noqa: BLE001
+            _note(f"a span was not made: {type(exc).__name__}: {exc}")
+        self._say_new_notes()
+        flushed = self.flush(timeout_ms)
+        try:
+            self._provider.shutdown()
+        except Exception as exc:  # noqa: BLE001
+            _note(f"the batch did not stop: {type(exc).__name__}: {exc}")
+        self._installed = False
+        lost = self._started - self._handled
+        if lost > 0:
+            _note(f"{lost} spans were dropped before they were sent")
+        return flushed and lost <= 0
 
 
 def install_otlp_exporter(
     endpoint: str | None, headers: dict[str, str] | None = None
 ) -> OtlpExporter | None:
-    """Convenience factory used by the loop wiring.
-
-    Returns ``None`` when ``endpoint`` is ``None`` — the run then only
-    writes the JSONL log.
-    """
+    """An installed :class:`OtlpExporter`, or ``None`` when no endpoint is given."""
     if not endpoint:
         return None
     exporter = OtlpExporter(endpoint=endpoint, headers=headers or {})
@@ -181,9 +533,17 @@ def install_otlp_exporter(
 
 
 __all__ = [
+    "ExportRefused",
+    "ExportSummary",
+    "OtlpEndpointRefused",
     "OtlpExporter",
+    "Projector",
+    "Span",
+    "check_local_target",
     "event_to_span_attributes",
+    "export_otel_file",
     "install_otlp_exporter",
+    "otlp_document",
 ]
 
 

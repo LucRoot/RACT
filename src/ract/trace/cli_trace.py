@@ -733,6 +733,64 @@ def cmd_inspect(args: argparse.Namespace) -> int:
     )
 
 
+def cmd_export(args: argparse.Namespace) -> int:
+    """``ract trace export <run> --otel <file>``.
+
+    Writes the OTLP JSON export to a local file and opens no connection.
+    Exit codes: 0 written; 1 the trace holds no event or the file could
+    not be written; 2 the trace or the file path is refused.
+    """
+    from ract import redaction  # noqa: PLC0415
+    from ract.trace.otel import (  # noqa: PLC0415
+        ExportRefused,
+        check_local_target,
+        export_otel_file,
+    )
+
+    try:
+        target = check_local_target(args.otel)
+    except ExportRefused as exc:
+        print(f"[ract] {exc}", file=sys.stderr)
+        return 2
+    log_path = _run_events_path(args.runs_root, args.run_id)
+    if not log_path.is_file():
+        print(f"[ract] no trace found for {args.run_id}", file=sys.stderr)
+        return 2
+    events = _load_events(log_path)
+    if not events:
+        print(f"[ract] trace empty: {log_path} holds no event", file=sys.stderr)
+        return 1
+    # Only a trace whose hash chain holds is exported (the tamper check
+    # of EventReader.load, on the events already read).
+    from ract.trace.events import EventChain  # noqa: PLC0415
+
+    try:
+        chain = EventChain(run_id=events[0].run_id)
+        for event in events:
+            chain.append(event)
+    except (ChainBrokenError, ValueError) as exc:
+        print(
+            f"[ract] trace unreadable: {log_path}: {type(exc).__name__}; "
+            "its hash chain does not hold, so nothing is exported",
+            file=sys.stderr,
+        )
+        return 2
+    try:
+        summary = export_otel_file(events, target)
+    except OSError as exc:
+        reason = redaction.body(f"{type(exc).__name__}: {exc}", 200)
+        print(f"[ract] the export is not written: {reason}", file=sys.stderr)
+        return 1
+    for text, count in summary.notes.items():
+        print(f"[ract] not exported ({count}): {text}", file=sys.stderr)
+    print(f"[ract] wrote {summary.spans} spans to {target}")
+    print(f"  model requests: {summary.requests}")
+    print(f"  tool calls: {summary.tools}")
+    print("  fields: model, provider, token usage,")
+    print("  finish reason, tool names")
+    return 0
+
+
 # ---------------------------------------------------------------------------
 # Top-level dispatch
 # ---------------------------------------------------------------------------
@@ -747,7 +805,8 @@ def _trace_command(argv: list[str]) -> int:
             "trace to events.jsonl under runs/ in the user state folder; a run "
             "id finds it there, then under evals/runs/<run_id>/, and a path to "
             "an events file or a run folder is read as given. The verbs replay, "
-            "fork, diff, verify, repair and convert it to regression tests."
+            "fork, diff, verify, repair and export it, and convert it to "
+            "regression tests."
         ),
     )
     parser.add_argument(
@@ -853,7 +912,31 @@ def _trace_command(argv: list[str]) -> int:
     )
     inspect_parser.add_argument("--json", action="store_true", dest="json_output")
 
+    export_parser = subparsers.add_parser(
+        "export",
+        help=(
+            "Write a run's model requests and tool calls to a local "
+            "OpenTelemetry JSON file. No network."
+        ),
+        description=(
+            "Write one span per model request (model, provider, token "
+            "usage, finish reason) and one per tool call (tool name) to a "
+            "local file in the OTLP JSON form. Nothing else from the trace "
+            "is written: no digest, no tool argument, no prompt text. No "
+            "connection is made, and a network path is refused."
+        ),
+    )
+    export_parser.add_argument("run_id")
+    export_parser.add_argument(
+        "--otel",
+        required=True,
+        metavar="FILE",
+        help="the local file to write, in the OTLP JSON form",
+    )
+
     parsed = parser.parse_args(argv)
+    if parsed.verb == "export":
+        return cmd_export(parsed)
     if parsed.verb == "inspect":
         return cmd_inspect(parsed)
     if parsed.verb == "replay":
@@ -874,6 +957,7 @@ def _trace_command(argv: list[str]) -> int:
 __all__ = [
     "_trace_command",
     "cmd_diff",
+    "cmd_export",
     "cmd_fork",
     "cmd_replay",
     "cmd_repair",

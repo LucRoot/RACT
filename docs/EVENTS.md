@@ -1126,8 +1126,9 @@ sent, RACT's own and those of configured MCP servers; it confirms a guess
 at which tools, with which descriptions, a request offered. No field of
 these events is signed or checked away from this machine: `ract verify
 --run`, `ract trace inspect`, `ract trace diff` and the model-request hooks
-read them here, and `ract mcp serve` and the OpenTelemetry exporter pass
-them on as recorded.
+read them here, and `ract mcp serve` passes them on as recorded. The
+OpenTelemetry export sends none of them (see "OpenTelemetry export"
+below).
 
 The key is 32 random bytes kept in the user state folder under
 `keys/<project digest>/trace/items.key`, where `<project digest>` is the
@@ -1704,6 +1705,64 @@ one of `VALID` / `INVALID` / `TORN_TAIL` / `TAMPERED`),
 `verified_offset` (int).
 
 <!-- audit round 2 seam 1 (documented 8 kinds already in the Literal: reversal.suspicious, investigator.report, plan.rewritten, plan.risk_assessed, sidecar.header.legacy_fallback, trace.torn_tail_detected, trace.incremental_verify_resumed, trace.verify_completed) -->
+
+## OpenTelemetry export
+
+No new kind and no schema change: the export reads the trace and
+writes nothing to it. `ract trace export <run> --otel <file>` writes a
+local file in the OTLP JSON form. It opens no connection, and a file
+on a network share (a `\\host\share` or `//host/share` path, or on
+Windows a mapped network drive) is refused. Only a trace whose hash
+chain holds is exported; a broken chain, an empty trace, a folder or a
+link as the file are refused in words.
+
+The attribute names live in one module, `src/ract/trace/otel_genai.py`,
+because the generative-AI convention is still in development. These
+fields, and only these, are written:
+
+- the resource attribute `service.name`, always `ract`;
+- the scope name `ract.trace`;
+- for each span: `traceId` (the run id), `spanId` (from a hash of the
+  event id), `name`, `kind`, `startTimeUnixNano`, `endTimeUnixNano`
+  and `attributes`.
+
+One span per `model.request`, kind client (3), named `chat <model>`,
+from the request to the reply that answers it (the latest request
+still waiting, as `ract trace inspect` pairs them):
+
+| Attribute | From |
+|---|---|
+| `gen_ai.operation.name` | always `chat` |
+| `gen_ai.provider.name` | `model.request` `provider` |
+| `gen_ai.request.model` | `model.request` `model` |
+| `gen_ai.response.finish_reasons` | `model.response` `finish_reason`, as a list of one |
+| `gen_ai.usage.input_tokens` | `model.response` `usage.input_tokens` |
+| `gen_ai.usage.output_tokens` | `model.response` `usage.output_tokens` |
+
+The two counts are written only when `usage.reported` is true; an
+unreported count is left out, never written as zero.
+
+One span per `tool.invocation.post`, kind internal (1), named
+`execute_tool <tool>`, from the latest `tool.invocation.pre` of the
+same tool:
+
+| Attribute | From |
+|---|---|
+| `gen_ai.operation.name` | always `execute_tool` |
+| `gen_ai.tool.name` | `tool.invocation.post` `tool_id` |
+
+Nothing else from the trace is written: no digest, no key id, no
+`args_repr` or other tool argument, no body reference, no purpose, no
+other event. Prompt bodies are never exported, and no switch adds them.
+A value of the wrong type, a count below zero or a text over 256
+characters is left out, and the command says so on stderr
+(`not exported (<count>): <what>`), as it does for a reply with no
+request and a request with no reply.
+
+`OtlpExporter` in `src/ract/trace/otel.py` sends the same attributes to
+an OTLP/HTTP endpoint, as protobuf. Nothing in RACT installs it: no
+`ract.yaml` key and no flag names an endpoint. When a caller installs
+it, every request goes through the egress ledger (EGRESS.md).
 
 ## Stage to event kind
 

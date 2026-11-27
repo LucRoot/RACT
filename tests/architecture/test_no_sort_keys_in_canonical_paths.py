@@ -58,15 +58,9 @@ _ALLOWLIST: dict[str, str] = {
         "snapshot_digest_of at line 156 uses dumps_jcs"
     ),
     "antilazy/testintegrity.py": "indent=2 human report -- not hashed downstream",
-    # Trace CLI + OTEL export: report artifacts and OTLP export
-    # formatter; the on-disk trace line uses dumps_jcs via
-    # ``JsonlEventWriter._write_line`` (canonical bytes surface).
+    # Trace CLI: report artifacts; the on-disk trace line uses dumps_jcs
+    # via ``JsonlEventWriter._write_line`` (canonical bytes surface).
     "trace/cli_trace.py": "indent=2 test/inspection artifacts",
-    "trace/otel.py": (
-        "OTLP attribute serialisation with default=str for "
-        "cross-language export -- OTLP attribute values must fit "
-        "an OTel string field, this is not a hash-input surface"
-    ),
     # Provenance + report writers: indent=2 for human review; the
     # signed knot canonical bytes route through dumps_jcs in rootknot.py.
     "core/provenance.py": (

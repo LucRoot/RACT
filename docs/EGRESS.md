@@ -22,7 +22,7 @@ the newest rotation is kept.
 
 A record holds the time, the process id, the purpose (`plan`, `step 2`,
 `health`, or the kind when nothing more specific applies), the kind
-(`model`, `mcp`, `web_search`, `github`, `marketplace`, `verifier`), the destination
+(`model`, `mcp`, `web_search`, `github`, `marketplace`, `verifier`, `otel`), the destination
 host and port (never a user name or password from the URL), the HTTP status
 or the error class, the time taken, the bytes sent and received, and the
 input and output tokens when the provider reported them, and which run,
@@ -81,6 +81,35 @@ so its requests have no ledger record. Both are in the run's trace:
 The trace keeps the size of the reply, never the arguments, a digest
 of them, or the result.
 
+## OpenTelemetry
+
+`ract trace export <run> --otel <file>` writes a local file and makes
+no request. A path on a network share (`\\host\share`, `//host/share`,
+or on Windows a mapped network drive) is refused, because writing
+there would send the export to another machine.
+
+`OtlpExporter` (`src/ract/trace/otel.py`) sends a run's spans to an
+OTLP/HTTP endpoint. It is opt-in and off: nothing in RACT installs it,
+and no `ract.yaml` key or flag names an endpoint. A caller that
+installs it names the endpoint itself. Each send is one protobuf POST
+through the ledger's client, kind `otel`, recorded like any other
+request; with the offline switch on, a send to a host that is not this
+machine is refused and recorded as `refused_no_network`. The attribute
+values are scanned before they are sent.
+
+A send carries the resource attribute `service.name`, the scope name
+`ract.trace`, and for each span its name, kind, start and end time,
+the trace and span ids the OpenTelemetry SDK makes, and the attributes
+listed in EVENTS.md ("OpenTelemetry export"): the model, the provider,
+the token counts, the finish reason and the tool name. It never
+carries a prompt body, a tool argument, a result or a digest. Headers
+the caller gives are sent and never recorded.
+
+A send that fails, is refused or gets a status that is not 2xx is
+noted on stderr (`[ract] OpenTelemetry export: ...`), masked and then
+cut, and the run carries on. Nothing is retried. Spans made but never
+handed to a send are counted in a note when the exporter shuts down.
+
 ## Every outbound site
 
 All network requests go through one httpx client factory
@@ -97,6 +126,7 @@ and does not call `gh`.
 | MCP server over stdio | the same, to a local process | yes | as above |
 | GitHub release notes | the release body | yes | `ract release create` |
 | GitHub release assets | whole files | a text asset holding a secret-shaped value is refused | `ract release create --asset` |
+| OTLP/HTTP endpoint (`OtlpExporter`) | span names, times and the attributes above | yes, every attribute value | only a caller that installs it; nothing in RACT does |
 
 ## Exempt sites
 
