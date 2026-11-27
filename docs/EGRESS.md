@@ -86,7 +86,10 @@ of them, or the result.
 `ract trace export <run> --otel <file>` writes a local file and makes
 no request. A path on a network share (`\\host\share`, `//host/share`,
 or on Windows a mapped network drive) is refused, because writing
-there would send the export to another machine.
+there would send the export to another machine; device and long paths,
+reserved device names and the other refusals are listed in EVENTS.md
+("OpenTelemetry export"). Its attribute values go through the same
+secret scan as a request, and each redaction is named in its notes.
 
 `OtlpExporter` (`src/ract/trace/otel.py`) sends a run's spans to an
 OTLP/HTTP endpoint. It is opt-in and off: nothing in RACT installs it,
@@ -107,8 +110,11 @@ the caller gives are sent and never recorded.
 
 A send that fails, is refused or gets a status that is not 2xx is
 noted on stderr (`[ract] OpenTelemetry export: ...`), masked and then
-cut, and the run carries on. Nothing is retried. Spans made but never
-handed to a send are counted in a note when the exporter shuts down.
+cut, and the run carries on. Nothing is retried. When the exporter
+shuts down it counts the spans the endpoint took (`delivered`); it
+returns false, with a note of how many of the spans made were
+delivered, when any send failed or was refused or a span was made but
+never handed to a send.
 
 ## Every outbound site
 

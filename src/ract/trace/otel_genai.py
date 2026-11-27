@@ -15,7 +15,9 @@ Only these are read from the trace:
 
 A value of the wrong type, a count below zero, or a text longer than
 :data:`TEXT_LIMIT` characters is not exported, and the reason is added
-to the caller's notes. Nothing else in the trace is read: no digest, no
+to the caller's notes. In a text that is exported, each C0 or C1 control
+character and each bidirectional control is replaced by U+FFFD, and that
+is noted too. Nothing else in the trace is read: no digest, no
 key id, no tool argument, no body reference and no prompt text.
 """
 
@@ -78,7 +80,26 @@ def _text(payload: dict[str, Any], field: str, kind: str, notes: Notes) -> str |
     if len(value) > TEXT_LIMIT:
         _note(notes, f"{kind} {field}: longer than {TEXT_LIMIT} characters")
         return None
-    return value
+    cleaned = clean_text(value)
+    if cleaned != value:
+        _note(notes, f"{kind} {field}: control characters replaced")
+    return cleaned
+
+
+# C0 and C1 control characters, and the bidirectional controls, are
+# replaced in every exported text: a viewer must not act on them.
+_UNSAFE = frozenset(
+    [*range(0x00, 0x20), *range(0x7F, 0xA0)]
+    + [0x061C, 0x200E, 0x200F, *range(0x202A, 0x202F), *range(0x2066, 0x206A)]
+)
+REPLACEMENT = "�"
+
+
+def clean_text(text: str) -> str:
+    """*text* with every control character replaced by U+FFFD."""
+    if not any(ord(c) in _UNSAFE for c in text):
+        return text
+    return "".join(REPLACEMENT if ord(c) in _UNSAFE else c for c in text)
 
 
 def _count(usage: dict[str, Any], field: str, notes: Notes) -> int | None:
@@ -164,6 +185,7 @@ __all__ = [
     "SERVICE_NAME_ATTRIBUTE",
     "TEXT_LIMIT",
     "TOOL_NAME",
+    "clean_text",
     "request_attributes",
     "response_attributes",
     "span_name",

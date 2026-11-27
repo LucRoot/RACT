@@ -747,19 +747,59 @@ def cmd_export(args: argparse.Namespace) -> int:
         export_otel_file,
     )
 
-    try:
-        target = check_local_target(args.otel)
-    except ExportRefused as exc:
-        print(f"[ract] {exc}", file=sys.stderr)
-        return 2
+    from ract.core.keys import _default_state_dir  # noqa: PLC0415
+    from ract.policy import config_dir  # noqa: PLC0415
+    from ract.trace.writer import TraceDocumentRefused, read_trace_document  # noqa: PLC0415
+
     log_path = _run_events_path(args.runs_root, args.run_id)
     if not log_path.is_file():
         print(f"[ract] no trace found for {args.run_id}", file=sys.stderr)
         return 2
-    events = _load_events(log_path)
+    here = Path.cwd().resolve()
+    workspace = next(
+        (
+            p
+            for p in (here, *here.parents)
+            if (p / "ract.yaml").is_file() or (p / ".git").exists()
+        ),
+        None,
+    )
+    protected = [
+        ("runs root", args.runs_root),
+        ("user state folder", _default_state_dir()),
+        ("user config folder", config_dir()),
+    ]
+    if workspace is not None:
+        protected.append(("workspace", workspace))
+    try:
+        target = check_local_target(args.otel, source=log_path, protected=protected)
+    except ExportRefused as exc:
+        print(f"[ract] {exc}", file=sys.stderr)
+        return 2
+    try:
+        document = read_trace_document(log_path)
+    except (TraceDocumentRefused, OSError, ValueError) as exc:
+        print(
+            f"[ract] trace unreadable: {log_path}: {type(exc).__name__}",
+            file=sys.stderr,
+        )
+        return 2
+    if document.refusal_count:
+        print(
+            f"[ract] trace unreadable: {log_path}: {document.refusal_count} "
+            "line(s) refused, so nothing is exported",
+            file=sys.stderr,
+        )
+        return 2
+    events = list(document.events)
     if not events:
         print(f"[ract] trace empty: {log_path} holds no event", file=sys.stderr)
         return 1
+    notes: dict[str, int] = {}
+    if document.torn_tail:
+        # The loader drops a torn last line; the export says so in its notes.
+        reason = redaction.body(str(document.torn_reason or "torn write"), 120)
+        notes[f"a torn last line was dropped ({reason})"] = 1
     # Only a trace whose hash chain holds is exported (the tamper check
     # of EventReader.load, on the events already read).
     from ract.trace.events import EventChain  # noqa: PLC0415
@@ -776,13 +816,23 @@ def cmd_export(args: argparse.Namespace) -> int:
         )
         return 2
     try:
-        summary = export_otel_file(events, target)
+        summary = export_otel_file(events, target, notes)
+    except ExportRefused as exc:
+        print(f"[ract] {exc}", file=sys.stderr)
+        return 2
     except OSError as exc:
         reason = redaction.body(f"{type(exc).__name__}: {exc}", 200)
         print(f"[ract] the export is not written: {reason}", file=sys.stderr)
         return 1
     for text, count in summary.notes.items():
         print(f"[ract] not exported ({count}): {text}", file=sys.stderr)
+    if str(events[-1].kind) not in ("run.completed", "run.aborted"):
+        # A clean cut at an event boundary still verifies; without an
+        # anchor this is all the export can say.
+        print(
+            "[ract] the trace ends without a run end event; it may be cut",
+            file=sys.stderr,
+        )
     print(f"[ract] wrote {summary.spans} spans to {target}")
     print(f"  model requests: {summary.requests}")
     print(f"  tool calls: {summary.tools}")

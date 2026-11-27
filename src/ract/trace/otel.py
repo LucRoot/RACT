@@ -28,7 +28,9 @@ import builtins
 import hashlib
 import json
 import os
+import secrets
 import sys
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -58,16 +60,30 @@ class Span:
     attributes: dict[str, Any]
 
 
-def _trace_id(run_id: Any) -> bytes:
-    raw = bytes(run_id) if isinstance(run_id, (bytes, bytearray)) else b""
-    if len(raw) == 16 and any(raw):
-        return raw
-    return hashlib.sha256(raw).digest()[:16]
+def _new_trace_id() -> bytes:
+    """16 random bytes, never all zero: one per export, not the run id."""
+    while True:
+        raw = secrets.token_bytes(16)
+        if any(raw):
+            return raw
 
 
-def _span_id(event_id: Any) -> bytes:
-    raw = bytes(event_id) if isinstance(event_id, (bytes, bytearray)) else b""
-    return hashlib.sha256(b"span\0" + raw).digest()[:8]
+def scrub(span: Span, notes: names.Notes) -> Span:
+    """Run the egress secret scan over the span's attributes, then name it.
+
+    Each redaction is counted in *notes* by the name of its pattern, and
+    the span name is made again from the scanned values, so it carries
+    nothing the scan took out.
+    """
+    from ract import egress_scan  # noqa: PLC0415
+
+    attrs, counts = egress_scan.scan_payload(dict(span.attributes))
+    for pattern, count in counts.items():
+        text = f"a secret-shaped value was redacted ({pattern})"
+        notes[text] = notes.get(text, 0) + count
+    span.attributes = attrs
+    span.name = names.clean_text(names.span_name(attrs))
+    return span
 
 
 class Projector:
@@ -77,9 +93,14 @@ class Projector:
     ``ract trace inspect`` pairs them; a ``tool.invocation.post`` ends
     the latest ``tool.invocation.pre`` of the same tool. Every value
     that is not exported is counted in :attr:`notes`.
+
+    The trace id is random, one per projector (one per export), and does
+    not carry the run id. Each span id is a hash of that trace id and the
+    event id, so two exports of one run share no id.
     """
 
     def __init__(self) -> None:
+        self.trace_id = _new_trace_id()
         self.notes: names.Notes = {}
         self.requests = 0
         self.tools = 0
@@ -88,6 +109,11 @@ class Projector:
 
     def _note(self, text: str) -> None:
         self.notes[text] = self.notes.get(text, 0) + 1
+
+    def _span_id(self, event_id: Any) -> bytes:
+        raw = bytes(event_id) if isinstance(event_id, (bytes, bytearray)) else b""
+        digest = hashlib.sha256(b"span\0" + self.trace_id + raw).digest()
+        return digest[:8] if any(digest[:8]) else b"\0" * 7 + b"\1"
 
     def _time(self, event: Any) -> int:
         value = getattr(event, "timestamp_ns", None)
@@ -107,8 +133,8 @@ class Projector:
                 Span(
                     name=names.span_name(attrs),
                     kind=names.KIND_CLIENT,
-                    trace_id=_trace_id(event.run_id),
-                    span_id=_span_id(event.id),
+                    trace_id=self.trace_id,
+                    span_id=self._span_id(event.id),
                     start_ns=now,
                     end_ns=now,
                     attributes=attrs,
@@ -140,8 +166,8 @@ class Projector:
                 Span(
                     name=names.span_name(attrs),
                     kind=names.KIND_INTERNAL,
-                    trace_id=_trace_id(event.run_id),
-                    span_id=_span_id(event.id),
+                    trace_id=self.trace_id,
+                    span_id=self._span_id(event.id),
                     start_ns=start,
                     end_ns=end,
                     attributes=attrs,
@@ -236,39 +262,159 @@ def _drive_is_remote(drive: str) -> bool:
     return bool(kernel.kernel32.GetDriveTypeW(drive + "\\") == drive_remote)
 
 
-def check_local_target(target: str) -> Path:
-    """*target* as a local file path to write, or :class:`ExportRefused`.
+_RESERVED_NAMES = frozenset(
+    {"CON", "PRN", "AUX", "NUL"}
+    | {f"COM{n}" for n in range(1, 10)}
+    | {f"LPT{n}" for n in range(1, 10)}
+)
 
-    A network share is refused, because writing there sends the export to
-    another machine. A folder, or a link or junction, is refused too.
+
+def _is_reserved(part: str) -> bool:
+    """A Windows device name, with any extension (``nul.json``, ``COM1.txt``)."""
+    stem = part.split(".", 1)[0].rstrip(" ").upper()
+    return stem in _RESERVED_NAMES
+
+
+def _same_or_inside(path: str, root: str) -> bool:
+    a, b = os.path.normcase(path), os.path.normcase(root).rstrip("\\/")
+    return a == b or a.startswith(b + os.sep) or a.startswith(b + "/")
+
+
+def check_local_target(
+    target: str,
+    *,
+    source: Path | None = None,
+    protected: list[tuple[str, Path]] | None = None,
+) -> Path:
+    """*target* as a new local file to write, or :class:`ExportRefused`.
+
+    Refused, each with its own reason: a NUL character; a device or long
+    path (``\\\\?\\``, ``\\\\.\\``); a network share, because writing there
+    sends the export to another machine; a path relative to a drive or to
+    the root of the current drive; a reserved device name (CON, PRN, AUX,
+    NUL, COM1 to COM9, LPT1 to LPT9, with any extension); the trace being
+    read (*source*); a path inside one of the *protected* folders; a link
+    or junction; a folder; a file that already exists; and a parent
+    folder that does not exist (it is never made).
     """
+    from pathlib import PureWindowsPath  # noqa: PLC0415
+
     from ract.workspace_path import _is_link_or_junction  # noqa: PLC0415
 
+    shown = names.clean_text(target)
+    if "\0" in target:
+        raise ExportRefused("the file name holds a NUL character; not written")
+    lowered = target.replace("/", "\\")
+    if lowered.startswith(("\\\\?\\", "\\\\.\\")):
+        raise ExportRefused(
+            f"{shown} is a device or long path (\\\\?\\ or \\\\.\\); not written"
+        )
     network = (
-        f"{target} is a network path; the export writes a local file only, "
+        f"{shown} is a network path; the export writes a local file only, "
         "so it is not written"
     )
-    if target.startswith(("\\\\", "//")):
+    if lowered.startswith("\\\\"):
         raise ExportRefused(network)
+    windows = PureWindowsPath(target)
+    if bool(windows.root) != bool(windows.drive) and (
+        os.name == "nt" or target.startswith("\\") or windows.drive
+    ):
+        raise ExportRefused(
+            f"{shown} is relative to a drive or to the root of the current "
+            "drive; give a full path, or one relative to this folder; not written"
+        )
+    # On Windows any part of the path may name a device; elsewhere only
+    # the file name is checked, so the file stays portable.
+    parts = [p for p in windows.parts if p != windows.anchor]
+    checked = parts if os.name == "nt" else parts[-1:]
+    if any(_is_reserved(part) for part in checked):
+        raise ExportRefused(f"{shown} uses a reserved device name; not written")
     path = Path(target)
     try:
         resolved = path.resolve(strict=False)
-    except (OSError, RuntimeError) as exc:
+    except (OSError, RuntimeError, ValueError) as exc:
         raise ExportRefused(
-            f"{target} cannot be resolved ({type(exc).__name__}); not written"
+            f"{shown} cannot be resolved ({type(exc).__name__}); not written"
         ) from exc
-    shown = str(resolved)
-    if shown.startswith("\\\\?\\"):
-        shown = shown[4:]
-        if shown.upper().startswith("UNC\\"):
+    text = str(resolved)
+    if text.startswith("\\\\?\\"):
+        text = text[4:]
+        if text.upper().startswith("UNC\\"):
             raise ExportRefused(network)
-    if shown.startswith(("\\\\", "//")) or _drive_is_remote(resolved.drive):
+    if text.startswith(("\\\\", "//")) or _drive_is_remote(resolved.drive):
         raise ExportRefused(network)
+    if source is not None:
+        try:
+            same = os.path.lexists(path) and os.path.samefile(path, source)
+        except OSError:
+            same = False
+        if same or _same_or_inside(text, str(Path(source).resolve(strict=False))):
+            raise ExportRefused(f"{shown} is the trace being read; not written")
+    for label, root in protected or []:
+        try:
+            root_text = str(Path(root).resolve(strict=False))
+        except (OSError, RuntimeError, ValueError):
+            root_text = os.path.abspath(root)
+        if _same_or_inside(text, root_text):
+            raise ExportRefused(
+                f"{shown} is inside the {label} ({root_text}); not written"
+            )
     if _is_link_or_junction(path):
-        raise ExportRefused(f"{target} is a link or junction; not written")
+        raise ExportRefused(f"{shown} is a link or junction; not written")
     if path.is_dir():
-        raise ExportRefused(f"{target} is a folder; not written")
+        raise ExportRefused(f"{shown} is a folder; not written")
+    if os.path.lexists(path):
+        raise ExportRefused(
+            f"{shown} already exists; the export does not replace a file, "
+            "so remove it first"
+        )
+    if not resolved.parent.is_dir():
+        raise ExportRefused(
+            f"the folder {resolved.parent} does not exist; it is not made, "
+            "so the export is not written"
+        )
     return path
+
+
+def _write_new(target: Path, data: bytes) -> None:
+    """Write *data* as a new file at *target*; an existing file is never replaced.
+
+    The bytes go to a temporary file in the same folder, which is then
+    linked into place (a link fails when the name is taken). Where a
+    hard link cannot be made, the file is created with exclusive create.
+    """
+    exists = ExportRefused(
+        f"{target} already exists; the export does not replace a file, "
+        "so remove it first"
+    )
+    handle, temp_name = tempfile.mkstemp(
+        prefix=f".{target.name}.", suffix=".ract-tmp", dir=target.parent
+    )
+    temp = Path(temp_name)
+    try:
+        with os.fdopen(handle, "wb") as out:
+            out.write(data)
+            out.flush()
+            os.fsync(out.fileno())
+        try:
+            os.link(temp, target)
+        except FileExistsError as exc:
+            raise exists from exc
+        except OSError:
+            try:
+                with open(target, "xb") as out:
+                    out.write(data)
+                    out.flush()
+                    os.fsync(out.fileno())
+            except FileExistsError as exc:
+                raise exists from exc
+    finally:
+        try:
+            temp.unlink(missing_ok=True)
+        except OSError as exc:
+            builtins.print(
+                f"[ract] the temporary file {temp} stays: {exc}", file=sys.stderr
+            )
 
 
 @dataclass
@@ -279,17 +425,24 @@ class ExportSummary:
     notes: dict[str, int]
 
 
-def export_otel_file(events: list[Any], target: Path) -> ExportSummary:
-    """Write the OTLP JSON export of *events* to *target*, whole or not at all."""
-    from ract.atomic_write import write_atomic  # noqa: PLC0415
+def export_otel_file(
+    events: list[Any], target: Path, notes: names.Notes | None = None
+) -> ExportSummary:
+    """Write the OTLP JSON export of *events* to *target* as a new file.
 
+    *notes* are the caller's own notes (a dropped torn tail, say); they
+    come first in the summary's notes.
+    """
     projector = Projector()
+    if notes:
+        projector.notes.update(notes)
     spans: list[Span] = []
     for event in events:
         spans.extend(projector.feed(event))
     spans.extend(projector.finish())
+    spans = [scrub(span, projector.notes) for span in spans]
     data = json.dumps(otlp_document(spans), indent=2, ensure_ascii=True) + "\n"
-    write_atomic(target, data.encode("ascii"))
+    _write_new(target, data.encode("ascii"))
     return ExportSummary(
         spans=len(spans),
         requests=projector.requests,
@@ -350,6 +503,10 @@ class OtlpExporter:
     _noted: set[str] = field(default_factory=set, init=False, repr=False)
     _started: int = field(default=0, init=False, repr=False)
     _handled: int = field(default=0, init=False, repr=False)
+    # Spans the endpoint took (a 2xx answer), and sends that failed or were
+    # refused; shutdown() reports both.
+    delivered: int = field(default=0, init=False)
+    failed_sends: int = field(default=0, init=False)
 
     def __post_init__(self) -> None:
         from ract.trace.shown import shown_line  # noqa: PLC0415
@@ -418,17 +575,20 @@ class OtlpExporter:
                 headers={**self.headers, "content-type": "application/x-protobuf"},
             )
         except Exception as exc:  # noqa: BLE001 -- noted; the run carries on
+            self.failed_sends += 1
             _note(
                 f"{count} spans were not delivered to {self._host}: "
                 f"{type(exc).__name__}: {exc}"
             )
             return False
         if not 200 <= response.status_code < 300:
+            self.failed_sends += 1
             _note(
                 f"the endpoint {self._host} answered {response.status_code}; "
                 f"{count} spans were not delivered"
             )
             return False
+        self.delivered += count
         return True
 
     def _close_client(self) -> None:
@@ -449,18 +609,13 @@ class OtlpExporter:
         from opentelemetry.context import Context
         from opentelemetry.trace import SpanKind
 
-        from ract import egress_scan  # noqa: PLC0415
-
-        attrs, counts = egress_scan.scan_payload(dict(span.attributes))
-        egress_scan.notify(counts, "the OpenTelemetry endpoint")
+        span = scrub(span, self._projector.notes)
         kind = SpanKind.CLIENT if span.kind == names.KIND_CLIENT else SpanKind.INTERNAL
-        # The name is made from the scanned values, so it carries nothing
-        # the scan took out.
         made = self._tracer.start_span(
-            names.span_name(attrs),
+            span.name,
             context=Context(),
             kind=kind,
-            attributes=attrs,
+            attributes=span.attributes,
             start_time=span.start_ns,
         )
         made.end(end_time=span.end_ns)
@@ -498,8 +653,11 @@ class OtlpExporter:
     def shutdown(self, timeout_ms: int = 10000) -> bool:
         """Send the requests no reply answered and the batch, then stop.
 
-        Returns False, with a note, when a span was made but never handed
-        to a send (the batch was full or the time ran out).
+        Returns True only when every span made was delivered: False when
+        a send failed or was refused, or a span was made but never handed
+        to a send (the batch was full or the time ran out). Either way a
+        note says how many of the spans made were delivered, and
+        :attr:`delivered` holds the count.
         """
         if not self._installed:
             return True
@@ -518,7 +676,10 @@ class OtlpExporter:
         lost = self._started - self._handled
         if lost > 0:
             _note(f"{lost} spans were dropped before they were sent")
-        return flushed and lost <= 0
+        ok = flushed and lost <= 0 and self.failed_sends == 0
+        if not ok:
+            _note(f"{self.delivered} of {self._started} spans were delivered")
+        return ok
 
 
 def install_otlp_exporter(

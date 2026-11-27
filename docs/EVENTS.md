@@ -1710,11 +1710,28 @@ one of `VALID` / `INVALID` / `TORN_TAIL` / `TAMPERED`),
 
 No new kind and no schema change: the export reads the trace and
 writes nothing to it. `ract trace export <run> --otel <file>` writes a
-local file in the OTLP JSON form. It opens no connection, and a file
-on a network share (a `\\host\share` or `//host/share` path, or on
-Windows a mapped network drive) is refused. Only a trace whose hash
-chain holds is exported; a broken chain, an empty trace, a folder or a
-link as the file are refused in words.
+new local file in the OTLP JSON form and opens no connection. Only a
+trace whose hash chain holds is exported; a broken chain or an empty
+trace is refused in words (exit 2 or 1).
+
+The file is refused (exit 2), each with its own reason, when it is:
+
+- a name holding a NUL character;
+- a device or long path (`\\?\...`, `\\.\...`);
+- on a network share (`\\host\share`, `//host/share`, or on Windows a
+  mapped network drive);
+- relative to a drive or to the root of the current drive (`C:out.json`,
+  `\out.json`);
+- a reserved device name, with any extension (CON, PRN, AUX, NUL,
+  COM1 to COM9, LPT1 to LPT9; on Windows in any part of the path);
+- the trace being read;
+- inside the runs root, the user state folder, the user config folder
+  or the workspace (the nearest folder above the current one with a
+  `ract.yaml` or `.git`);
+- a link or junction, or a folder;
+- a file that already exists: the export never replaces one, and there
+  is no flag to make it; remove the old file first;
+- in a folder that does not exist: the folder is not made.
 
 The attribute names live in one module, `src/ract/trace/otel_genai.py`,
 because the generative-AI convention is still in development. These
@@ -1722,9 +1739,13 @@ fields, and only these, are written:
 
 - the resource attribute `service.name`, always `ract`;
 - the scope name `ract.trace`;
-- for each span: `traceId` (the run id), `spanId` (from a hash of the
-  event id), `name`, `kind`, `startTimeUnixNano`, `endTimeUnixNano`
-  and `attributes`.
+- for each span: `traceId`, `spanId`, `name`, `kind`,
+  `startTimeUnixNano`, `endTimeUnixNano` and `attributes`.
+
+`traceId` is 16 random bytes made for each export and shared by its
+spans; it is not the run id, so two exports of one run carry different
+ids. `spanId` is the first 8 bytes of a SHA-256 of that trace id and the
+event id.
 
 One span per `model.request`, kind client (3), named `chat <model>`,
 from the request to the reply that answers it (the latest request
@@ -1757,12 +1778,26 @@ other event. Prompt bodies are never exported, and no switch adds them.
 A value of the wrong type, a count below zero or a text over 256
 characters is left out, and the command says so on stderr
 (`not exported (<count>): <what>`), as it does for a reply with no
-request and a request with no reply.
+request, a request with no reply and a torn last line the reader
+dropped. In every text written (the span name and each text
+attribute) a C0 or C1 control character, or a bidirectional control,
+is replaced by U+FFFD, with a note. Every attribute value goes through
+the egress secret scan first; each value it redacts is a note naming
+the pattern (`a secret-shaped value was redacted (<pattern>)`), and the
+span name is made from the scanned values.
+
+When the last event is neither `run.completed` nor `run.aborted`, the
+command says `the trace ends without a run end event; it may be cut`.
+That is all it can say: a trace cut cleanly at an event boundary still
+verifies, and with no anchor (a head hash kept elsewhere) a prefix of a
+run is not told apart from a run that stopped there.
 
 `OtlpExporter` in `src/ract/trace/otel.py` sends the same attributes to
-an OTLP/HTTP endpoint, as protobuf. Nothing in RACT installs it: no
-`ract.yaml` key and no flag names an endpoint. When a caller installs
-it, every request goes through the egress ledger (EGRESS.md).
+an OTLP/HTTP endpoint, as protobuf, cleaned and scanned the same way;
+its trace and span ids are the ones the OpenTelemetry SDK makes.
+Nothing in RACT installs it: no `ract.yaml` key and no flag names an
+endpoint. When a caller installs it, every request goes through the
+egress ledger (EGRESS.md).
 
 ## Stage to event kind
 
