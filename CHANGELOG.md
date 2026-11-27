@@ -534,11 +534,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   as the step and plan questions are, and the answer
   decides. Before, they were denied without being asked,
   so an MCP tool call could not be approved in a session.
-  Only `y` or `yes` approves; the notify hooks run first,
-  input typed before the question is dropped, a first
-  Ctrl-C asks again and a second answers no. A headless
-  run still denies each one, with `by: unattended`;
-  `by: no-channel` is gone.
+  Only `y` or `yes` approves (the MCP definitions
+  question keeps its own `a` and `s`); the notify hooks
+  run first, input typed before the question is dropped,
+  a first Ctrl-C asks again and a second answers no. A
+  headless run still denies each one, with
+  `by: unattended`; `by: no-channel` is gone.
+- Each answer to a policy hook's ask, a before-request
+  ask, the allow-once question, an MCP tool call or a
+  resume, yes or no, is written to the run's trace as
+  `policy.decided` with layer `operator` and the question
+  kind as its rule; an MCP tool call adds its tool name
+  and the length of its arguments, never the arguments.
+  An answer the trace cannot take counts as no.
+- The question mark that holds the heartbeat and the
+  type-ahead reader now counts the questions open, so one
+  closing no longer unmarks another still waiting. A turn
+  already hard stopped asks none of these questions, nor
+  the step question; each is denied. A thread with no run
+  context while a run is open is never asked. With
+  type-ahead on, a key read just as a question opens is
+  dropped instead of queued.
+- The MCP definitions question keeps only an explicit
+  `a` or `s` for the rest of the process. An empty answer,
+  other text, a closed console or Ctrl-C skips the tools
+  this time only, and the next listing asks again.
 - A turn refused because something was not approved now
   gets a hint to approve it or change the request, not a
   hint to check the provider setup.

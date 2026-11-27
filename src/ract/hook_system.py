@@ -262,17 +262,59 @@ def person_can_answer(stream: Any = None) -> bool:
     person is at that session's terminal: the turn then reads the answer
     from the session's console, as the step and plan questions do. A
     headless run binds a reporter with nobody there, so nobody is asked.
-    With no reporter, only at a real terminal: stdin and *stream* (stdout
-    unless given) are both terminals.
+    A thread that carries no run's binding while a run is open (a thread
+    started without the run's context) is never asked: it cannot say whose
+    question it is. Otherwise, with no reporter, only at a real terminal:
+    stdin and *stream* (stdout unless given) are both terminals.
     """
     import sys  # noqa: PLC0415
 
-    from ract import turn_context  # noqa: PLC0415
+    from ract import model_hooks, turn_context  # noqa: PLC0415
 
     if turn_context.has_reporter():
         return turn_context.person_at_terminal()
+    if model_hooks.outside_open_run():
+        return False
     out = sys.stdout if stream is None else stream
     return sys.stdin.isatty() and out.isatty()
+
+
+def record_operator_answer(
+    kind: str, allowed: bool, *, tool: str = "", arguments: Any = None
+) -> bool:
+    """Write the person's answer to a question of *kind* to the run's trace.
+
+    One ``policy.decided`` event, through the tool gate's record helper:
+    verdict ``allow`` or ``deny``, layer ``operator``, the kind as the
+    rule, *tool* (an MCP tool call's qualified name, else empty) and the
+    length of *arguments* only (0 when there are none). With no trace
+    open nothing is written and this returns True. Returns False when the
+    trace could not take the event; the caller then treats the answer as
+    no, so nothing runs without its answer on record.
+    """
+    from ract.core.threat_model import CapabilityTier  # noqa: PLC0415
+    from ract.tools import _record_decision  # noqa: PLC0415
+    from ract.trace.run_trace import TraceUnavailable  # noqa: PLC0415
+
+    verdict = "allow" if allowed else "deny"
+    try:
+        _record_decision(
+            tool[:200],
+            arguments if isinstance(arguments, dict) else None,
+            CapabilityTier.TIER_2_ENV,
+            verdict,
+            "operator",
+            kind,
+            f"the person answered {'yes' if allowed else 'no'}",
+        )
+    except TraceUnavailable as exc:
+        print(
+            f"[hooks] the answer could not be recorded ({exc}); "
+            "what it was for does not run",
+            flush=True,
+        )
+        return False
+    return True
 
 
 def read_person_answer(prompt: str) -> str:
@@ -296,19 +338,24 @@ def read_person_answer(prompt: str) -> str:
         question_gate.close_question()
 
 
-def ask_operator(question: str, *, kind: str) -> bool | None:
+def ask_operator(
+    question: str, *, kind: str, tool: str = "", arguments: Any = None
+) -> bool | None:
     """A policy hook's ask, put to the person (V7-17).
 
     Asked at a real terminal, or in a session turn with a person at the
     session's terminal (``person_can_answer``). Returns True only for "y"
     or "yes", False for any other answer, a closed console or Ctrl-C, and
-    None when no one can be asked (no terminal, or a headless run). It
-    never reads a mode, a plan approval or an earlier answer: an ask is a
-    question of its own, and keys typed before it is shown are dropped.
-    When it is asked, the run's notify hooks hear ``approval.requested``
-    with *kind* first.
+    None when no one can be asked (no terminal, or a headless run). A turn
+    already cancelled is not asked: the answer is False. It never reads a
+    mode, a plan approval or an earlier answer: an ask is a question of its
+    own, and keys typed before it is shown are dropped. When it is asked,
+    the run's notify hooks hear ``approval.requested`` with *kind* first,
+    and the answer is written to the trace (``record_operator_answer``,
+    with *tool* and the length of *arguments*); an answer the trace cannot
+    take is False.
     """
-    from ract import approval_notice  # noqa: PLC0415
+    from ract import approval_notice, turn_context  # noqa: PLC0415
 
     if not person_can_answer():
         # Nobody can be asked: the question resolves as denied and is listed.
@@ -317,19 +364,27 @@ def ask_operator(question: str, *, kind: str) -> bool | None:
             action = action[: -len("[y/N]")].rstrip()
         approval_notice.unanswered(kind, action)
         return None
+    if turn_context.cancelled():
+        # The turn was stopped: nobody is asked for it any more.
+        return False
     approval_notice.requested(kind)
     try:
         # The one question reader: a first Ctrl-C never answers for the operator.
-        return read_person_answer(question).strip().lower() in ("y", "yes")
+        allowed = read_person_answer(question).strip().lower() in ("y", "yes")
     except EOFError:
+        allowed = False
+    if not record_operator_answer(kind, allowed, tool=tool, arguments=arguments):
         return False
+    return allowed
 
 
-def operator_ask(kind: str) -> Callable[[str], bool | None]:
+def operator_ask(
+    kind: str, *, tool: str = "", arguments: Any = None
+) -> Callable[[str], bool | None]:
     """``ask_operator`` for one kind of question, as a one-argument ask."""
 
     def ask(question: str) -> bool | None:
-        return ask_operator(question, kind=kind)
+        return ask_operator(question, kind=kind, tool=tool, arguments=arguments)
 
     return ask
 

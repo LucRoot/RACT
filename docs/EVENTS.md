@@ -1320,12 +1320,28 @@ that are not yet masked would confirm a guessed path or a short secret.
 A tier-3 tool that the gate allowed then writes its own decision on its
 command, as above.
 
+A person's answer to a question a run asks, at a terminal or in a
+session, writes one too, through the same helper
+(`hook_system.record_operator_answer`): a policy hook's ask, a
+before-request hook's ask, the allow-once question after an extension
+failed, an MCP tool call asked before it runs (when no step approval
+covered it), and a resume after a provider or model change. Its
+`verdict` is `allow` for `y` or `yes` and `deny` for anything else, a
+closed console or Ctrl-C; `layer` is `operator`; `rule` is the question
+kind (`policy_ask`, `model_request_ask`, `allow_once`, `mcp_tool_call`
+or `resume`); `reason` says which way the person answered; `tier` is
+`T2`; `tool` is the MCP tool's qualified name, escaped, or empty;
+`args_bytes` is the byte length of the call's arguments' canonical JSON,
+or 0 for a question with no arguments. When the trace cannot take it,
+the answer counts as no and the action does not run. A question nobody
+could answer, or not asked because the turn was cancelled, writes none.
+
 Volume: each tool call through `run_tool` adds one trace event
 (`policy.decided`), and a tier-3 call one more; a call refused for its
-name, its arguments or by the tool's prepare adds none. Calls that do
-not pass through
-`run_tool` write no tool-gate decision: the executor's own tier-2 file
-writes and MCP tool calls.
+name, its arguments or by the tool's prepare adds none. Each answer to
+one of the questions above adds one. The executor's own tier-2 file
+writes write no tool-gate decision, and neither does an MCP tool call
+that a step approval or `--yolo` covered.
 
 ### `review.disagreed`
 
@@ -1474,8 +1490,10 @@ nobody can be asked or the review is too long to show. An unapproved tool is
 neither offered to the model nor callable. Outside a run (`ract mcp list`)
 nothing is written. Fields: `server` (string, at most 128 characters, the
 server's name in the config), `decision` (string: `approved` or `refused`),
-`by` (string: `operator` for an answer at a terminal, `no_terminal` when nobody
-could be asked, or `too_long` when the review was past its line limit), `count`
+`by` (string: `operator` for an answer at a terminal or in a session,
+`no_terminal` when nobody could be asked, `cancelled` when the turn was
+already stopped so nobody was asked, or `too_long` when the review was past
+its line limit), `count`
 (integer, the number of tools the decision covers), `tools` (list of at most 64
 objects, each with `name` (string, at most 128 characters), `change` (string:
 `first`, `changed` or `new`), `digest` (string, SHA-256 of the definition's

@@ -146,14 +146,24 @@ Every harness operation returns a `Rooted` result. Common failure modes:
   failed, an MCP tool call, MCP tool definitions not yet approved and a
   resume after the provider or model changed are asked in a session the
   way the step and plan questions are: the turn reads your answer at the
-  session's terminal. Only `y` or `yes` (any case) approves; any other
-  answer, a closed console or a second Ctrl-C is no, and a first Ctrl-C
-  asks again. The notify hooks run first, then the input waiting at the
-  console is dropped, so a key typed before the question never answers
-  it. No session command resumes a run from its checkpoint yet, so the
-  resume question is reached only by `ract run --resume` today. A
-  headless run asks none of these: each is denied and listed in
-  `denials`, with `by: unattended`.
+  session's terminal. For the yes or no questions only `y` or `yes` (any
+  case) approves; any other answer, a closed console or a second Ctrl-C
+  is no, and a first Ctrl-C asks again. The MCP definitions question has
+  its own answers: `a` or `approve` approves, `s` or `skip` skips, and
+  either choice is kept until RACT exits; anything else, an empty
+  answer, a closed console or Ctrl-C skips them this time only, and the
+  next listing of the server's tools asks again. The notify hooks run
+  first, then the input waiting at the console is dropped, so a key typed before the question
+  never answers it; with type-ahead on, a key read just as the question
+  opens is dropped too, and you type the answer again. Each yes or no
+  question's answer is written to the run's trace as `policy.decided`
+  (the MCP tool call with its tool name and the length of its arguments
+  only), and an answer the trace cannot take counts as no. A turn
+  already hard stopped (a second Ctrl-C) asks none of these, nor the
+  step question; each is denied. No session command resumes a run from
+  its checkpoint yet, so the resume question is reached only by
+  `ract run --resume` today. A headless run asks none of these: each is
+  denied and listed in `denials`, with `by: unattended`.
 - Notify hooks. A hook file `.ract/hooks/notify_<name>.json` with
   `"phase": "notify"` and an `on` key that names one event runs once when
   that event happens. The one event that happens in this build is

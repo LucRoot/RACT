@@ -259,10 +259,24 @@ question is asked there: the plan, step, tier and review questions, and
 also a policy hook's ask, a before-request hook's ask, the allow-once
 question after an extension failed, an MCP tool call, MCP tool
 definitions not yet approved, and a resume after a provider or model
-change. The turn reads the answer at the session's terminal; only `y` or
-`yes` approves. These last six emit no `approval.requested` or
-`approval.resolved` event when they are asked; those two events are
-emitted for them only when nobody could answer.
+change. The turn reads the answer at the session's terminal. For the
+yes or no questions only `y` or `yes` approves; the MCP definitions
+question approves on `a` or `approve` and skips on `s` or `skip`.
+
+These last six are not session events: `approval.requested` and
+`approval.resolved` are emitted for them only when nobody could answer.
+Each answer is recorded in the run's trace instead (docs/EVENTS.md). A
+yes or a no to a policy hook's ask, a before-request ask, the allow-once
+question, an MCP tool call or a resume writes `policy.decided` with
+layer `operator`, the question kind as its rule, and for an MCP tool
+call the tool's name and the byte length of its arguments, never the
+arguments. When the trace cannot take that event the answer counts as
+no, so the action does not run. An answer to the MCP definitions
+question writes `mcp.tool_definitions.decided`. A turn already stopped
+by a second Ctrl-C (the hard stop) asks none of these, nor the step
+question: each is denied at once, with no `policy.decided`; the MCP
+definitions are refused with `by: cancelled` and asked again at the
+next listing.
 
 ### Cost and context
 

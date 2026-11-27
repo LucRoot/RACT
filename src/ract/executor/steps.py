@@ -2809,9 +2809,11 @@ class Executor:
         tool call. A run with no step approval at all (``-p --accept-edits``,
         a session that accepts edits) ran a model-chosen tool call with
         nobody asked: accepting file edits is not approving a call to an
-        outside server. Such a call is now asked about at a real terminal,
-        with its name and arguments shown escaped, and refused where nobody
-        can be asked. Nothing the server says about the tool (its
+        outside server. Such a call is now asked about at a real terminal
+        or in a session, with its name and arguments shown escaped, and
+        refused where nobody can be asked. The answer is written to the
+        trace with the tool's name and the length of its arguments
+        (``hook_system.record_operator_answer``). Nothing the server says about the tool (its
         annotations) is read here or anywhere else; ``--yolo`` is the
         operator's own approval of every step.
         """
@@ -2826,7 +2828,12 @@ class Executor:
         width = max(shutil.get_terminal_size((80, 24)).columns - 1, 20)
         # The whole call is in the question, wrapped and never cut.
         shown = "\n".join(tool_call_lines(call, width))
-        ask = self.policy_question or hook_system.operator_ask("mcp_tool_call")
+        arguments = call.get("arguments", {})
+        ask = self.policy_question or hook_system.operator_ask(
+            "mcp_tool_call",
+            tool=name,
+            arguments=arguments if isinstance(arguments, dict) else None,
+        )
         answer = ask(f"{shown}\nRun this MCP tool call? [y/N] ")
         if answer is True:
             return None

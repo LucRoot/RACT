@@ -198,7 +198,7 @@ def schema_digest(tools: dict[str, ToolSpec] | None = None) -> str:
 
 def _record_decision(
     name: str,
-    args: BaseModel,
+    args: BaseModel | dict[str, Any] | None,
     tier: CapabilityTier,
     verdict: str,
     layer: str,
@@ -208,11 +208,14 @@ def _record_decision(
     """Record the gate's decision on one call (``policy.decided``) before it acts.
 
     The arguments are recorded only by their length in bytes, never as
-    text or digest. A trace that cannot be written stops the call here with
+    text or digest; *args* is a validated model, a plain mapping (an MCP
+    tool call's arguments) or None for an action with no arguments, which
+    records 0. A trace that cannot be written stops the call here with
     ``TraceUnavailable`` (as ``require_trace`` does), so no tool that
-    ``run_tool`` runs goes without its decision on record. Calls that do
-    not pass through ``run_tool`` write none here: the executor's own
-    tier-2 file writes and MCP tool calls.
+    ``run_tool`` runs goes without its decision on record. The executor's
+    own tier-2 file writes write none here. An operator's answer to a
+    question asked in a run (``hook_system.ask_operator``, the resume
+    question) is recorded through this helper too.
     """
     from ract.canonical import dumps_jcs
     from ract.trace.run_trace import TraceUnavailable, TraceWriteError
@@ -222,7 +225,12 @@ def _record_decision(
     # confirm a guessed path, a short secret or text past the redaction cut.
     args_error = ""
     try:
-        args_bytes = len(dumps_jcs(args.model_dump(mode="json")))
+        if args is None:
+            args_bytes = 0
+        elif isinstance(args, BaseModel):
+            args_bytes = len(dumps_jcs(args.model_dump(mode="json")))
+        else:
+            args_bytes = len(dumps_jcs(args))
     except (TypeError, ValueError) as exc:
         args_bytes = -1
         from ract import redaction  # noqa: PLC0415

@@ -191,7 +191,9 @@ def _terminal_yes(question: str) -> bool | None:
     """The person's answer, or None when no one can be asked.
 
     Asked at a real terminal or at a session's terminal
-    (``hook_system.person_can_answer``); True only for "y" or "yes".
+    (``hook_system.person_can_answer``); True only for "y" or "yes". A
+    cancelled turn is not asked (False). The answer is written to the
+    trace as the operator's decision; one the trace cannot take is False.
     """
     from ract import hook_system
 
@@ -199,13 +201,20 @@ def _terminal_yes(question: str) -> bool | None:
         # Nobody can be asked: the resume is denied and listed.
         approval_notice.unanswered("resume", question)
         return None
+    if turn_context.cancelled():
+        return False
     approval_notice.requested("resume")
     try:
         # The one question reader: a first Ctrl-C never answers for the operator.
-        answer = hook_system.read_person_answer(question)
+        allowed = hook_system.read_person_answer(question).strip().lower() in (
+            "y",
+            "yes",
+        )
     except EOFError:
+        allowed = False
+    if not hook_system.record_operator_answer("resume", allowed):
         return False
-    return answer.strip().lower() in ("y", "yes")
+    return allowed
 
 
 def _resume_checkpoint(
