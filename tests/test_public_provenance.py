@@ -61,6 +61,8 @@ ALLOWED_IMPORT_ROOTS = {
     "bisect",
     # stdlib: the trace item key tells "already exists" from other link errors
     "errno",
+    # stdlib: the trace anchor decodes the pinned key strictly (binascii.Error)
+    "binascii",
     "html",
     "socket",
     "re",
