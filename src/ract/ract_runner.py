@@ -192,8 +192,9 @@ def _terminal_yes(question: str) -> bool | None:
 
     Asked at a real terminal or at a session's terminal
     (``hook_system.person_can_answer``); True only for "y" or "yes". A
-    cancelled turn is not asked (False). The answer is written to the
-    trace as the operator's decision; one the trace cannot take is False.
+    cancelled turn is not asked (False, recorded as a harness deny with
+    reason ``cancelled``). The answer is written to the trace as the
+    operator's decision; one the trace cannot take is False.
     """
     from ract import hook_system
 
@@ -202,6 +203,7 @@ def _terminal_yes(question: str) -> bool | None:
         approval_notice.unanswered("resume", question)
         return None
     if turn_context.cancelled():
+        hook_system.record_operator_answer("resume", False, cancelled=True)
         return False
     approval_notice.requested("resume")
     try:

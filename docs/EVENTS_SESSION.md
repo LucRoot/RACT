@@ -274,9 +274,10 @@ arguments. When the trace cannot take that event the answer counts as
 no, so the action does not run. An answer to the MCP definitions
 question writes `mcp.tool_definitions.decided`. A turn already stopped
 by a second Ctrl-C (the hard stop) asks none of these, nor the step
-question: each is denied at once, with no `policy.decided`; the MCP
-definitions are refused with `by: cancelled` and asked again at the
-next listing.
+question: each is denied at once. The five yes or no questions above
+record that deny as `policy.decided` with layer `harness` and reason
+`cancelled` (the step question records none); the MCP definitions are
+refused with `by: cancelled` and asked again at the next listing.
 
 ### Cost and context
 

@@ -1296,7 +1296,8 @@ records no `model.*` events and keeps no bodies; ADR-0051 D4's "always on in
 Added in schema_version 12 (V7-R01). Emitted by the tier-3 run path
 (`src/ract/tools/tests_tool.py`) for each decision on a command. Fields:
 `verdict` (string: `deny` or `allow`), `layer` (string: `user`, `project`,
-`session`, `operator` for an answer at the terminal, or `none` when a
+`session`, `operator` for an answer at the terminal, `harness` for a
+question not asked because its turn was stopped, or `none` when a
 built-in check refused it), `rule` (string, at most 200 characters: the
 rule that decided, or empty), `reason` (string, at most 300 characters),
 `argv_digest` (string, SHA-256 of the command's canonical JSON; the command
@@ -1333,8 +1334,11 @@ or `resume`); `reason` says which way the person answered; `tier` is
 `T2`; `tool` is the MCP tool's qualified name, escaped, or empty;
 `args_bytes` is the byte length of the call's arguments' canonical JSON,
 or 0 for a question with no arguments. When the trace cannot take it,
-the answer counts as no and the action does not run. A question nobody
-could answer, or not asked because the turn was cancelled, writes none.
+for any reason, the answer counts as no and the action does not run. A
+question not asked because its turn was already hard stopped writes one
+with `verdict` `deny`, `layer` `harness`, the question kind as `rule` and
+`reason` `cancelled`; if that write fails, the deny stands. A question
+nobody could answer writes none.
 
 Volume: each tool call through `run_tool` adds one trace event
 (`policy.decided`), and a tier-3 call one more; a call refused for its

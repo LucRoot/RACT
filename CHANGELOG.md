@@ -559,6 +559,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `a` or `s` for the rest of the process. An empty answer,
   other text, a closed console or Ctrl-C skips the tools
   this time only, and the next listing asks again.
+- A yes or no question not asked because its turn was
+  already hard stopped is recorded as `policy.decided`
+  with layer `harness` and reason `cancelled`; the deny
+  stands if that record fails. Any failure to record an
+  answer, not only a trace failure, now counts as no and
+  never raises; its reason is printed masked.
+- On Windows, a question already waiting when its turn is
+  hard stopped is ended by the same console cancel a
+  Ctrl-C uses, and reads as no. Elsewhere it still keeps
+  the console until it is answered.
 - A turn refused because something was not approved now
   gets a hint to approve it or change the request, not a
   hint to check the provider setup.

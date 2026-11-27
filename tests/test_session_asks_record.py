@@ -288,7 +288,7 @@ def test_two_questions_read_at_once_keep_the_mark_until_both_end(
 
 def _never_read(monkeypatch: pytest.MonkeyPatch) -> None:
     def refuse(*_a: Any, **_k: Any) -> Any:
-        raise AssertionError("a cancelled turn read an answer")
+        raise AssertionError("an answer was read where nobody may be asked")
 
     monkeypatch.setattr(console_interrupt, "read_line", refuse)
     monkeypatch.setattr(console_interrupt, "read_answer", refuse)
@@ -311,7 +311,8 @@ def test_a_cancelled_turn_is_not_asked_and_denies(
     _never_read(monkeypatch)
     ask = hook_system.operator_ask(kind)
     assert _session(lambda: ask("Go? [y/N] "), cancel=_cancelled()) is False
-    assert decided == []
+    # Nobody answered: no operator decision (the harness deny is checked below).
+    assert [r for r in decided if r["layer"] == "operator"] == []
 
 
 def test_a_cancelled_turn_is_not_asked_to_resume(
@@ -459,3 +460,164 @@ def test_a_key_taken_as_a_question_opens_is_dropped_not_queued() -> None:
     # The Enter that follows ends an empty line: the "y" was not kept.
     line = source.poll()
     assert line in (None, "")
+
+
+# ------------------------------ round 3: a cancelled ask leaves a record
+
+
+@pytest.mark.parametrize(
+    "kind", ["policy_ask", "model_request_ask", "allow_once", "mcp_tool_call"]
+)
+def test_a_cancelled_ask_is_recorded_as_a_harness_deny(
+    monkeypatch: pytest.MonkeyPatch, decided: list[dict[str, Any]], kind: str
+) -> None:
+    _never_read(monkeypatch)
+    ask = hook_system.operator_ask(kind, tool="probe/search", arguments=ARGS)
+    assert _session(lambda: ask("Go? [y/N] "), cancel=_cancelled()) is False
+    [record] = decided
+    assert record["verdict"] == "deny"
+    assert record["layer"] == "harness"
+    assert record["rule"] == kind
+    assert record["reason"] == "cancelled"
+
+
+def test_a_cancelled_resume_is_recorded_as_a_harness_deny(
+    monkeypatch: pytest.MonkeyPatch, decided: list[dict[str, Any]]
+) -> None:
+    _never_read(monkeypatch)
+    value = _session(
+        lambda: ract_runner._terminal_yes("Resume? [y/N] "), cancel=_cancelled()
+    )
+    assert value is False
+    [record] = decided
+    assert (record["verdict"], record["layer"], record["rule"]) == (
+        "deny",
+        "harness",
+        "resume",
+    )
+    assert record["reason"] == "cancelled"
+
+
+def test_a_cancelled_ask_the_trace_cannot_take_is_still_denied(
+    monkeypatch: pytest.MonkeyPatch, broken_trace: None
+) -> None:
+    _never_read(monkeypatch)
+    ask = hook_system.operator_ask("policy_ask")
+    assert _session(lambda: ask("Go? [y/N] "), cancel=_cancelled()) is False
+    value = _session(
+        lambda: ract_runner._terminal_yes("Resume? [y/N] "), cancel=_cancelled()
+    )
+    assert value is False
+
+
+# ------------------------- round 3: any failure to record is a no, never a raise
+
+
+@pytest.mark.parametrize("error", [OSError, RuntimeError, ValueError])
+def test_a_record_that_raises_anything_is_a_no_and_never_raises(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    error: type[Exception],
+) -> None:
+    from ract import redaction, tools
+
+    secret = "sk-" + "Q" * 40
+    monkeypatch.setattr(redaction, "_known", redaction._known)
+    assert redaction.register_known(secret)
+
+    def broken(*_a: Any, **_k: Any) -> None:
+        raise error(f"the store said {secret}")
+
+    monkeypatch.setattr(tools, "_record_decision", broken)
+    console(monkeypatch, "y", "y")
+    ask = hook_system.operator_ask("mcp_tool_call", tool="t", arguments=ARGS)
+    assert _session(lambda: ask("Go? [y/N] ")) is False
+    assert _session(lambda: ract_runner._terminal_yes("Resume? [y/N] ")) is False
+    printed = capsys.readouterr()
+    assert secret not in printed.out + printed.err
+    assert "could not be recorded" in printed.out + printed.err
+
+
+# ------------------- round 3: a question from outside an open run is denied
+
+
+def test_a_question_from_outside_an_open_run_is_denied_unasked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Pins ``model_hooks.outside_open_run``: no read, the answer is None."""
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True, raising=False)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True, raising=False)
+    _never_read(monkeypatch)
+    opened = threading.Event()
+    done = threading.Event()
+
+    def run() -> None:
+        with model_hooks.bound(None):
+            opened.set()
+            done.wait(10)
+
+    runner = threading.Thread(target=run)
+    runner.start()
+    try:
+        assert opened.wait(10)
+        answer = contextvars.Context().run(
+            hook_system.ask_operator, "Go? [y/N] ", kind="policy_ask"
+        )
+        resumed = contextvars.Context().run(ract_runner._terminal_yes, "Resume? ")
+    finally:
+        done.set()
+        runner.join(10)
+    assert answer is None and resumed is None
+
+
+# ---------------- round 3: a hard stop ends a question that is already waiting
+
+
+def test_a_hard_stop_ends_a_question_already_waiting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(hook_system, "_drop_typed_ahead", lambda: None)
+    reading = threading.Event()
+    release = threading.Event()
+    cancelled_threads: list[int] = []
+
+    def read_answer(prompt: str, reader: Any = None) -> str:
+        reading.set()
+        if not release.wait(5):
+            return "y"  # never ended: the test fails on the answer below
+        raise EOFError
+
+    def cancel_thread_read(native_id: int) -> bool:
+        cancelled_threads.append(native_id)
+        release.set()
+        return True
+
+    monkeypatch.setattr(console_interrupt, "read_answer", read_answer)
+    monkeypatch.setattr(
+        console_interrupt, "cancel_thread_read", cancel_thread_read, raising=False
+    )
+    signal = turn_context.CancelSignal()
+    box: dict[str, Any] = {}
+
+    def worker() -> None:
+        box["tid"] = threading.get_native_id()
+        box["answer"] = _session(
+            lambda: hook_system.operator_ask("policy_ask")("Go? [y/N] "),
+            cancel=signal,
+        )
+
+    thread = threading.Thread(target=worker)
+    thread.start()
+    try:
+        assert reading.wait(10)
+        assert question_gate.question_open()
+        signal.set()  # the hard stop
+        thread.join(3)
+        ended = not thread.is_alive()
+    finally:
+        release.set()
+        thread.join(10)
+    assert ended, "the waiting question kept the console after the hard stop"
+    assert box["answer"] is False
+    assert cancelled_threads == [box["tid"]]
+    assert not question_gate.question_open()
