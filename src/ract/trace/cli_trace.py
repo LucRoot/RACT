@@ -27,6 +27,7 @@ from __future__ import annotations
 import argparse
 import builtins
 import json
+import os
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -598,15 +599,19 @@ def cmd_verify(args: argparse.Namespace) -> int:
     Prints one status line + a summary. Exit codes:
 
     - 0 -- VALID or TORN_TAIL (chain is resumable)
-    - 1 -- INVALID (structural refusal recoverable as a dataclass)
-    - 2 -- TAMPERED (hash mismatch OR mutated payload)
-    - 3 -- no event log at the resolved path
+    - 1 -- INVALID (structural refusal recoverable as a dataclass), or an
+      anchor that cannot be read or whose signature does not hold
+    - 2 -- TAMPERED (hash mismatch OR mutated payload), or a trace cut
+      short, rewritten or deleted since the ``--anchor`` record
+    - 3 -- no event log at the resolved path (and no ``--anchor``)
     """
     from ract.trace.verify import verify_trace as _verify_trace
 
     log_path = _run_events_path(args.runs_root, args.run_id)
     if not log_path.is_file():
         print(f"[ract] no event log at {log_path}", file=sys.stderr)
+        if getattr(args, "anchor", None) is not None:
+            return _anchor_for_a_missing_trace(args.anchor, args.run_id)
         return 3
     # The warm-verify sidecar is named by the run: the id when one was given,
     # else the run folder's own name (a path argument never names a file).
@@ -632,10 +637,17 @@ def cmd_verify(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 1
+    anchor_rc, anchor_data = 0, None
+    anchor_path = getattr(args, "anchor", None)
+    if anchor_path is not None:
+        anchor_rc, anchor_data = _anchor_outcome(anchor_path, log_path)
     if result.status in {"VALID", "TORN_TAIL"} and result.events_verified == 0:
         # An empty, newline-only or wholly torn file is not a verified trace.
         print(f"[ract] trace empty: {log_path} holds no event", file=sys.stderr)
-        return 1
+        if anchor_data is not None:
+            for line in anchor_data["lines"]:
+                print(f"  {line}")
+        return max(1, anchor_rc)
     payload = {
         "run_id": args.run_id,
         "log_path": str(log_path),
@@ -675,6 +687,11 @@ def cmd_verify(args: argparse.Namespace) -> int:
         log_path, result.status, result.reason, result.tamper_details
     )
     payload["checklist"] = rows(checklist)
+    if anchor_data is not None:
+        payload["anchor"] = anchor_data
+        if anchor_rc:
+            payload["is_valid"] = False
+            payload["is_healthy"] = False
     if args.json_output:
         print_machine(payload)
     else:
@@ -693,6 +710,14 @@ def cmd_verify(args: argparse.Namespace) -> int:
         if body_not_checked:
             print(f"  kept bodies not checked: {'; '.join(body_not_checked[:2])}")
         _print_checklist(checklist)
+        if anchor_data is not None:
+            for line in anchor_data["lines"]:
+                print(f"  {line}")
+    if result.status == "TAMPERED" or anchor_rc == 2:
+        # A broken chain, or a trace cut short or rewritten since its anchor.
+        return 2
+    if anchor_rc:
+        return 1
     if body_problems and result.status in {"VALID", "TORN_TAIL"}:
         # The chain holds but a kept body does not match: not verified (1),
         # as the trace inspect screen says; a broken chain stays 2.
@@ -701,6 +726,129 @@ def cmd_verify(args: argparse.Namespace) -> int:
         return 2
     if result.status == "INVALID" or any_failed(checklist):
         return 1
+    return 0
+
+
+def _masked(text: str) -> str:
+    """Failure text with known secrets and secret shapes masked, before any cut."""
+    from ract.redaction import redact  # noqa: PLC0415
+
+    return redact(text)
+
+
+def _anchor_outcome(anchor_path: Path, log_path: Path) -> tuple[int, dict[str, Any]]:
+    """(exit code, report) for a trace checked against an anchor file.
+
+    0 when the trace holds the anchored head, 2 when it was cut short or
+    rewritten since, 1 when the anchor cannot be read or its signature
+    cannot be checked or does not hold.
+    """
+    from ract.trace import anchor  # noqa: PLC0415
+
+    try:
+        record = anchor.read_record(anchor_path)
+    except anchor.AnchorRefused as exc:
+        line = _masked(f"the anchor is not checked: {exc}")
+        return 1, {"matches": False, "tampered": False, "lines": [line]}
+    outcome = anchor.check(log_path, record)
+    data = outcome.to_dict()
+    data["lines"] = [_masked(line) for line in outcome.lines]
+    if outcome.tampered:
+        return 2, data
+    return (0 if outcome.matches else 1), data
+
+
+def _anchor_for_a_missing_trace(anchor_path: Path, run_id: str) -> int:
+    """A trace that is gone while its anchor names events: exit 2.
+
+    The anchor is still read as untrusted input; one that is refused
+    leaves the run not verified (exit 1), since it names no count. A run
+    id given as a name whose trace id is not the record's run is another
+    run (exit 1), not a trace that is gone.
+    """
+    from ract.trace import anchor  # noqa: PLC0415
+    from ract.trace.run_trace import _plain_name, trace_id_for  # noqa: PLC0415
+
+    try:
+        record = anchor.read_record(anchor_path)
+    except anchor.AnchorRefused as exc:
+        print(_masked(f"  the anchor is not checked: {exc}"))
+        return 1
+    named = _plain_name(run_id) and not os.path.lexists(run_id)
+    if named and trace_id_for(run_id) != record["run_id"]:
+        print("  the anchor is for another run than the one named")
+        return 1
+    print(f"  the anchor counted {record['events']} events; the trace is gone")
+    return 2
+
+
+def cmd_anchor(args: argparse.Namespace) -> int:
+    """``ract trace anchor <run> <file>``: write a record of the trace's head.
+
+    The record is written to *file* only, which must not exist yet. It is
+    signed with the operator key when one exists; without one it is
+    written unsigned and says so. Exit codes: 0 written, 1 refused
+    (nothing written), 2 the trace's chain does not hold (nothing
+    written), 3 no event log.
+    """
+    from ract.trace import anchor  # noqa: PLC0415
+
+    log_path = _run_events_path(args.runs_root, args.run_id)
+    if not log_path.is_file():
+        print(f"[ract] no event log at {log_path}", file=sys.stderr)
+        return 3
+    try:
+        head = anchor.read_head(log_path)
+        signer = anchor._signer()
+        record = anchor.make_record(head, signer)
+        anchor.write_record(args.out, record)
+    except anchor.TraceNotAnchored as exc:
+        message = _masked(f"[ract] the trace is not anchored: {exc}")
+        print(f"{message}; nothing was written", file=sys.stderr)
+        return 2
+    except anchor.AnchorRefused as exc:
+        message = _masked(f"[ract] the anchor is not written: {exc}")
+        print(f"{message}; nothing was written", file=sys.stderr)
+        return 1
+    print(f"[ract trace anchor] {args.run_id}")
+    print(f"  written: {args.out}")
+    print(f"  events: {head.events}")
+    print(f"  head: {head.head}")
+    if record["signed"]:
+        print(f"  signed by: {record['key_id']}")
+        from ract.policy.operator_key import pinned  # noqa: PLC0415
+
+        key = pinned()
+        if key is None:
+            print(
+                "[ract] warning: no operator key is pinned, so `ract trace "
+                "verify --anchor` cannot check this signature",
+                file=sys.stderr,
+            )
+        elif key.key_id != record["key_id"]:
+            print(
+                f"[ract] warning: the operator key {record['key_id']} is not "
+                f"the pinned key {key.key_id}; `ract trace verify --anchor` "
+                "will not accept this signature",
+                file=sys.stderr,
+            )
+    else:
+        print("  unsigned: no operator key exists on this machine")
+        from ract.policy.operator_key import pinned  # noqa: PLC0415
+
+        if pinned() is not None:
+            print(
+                "[ract] warning: an operator key is pinned, so `ract trace "
+                "verify --anchor` refuses this unsigned anchor",
+                file=sys.stderr,
+            )
+    if head.torn:
+        print("  a torn last line was left out; the anchor covers the events before it")
+    if anchor.same_disk(Path(args.out).resolve().parent, log_path.parent):
+        print(
+            "  note: the anchor is on the same disk as the trace; keep a copy "
+            "on another disk or machine"
+        )
     return 0
 
 
@@ -747,7 +895,8 @@ def _trace_command(argv: list[str]) -> int:
             "trace to events.jsonl under runs/ in the user state folder; a run "
             "id finds it there, then under evals/runs/<run_id>/, and a path to "
             "an events file or a run folder is read as given. The verbs replay, "
-            "fork, diff, verify, repair and convert it to regression tests."
+            "fork, diff, verify, repair, anchor it and convert it to "
+            "regression tests."
         ),
     )
     parser.add_argument(
@@ -827,7 +976,28 @@ def _trace_command(argv: list[str]) -> int:
             "GENESIS. Use when tamper is suspected."
         ),
     )
+    verify_parser.add_argument(
+        "--anchor",
+        type=Path,
+        default=None,
+        metavar="FILE",
+        help=(
+            "also check the trace against a record written by `ract trace "
+            "anchor`: exit 2 when it was cut short or rewritten since"
+        ),
+    )
     verify_parser.add_argument("--json", action="store_true", dest="json_output")
+
+    anchor_parser = subparsers.add_parser(
+        "anchor",
+        help=(
+            "Write a record of a run's trace head (hash, event count, time, "
+            "key id) to a new file you name; signed with the operator key "
+            "when one exists, else unsigned and labelled so. Nothing is sent."
+        ),
+    )
+    anchor_parser.add_argument("run_id")
+    anchor_parser.add_argument("out", type=Path, metavar="FILE")
 
     inspect_parser = subparsers.add_parser(
         "inspect",
@@ -868,11 +1038,14 @@ def _trace_command(argv: list[str]) -> int:
         return cmd_repair(parsed)
     if parsed.verb == "verify":
         return cmd_verify(parsed)
+    if parsed.verb == "anchor":
+        return cmd_anchor(parsed)
     return 1  # pragma: no cover — argparse enforces
 
 
 __all__ = [
     "_trace_command",
+    "cmd_anchor",
     "cmd_diff",
     "cmd_fork",
     "cmd_replay",

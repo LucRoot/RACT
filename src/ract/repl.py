@@ -96,7 +96,9 @@ PLAN_MODE_FLAGS: dict[str, frozenset[str]] = {
     "status": frozenset({"--json", "--markdown"}),
     "doctor": frozenset(),
     "report": frozenset({"--last", "--session", "--format"}),
-    "trace": frozenset({"--json", "--model-view", "--against-workspace", "--cold"}),
+    "trace": frozenset(
+        {"--json", "--model-view", "--against-workspace", "--cold", "--anchor"}
+    ),
     "config": frozenset({"--config", "--baseline", "--json"}),
 }
 PLAN_MODE_LEAVE = (

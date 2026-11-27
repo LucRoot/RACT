@@ -590,6 +590,8 @@ def test_plan_mode_refuses_a_session_command_that_changes_files(
         "/trace inspect run1",
         "/trace verify run1",
         "/trace inspect run1 --model-view 1 --json",
+        "/trace verify run1 --anchor run1.anchor.json",
+        "/trace verify run1 --cold --anchor=run1.anchor.json",
         "/report --last --format json",
         "/config",
     ],
