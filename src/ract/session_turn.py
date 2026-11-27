@@ -225,6 +225,13 @@ _HINTS: tuple[tuple[re.Pattern[str], str], ...] = (
         "again and approve it, or change the request",
     ),
     (
+        # A policy hook's ask, a model request or an MCP tool call that was
+        # answered no (or that nobody could answer) is not a setup problem.
+        re.compile(r"\bnot approved\b", re.I),
+        "it was not approved, so it did not run; run the intent again and "
+        "approve it, or change the request",
+    ),
+    (
         # A repository-supplied command or model host in an untrusted run
         # (S-025, S-030): the next action is a trust decision, not the intent.
         re.compile(r"repository is not trusted", re.I),

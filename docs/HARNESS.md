@@ -100,8 +100,9 @@ Every harness operation returns a `Rooted` result. Common failure modes:
   process group (Linux, macOS) or job (Windows) is stopped, with every process still in it.
 - A pre-step hook with `"can_block": true` is a policy hook. It prints one JSON object,
   `{"decision": "allow" | "deny" | "ask", "reason": "..."}`. `deny` stops the step and shows the reason,
-  `ask` puts its own question to you at a terminal, which no mode, plan approval or earlier yes answers
-  (where no one can be asked, the step is refused), and `allow` changes nothing: the step's
+  `ask` puts its own question to you at a terminal or in an interactive
+  session, which no mode, plan approval or earlier yes answers (where no
+  one can be asked, the step is refused), and `allow` changes nothing: the step's
   approval, and the threat-model check where the run has a project folder, run before hooks and are
   never skipped. A policy hook that exits
   non-zero, times out after 30 seconds, prints anything but one such object with a known decision, or prints more than 16 Ki
@@ -113,9 +114,11 @@ Every harness operation returns a `Rooted` result. Common failure modes:
   server is read with that cap and stopped, with every process it started, at the cap, after 60
   seconds or when the turn is interrupted; an SSE answer is not read past the cap. Each such denial says why and is
   recorded in the run's trace (`extension.denied`). After a hook failed, an operator at a real
-  terminal is asked "Allow it this once? [y/N]" for that one step or request; a yes is recorded
-  (`extension.allowed_once`) and is not kept for the next one. No one is asked in a headless run or
-  a run that reports to a caller, and `--yolo` approves tool calls but does not override an
+  terminal or in an interactive session is asked "Allow it this once?
+  [y/N]" for that one step or request; a yes is recorded
+  (`extension.allowed_once`) and is not kept for the next one. No one
+  is asked in a headless run,
+  and `--yolo` approves tool calls but does not override an
   extension's failure. A clean `deny` is a verdict, not a failure, and is never offered. A failed MCP
   server is never offered either: it gave no usable answer. Verifier
   adapters and a reviewer are not part of this build, so nothing here covers
@@ -138,6 +141,19 @@ Every harness operation returns a `Rooted` result. Common failure modes:
   the threads it starts, meet only that run's hooks; a request made outside its run's context
   while a run is open is denied and recorded. With no such file, nothing
   runs.
+- Questions in the interactive session. A policy hook's ask, a
+  before-request hook's ask, the allow-once question after an extension
+  failed, an MCP tool call, MCP tool definitions not yet approved and a
+  resume after the provider or model changed are asked in a session the
+  way the step and plan questions are: the turn reads your answer at the
+  session's terminal. Only `y` or `yes` (any case) approves; any other
+  answer, a closed console or a second Ctrl-C is no, and a first Ctrl-C
+  asks again. The notify hooks run first, then the input waiting at the
+  console is dropped, so a key typed before the question never answers
+  it. No session command resumes a run from its checkpoint yet, so the
+  resume question is reached only by `ract run --resume` today. A
+  headless run asks none of these: each is denied and listed in
+  `denials`, with `by: unattended`.
 - Notify hooks. A hook file `.ract/hooks/notify_<name>.json` with
   `"phase": "notify"` and an `on` key that names one event runs once when
   that event happens. The one event that happens in this build is

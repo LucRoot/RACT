@@ -255,34 +255,72 @@ def _drop_typed_ahead() -> None:
         print(f"[hooks] could not drop typed-ahead input: {exc}", flush=True)
 
 
-def ask_operator(question: str, *, kind: str) -> bool | None:
-    """A policy hook's ask, put to the operator at a real terminal (V7-17).
+def person_can_answer(stream: Any = None) -> bool:
+    """Whether a person can be asked a question now.
 
-    Returns the answer, or None when no one can be asked (no terminal, or a run
-    that reports to a caller: headless, a session's event stream). It never reads
-    a mode, a plan approval or an earlier answer: an ask is a question of its own,
-    and keys typed before it is shown are dropped. When it is asked, the run's
-    notify hooks hear ``approval.requested`` with *kind* first.
+    In a run that reports to a session (a reporter is bound), only when a
+    person is at that session's terminal: the turn then reads the answer
+    from the session's console, as the step and plan questions do. A
+    headless run binds a reporter with nobody there, so nobody is asked.
+    With no reporter, only at a real terminal: stdin and *stream* (stdout
+    unless given) are both terminals.
     """
     import sys  # noqa: PLC0415
 
-    from ract import approval_notice, turn_context  # noqa: PLC0415
+    from ract import turn_context  # noqa: PLC0415
 
-    if turn_context.has_reporter() or not (sys.stdin.isatty() and sys.stdout.isatty()):
+    if turn_context.has_reporter():
+        return turn_context.person_at_terminal()
+    out = sys.stdout if stream is None else stream
+    return sys.stdin.isatty() and out.isatty()
+
+
+def read_person_answer(prompt: str) -> str:
+    """The person's answer to a question already announced, read at the console.
+
+    The same channel as every other approval question: the question mark
+    is held open while it waits (``question_gate``), so the session's
+    type-ahead reader takes no key and the heartbeat prints nothing on the
+    line; keys typed before the question are dropped first; a first Ctrl-C
+    asks again and never answers (``console_interrupt.read_answer``).
+    Raises ``EOFError`` when the console closed or a hard stop ended the
+    read; the caller takes that as no.
+    """
+    from ract import console_interrupt, question_gate  # noqa: PLC0415
+
+    question_gate.open_question()
+    try:
+        _drop_typed_ahead()
+        return console_interrupt.read_answer(prompt)
+    finally:
+        question_gate.close_question()
+
+
+def ask_operator(question: str, *, kind: str) -> bool | None:
+    """A policy hook's ask, put to the person (V7-17).
+
+    Asked at a real terminal, or in a session turn with a person at the
+    session's terminal (``person_can_answer``). Returns True only for "y"
+    or "yes", False for any other answer, a closed console or Ctrl-C, and
+    None when no one can be asked (no terminal, or a headless run). It
+    never reads a mode, a plan approval or an earlier answer: an ask is a
+    question of its own, and keys typed before it is shown are dropped.
+    When it is asked, the run's notify hooks hear ``approval.requested``
+    with *kind* first.
+    """
+    from ract import approval_notice  # noqa: PLC0415
+
+    if not person_can_answer():
         # Nobody can be asked: the question resolves as denied and is listed.
         action = question.strip()
         if action.endswith("[y/N]"):
             action = action[: -len("[y/N]")].rstrip()
         approval_notice.unanswered(kind, action)
         return None
-    from ract import console_interrupt  # noqa: PLC0415
-
     approval_notice.requested(kind)
-    read_answer = console_interrupt.read_answer
-    _drop_typed_ahead()
     try:
         # The one question reader: a first Ctrl-C never answers for the operator.
-        return read_answer(question).strip().lower() in ("y", "yes")
+        return read_person_answer(question).strip().lower() in ("y", "yes")
     except EOFError:
         return False
 

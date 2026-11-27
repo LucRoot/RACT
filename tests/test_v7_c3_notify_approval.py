@@ -740,6 +740,7 @@ ANNOUNCED_BY_CALLER = {
     "approval_callback.py:_edit_step": "inside the plan question",
     "console_interrupt.py:read_line": "the console reader",
     "hook_system.py:ask_operator": "operator_ask passes the kind",
+    "hook_system.py:read_person_answer": "every caller announces first",
     "hook_system.py:operator_ask": "its caller names the kind",
     "extension_failure.py:offer_override": "its ask is operator_ask",
     "mcp_tool_pins.py:terminal_ask": "ToolPins._ask_page",

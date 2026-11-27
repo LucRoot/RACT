@@ -527,11 +527,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   refused by policy: an ask nobody approved, a step or MCP
   tool call not approved, or a model request a
   before-request hook denied. These exited 1 before.
-- In the interactive session, a policy hook's ask, the
-  allow-once question, an MCP tool call, MCP tool
-  definitions and a resume after a model change cannot be
-  asked yet. They are denied as before, and now recorded
-  with `by: no-channel`.
+- In the interactive session, a policy hook's ask, a
+  before-request hook's ask, the allow-once question, an
+  MCP tool call, MCP tool definitions and a resume after a
+  model change are now asked at the session's terminal,
+  as the step and plan questions are, and the answer
+  decides. Before, they were denied without being asked,
+  so an MCP tool call could not be approved in a session.
+  Only `y` or `yes` approves; the notify hooks run first,
+  input typed before the question is dropped, a first
+  Ctrl-C asks again and a second answers no. A headless
+  run still denies each one, with `by: unattended`;
+  `by: no-channel` is gone.
+- A turn refused because something was not approved now
+  gets a hint to approve it or change the request, not a
+  hint to check the provider setup.
 - Every question nobody could answer is now listed in
   `denials`, as tier `T2`: a refused plan or step
   (`default-mode plan`, `default-mode change`), a policy
