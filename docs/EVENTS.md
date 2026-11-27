@@ -21,7 +21,10 @@ to keep bodies turns the body store on for the rest of the outer run.
 trace (`body_digest`, the digest of the body as stored; a body it cannot
 check is listed under `could not check`), and, for a trace in
 the user state folder, that every event of the trace belongs to the run it is
-filed under. The egress ledger, the signed sidecars
+filed under. `ract trace anchor` writes a record of a trace's head to a
+file the operator names, and `ract trace verify --anchor` fails a trace
+cut short or rewritten since (see "Trace anchor" below). The egress
+ledger, the signed sidecars
 and the rootknot store keep their records, and `--output-format
 stream-json` still gives the session events
 ([`EVENTS_SESSION.md`](EVENTS_SESSION.md)). A 0.6.0 run wrote no trace.
@@ -1702,6 +1705,43 @@ Payload: `run_id` (string, hex; empty when not warm-known), `mode`
 one of `VALID` / `INVALID` / `TORN_TAIL` / `TAMPERED`),
 `events_verified` (int), `events_torn` (int), `events_tampered` (int),
 `verified_offset` (int).
+
+## Trace anchor (no new kind)
+
+The anchor is not an event, and the event envelope is unchanged: old
+logs verify as before. `ract trace anchor <run_id> <file>` checks the
+whole chain of a run's trace, from the first event, and writes one JSON
+object to a new file the operator names. An existing file is never
+replaced. A trace whose chain does not hold is not anchored (exit 2),
+and a torn last line is left out and said. The fields:
+
+- `format`: `ract-trace-anchor/1`;
+- `run_id`: the run's 32 hex id, from the trace;
+- `head`: the `hash` of the last event, as the trace holds it;
+- `events`: how many events the trace held;
+- `time`: when the anchor was written, in UTC;
+- `signed`, `key_id`, `signature`: with an operator key, `true`, its
+  key id and an Ed25519 signature over the label
+  `ract-trace-anchor/1`, a newline and the canonical JSON of `format`,
+  `run_id`, `head`, `events`, `time` and `key_id`. Without one,
+  `false`, null, null and a `note` that says it is unsigned. A key that
+  exists and cannot be unlocked at a terminal writes nothing (exit 1).
+
+`ract trace verify <run_id> --anchor <file>` reads the file as
+untrusted input (at most 4096 bytes, no link, these fields only, each
+checked) and then checks the trace from its first event. It exits 2
+when the trace holds fewer events than the anchor counted (cut short)
+or when the event at that position is not the anchored head
+(rewritten). It exits 1 when the file is refused, names another run,
+or is signed and its signature cannot be checked against the pinned
+operator key or does not hold. A trace that grew after the anchor
+still passes. `--json` adds an `anchor` object: `matches`, `tampered`,
+`signed`, `key_id`, `events` and `lines`.
+
+The record holds no payload, no prompt and no secret. RACT never sends
+it anywhere; copying it to another disk or machine is the operator's
+step. An unsigned anchor on this machine can be rewritten together with
+the trace by anyone who can write both.
 
 <!-- audit round 2 seam 1 (documented 8 kinds already in the Literal: reversal.suspicious, investigator.report, plan.rewritten, plan.risk_assessed, sidecar.header.legacy_fallback, trace.torn_tail_detected, trace.incremental_verify_resumed, trace.verify_completed) -->
 

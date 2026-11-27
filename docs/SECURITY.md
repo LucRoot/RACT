@@ -37,6 +37,7 @@ The audit records are kept in the project's coordination folder, which is not pa
 | A file a step writes | the write gate (`src/ract/write_gate.py`): parse of new Python, the diff against the old file, the byte-order rule |
 | A tool call in plan mode | the tool gate (`src/ract/plan_mode.py`, asked by `run_tool`): read tools run; a write runs only to `plans/<name>.md`; any other write and any command is denied and recorded as `policy.decided` with layer `plan_mode` |
 | A path in a plan or a reply | the workspace path jail (`src/ract/workspace_path.py`): a path that leaves the workspace, a Windows device name, an alternate stream, or (for a write) a hard link is refused |
+| A trace anchor file | `ract trace verify --anchor` (`src/ract/trace/anchor.py`): at most 4096 bytes, no link, a closed set of fields, each checked; a refused file is not verified |
 | A file the operator did not write | the untrusted file reader (`src/ract/untrusted_file.py`): a link is refused, the size is capped, the real path must stay under the root |
 | An extension or an instruction file from a repository | the trust store (`src/ract/trust.py`): untrusted until the user runs `ract trust`; see "Pinned definitions" below |
 | A playbook or role | read only from RACT's own package (`src/ract/roles/loader.py`, `src/ract/playbooks/loader.py`); none is read from a repository |
@@ -343,3 +344,35 @@ B-028; nothing is installed for them. On Linux, a tier-3 command runs inside
 bubblewrap only after its self-test proves that a write outside the
 workspace and a network connection are refused (B-114); `ract doctor
 --sandbox` runs that self-test and reports it.
+
+## The trace and the agent's own tools
+
+A run's trace is written by the RACT process into the user state
+folder, never into the workspace. What holds against the agent's tools:
+
+- The write tools (`write_file`, `edit_file`, `delete_file`,
+  `move_file`, `apply_patch`) refuse the trace by an absolute path, by a
+  path that climbs out of the workspace, and through a link or
+  junction. They also refuse any path in the state folder when the
+  workspace holds it (a project at the home folder).
+- A command that deletes, moves or overwrites (the list under
+  "Commands that delete or overwrite") refuses a trace path, as any
+  path outside the workspace.
+- On Linux, when the bubblewrap self-test passes, a command sees only
+  the workspace and read-only system folders; nothing of the state
+  folder is bound in.
+
+What does not hold: on Windows and macOS, and on Linux without an
+enforcing sandbox, a command that runs code (a test runner, a script
+the model wrote) runs with your user's rights and can write the trace.
+The hash chain shows an edit in the middle of the trace. It does not
+show a trace cut short or rewritten as a whole new chain. For that,
+`ract trace anchor <run_id> <file>` writes the trace's head (hash,
+event count, time, key id) to a file you name, signed with the
+operator key when one exists and labelled unsigned when none does, and
+`ract trace verify <run_id> --anchor <file>` fails a trace cut short or
+rewritten since. RACT writes the anchor only when you ask, only to that
+file, and never sends it anywhere. It protects the trace only once you
+copy it off this machine or onto a disk the agent's commands cannot
+reach; an unsigned anchor left next to the trace can be rewritten with
+it.

@@ -10,6 +10,30 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `ract trace anchor <run_id> <file>` checks a run's whole
+  hash chain and writes its head to a new file you name: the
+  run id, the hash of the last event, the event count, the
+  time in UTC and the key id. It is signed with the operator
+  key when one exists; without one it is written unsigned
+  and says so. A key that cannot be unlocked at a terminal
+  writes nothing. An existing file is never replaced, and a
+  trace whose chain does not hold is not anchored. The
+  record holds no payload, prompt or secret, and RACT never
+  sends it anywhere: copying it off the machine is your
+  step. `ract trace verify <run_id> --anchor <file>` reads
+  the record as untrusted input and exits 2 when the trace
+  was cut short or rewritten since, and 1 when the record is
+  refused, names another run, or its signature cannot be
+  checked against the pinned operator key or does not hold.
+  The event envelope is unchanged and old logs verify as
+  before.
+- The write tools refuse any path in RACT's user state
+  folder, where the run's trace and keys are kept, also when
+  the workspace holds that folder (a project at the home
+  folder). Before, such a workspace let a write tool change
+  the trace. A command that runs code is still not confined
+  on a machine without an enforcing sandbox; the hash chain
+  and the anchor are what show a trace changed that way.
 - Plan mode is held by the tool gate, in the REPL's own
   process. While a REPL turn runs in plan mode, `run_tool`
   lets read tools run and lets a write run only to `.md`

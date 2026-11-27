@@ -18,6 +18,7 @@ Each flag is listed once, with the first command that accepts it and the first l
 | `--allow-load-bearing` | `ract run` | Allow writes that modify code marked with a # load-bearing: annotation. |
 | `--allow-network` | `ract ship check` | let this verifier adapter use the network for this run (repeat for more); --no-network wins |
 | `--allow-novelty-overrun` | `ract run` | Allow writes that exceed the configured novelty budget. |
+| `--anchor` | `ract trace verify` | also check the trace against a record written by `ract trace anchor`: exit 2 when it was cut short or rewritten since |
 | `--answers` | `ract setup` | answer the questions from a YAML file |
 | `--apply` | `ract trace repair` | Extend the on-disk log with synthesized close events and trim a torn tail when one is there (default is dry-run; repair is idempotent). |
 | `--approval` | `ract ship verify` | the approval record to check (default: the one in the state folder) |

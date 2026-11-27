@@ -25,7 +25,9 @@ the resolved location:
   junction, nothing may be written under ``.git`` or ``.ract`` (a write to
   ``.git/hooks`` or ``.ract/hooks`` becomes code execution later), and no
   secret-shaped file or ``ract.yaml`` is written (the model is never shown
-  one, so it has no valid replacement for it);
+  one, so it has no valid replacement for it); nothing is written in RACT's
+  user state folder (the run's trace and keys), even when the workspace
+  holds it;
 - for ``send`` (the file's content goes into a model request): nothing under
   ``.git`` or ``.ract``, no secret-shaped name (``.env``, ``*.key`` ...) and
   no ``ract.yaml``/``ract.yml`` (it can hold literal api keys).
@@ -288,6 +290,23 @@ def _is_link_or_junction(path: Path) -> bool:
     return bool(attributes & _FILE_ATTRIBUTE_REPARSE_POINT)
 
 
+def _in_state_folder(
+    root_real: Path, rel_parts: tuple[str, ...], *, fold: bool
+) -> bool:
+    """True when a write target lies in RACT's user state folder.
+
+    Only when the workspace itself is not inside that folder: then every
+    target is, and the check would refuse all writes.
+    """
+    from ract.core.keys import _default_state_dir  # noqa: PLC0415
+
+    state = os.path.realpath(_default_state_dir())
+    if _same_or_inside(str(root_real), state, fold=fold):
+        return False
+    target = os.path.realpath(root_real.joinpath(*rel_parts))
+    return _same_or_inside(target, state, fold=fold)
+
+
 def _same_or_inside(child: str, parent: str, *, fold: bool) -> bool:
     if fold:
         child, parent = child.casefold(), parent.casefold()
@@ -399,6 +418,16 @@ def _location_checks(
                 "secret_shaped",
                 f"{rel_parts[-1]!r} usually holds secrets and RACT does not write it",
                 "Edit credential files yourself. Name a different file.",
+            )
+        if _in_state_folder(root_real, rel_parts, fold=fold):
+            # The run's trace, keys and ledgers live there; a workspace that
+            # holds the state folder (a project at the home folder) does not
+            # make them the model's to write.
+            return _refuse(
+                "state_folder",
+                f"{'/'.join(rel_parts)!r} is in RACT's user state folder, "
+                "where the run's trace and keys are kept",
+                "Name a project file outside RACT's state folder.",
             )
         if rel_parts[-1].casefold() in NEVER_SENT_NAMES:
             # A model that rewrites RACT's config could point the next run

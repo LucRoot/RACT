@@ -311,7 +311,15 @@ an events file or a run folder is read as given:
   event-log hash chain (warm sidecar by default; `--cold` for
   full-file replay from GENESIS); a kept body whose bytes no longer
   match the digest the trace recorded makes the run not verified
-  (exit 1).
+  (exit 1). With `--anchor <file>`, the trace is also checked
+  against an anchor record: exit 2 when it was cut short or
+  rewritten since, exit 1 when the record is refused or its
+  signature cannot be checked or does not hold.
+- `ract trace anchor <run_id> <file>`: check the whole chain and
+  write its head (run id, last event hash, event count, time, key
+  id) to a new file you name, signed with the operator key when one
+  exists and labelled unsigned when none does. Nothing is sent; see
+  docs/EVENTS.md, "Trace anchor".
 - `ract trace inspect <run> [--model-view STEP[.N]] [--against-workspace]
   [--json]`: print one run's timeline (the steps, the requests by
   purpose with token counts, the gate decisions, the halt cause) at
