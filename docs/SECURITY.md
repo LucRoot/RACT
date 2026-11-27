@@ -375,7 +375,8 @@ operator key when one exists and labelled unsigned when none does, and
 `ract trace verify <run_id> --anchor <file>` fails a trace cut short,
 rewritten or deleted since (exit 2). While an operator key is pinned it
 refuses an unsigned anchor, so a rewritten trace cannot be passed off
-with a fresh unsigned one. Events added after the anchored head are not
+with a fresh unsigned one; a user config that cannot be read, or a
+damaged pin in it, is refused too rather than read as no pin. Events added after the anchored head are not
 covered by that anchor. RACT writes the anchor only when you ask, only to that
 file, and never sends it anywhere. It protects the trace only once you
 copy it off this machine or onto a disk the agent's commands cannot

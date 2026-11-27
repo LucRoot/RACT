@@ -288,10 +288,61 @@ def _shape_problem(record: dict[str, Any]) -> str | None:
     return "signed is not true or false"
 
 
+def _strict_pin() -> Any:
+    """The pinned operator key, None when none is pinned, read strictly.
+
+    ``operator_key.pinned`` returns None for a user config that cannot be
+    read or a damaged ``operator_key`` entry; its other callers treat None
+    as "not verified", which fails closed. Here None would let an unsigned
+    anchor pass, so those cases raise :class:`AnchorRefused` instead.
+    """
+    from ract.bounded_parse import Unparsed, parse  # noqa: PLC0415
+    from ract.policy.operator_key import (  # noqa: PLC0415
+        OperatorKeyError,
+        PublicKey,
+        _config_file,
+        _unb64,
+        key_id,
+    )
+
+    path = _config_file(None)
+    unreadable = "the pinned operator key cannot be read"
+    if not os.path.lexists(path):
+        return None
+    from ract.untrusted_file import UntrustedFileRefused, read_untrusted  # noqa: PLC0415
+
+    try:
+        data = read_untrusted(path)
+        loaded = parse("yaml-config", (data or b"").decode("utf-8"))
+    except UntrustedFileRefused as exc:
+        raise AnchorRefused(f"{unreadable}: the user config {exc.reason}") from exc
+    except UnicodeDecodeError as exc:
+        raise AnchorRefused(f"{unreadable}: the user config is not UTF-8") from exc
+    except Unparsed as exc:
+        raise AnchorRefused(
+            f"{unreadable}: the user config does not parse ({exc.reason})"
+        ) from exc
+    if loaded is None:
+        return None
+    if not isinstance(loaded, dict):
+        raise AnchorRefused(f"{unreadable}: the user config is not a mapping")
+    entry = loaded.get("operator_key")
+    if entry is None:
+        return None
+    damaged = f"{unreadable}: the operator_key entry in the user config is damaged"
+    if not isinstance(entry, dict):
+        raise AnchorRefused(damaged)
+    try:
+        public = _unb64(entry.get("public_key"), "pinned public key")
+    except OperatorKeyError as exc:
+        raise AnchorRefused(damaged) from exc
+    if len(public) != 32 or key_id(public) != entry.get("key_id"):
+        raise AnchorRefused(damaged)
+    return PublicKey(entry["key_id"], public)
+
+
 def check(events_path: Path | str, record: dict[str, Any]) -> AnchorCheck:
     """Check the trace at *events_path* against an anchor *record* already read."""
-    from ract.policy.operator_key import pinned  # noqa: PLC0415
-
     signed = record["signed"] is True
     result = AnchorCheck(
         matches=False,
@@ -300,16 +351,24 @@ def check(events_path: Path | str, record: dict[str, Any]) -> AnchorCheck:
         key_id=record["key_id"],
         events=record["events"],
     )
-    key = pinned()
+    try:
+        key = _strict_pin()
+    except AnchorRefused as exc:
+        # A pin that cannot be read is not "no pin": that would let an
+        # unsigned record pass where a signed one is required.
+        result.lines.append(str(exc))
+        return result
     unchecked = False
     if not signed and key is not None:
-        # The downgrade: whoever rewrote the trace can write an unsigned record.
+        # The downgrade: whoever rewrote the trace can write an unsigned
+        # record. Refused; the count and the head are still checked below,
+        # so a cut or rewritten trace is still said and exits 2.
+        unchecked = True
         result.lines.append(
             "the anchor is unsigned, and a signed anchor is required because "
             f"an operator key is pinned ({key.key_id})"
         )
-        return result
-    if signed and key is None:
+    elif signed and key is None:
         # Not a pass; the count and the head are still checked below.
         unchecked = True
         result.lines.append(
@@ -362,7 +421,8 @@ def check(events_path: Path | str, record: dict[str, Any]) -> AnchorCheck:
             "was rewritten since the anchor was written"
         )
         return result
-    # Without a checked signature the head matches, but the run is not verified.
+    # Without a checked signature (none, or an unsigned record while a key
+    # is pinned) the head matches, but the run is not verified.
     result.matches = not unchecked
     grew = len(hashes) - count
     result.lines.append(

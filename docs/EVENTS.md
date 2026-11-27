@@ -1734,9 +1734,12 @@ when the trace holds fewer events than the anchor counted (cut short),
 when the event at that position is not the anchored head (rewritten),
 and when the event log is gone ("the anchor counted N events; the
 trace is gone"). It exits 1 when the file is refused or names another
-run, when it is unsigned while an operator key is pinned (a signed
-anchor is required then), and when it is signed by a key other than
-the pinned one or its signature does not hold. A signed anchor with no
+run (also when that run's trace is missing), when it is unsigned while
+an operator key is pinned (a signed anchor is required then; the count
+and head are still checked, so a cut trace still exits 2), when the
+user config cannot be read or its `operator_key` entry is damaged, and
+when it is signed by a key other than the pinned one or its signature
+does not hold. A signed anchor with no
 key pinned still has its count and head checked: a cut or rewritten
 trace exits 2, and a matching one exits 1, saying the signature was
 not checked. A trace that grew after the anchor still passes; the

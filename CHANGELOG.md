@@ -24,8 +24,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the record as untrusted input and exits 2 when the trace
   was cut short, rewritten or deleted since. It exits 1 when
   the record is refused or names another run, when it is
-  unsigned while an operator key is pinned, and when its
-  signature is by another key or does not hold. With no key
+  unsigned while an operator key is pinned (its count and
+  head are still checked), when the user config cannot be
+  read or its pin is damaged, and when its signature is by
+  another key or does not hold. With no key
   pinned, a signed record's count and head are still
   checked and the output says the signature was not
   checked. Events added after the anchored head are not

@@ -271,6 +271,103 @@ def test_an_unsigned_anchor_is_refused_while_an_operator_key_is_pinned(
     assert "a signed anchor is required because an operator key is pinned" in shown
 
 
+def _unsigned_for_current_trace(tmp_path: Path, log: Path) -> Path:
+    record = anchor_mod.make_record(anchor_mod.read_head(log), None)
+    out = tmp_path / "unsigned-now.json"
+    anchor_mod.write_record(out, record)
+    return out
+
+
+@pytest.mark.parametrize(
+    "config_text",
+    [
+        "{not: [valid\n",
+        "operator_key: {key_id: 'ed25519:0000000000000000', public_key: '!!'}\n",
+        "operator_key: just text\n",
+        "- a list, not a mapping\n",
+    ],
+)
+def test_an_unreadable_or_damaged_pin_does_not_let_an_unsigned_anchor_pass(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    config_text: str,
+) -> None:
+    from ract.policy import config_dir
+
+    repo = _repo(tmp_path, monkeypatch)
+    log = _trace(repo, 3)
+    _signer(monkeypatch)
+    _rewrite(log, 3)
+    forged = _unsigned_for_current_trace(tmp_path, log)
+    (config_dir() / "config.yaml").write_text(config_text, encoding="utf-8")
+    capsys.readouterr()
+    assert _verify(forged, "--cold") == 1
+    shown = capsys.readouterr().out
+    assert "the pinned operator key cannot be read" in shown
+
+
+def test_a_config_without_a_pin_still_lets_an_unsigned_anchor_pass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ract.policy import config_dir
+
+    repo = _repo(tmp_path, monkeypatch)
+    _trace(repo, 2)
+    out = tmp_path / "a.json"
+    assert _anchor(out) == 0
+    folder = config_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "config.yaml").write_text("tier3: off\n", encoding="utf-8")
+    assert _verify(out) == 0
+
+
+def test_an_unsigned_anchor_with_a_pin_still_catches_a_cut_trace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = _repo(tmp_path, monkeypatch)
+    log = _trace(repo, 4)
+    out = tmp_path / "a.json"
+    assert _anchor(out) == 0
+    _signer(monkeypatch)
+    lines = log.read_bytes().splitlines(keepends=True)
+    log.write_bytes(b"".join(lines[:2]))
+    capsys.readouterr()
+    assert _verify(out, "--cold") == 2
+    shown = capsys.readouterr().out
+    assert "cut short" in shown
+    assert "a signed anchor is required because an operator key is pinned" in shown
+
+
+def test_anchoring_unsigned_while_a_key_is_pinned_warns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = _repo(tmp_path, monkeypatch)
+    _trace(repo, 2)
+    _signer(monkeypatch)
+    monkeypatch.setattr(anchor_mod, "_signer", lambda: None)
+    capsys.readouterr()
+    out = tmp_path / "a.json"
+    assert _anchor(out) == 0
+    assert json.loads(out.read_text(encoding="utf-8"))["signed"] is False
+    assert "refuses this unsigned anchor" in capsys.readouterr().err
+
+
+def test_a_run_id_that_is_not_the_anchors_run_is_another_run_not_a_gone_trace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = _repo(tmp_path, monkeypatch)
+    _trace(repo, 2)
+    out = tmp_path / "a.json"
+    assert _anchor(out) == 0
+    capsys.readouterr()
+    assert _trace_command(["verify", "f" * 32, "--anchor", str(out)]) == 1
+    seen = capsys.readouterr()
+    shown = seen.out + seen.err
+    assert "the anchor is for another run" in shown
+    assert "the trace is gone" not in shown
+
+
 def test_a_deleted_trace_fails_against_its_anchor(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

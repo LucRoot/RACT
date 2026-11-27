@@ -27,6 +27,7 @@ from __future__ import annotations
 import argparse
 import builtins
 import json
+import os
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -610,7 +611,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
     if not log_path.is_file():
         print(f"[ract] no event log at {log_path}", file=sys.stderr)
         if getattr(args, "anchor", None) is not None:
-            return _anchor_for_a_missing_trace(args.anchor)
+            return _anchor_for_a_missing_trace(args.anchor, args.run_id)
         return 3
     # The warm-verify sidecar is named by the run: the id when one was given,
     # else the run folder's own name (a path argument never names a file).
@@ -757,18 +758,25 @@ def _anchor_outcome(anchor_path: Path, log_path: Path) -> tuple[int, dict[str, A
     return (0 if outcome.matches else 1), data
 
 
-def _anchor_for_a_missing_trace(anchor_path: Path) -> int:
+def _anchor_for_a_missing_trace(anchor_path: Path, run_id: str) -> int:
     """A trace that is gone while its anchor names events: exit 2.
 
     The anchor is still read as untrusted input; one that is refused
-    leaves the run not verified (exit 1), since it names no count.
+    leaves the run not verified (exit 1), since it names no count. A run
+    id given as a name whose trace id is not the record's run is another
+    run (exit 1), not a trace that is gone.
     """
     from ract.trace import anchor  # noqa: PLC0415
+    from ract.trace.run_trace import _plain_name, trace_id_for  # noqa: PLC0415
 
     try:
         record = anchor.read_record(anchor_path)
     except anchor.AnchorRefused as exc:
         print(_masked(f"  the anchor is not checked: {exc}"))
+        return 1
+    named = _plain_name(run_id) and not os.path.lexists(run_id)
+    if named and trace_id_for(run_id) != record["run_id"]:
+        print("  the anchor is for another run than the one named")
         return 1
     print(f"  the anchor counted {record['events']} events; the trace is gone")
     return 2
