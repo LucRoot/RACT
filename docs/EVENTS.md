@@ -1722,12 +1722,16 @@ The file is refused (exit 2), each with its own reason, when it is:
   mapped network drive);
 - relative to a drive or to the root of the current drive (`C:out.json`,
   `\out.json`);
+- a colon in any part after the drive (`events.jsonl:otel`), which on
+  NTFS names a data stream attached to the file or folder before it;
 - a reserved device name, with any extension (CON, PRN, AUX, NUL,
-  COM1 to COM9, LPT1 to LPT9; on Windows in any part of the path);
+  CONIN$, CONOUT$, COM1 to COM9, LPT1 to LPT9; on Windows in any part
+  of the path);
 - the trace being read;
 - inside the runs root, the user state folder, the user config folder
   or the workspace (the nearest folder above the current one with a
-  `ract.yaml` or `.git`);
+  `ract.yaml` or `.git`; with neither above the current folder there
+  is no workspace refusal);
 - a link or junction, or a folder;
 - a file that already exists: the export never replaces one, and there
   is no flag to make it; remove the old file first;

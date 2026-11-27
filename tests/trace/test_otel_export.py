@@ -944,6 +944,8 @@ def test_a_dropped_torn_tail_is_one_of_the_notes(
         ("COM1.otel.json", "reserved device name"),
         ("lpt9.txt", "reserved device name"),
         ("aux", "reserved device name"),
+        ("CONIN$", "reserved device name"),
+        ("conout$.json", "reserved device name"),
         ("ROOT-RELATIVE", "relative to"),
         ("DRIVE-RELATIVE", "relative to"),
     ],
@@ -965,6 +967,37 @@ def test_special_paths_have_their_own_refusal(
     err = capsys.readouterr().err
     assert reason in err, err
     assert "network path" not in err
+
+
+@pytest.mark.parametrize("case", ["trace", "existing file", "folder", "state folder"])
+def test_a_colon_after_the_drive_names_a_data_stream_and_is_refused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], case: str
+) -> None:
+    import os
+
+    trace = _write_trace(tmp_path / "t1" / "events.jsonl")
+    trace_bytes = trace.read_bytes()
+    if case == "trace":
+        base = trace
+    elif case == "existing file":
+        base = tmp_path / "keep.txt"
+        base.write_text("keep", encoding="utf-8")
+    elif case == "folder":
+        base = tmp_path / "a-folder"
+        base.mkdir()
+    else:
+        state = "LOCALAPPDATA" if os.name == "nt" else "XDG_STATE_HOME"
+        base = Path(os.environ[state]) / "ract"
+        base.mkdir(parents=True, exist_ok=True)
+    target = f"{base}:otel"
+
+    assert _export(str(trace), "--otel", target) == 2
+
+    assert "names a data stream" in capsys.readouterr().err
+    assert not os.path.exists(target)
+    assert trace.read_bytes() == trace_bytes
+    if case == "existing file":
+        assert base.read_text(encoding="utf-8") == "keep"
 
 
 def test_the_trace_id_is_random_per_export(tmp_path: Path) -> None:

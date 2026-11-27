@@ -24,7 +24,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   folder that does not exist (it is not made), a path inside
   the runs root, the user state folder, the user config
   folder or the workspace, a network share, a device or long
-  path, a NUL character, a reserved device name and a path
+  path, a NUL character, a colon after the drive (an NTFS
+  data stream), a reserved device name and a path
   relative to a drive or to the root of a drive, each with
   its own reason. The attribute values go through the egress
   secret scan, and control characters in every text are

@@ -263,7 +263,7 @@ def _drive_is_remote(drive: str) -> bool:
 
 
 _RESERVED_NAMES = frozenset(
-    {"CON", "PRN", "AUX", "NUL"}
+    {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
     | {f"COM{n}" for n in range(1, 10)}
     | {f"LPT{n}" for n in range(1, 10)}
 )
@@ -291,8 +291,9 @@ def check_local_target(
     Refused, each with its own reason: a NUL character; a device or long
     path (``\\\\?\\``, ``\\\\.\\``); a network share, because writing there
     sends the export to another machine; a path relative to a drive or to
-    the root of the current drive; a reserved device name (CON, PRN, AUX,
-    NUL, COM1 to COM9, LPT1 to LPT9, with any extension); the trace being
+    the root of the current drive; a colon after the drive, which names a
+    data stream; a reserved device name (CON, PRN, AUX, NUL, CONIN$,
+    CONOUT$, COM1 to COM9, LPT1 to LPT9, with any extension); the trace being
     read (*source*); a path inside one of the *protected* folders; a link
     or junction; a folder; a file that already exists; and a parent
     folder that does not exist (it is never made).
@@ -323,9 +324,14 @@ def check_local_target(
             f"{shown} is relative to a drive or to the root of the current "
             "drive; give a full path, or one relative to this folder; not written"
         )
+    parts = [p for p in windows.parts if p != windows.anchor]
+    # A colon after the drive names an NTFS data stream: the bytes would
+    # be attached to the file or folder before it (the trace itself, a
+    # file that exists, the state folder). Refused on every platform.
+    if any(":" in part for part in parts):
+        raise ExportRefused(f"{shown} names a data stream (a colon); not written")
     # On Windows any part of the path may name a device; elsewhere only
     # the file name is checked, so the file stays portable.
-    parts = [p for p in windows.parts if p != windows.anchor]
     checked = parts if os.name == "nt" else parts[-1:]
     if any(_is_reserved(part) for part in checked):
         raise ExportRefused(f"{shown} uses a reserved device name; not written")

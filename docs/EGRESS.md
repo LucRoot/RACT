@@ -91,6 +91,11 @@ reserved device names and the other refusals are listed in EVENTS.md
 ("OpenTelemetry export"). Its attribute values go through the same
 secret scan as a request, and each redaction is named in its notes.
 
+It writes only a new file, so it never replaces one. A path inside the
+workspace is refused; the workspace is the nearest folder above the
+current one that holds a `ract.yaml` or `.git`, and with neither above
+the current folder there is no workspace refusal.
+
 `OtlpExporter` (`src/ract/trace/otel.py`) sends a run's spans to an
 OTLP/HTTP endpoint. It is opt-in and off: nothing in RACT installs it,
 and no `ract.yaml` key or flag names an endpoint. A caller that
