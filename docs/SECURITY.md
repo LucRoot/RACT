@@ -353,8 +353,10 @@ folder, never into the workspace. What holds against the agent's tools:
 - The write tools (`write_file`, `edit_file`, `delete_file`,
   `move_file`, `apply_patch`) refuse the trace by an absolute path, by a
   path that climbs out of the workspace, and through a link or
-  junction. They also refuse any path in the state folder when the
-  workspace holds it (a project at the home folder).
+  junction. They also refuse any path in the state folder (run
+  traces, keys, the trust store, approvals, the egress ledger) and in
+  the user config folder (the operator key, its pin, your user rules)
+  when the workspace holds it (a project at the home folder).
 - A command that deletes, moves or overwrites (the list under
   "Commands that delete or overwrite") refuses a trace path, as any
   path outside the workspace.
@@ -370,8 +372,11 @@ show a trace cut short or rewritten as a whole new chain. For that,
 `ract trace anchor <run_id> <file>` writes the trace's head (hash,
 event count, time, key id) to a file you name, signed with the
 operator key when one exists and labelled unsigned when none does, and
-`ract trace verify <run_id> --anchor <file>` fails a trace cut short or
-rewritten since. RACT writes the anchor only when you ask, only to that
+`ract trace verify <run_id> --anchor <file>` fails a trace cut short,
+rewritten or deleted since (exit 2). While an operator key is pinned it
+refuses an unsigned anchor, so a rewritten trace cannot be passed off
+with a fresh unsigned one. Events added after the anchored head are not
+covered by that anchor. RACT writes the anchor only when you ask, only to that
 file, and never sends it anywhere. It protects the trace only once you
 copy it off this machine or onto a disk the agent's commands cannot
 reach; an unsigned anchor left next to the trace can be rewritten with

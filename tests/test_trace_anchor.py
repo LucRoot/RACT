@@ -242,6 +242,100 @@ def test_a_signed_anchor_without_a_pinned_key_is_not_verified(
     assert "pinned" in capsys.readouterr().out
 
 
+def _rewrite(log: Path, count: int) -> None:
+    """Replace the trace with a whole new, validly hashed chain of *count* events."""
+    log.unlink()
+    writer = JsonlEventWriter(log, bytes.fromhex(RUN))
+    for index in range(count):
+        writer.emit("prompt.sent", {"n": index, "x": "rewritten"})
+    writer.close()
+
+
+def test_an_unsigned_anchor_is_refused_while_an_operator_key_is_pinned(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The downgrade: rewrite the trace, then write an unsigned anchor for it."""
+    repo = _repo(tmp_path, monkeypatch)
+    log = _trace(repo, 4)
+    _signer(monkeypatch)
+    signed = tmp_path / "signed.json"
+    assert _anchor(signed) == 0
+    _rewrite(log, 4)
+    assert _verify(signed, "--cold") == 2
+    record = anchor_mod.make_record(anchor_mod.read_head(log), None)
+    forged = tmp_path / "unsigned.json"
+    anchor_mod.write_record(forged, record)
+    capsys.readouterr()
+    assert _verify(forged, "--cold") == 1
+    shown = capsys.readouterr().out
+    assert "a signed anchor is required because an operator key is pinned" in shown
+
+
+def test_a_deleted_trace_fails_against_its_anchor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = _repo(tmp_path, monkeypatch)
+    log = _trace(repo, 4)
+    out = tmp_path / "a.json"
+    assert _anchor(out) == 0
+    log.unlink()
+    capsys.readouterr()
+    assert _verify(out) == 2
+    seen = capsys.readouterr()
+    assert "the anchor counted 4 events; the trace is gone" in seen.out + seen.err
+    # Without an anchor a missing log stays exit 3.
+    assert _trace_command(["verify", RUN]) == 3
+
+
+def test_a_signed_anchor_without_a_pin_still_catches_a_cut_trace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = _repo(tmp_path, monkeypatch)
+    log = _trace(repo, 4)
+    _signer(monkeypatch, pin=False)
+    out = tmp_path / "a.json"
+    assert _anchor(out) == 0
+    lines = log.read_bytes().splitlines(keepends=True)
+    log.write_bytes(b"".join(lines[:1]))
+    capsys.readouterr()
+    assert _verify(out, "--cold") == 2
+    shown = capsys.readouterr().out
+    assert "the signature was not checked" in shown
+    assert "cut short" in shown
+
+
+def test_anchoring_warns_when_the_key_is_not_the_pinned_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from ract.policy.operator_key import PublicKey, key_id
+    from ract.policy.operator_key import pin as pin_key
+
+    repo = _repo(tmp_path, monkeypatch)
+    _trace(repo, 2)
+    kid = _signer(monkeypatch, pin=False)
+    other = (
+        Ed25519PrivateKey.generate()
+        .public_key()
+        .public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    )
+    pin_key(PublicKey(key_id(other), other))
+    capsys.readouterr()
+    assert _anchor(tmp_path / "a.json") == 0
+    err = capsys.readouterr().err
+    assert kid in err and "not the pinned" in err
+
+
+def test_anchoring_warns_when_no_key_is_pinned(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = _repo(tmp_path, monkeypatch)
+    _trace(repo, 2)
+    _signer(monkeypatch, pin=False)
+    capsys.readouterr()
+    assert _anchor(tmp_path / "a.json") == 0
+    assert "no operator key is pinned" in capsys.readouterr().err
+
+
 def test_an_operator_key_that_cannot_be_unlocked_writes_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

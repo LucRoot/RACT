@@ -22,16 +22,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   sends it anywhere: copying it off the machine is your
   step. `ract trace verify <run_id> --anchor <file>` reads
   the record as untrusted input and exits 2 when the trace
-  was cut short or rewritten since, and 1 when the record is
-  refused, names another run, or its signature cannot be
-  checked against the pinned operator key or does not hold.
-  The event envelope is unchanged and old logs verify as
-  before.
+  was cut short, rewritten or deleted since. It exits 1 when
+  the record is refused or names another run, when it is
+  unsigned while an operator key is pinned, and when its
+  signature is by another key or does not hold. With no key
+  pinned, a signed record's count and head are still
+  checked and the output says the signature was not
+  checked. Events added after the anchored head are not
+  covered. `ract trace anchor` warns when the signing key is
+  not the pinned one or no key is pinned. `/trace verify`
+  takes `--anchor` in plan mode. The event envelope is
+  unchanged and old logs verify as before.
 - The write tools refuse any path in RACT's user state
-  folder, where the run's trace and keys are kept, also when
-  the workspace holds that folder (a project at the home
+  folder (run traces, keys, the trust store, approvals, the
+  egress ledger) and in its user config folder (the
+  operator key, its pin, your user rules), also when the
+  workspace holds that folder (a project at the home
   folder). Before, such a workspace let a write tool change
-  the trace. A command that runs code is still not confined
+  the trace, the operator key and its pin. A command that runs code is still not confined
   on a machine without an enforcing sandbox; the hash chain
   and the anchor are what show a trace changed that way.
 - Plan mode is held by the tool gate, in the REPL's own

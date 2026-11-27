@@ -26,8 +26,8 @@ the resolved location:
   ``.git/hooks`` or ``.ract/hooks`` becomes code execution later), and no
   secret-shaped file or ``ract.yaml`` is written (the model is never shown
   one, so it has no valid replacement for it); nothing is written in RACT's
-  user state folder (the run's trace and keys), even when the workspace
-  holds it;
+  user state folder (run traces, keys) or user config folder (the
+  operator key, its pin), even when the workspace holds it;
 - for ``send`` (the file's content goes into a model request): nothing under
   ``.git`` or ``.ract``, no secret-shaped name (``.env``, ``*.key`` ...) and
   no ``ract.yaml``/``ract.yml`` (it can hold literal api keys).
@@ -290,21 +290,43 @@ def _is_link_or_junction(path: Path) -> bool:
     return bool(attributes & _FILE_ATTRIBUTE_REPARSE_POINT)
 
 
-def _in_state_folder(
+def _ract_folder(
     root_real: Path, rel_parts: tuple[str, ...], *, fold: bool
-) -> bool:
-    """True when a write target lies in RACT's user state folder.
+) -> Refusal | None:
+    """A refusal when a write target lies in RACT's user state or config folder.
 
-    Only when the workspace itself is not inside that folder: then every
-    target is, and the check would refuse all writes.
+    A folder is refused only when the workspace itself is not inside it:
+    then every target is, and the check would refuse all writes.
     """
     from ract.core.keys import _default_state_dir  # noqa: PLC0415
+    from ract.policy import config_dir  # noqa: PLC0415
 
-    state = os.path.realpath(_default_state_dir())
-    if _same_or_inside(str(root_real), state, fold=fold):
-        return False
     target = os.path.realpath(root_real.joinpath(*rel_parts))
-    return _same_or_inside(target, state, fold=fold)
+    named = "/".join(rel_parts)
+    for code, folder, holds in (
+        (
+            "state_folder",
+            _default_state_dir(),
+            "user state folder, where RACT keeps run traces, keys, the "
+            "trust store, approvals and the egress ledger",
+        ),
+        (
+            "config_folder",
+            config_dir(),
+            "user config folder, where RACT keeps the operator key, its "
+            "pin and your user rules",
+        ),
+    ):
+        real = os.path.realpath(folder)
+        if _same_or_inside(str(root_real), real, fold=fold):
+            continue
+        if _same_or_inside(target, real, fold=fold):
+            return _refuse(
+                code,
+                f"{named!r} is in RACT's {holds}",
+                "Name a project file outside RACT's own folders.",
+            )
+    return None
 
 
 def _same_or_inside(child: str, parent: str, *, fold: bool) -> bool:
@@ -419,16 +441,12 @@ def _location_checks(
                 f"{rel_parts[-1]!r} usually holds secrets and RACT does not write it",
                 "Edit credential files yourself. Name a different file.",
             )
-        if _in_state_folder(root_real, rel_parts, fold=fold):
-            # The run's trace, keys and ledgers live there; a workspace that
-            # holds the state folder (a project at the home folder) does not
-            # make them the model's to write.
-            return _refuse(
-                "state_folder",
-                f"{'/'.join(rel_parts)!r} is in RACT's user state folder, "
-                "where the run's trace and keys are kept",
-                "Name a project file outside RACT's state folder.",
-            )
+        # A workspace that holds RACT's state or config folder (a project
+        # at the home folder) does not make the trace or the keys the
+        # model's to write.
+        own = _ract_folder(root_real, rel_parts, fold=fold)
+        if own is not None:
+            return own
         if rel_parts[-1].casefold() in NEVER_SENT_NAMES:
             # A model that rewrites RACT's config could point the next run
             # at another provider; the operator edits it.

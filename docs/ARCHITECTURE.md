@@ -312,9 +312,11 @@ an events file or a run folder is read as given:
   full-file replay from GENESIS); a kept body whose bytes no longer
   match the digest the trace recorded makes the run not verified
   (exit 1). With `--anchor <file>`, the trace is also checked
-  against an anchor record: exit 2 when it was cut short or
-  rewritten since, exit 1 when the record is refused or its
-  signature cannot be checked or does not hold.
+  against an anchor record: exit 2 when it was cut short,
+  rewritten or deleted since, exit 1 when the record is refused,
+  is unsigned while an operator key is pinned, or its signature
+  cannot be checked or does not hold. Events added after the
+  anchored head are not covered.
 - `ract trace anchor <run_id> <file>`: check the whole chain and
   write its head (run id, last event hash, event count, time, key
   id) to a new file you name, signed with the operator key when one

@@ -139,7 +139,7 @@ def test_the_write_tools_refuse_the_state_folder_inside_the_workspace(
     before = log.read_bytes()
     rel = Path(os.path.relpath(log, home)).as_posix()
     assert not rel.startswith("..")
-    with pytest.raises(ToolRefused, match="state folder"):
+    with pytest.raises(ToolRefused, match="user state folder, where RACT keeps"):
         write_file(
             home,
             WriteFileArgs(path=rel, content="{}\n", expected_digest=_digest(log)),
@@ -156,6 +156,39 @@ def test_the_write_tools_refuse_the_state_folder_inside_the_workspace(
     assert log.read_bytes() == before
     # A project file next to it is still written.
     write_file(home, WriteFileArgs(path="notes.txt", content="ok\n", create=True))
+
+
+def test_the_write_tools_refuse_the_config_folder_inside_the_workspace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The operator key and its pin live in the user config folder."""
+    from ract.policy import config_dir
+
+    home = tmp_path / "home"
+    config = home / "AppData" / "Roaming"
+    config.mkdir(parents=True)
+    monkeypatch.setenv("APPDATA", str(config))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(config))
+    folder = config_dir()
+    for target in (folder / "config.yaml", folder / "operator" / "operator.key.json"):
+        rel = Path(os.path.relpath(target, home)).as_posix()
+        assert not rel.startswith("..")
+        with pytest.raises(ToolRefused, match="user config folder"):
+            write_file(home, WriteFileArgs(path=rel, content="x: 1\n", create=True))
+        assert not target.exists()
+    write_file(home, WriteFileArgs(path="notes.txt", content="ok\n", create=True))
+
+
+def test_a_workspace_inside_the_config_folder_still_writes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ract.policy import config_dir
+
+    monkeypatch.setenv("APPDATA", str(tmp_path / "cfg"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+    inner = config_dir() / "project"
+    inner.mkdir(parents=True)
+    write_file(inner, WriteFileArgs(path="notes.txt", content="ok\n", create=True))
 
 
 @pytest.mark.parametrize("program", ["rm", "mv", "cp", "truncate", "tee", "del"])

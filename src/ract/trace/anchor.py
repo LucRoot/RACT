@@ -300,14 +300,23 @@ def check(events_path: Path | str, record: dict[str, Any]) -> AnchorCheck:
         key_id=record["key_id"],
         events=record["events"],
     )
-    if signed:
-        key = pinned()
-        if key is None:
-            result.lines.append(
-                f"the anchor is signed by {record['key_id']}, and no operator "
-                "key is pinned here, so the signature is not checked"
-            )
-            return result
+    key = pinned()
+    unchecked = False
+    if not signed and key is not None:
+        # The downgrade: whoever rewrote the trace can write an unsigned record.
+        result.lines.append(
+            "the anchor is unsigned, and a signed anchor is required because "
+            f"an operator key is pinned ({key.key_id})"
+        )
+        return result
+    if signed and key is None:
+        # Not a pass; the count and the head are still checked below.
+        unchecked = True
+        result.lines.append(
+            f"the anchor is signed by {record['key_id']}, and no operator key "
+            "is pinned here, so the signature was not checked"
+        )
+    elif signed and key is not None:
         if key.key_id != record["key_id"]:
             result.lines.append(
                 f"the anchor is signed by {record['key_id']}, not by the pinned "
@@ -353,11 +362,12 @@ def check(events_path: Path | str, record: dict[str, Any]) -> AnchorCheck:
             "was rewritten since the anchor was written"
         )
         return result
-    result.matches = True
+    # Without a checked signature the head matches, but the run is not verified.
+    result.matches = not unchecked
     grew = len(hashes) - count
     result.lines.append(
         f"the trace holds the anchored head at event {count}"
-        + (f"; {grew} event(s) were added after it" if grew else "")
+        + (f"; {grew} event(s) were added after it and are not covered" if grew else "")
     )
     return result
 

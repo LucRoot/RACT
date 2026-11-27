@@ -601,14 +601,16 @@ def cmd_verify(args: argparse.Namespace) -> int:
     - 1 -- INVALID (structural refusal recoverable as a dataclass), or an
       anchor that cannot be read or whose signature does not hold
     - 2 -- TAMPERED (hash mismatch OR mutated payload), or a trace cut
-      short or rewritten since the ``--anchor`` record
-    - 3 -- no event log at the resolved path
+      short, rewritten or deleted since the ``--anchor`` record
+    - 3 -- no event log at the resolved path (and no ``--anchor``)
     """
     from ract.trace.verify import verify_trace as _verify_trace
 
     log_path = _run_events_path(args.runs_root, args.run_id)
     if not log_path.is_file():
         print(f"[ract] no event log at {log_path}", file=sys.stderr)
+        if getattr(args, "anchor", None) is not None:
+            return _anchor_for_a_missing_trace(args.anchor)
         return 3
     # The warm-verify sidecar is named by the run: the id when one was given,
     # else the run folder's own name (a path argument never names a file).
@@ -755,6 +757,23 @@ def _anchor_outcome(anchor_path: Path, log_path: Path) -> tuple[int, dict[str, A
     return (0 if outcome.matches else 1), data
 
 
+def _anchor_for_a_missing_trace(anchor_path: Path) -> int:
+    """A trace that is gone while its anchor names events: exit 2.
+
+    The anchor is still read as untrusted input; one that is refused
+    leaves the run not verified (exit 1), since it names no count.
+    """
+    from ract.trace import anchor  # noqa: PLC0415
+
+    try:
+        record = anchor.read_record(anchor_path)
+    except anchor.AnchorRefused as exc:
+        print(_masked(f"  the anchor is not checked: {exc}"))
+        return 1
+    print(f"  the anchor counted {record['events']} events; the trace is gone")
+    return 2
+
+
 def cmd_anchor(args: argparse.Namespace) -> int:
     """``ract trace anchor <run> <file>``: write a record of the trace's head.
 
@@ -789,8 +808,32 @@ def cmd_anchor(args: argparse.Namespace) -> int:
     print(f"  head: {head.head}")
     if record["signed"]:
         print(f"  signed by: {record['key_id']}")
+        from ract.policy.operator_key import pinned  # noqa: PLC0415
+
+        key = pinned()
+        if key is None:
+            print(
+                "[ract] warning: no operator key is pinned, so `ract trace "
+                "verify --anchor` cannot check this signature",
+                file=sys.stderr,
+            )
+        elif key.key_id != record["key_id"]:
+            print(
+                f"[ract] warning: the operator key {record['key_id']} is not "
+                f"the pinned key {key.key_id}; `ract trace verify --anchor` "
+                "will not accept this signature",
+                file=sys.stderr,
+            )
     else:
         print("  unsigned: no operator key exists on this machine")
+        from ract.policy.operator_key import pinned  # noqa: PLC0415
+
+        if pinned() is not None:
+            print(
+                "[ract] warning: an operator key is pinned, so `ract trace "
+                "verify --anchor` refuses this unsigned anchor",
+                file=sys.stderr,
+            )
     if head.torn:
         print("  a torn last line was left out; the anchor covers the events before it")
     if anchor.same_disk(Path(args.out).resolve().parent, log_path.parent):

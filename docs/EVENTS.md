@@ -1730,13 +1730,21 @@ and a torn last line is left out and said. The fields:
 `ract trace verify <run_id> --anchor <file>` reads the file as
 untrusted input (at most 4096 bytes, no link, these fields only, each
 checked) and then checks the trace from its first event. It exits 2
-when the trace holds fewer events than the anchor counted (cut short)
-or when the event at that position is not the anchored head
-(rewritten). It exits 1 when the file is refused, names another run,
-or is signed and its signature cannot be checked against the pinned
-operator key or does not hold. A trace that grew after the anchor
-still passes. `--json` adds an `anchor` object: `matches`, `tampered`,
-`signed`, `key_id`, `events` and `lines`.
+when the trace holds fewer events than the anchor counted (cut short),
+when the event at that position is not the anchored head (rewritten),
+and when the event log is gone ("the anchor counted N events; the
+trace is gone"). It exits 1 when the file is refused or names another
+run, when it is unsigned while an operator key is pinned (a signed
+anchor is required then), and when it is signed by a key other than
+the pinned one or its signature does not hold. A signed anchor with no
+key pinned still has its count and head checked: a cut or rewritten
+trace exits 2, and a matching one exits 1, saying the signature was
+not checked. A trace that grew after the anchor still passes; the
+events added after the anchored head are not covered by it. `--json`
+adds an `anchor` object: `matches`, `tampered`, `signed`, `key_id`,
+`events` and `lines`. `ract trace anchor` warns when the key it signs
+with is not the pinned one, when no key is pinned, and when it writes
+an unsigned anchor while a key is pinned.
 
 The record holds no payload, no prompt and no secret. RACT never sends
 it anywhere; copying it to another disk or machine is the operator's
