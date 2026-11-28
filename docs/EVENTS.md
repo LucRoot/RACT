@@ -1129,8 +1129,9 @@ sent, RACT's own and those of configured MCP servers; it confirms a guess
 at which tools, with which descriptions, a request offered. No field of
 these events is signed or checked away from this machine: `ract verify
 --run`, `ract trace inspect`, `ract trace diff` and the model-request hooks
-read them here, and `ract mcp serve` and the OpenTelemetry exporter pass
-them on as recorded.
+read them here, and `ract mcp serve` passes them on as recorded. The
+OpenTelemetry export sends none of them (see "OpenTelemetry export"
+below).
 
 The key is 32 random bytes kept in the user state folder under
 `keys/<project digest>/trace/items.key`, where `<project digest>` is the
@@ -1755,6 +1756,103 @@ step. An unsigned anchor on this machine can be rewritten together with
 the trace by anyone who can write both.
 
 <!-- audit round 2 seam 1 (documented 8 kinds already in the Literal: reversal.suspicious, investigator.report, plan.rewritten, plan.risk_assessed, sidecar.header.legacy_fallback, trace.torn_tail_detected, trace.incremental_verify_resumed, trace.verify_completed) -->
+
+## OpenTelemetry export
+
+No new kind and no schema change: the export reads the trace and
+writes nothing to it. `ract trace export <run> --otel <file>` writes a
+new local file in the OTLP JSON form and opens no connection. Only a
+trace whose hash chain holds is exported; a broken chain or an empty
+trace is refused in words (exit 2 or 1).
+
+The file is refused (exit 2), each with its own reason, when it is:
+
+- a name holding a NUL character;
+- a device or long path (`\\?\...`, `\\.\...`);
+- on a network share (`\\host\share`, `//host/share`, or on Windows a
+  mapped network drive);
+- relative to a drive or to the root of the current drive (`C:out.json`,
+  `\out.json`);
+- a colon in any part after the drive (`events.jsonl:otel`), which on
+  NTFS names a data stream attached to the file or folder before it;
+- a reserved device name, with any extension (CON, PRN, AUX, NUL,
+  CONIN$, CONOUT$, COM1 to COM9, LPT1 to LPT9; on Windows in any part
+  of the path);
+- the trace being read;
+- inside the runs root, the user state folder, the user config folder
+  or the workspace (the nearest folder above the current one with a
+  `ract.yaml` or `.git`; with neither above the current folder there
+  is no workspace refusal);
+- a link or junction, or a folder;
+- a file that already exists: the export never replaces one, and there
+  is no flag to make it; remove the old file first;
+- in a folder that does not exist: the folder is not made.
+
+The attribute names live in one module, `src/ract/trace/otel_genai.py`,
+because the generative-AI convention is still in development. These
+fields, and only these, are written:
+
+- the resource attribute `service.name`, always `ract`;
+- the scope name `ract.trace`;
+- for each span: `traceId`, `spanId`, `name`, `kind`,
+  `startTimeUnixNano`, `endTimeUnixNano` and `attributes`.
+
+`traceId` is 16 random bytes made for each export and shared by its
+spans; it is not the run id, so two exports of one run carry different
+ids. `spanId` is the first 8 bytes of a SHA-256 of that trace id and the
+event id.
+
+One span per `model.request`, kind client (3), named `chat <model>`,
+from the request to the reply that answers it (the latest request
+still waiting, as `ract trace inspect` pairs them):
+
+| Attribute | From |
+|---|---|
+| `gen_ai.operation.name` | always `chat` |
+| `gen_ai.provider.name` | `model.request` `provider` |
+| `gen_ai.request.model` | `model.request` `model` |
+| `gen_ai.response.finish_reasons` | `model.response` `finish_reason`, as a list of one |
+| `gen_ai.usage.input_tokens` | `model.response` `usage.input_tokens` |
+| `gen_ai.usage.output_tokens` | `model.response` `usage.output_tokens` |
+
+The two counts are written only when `usage.reported` is true; an
+unreported count is left out, never written as zero.
+
+One span per `tool.invocation.post`, kind internal (1), named
+`execute_tool <tool>`, from the latest `tool.invocation.pre` of the
+same tool:
+
+| Attribute | From |
+|---|---|
+| `gen_ai.operation.name` | always `execute_tool` |
+| `gen_ai.tool.name` | `tool.invocation.post` `tool_id` |
+
+Nothing else from the trace is written: no digest, no key id, no
+`args_repr` or other tool argument, no body reference, no purpose, no
+other event. Prompt bodies are never exported, and no switch adds them.
+A value of the wrong type, a count below zero or a text over 256
+characters is left out, and the command says so on stderr
+(`not exported (<count>): <what>`), as it does for a reply with no
+request, a request with no reply and a torn last line the reader
+dropped. In every text written (the span name and each text
+attribute) a C0 or C1 control character, or a bidirectional control,
+is replaced by U+FFFD, with a note. Every attribute value goes through
+the egress secret scan first; each value it redacts is a note naming
+the pattern (`a secret-shaped value was redacted (<pattern>)`), and the
+span name is made from the scanned values.
+
+When the last event is neither `run.completed` nor `run.aborted`, the
+command says `the trace ends without a run end event; it may be cut`.
+That is all it can say: a trace cut cleanly at an event boundary still
+verifies, and with no anchor (a head hash kept elsewhere) a prefix of a
+run is not told apart from a run that stopped there.
+
+`OtlpExporter` in `src/ract/trace/otel.py` sends the same attributes to
+an OTLP/HTTP endpoint, as protobuf, cleaned and scanned the same way;
+its trace and span ids are the ones the OpenTelemetry SDK makes.
+Nothing in RACT installs it: no `ract.yaml` key and no flag names an
+endpoint. When a caller installs it, every request goes through the
+egress ledger (EGRESS.md).
 
 ## Stage to event kind
 

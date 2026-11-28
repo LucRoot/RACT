@@ -44,6 +44,34 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the trace, the operator key and its pin. A command that runs code is still not confined
   on a machine without an enforcing sandbox; the hash chain
   and the anchor are what show a trace changed that way.
+- `ract trace export <run> --otel <file>` writes a run's
+  model requests and tool calls to a local file in the OTLP
+  JSON form, with the generative-AI attributes: model,
+  provider, input and output tokens (only when the provider
+  reported them), finish reason and tool name. Nothing else
+  from the trace is written: no digest, no key id, no tool
+  argument, no body reference, no prompt text, and no switch
+  adds prompt bodies. It opens no connection and exports only
+  a trace whose hash chain holds. It writes a new file only:
+  it refuses the trace it reads, a file that already exists
+  (remove it first; there is no flag to replace one), a
+  folder that does not exist (it is not made), a path inside
+  the runs root, the user state folder, the user config
+  folder or the workspace, a network share, a device or long
+  path, a NUL character, a colon after the drive (an NTFS
+  data stream), a reserved device name and a path
+  relative to a drive or to the root of a drive, each with
+  its own reason. The attribute values go through the egress
+  secret scan, and control characters in every text are
+  replaced. The trace id is random for each export, not the
+  run id. A value it leaves out, a redaction and a dropped
+  torn last line are named on stderr, and a trace whose last
+  event is not a run end is said to be maybe cut. A prefix of
+  a run cut cleanly at an event boundary still verifies, and
+  without an anchor (a head hash kept elsewhere) it is not
+  detected as a prefix. The attribute names live in one
+  module, `src/ract/trace/otel_genai.py`.
+
 - Plan mode is held by the tool gate, in the REPL's own
   process. While a REPL turn runs in plan mode, `run_tool`
   lets read tools run and lets a write run only to `.md`
@@ -562,6 +590,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- `OtlpExporter` sends only the attributes the file export
+  writes, where it used to pass every payload field on as
+  recorded, keyed digests and tool arguments included. Its
+  requests now go through the egress ledger's client (kind
+  `otel`), so each is recorded and the offline switch
+  refuses one to another host. A failed send is noted on
+  stderr, masked and then cut, and is not retried; the run
+  carries on. `shutdown()` counts the spans delivered and
+  returns false when any send failed or was refused. Control
+  characters in its texts are replaced, as in the file
+  export. It no longer sets the global tracer provider,
+  and it uses neither the SDK's default resource nor
+  `OTEL_RESOURCE_ATTRIBUTES`. An endpoint that is not an
+  http or https URL with a host is refused when it is made.
+  Nothing in RACT installs it, as before.
 - `ract -p` takes `--no-prompt`: every action that would
   ask a person is denied and listed in the result's
   `denials`, and nothing is approved for the run. With

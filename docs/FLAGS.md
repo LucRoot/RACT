@@ -106,6 +106,7 @@ Each flag is listed once, with the first command that accepts it and the first l
 | `--no-prompt` | `ract -p` | deny and list every action that would ask a person (as ract -p already does; refuses flags that approve in advance) |
 | `--no-stdin` | `ract -p` | Do not read stdin (for a parent that leaves it open). |
 | `--old` | `ract refactor` | Current symbol name. |
+| `--otel` | `ract trace export` | the local file to write, in the OTLP JSON form |
 | `--out` | `ract ship report` | also write the report to this path (the state folder copy is always written) |
 | `--output` | `ract auction` | Output path (html-report action only). |
 | `--output-dir` | `ract docs` | Directory to write generated Markdown docs (default: docs/api). |

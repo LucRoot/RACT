@@ -282,10 +282,14 @@ anywhere in the middle of the log surfaces as a `ChainBrokenError`
 when `EventReader.load` re-hashes the chain.
 
 The vocabulary is closed (`ract.trace.events.LEGAL_EVENT_KINDS`);
-adding a kind is a schema-version bump in `docs/EVENTS.md`. The log
-mirrors through OpenTelemetry OTLP-HTTP when `otlp_endpoint` is set in
-`ract.yaml`, following the GenAI Semantic Conventions; export is
-opt-in, a run with no endpoint configured still writes the JSONL log.
+adding a kind is a schema-version bump in `docs/EVENTS.md`.
+`ract trace export <run> --otel <file>` writes the run's model requests
+and tool calls to a local OTLP JSON file with the generative-AI
+attributes (model, provider, token usage, finish reason, tool names)
+and opens no connection. `OtlpExporter` can send the same spans to an
+OTLP/HTTP endpoint through the egress ledger, but nothing in RACT
+installs it and no `ract.yaml` key names an endpoint (EVENTS.md,
+"OpenTelemetry export").
 
 `RunReporter` reads only the event log and derives its summary from
 it. The report is derived data; the log is the source of truth.
