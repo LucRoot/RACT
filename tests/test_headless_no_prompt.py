@@ -465,7 +465,7 @@ def test_bare_skips_extensions_without_a_denial(
     assert "untrusted extension" not in [d["rule"] for d in result["denials"]]
 
 
-# ----------------------------- who was there: unattended or no channel
+# --------------------------- who was there: asked, or denied unattended
 
 
 def _resolved_by(terminal: bool | None) -> list[str]:
@@ -489,9 +489,36 @@ def _resolved_by(terminal: bool | None) -> list[str]:
     return [d["by"] for kind, d in seen if kind == "approval.resolved"]
 
 
-def test_a_session_at_a_terminal_records_no_channel(no_asking: list[str]) -> None:
-    """A person is there, but the session cannot ask this question yet."""
-    assert _resolved_by(True) == ["no-channel"]
+def test_a_session_at_a_terminal_asks_instead_of_denying(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A person is there: the question is read, nothing denied unasked."""
+    asked: list[str] = []
+
+    def read_answer(prompt: str, reader: Any = None) -> str:
+        asked.append(prompt)
+        return "n"
+
+    monkeypatch.setattr(console_interrupt, "read_answer", read_answer)
+    monkeypatch.setattr(hook_system, "_drop_typed_ahead", lambda: None)
+    import contextvars
+
+    seen: list[tuple[str, dict[str, Any]]] = []
+
+    def body() -> Any:
+        turn_context.bind(
+            threading.Event(),
+            lambda kind, data: seen.append((kind, data)),
+            terminal=True,
+        )
+        try:
+            return hook_system.ask_operator("why [y/N]", kind="policy_ask")
+        finally:
+            turn_context.bind(None)
+
+    assert contextvars.copy_context().run(body) is False
+    assert asked == ["why [y/N]"]
+    assert [k for k, _d in seen if k == "approval.resolved"] == []
 
 
 def test_a_headless_run_records_unattended(no_asking: list[str]) -> None:

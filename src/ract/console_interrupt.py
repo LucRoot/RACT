@@ -85,6 +85,33 @@ def _cancel(handle: Any) -> None:
     )  # ERROR_NOT_FOUND when the read already returned
 
 
+def cancel_thread_read(native_id: int) -> bool:
+    """End the console read thread *native_id* is blocked in, on Windows.
+
+    The same cancel a Ctrl-C uses (``CancelSynchronousIo``): the read
+    returns, ``input()`` raises ``EOFError`` and the question reads it as
+    no. Returns False where it cannot (not Windows, or the thread could not
+    be opened); a thread no longer reading is left as it is.
+    """
+    if os.name != "nt":
+        return False
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+    kernel32.OpenThread.restype = ctypes.c_void_p
+    kernel32.OpenThread.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    # CancelSynchronousIo needs THREAD_TERMINATE on the handle.
+    handle = kernel32.OpenThread(0x0001, False, int(native_id))
+    if not handle:
+        return False
+    try:
+        _cancel(handle)
+    finally:
+        _close(handle)
+    return True
+
+
 def _open_current_thread() -> Any:
     import ctypes
     from ctypes import wintypes

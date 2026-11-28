@@ -481,10 +481,8 @@ def record_denial(
 
     In a headless run and under ``--yolo`` nobody is asked. The request and
     its resolution (``by: unattended``) are still emitted, so the result lists
-    the denial and ``--fail-on-denial`` can end the run on it. ``by`` is
-    ``no-channel`` when a person is at the session's terminal but the
-    question cannot be put to them there. No model output reaches the
-    resolution: it is decided here, by the harness.
+    the denial and ``--fail-on-denial`` can end the run on it. No model
+    output reaches the resolution: it is decided here, by the harness.
     """
     for kind, data in denial_events(tier, action, rule=rule, reason=reason, by=by):
         report(kind, data)

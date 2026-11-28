@@ -84,9 +84,14 @@ def console_approval_callback(step: Step) -> bool:
 
     A step that only answers (no file, no tool) writes nothing and is not
     asked about (B-034 `default` mode asks before changes, not questions).
+    A turn already cancelled is not asked: the step is not approved.
     """
     if not step.expected_artifact and step.tool_call is None:
         return True
+    from ract import turn_context
+
+    if turn_context.cancelled():
+        return False
     approval_notice.requested("step")
     if step.tool_call is not None:
         # The call itself is shown, not only the model's words for it.

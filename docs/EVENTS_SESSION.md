@@ -243,7 +243,7 @@ local model has not produced a token yet.
 | Kind | `data` fields |
 |---|---|
 | `approval.requested` | `id` (string), `tier` (`T2` or `T3`), `rule` (string, id of the policy rule that requires the approval), `action` (string, the exact command or change; for a denial nobody could answer, control and hidden characters escaped, then secrets masked, then cut to 200 characters), `reason` (string, labeled as the model's), `facts` (object: `cwd`, `network`, `sandbox_enforced`, `env_names`, `limits`), `choices` (list of `once`, `session`, `always`, `deny`) |
-| `approval.resolved` | `id`, `choice` (one of `choices`, or `denied` when nobody could answer), `by` (`operator-tty`, `signed-record`, `unattended`, or `no-channel`: a person is at the session's terminal but the session cannot put this question to them yet) |
+| `approval.resolved` | `id`, `choice` (one of `choices`, or `denied` when nobody could answer), `by` (`operator-tty`, `signed-record` or `unattended`) |
 | `review.started` | `n` (number, the step), `reviewer` (string: "reviewed by the same model" or a provider name), `path` (string) |
 | `review.finished` | `n`, `reviewer`, `path`, `status` (`done`, `skipped`, `stopped` or `failed`), `note` (string, when not `done`: why, such as "review stopped: token budget"), `shown`, `downgraded` (numbers), `dropped` (object: reason to count), `claims_cut` (number), `findings` (list of `{path, line, severity, claim}`, each checked against the repository; advice only, never a verdict) |
 | `plan.approval_requested` | `plan_hash` (string, sha256 of the canonical JSON of each step's `n`, `action` and `target`, computed over the plan's own text before control characters are replaced; under a run with a profile that is not the standard one the hash is over `{"profile": ..., "steps": [...]}` with the same step entries, so the operator approves the plan under that profile, and the standard profile's bytes are unchanged), `steps` (as in `plan.proposed`) |
@@ -254,11 +254,30 @@ No prompt resolves on a timer: an unanswered approval waits. In a headless
 run every approval resolves at once as `denied` with `by: unattended`, and
 the denial is recorded in the result (`denials`).
 
-In the interactive session some questions cannot be asked yet: a policy
-hook's ask, the allow-once question after an extension failed, an MCP
-tool call, MCP tool definitions not yet approved, and a resume after a
-model change. With a person at the terminal they are denied at once with
-`by: no-channel`, not asked.
+In the interactive session, with a person at its terminal, every
+question is asked there: the plan, step, tier and review questions, and
+also a policy hook's ask, a before-request hook's ask, the allow-once
+question after an extension failed, an MCP tool call, MCP tool
+definitions not yet approved, and a resume after a provider or model
+change. The turn reads the answer at the session's terminal. For the
+yes or no questions only `y` or `yes` approves; the MCP definitions
+question approves on `a` or `approve` and skips on `s` or `skip`.
+
+These last six are not session events: `approval.requested` and
+`approval.resolved` are emitted for them only when nobody could answer.
+Each answer is recorded in the run's trace instead (docs/EVENTS.md). A
+yes or a no to a policy hook's ask, a before-request ask, the allow-once
+question, an MCP tool call or a resume writes `policy.decided` with
+layer `operator`, the question kind as its rule, and for an MCP tool
+call the tool's name and the byte length of its arguments, never the
+arguments. When the trace cannot take that event the answer counts as
+no, so the action does not run. An answer to the MCP definitions
+question writes `mcp.tool_definitions.decided`. A turn already stopped
+by a second Ctrl-C (the hard stop) asks none of these, nor the step
+question: each is denied at once. The five yes or no questions above
+record that deny as `policy.decided` with layer `harness` and reason
+`cancelled` (the step question records none); the MCP definitions are
+refused with `by: cancelled` and asked again at the next listing.
 
 ### Cost and context
 

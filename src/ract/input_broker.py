@@ -123,7 +123,10 @@ class ConsoleLineSource:
 
     While ``paused()`` is true it reads no key at all: an approval question reads its answer from
     the same console with ``input()``, and a key taken here would be queued as a new request
-    instead of answering (BUILDER review of B-033s).
+    instead of answering (BUILDER review of B-033s). A key read just as a
+    question opens (the check and the read are not one step) is dropped
+    with the partial line, so it is neither queued nor an answer: the
+    person types the answer again.
     """
 
     _ENTER = (chr(13), chr(10))
@@ -151,6 +154,12 @@ class ConsoleLineSource:
                 self.stopped = True
                 if self._on_ctrl_c is not None:
                     self._on_ctrl_c()
+                return None
+            if self._paused():
+                # A question opened between the check and the read: the key
+                # is not the question's answer and not a new request. It is
+                # dropped, with the part of the line typed before it.
+                self._chars.clear()
                 return None
             if key in self._ENTER:
                 line = "".join(self._chars)

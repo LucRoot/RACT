@@ -110,6 +110,11 @@ def _binding() -> Tuple[bool, Optional[Tuple[HookManager, Optional[Question]]]]:
     return any_open, None
 
 
+def outside_open_run() -> bool:
+    """True when this context carries no run's binding while some run is open."""
+    return _binding()[0]
+
+
 def _words(text: str, limit: int = 160) -> str:
     """A hook's own words for a person: hidden characters shown as escapes, cut short."""
     from ract.session_events import visible_text  # noqa: PLC0415

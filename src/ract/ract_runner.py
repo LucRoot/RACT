@@ -188,19 +188,35 @@ def _notify_folder(harness: Any) -> Path | None:
 
 
 def _terminal_yes(question: str) -> bool | None:
-    """The operator's answer at a terminal, or None when no one can be asked."""
-    if turn_context.has_reporter() or not (sys.stdin.isatty() and sys.stdout.isatty()):
+    """The person's answer, or None when no one can be asked.
+
+    Asked at a real terminal or at a session's terminal
+    (``hook_system.person_can_answer``); True only for "y" or "yes". A
+    cancelled turn is not asked (False, recorded as a harness deny with
+    reason ``cancelled``). The answer is written to the trace as the
+    operator's decision; one the trace cannot take is False.
+    """
+    from ract import hook_system
+
+    if not hook_system.person_can_answer():
         # Nobody can be asked: the resume is denied and listed.
         approval_notice.unanswered("resume", question)
         return None
-    from ract.console_interrupt import read_answer
-
+    if turn_context.cancelled():
+        hook_system.record_operator_answer("resume", False, cancelled=True)
+        return False
     approval_notice.requested("resume")
     try:
         # The one question reader: a first Ctrl-C never answers for the operator.
-        return read_answer(question).strip().lower() in ("y", "yes")
+        allowed = hook_system.read_person_answer(question).strip().lower() in (
+            "y",
+            "yes",
+        )
     except EOFError:
+        allowed = False
+    if not hook_system.record_operator_answer("resume", allowed):
         return False
+    return allowed
 
 
 def _resume_checkpoint(

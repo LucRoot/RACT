@@ -255,43 +255,176 @@ def _drop_typed_ahead() -> None:
         print(f"[hooks] could not drop typed-ahead input: {exc}", flush=True)
 
 
-def ask_operator(question: str, *, kind: str) -> bool | None:
-    """A policy hook's ask, put to the operator at a real terminal (V7-17).
+def person_can_answer(stream: Any = None) -> bool:
+    """Whether a person can be asked a question now.
 
-    Returns the answer, or None when no one can be asked (no terminal, or a run
-    that reports to a caller: headless, a session's event stream). It never reads
-    a mode, a plan approval or an earlier answer: an ask is a question of its own,
-    and keys typed before it is shown are dropped. When it is asked, the run's
-    notify hooks hear ``approval.requested`` with *kind* first.
+    In a run that reports to a session (a reporter is bound), only when a
+    person is at that session's terminal: the turn then reads the answer
+    from the session's console, as the step and plan questions do. A
+    headless run binds a reporter with nobody there, so nobody is asked.
+    A thread that carries no run's binding while a run is open (a thread
+    started without the run's context) is never asked: it cannot say whose
+    question it is. Otherwise, with no reporter, only at a real terminal:
+    stdin and *stream* (stdout unless given) are both terminals.
     """
     import sys  # noqa: PLC0415
 
+    from ract import model_hooks, turn_context  # noqa: PLC0415
+
+    if turn_context.has_reporter():
+        return turn_context.person_at_terminal()
+    if model_hooks.outside_open_run():
+        return False
+    out = sys.stdout if stream is None else stream
+    return sys.stdin.isatty() and out.isatty()
+
+
+def record_operator_answer(
+    kind: str,
+    allowed: bool,
+    *,
+    tool: str = "",
+    arguments: Any = None,
+    cancelled: bool = False,
+) -> bool:
+    """Write the decision on a question of *kind* to the run's trace.
+
+    One ``policy.decided`` event, through the tool gate's record helper:
+    verdict ``allow`` or ``deny``, layer ``operator`` (the person
+    answered), the kind as the rule, *tool* (an MCP tool call's qualified
+    name, else empty) and the length of *arguments* only (0 when there are
+    none). With *cancelled*, the turn was stopped before the question was
+    asked: a ``deny`` with layer ``harness`` and reason ``cancelled``.
+    With no trace open nothing is written and this returns True. Returns
+    False when the event could not be written, for any reason (the reason
+    is printed, escaped and masked, then cut); the caller then treats the
+    answer as no, so nothing runs without its answer on record. It never
+    raises.
+    """
+    # TraceUnavailable derives from BaseException, so it is named here too;
+    # the run still stops at its next require_trace.
+    from ract.trace.run_trace import TraceUnavailable  # noqa: PLC0415
+
+    try:
+        from ract.core.threat_model import CapabilityTier  # noqa: PLC0415
+        from ract.tools import _record_decision  # noqa: PLC0415
+
+        if cancelled:
+            verdict, layer, reason = "deny", "harness", "cancelled"
+        else:
+            verdict = "allow" if allowed else "deny"
+            layer = "operator"
+            reason = f"the person answered {'yes' if allowed else 'no'}"
+        _record_decision(
+            tool[:200],
+            arguments if isinstance(arguments, dict) else None,
+            CapabilityTier.TIER_2_ENV,
+            verdict,
+            layer,
+            kind,
+            reason,
+        )
+    except (TraceUnavailable, Exception) as exc:  # noqa: BLE001 -- an unrecorded answer is a no, never a raise
+        from ract import redaction  # noqa: PLC0415
+        from ract.session_events import safe_text  # noqa: PLC0415
+
+        why = redaction.body(
+            " ".join(safe_text(f"{type(exc).__name__}: {exc}").split()), 300
+        )
+        print(
+            f"[hooks] the answer could not be recorded ({why}); "
+            "what it was for does not run",
+            flush=True,
+        )
+        return False
+    return True
+
+
+def read_person_answer(prompt: str) -> str:
+    """The person's answer to a question already announced, read at the console.
+
+    The same channel as every other approval question: the question mark
+    is held open while it waits (``question_gate``), so the session's
+    type-ahead reader takes no key and the heartbeat prints nothing on the
+    line; keys typed before the question are dropped first; a first Ctrl-C
+    asks again and never answers (``console_interrupt.read_answer``).
+    Raises ``EOFError`` when the console closed or a hard stop ended the
+    read; the caller takes that as no. While it waits, a hard stop of the
+    turn (``CancelSignal.set``) ends the read on Windows, through the same
+    console cancel a Ctrl-C uses (``console_interrupt.cancel_thread_read``),
+    so a question left waiting by a stopped turn does not keep the console.
+    Elsewhere the read waits for its answer.
+    """
+    import threading  # noqa: PLC0415
+
+    from ract import console_interrupt, question_gate, turn_context  # noqa: PLC0415
+
+    reader = threading.get_native_id()
+
+    def end_read() -> None:
+        console_interrupt.cancel_thread_read(reader)
+
+    question_gate.open_question()
+    try:
+        _drop_typed_ahead()
+        with turn_context.on_abort(end_read):
+            return console_interrupt.read_answer(prompt)
+    finally:
+        question_gate.close_question()
+
+
+def ask_operator(
+    question: str, *, kind: str, tool: str = "", arguments: Any = None
+) -> bool | None:
+    """A policy hook's ask, put to the person (V7-17).
+
+    Asked at a real terminal, or in a session turn with a person at the
+    session's terminal (``person_can_answer``). Returns True only for "y"
+    or "yes", False for any other answer, a closed console or Ctrl-C, and
+    None when no one can be asked (no terminal, or a headless run). A turn
+    already cancelled is not asked: the answer is False, recorded as a
+    harness deny with reason ``cancelled``. It never reads a
+    mode, a plan approval or an earlier answer: an ask is a question of its
+    own, and keys typed before it is shown are dropped. When it is asked,
+    the run's notify hooks hear ``approval.requested`` with *kind* first,
+    and the answer is written to the trace (``record_operator_answer``,
+    with *tool* and the length of *arguments*); an answer the trace cannot
+    take is False.
+    """
     from ract import approval_notice, turn_context  # noqa: PLC0415
 
-    if turn_context.has_reporter() or not (sys.stdin.isatty() and sys.stdout.isatty()):
+    if not person_can_answer():
         # Nobody can be asked: the question resolves as denied and is listed.
         action = question.strip()
         if action.endswith("[y/N]"):
             action = action[: -len("[y/N]")].rstrip()
         approval_notice.unanswered(kind, action)
         return None
-    from ract import console_interrupt  # noqa: PLC0415
-
+    if turn_context.cancelled():
+        # The turn was stopped: nobody is asked for it any more. The deny is
+        # recorded as the harness's; if that record fails, the deny stands.
+        record_operator_answer(
+            kind, False, tool=tool, arguments=arguments, cancelled=True
+        )
+        return False
     approval_notice.requested(kind)
-    read_answer = console_interrupt.read_answer
-    _drop_typed_ahead()
     try:
         # The one question reader: a first Ctrl-C never answers for the operator.
-        return read_answer(question).strip().lower() in ("y", "yes")
+        allowed = read_person_answer(question).strip().lower() in ("y", "yes")
     except EOFError:
+        allowed = False
+    if not record_operator_answer(kind, allowed, tool=tool, arguments=arguments):
         return False
+    return allowed
 
 
-def operator_ask(kind: str) -> Callable[[str], bool | None]:
+def operator_ask(
+    kind: str, *, tool: str = "", arguments: Any = None
+) -> Callable[[str], bool | None]:
     """``ask_operator`` for one kind of question, as a one-argument ask."""
 
     def ask(question: str) -> bool | None:
-        return ask_operator(question, kind=kind)
+        return ask_operator(question, kind=kind, tool=tool, arguments=arguments)
 
     return ask
 

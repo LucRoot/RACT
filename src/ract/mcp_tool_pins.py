@@ -309,15 +309,19 @@ _ANSWERS: dict[tuple[str, str, str], bool] = {}
 
 
 def terminal_ask(question: str) -> str | None:
-    """The operator's answer at a real terminal, or None when nobody can be asked."""
-    from ract import turn_context  # noqa: PLC0415
+    """The person's answer, or None when nobody can be asked.
 
-    if turn_context.has_reporter() or not (sys.stdin.isatty() and sys.stderr.isatty()):
+    Asked at a real terminal or at a session's terminal
+    (``hook_system.person_can_answer``), through the reader every approval
+    question uses. A closed console or Ctrl-C answers "", which approves
+    nothing.
+    """
+    from ract import hook_system  # noqa: PLC0415
+
+    if not hook_system.person_can_answer(sys.stderr):
         return None
-    from ract.console_interrupt import read_line  # noqa: PLC0415
-
     try:
-        return str(read_line(question))
+        return str(hook_system.read_person_answer(question))
     except (EOFError, KeyboardInterrupt):
         return ""
 
@@ -644,6 +648,13 @@ class ToolPins:
             else "changed or added tools since they were approved"
         )
         answer = None
+        from ract import turn_context  # noqa: PLC0415
+
+        if self.ask is not None and _can_ask(self.ask) and turn_context.cancelled():
+            # The turn was stopped: nobody is asked for it, and nothing is
+            # kept, so the next turn asks.
+            _emit(server, "refused", "cancelled", tools)
+            return False
         if self.ask is not None and _can_ask(self.ask):
             from ract import approval_notice  # noqa: PLC0415
 
@@ -671,16 +682,23 @@ class ToolPins:
             _emit(server, "refused", "no_terminal", tools)
             _ANSWERS[memo] = False
             return False
-        allowed = answer.strip().lower() in {"a", "approve"}
+        choice = answer.strip().lower()
+        allowed = choice in {"a", "approve"}
+        chosen = allowed or choice in {"s", "skip"}
         _emit(server, "approved" if allowed else "refused", "operator", tools)
         print(
             "approved; these definitions are offered from now on"
             if allowed
-            else f"not approved; these tools stay unavailable: {names}",
+            else f"not approved; these tools stay unavailable: {names}"
+            + ("" if chosen else " (a approves, s skips; this was neither)"),
             file=sys.stderr,
             flush=True,
         )
-        _ANSWERS[memo] = allowed
+        # Only an explicit choice is kept for the rest of this process: an
+        # empty answer, any other text, a closed console or Ctrl-C is a skip
+        # for now, and the next listing asks again.
+        if chosen:
+            _ANSWERS[memo] = allowed
         return allowed
 
     @staticmethod
@@ -711,11 +729,9 @@ class ToolPins:
 
 
 def _can_ask(ask: Ask) -> bool:
-    """False for the terminal question when nobody is at a terminal."""
+    """False for the terminal question when nobody can be asked."""
     if ask is not terminal_ask:
         return True
-    from ract import turn_context  # noqa: PLC0415
+    from ract import hook_system  # noqa: PLC0415
 
-    return (
-        not turn_context.has_reporter() and sys.stdin.isatty() and sys.stderr.isatty()
-    )
+    return hook_system.person_can_answer(sys.stderr)

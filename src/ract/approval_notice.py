@@ -134,10 +134,10 @@ def unanswered(kind: str, action: str) -> None:
 
     # A kind with no rule of its own is still listed, never dropped.
     rule = UNANSWERED_RULES.get(kind, "unanswered question")
-    # A person at the session's terminal was there; the session has no way
-    # to put this question to them yet, so it is denied with no channel.
-    by = "no-channel" if turn_context.person_at_terminal() else "unattended"
-    turn_context.record_denial("T2", action, rule=rule, by=by)
+    # Every question asks a person at a session's terminal
+    # (``hook_system.person_can_answer``), so one nobody answered had
+    # nobody there.
+    turn_context.record_denial("T2", action, rule=rule, by="unattended")
 
 
 def at_step(n: int) -> None:
