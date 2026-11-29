@@ -12,22 +12,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Before each turn that can write, RACT snapshots the whole
   working tree into a content store in the user state folder,
-  keyed per project. It never commits, adds a ref or touches
-  the repository's index or stash. `/rewind` puts back the
-  code, the conversation or both as a snapshot holds them,
-  including files a shell command changed, and removes files
-  made since. It lists what it cannot undo: changes outside
-  the workspace, outside effects, files git ignores, links,
-  secret-shaped files and files over 8 MiB. It asks for a yes
-  at a terminal, and without one it is refused unless
-  `--yes`, a number and a scope are given. The turn's request
-  is shown again and sent only on a yes at a terminal. A tree
-  over 256 MiB or 20000 files is not snapshotted, and the
-  turn says so. A snapshot's paths and contents are checked
-  before any write: nothing is written outside the workspace,
-  through a link or into `.git`. The new event
-  `checkpoint.created` records each snapshot with counts and
-  paths, never a digest.
+  keyed per project (a `--loop` run: its first iteration). It
+  never commits, adds a ref or touches the repository's index
+  or stash. `/rewind` puts back the code, the conversation
+  (this session's record and memory arena) or both as a
+  snapshot holds them, including files a shell command
+  changed, and removes files made since. A snapshot never
+  copies, and a rewind never writes, files git ignores, links,
+  files over 8 MiB, any `.git` or `.ract` folder at any depth,
+  and secret files: secret-shaped files, the folders `.ssh`,
+  `.aws`, `.gnupg`, `.docker`, `.kube`, `.azure` and
+  `.config/gcloud`, and the names `credentials`,
+  `credentials.json`, `.npmrc`, `.yarnrc*`, `*.tfvars`,
+  `*.tfstate`, `.htpasswd`, `secrets.*`,
+  `*service*account*.json`, `*_key`, `deploy_key`, `id_rsa*`,
+  `id_dsa*`, `id_ecdsa*` and `id_ed25519*`, also with `.bak`.
+  Before it writes, a rewind checks every copy and snapshots
+  the tree as it is now; if either fails nothing is changed. A
+  file is overwritten or removed only when that snapshot holds
+  it; any other is kept and named. It asks for a yes at a
+  terminal, and without one it is refused unless `--yes`, a
+  number and a scope are given. The turn's request is shown
+  whole and sent again only on a yes at a terminal, never when
+  part of it was masked or cut. A tree over 256 MiB or 20000
+  files is not snapshotted, and the turn says so. The new
+  event `checkpoint.created` records each snapshot with counts
+  and paths, never a digest.
 - `ract trace anchor <run_id> <file>` checks a run's whole
   hash chain and writes its head to a new file you name: the
   run id, the hash of the last event, the event count, the

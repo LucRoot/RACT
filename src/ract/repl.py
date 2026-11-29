@@ -1062,7 +1062,12 @@ class ReplSession:
             )
             if row["kind"] == "rewind":
                 asked = "(the tree before a rewind)"
-            self._print_wrapped(f"{n}. {row['time']}, before: {asked}")
+            session = safe_text(row["session"]) if row["session"] else "none"
+            if row["session"] == self.state.session_id:
+                session += ", this one"
+            self._print_wrapped(
+                f"{n}. {row['time']}, session {session}, before: {asked}"
+            )
         answer = (
             numbers[0]
             if numbers
@@ -1092,28 +1097,39 @@ class ReplSession:
                     "nothing rewound: the scope is code, conversation or both"
                 )
                 return True
+        from ract.redaction import redact
+
+        session_id = self.state.session_id
         try:
-            preview = tree_snapshot.rewind(root, row["id"], scope=scope, preview=True)
-            if at_terminal:
+            preview = tree_snapshot.rewind(
+                root, row["id"], scope=scope, session_id=session_id, preview=True
+            )
+            if at_terminal or preview.blocked is not None:
                 for line in preview.lines(preview=True):
                     self._print_wrapped(safe_text(line))
-                if self._ask_line(
-                    "rewind now? (y rewinds; Enter keeps everything)"
-                ).lower() not in (
-                    "y",
-                    "yes",
-                ):
-                    self._print_wrapped("nothing rewound")
-                    return True
-            result = tree_snapshot.rewind(root, row["id"], scope=scope)
+            if preview.blocked is not None:
+                return True
+            if at_terminal and self._ask_line(
+                "rewind now? (y rewinds; Enter keeps everything)"
+            ).lower() not in ("y", "yes"):
+                self._print_wrapped("nothing rewound")
+                return True
+            result = tree_snapshot.rewind(
+                root, row["id"], scope=scope, session_id=session_id
+            )
         except (OSError, ValueError) as exc:
-            self._print_wrapped(f"rewind refused: {safe_text(str(exc))}")
+            # Masked, then cut, then made safe to print; no machine path.
+            text = redact(
+                str(exc) if isinstance(exc, ValueError) else exc.strerror or ""
+            )
+            self._print_wrapped(f"rewind refused: {safe_text(text[:200])}")
             return True
         for line in result.lines():
             self._print_wrapped(safe_text(line))
         if result.before:
             self._print_wrapped(
-                "the tree as it was is snapshot 1 now; /rewind 1 goes back to it"
+                f"the tree as it was before this rewind is kept as snapshot "
+                f"{safe_text(result.before)}; /rewind lists it and can go back to it"
             )
         if scope != "code":
             try:
@@ -1145,13 +1161,19 @@ class ReplSession:
         request = result.request
         if kind == "rewind" or not request.strip():
             return False
-        shown = safe_text(" ".join(request.split()))
-        if len(shown) > 200:
-            shown = shown[:197] + "..."
-        self._print_wrapped(f"re-proposed: {shown}")
+        # The whole kept request, each line folded to the width and escaped.
+        self._print_wrapped("re-proposed, the request that turn ran:")
+        for line in request.splitlines() or [""]:
+            self._print_wrapped(f"  {safe_text(line)}")
         if result.request_cut:
             self._print_wrapped(
                 "not sent again: the request is longer than RACT kept; type it again"
+            )
+            return False
+        if result.request_masked:
+            # Masked text is never sent to the model.
+            self._print_wrapped(
+                "not sent again: part of the request was masked as a secret; type it again"
             )
             return False
         if not at_terminal:
@@ -1167,6 +1189,11 @@ class ReplSession:
 
     def _rewind_turns(self, numbers: list[str]) -> bool:
         """``/rewind`` over the turns RACT's writers saved, when no snapshot exists."""
+        if not numbers and not sys.stdin.isatty():
+            self._print_wrapped(
+                "rewind refused: without a terminal, name the turn: /rewind N --yes"
+            )
+            return True
         rows = self._turn_checkpoints()
         live = [row for row in rows if not row["done"]]
         if len(live) < 2:

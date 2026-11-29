@@ -8,7 +8,7 @@ can write, the whole tree is now copied into a content store: one file per
 distinct content, named by its SHA-256, and one manifest per snapshot that
 maps each relative path to its content. ``/rewind`` puts the tree back as a
 snapshot holds it, removes the files made after it, and can put back the
-session record (the conversation) too.
+conversation (the session record and its memory arena) too.
 
 The store lives in the user state folder, keyed by the repository's
 resolved path, never in the workspace, and never in the repository's own
@@ -16,35 +16,48 @@ git data: no commit, ref, index entry or stash is made. Git is used only to
 read which files it ignores (``git ls-files``, which writes nothing).
 
 What a snapshot leaves out is said, never hidden: files git ignores, links
-and junctions (not followed), secret-shaped files such as ``.env`` (not
-copied into another folder), files over ``MAX_FILE_BYTES``, and ``.git`` and
-``.ract``. A tree over ``MAX_FILES`` files or ``MAX_SNAPSHOT_BYTES`` bytes is
+and junctions (not followed), secret-shaped files and credentials folders
+(``SECRET_RULE``, not copied into another folder), files over
+``MAX_FILE_BYTES``, and every folder named ``.git`` or ``.ract`` at any
+depth. A tree over ``MAX_FILES`` files or ``MAX_SNAPSHOT_BYTES`` bytes is
 not snapshotted at all, and the turn says so.
+
+A rewind never destroys what it cannot give back. Before it writes, it
+checks that the tree as it is now fits a snapshot, reads and verifies every
+copy it will write, and then snapshots the tree as it is now. If any of
+that fails, nothing is changed. A file is overwritten or removed only when
+that new snapshot holds its content; any other file is kept and named.
 
 A manifest is read as hostile data, whoever wrote it: the id is a name, the
 manifest is size-capped and its schema closed, it must name this
-repository, every path passes ``undo_backup.check_entry`` (no absolute
-path, no ``..``, no ``.git`` or ``.ract``, no route out of the workspace
-through a link or junction), a target that is itself a link is never
-written through, every content name is 64 hex digits, and content is
-written only when its SHA-256 matches its name.
+repository, every path passes ``undo_backup.check_entry`` and the stricter
+rules here (no ``.git`` or ``.ract`` part at any depth, no credentials
+folder, no route through a link or junction, checked again just before
+each write), every content name is 64 hex digits, and content is written
+only when its SHA-256 matches its name.
 """
 
 from __future__ import annotations
 
+import fnmatch
 import hashlib
 import json
 import os
 import re
 import stat
+import sys
+import tempfile
+import threading
+import time
 import uuid
-from collections.abc import Iterable
+import weakref
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from ract.atomic_write import write_atomic
 from ract.undo_backup import check_entry, repository_key, require_name
 
 SCHEMA = "ract.snapshot/1"
@@ -56,15 +69,20 @@ MAX_FILES = 20_000
 MAX_SNAPSHOT_BYTES = 256 * 1024 * 1024
 # A manifest larger than this is not read.
 MAX_MANIFEST_BYTES = 16 * 1024 * 1024
-# The session record kept with a snapshot, for a conversation rewind.
+# The session record or memory arena kept with a snapshot.
 MAX_CONVERSATION_BYTES = 4 * 1024 * 1024
 # The request kept to re-propose; a longer one is shown, never sent again.
 MAX_REQUEST_CHARS = 4000
 # Lists in an event: at most this many entries, then a count of the rest.
 EVENT_LIST_LIMIT = 200
+# The store lock: a holder older than this is taken to have died.
+LOCK_STALE_SECONDS = 120.0
+LOCK_WAIT_SECONDS = 15.0
 
 _OBJECT_NAME = re.compile(r"^[0-9a-f]{64}$")
-_ENTRY_KEYS = {"o", "n", "m"}
+_MANIFEST_NAME = re.compile(r"^\d{8}T\d{12}Z-[0-9a-f]{6}\.json$")
+_ENTRY_KEYS = {"o", "n", "m", "c", "i"}
+_CONVERSATION_KEYS = {"session", "o", "memory"}
 _TOP_KEYS = {
     "schema",
     "root",
@@ -73,6 +91,7 @@ _TOP_KEYS = {
     "kind",
     "request",
     "request_cut",
+    "request_masked",
     "git",
     "files",
     "skipped",
@@ -80,16 +99,61 @@ _TOP_KEYS = {
 }
 _SCOPES = ("code", "conversation", "both")
 
+# Folder names never copied or written, at any depth (casefolded, with
+# trailing dots and spaces removed, as Windows reads a name).
+_STATE_FOLDERS = frozenset({".git", ".ract"})
+_SECRET_FOLDERS = frozenset({".ssh", ".aws", ".gnupg", ".docker", ".kube", ".azure"})
+_SECRET_NAMES = frozenset(
+    {"credentials", "credentials.json", ".npmrc", ".htpasswd", "deploy_key"}
+)
+_SECRET_GLOBS = (
+    ".yarnrc*",
+    "*.tfvars",
+    "*.tfstate",
+    "secrets.*",
+    "*service*account*.json",
+    "*_key",
+    "id_rsa*",
+    "id_dsa*",
+    "id_ecdsa*",
+    "id_ed25519*",
+)
+# Said in the docs and on a rewind, word for word with the code above.
+SECRET_RULE = (
+    "secret-shaped files (as RACT names them everywhere, such as .env and "
+    "*.pem), the folders .ssh, .aws, .gnupg, .docker, .kube, .azure and "
+    ".config/gcloud at any depth, and the names credentials, "
+    "credentials.json, .npmrc, .yarnrc*, *.tfvars, *.tfstate, .htpasswd, "
+    "secrets.*, *service*account*.json, *_key, deploy_key, id_rsa*, id_dsa*, "
+    "id_ecdsa* and id_ed25519*, each also with .bak"
+)
+
 # What no snapshot covers, said on every rewind.
 ALWAYS_NOT_COVERED = (
     "changes a command made outside this workspace",
     "effects outside the files: network requests, pushes, messages, "
     "installed packages, databases and services",
-    "the repository's .git (commits, refs, index, stash) and RACT's .ract "
-    "folder, which a snapshot never copies or writes",
+    "every .git folder (commits, refs, index, stash) and RACT's .ract "
+    "folders, at any depth, which a snapshot never copies or writes",
     "file permissions and times, and empty folders made since: only file "
     "contents are put back",
 )
+
+
+def _fold(rel: str) -> str:
+    """*rel* as the file system compares names: casefolded on Windows and macOS."""
+    return rel.casefold() if os.name == "nt" or sys.platform == "darwin" else rel
+
+
+def _masked(exc: BaseException) -> str:
+    """A failure in words, masked and cut, with no path in it."""
+    from ract.redaction import redact
+
+    if isinstance(exc, OSError) and exc.strerror:
+        text = exc.strerror
+    else:
+        text = type(exc).__name__
+    return redact(text)[:200]
 
 
 def store_dir(root: Path | str) -> Path:
@@ -108,68 +172,127 @@ def _manifest_path(store: Path, snap_id: str) -> Path:
     return store / "snaps" / f"{snap_id}.json"
 
 
-def _is_link(path: Path) -> bool:
+def _is_link(path: Path | str) -> bool:
     from ract.workspace_path import _is_link_or_junction
 
-    return _is_link_or_junction(path)
+    return _is_link_or_junction(Path(path))
 
 
 def session_record(root: Path, session_id: str) -> Path:
     """Where the session record of *session_id* lives in this workspace."""
-    return (
-        root / ".ract" / "sessions" / f"{require_name(session_id, 'session id')}.json"
-    )
+    name = require_name(session_id, "session id")
+    return root / ".ract" / "sessions" / f"{name}.json"
 
 
-# ------------------------------------------------------------------ listing
+def memory_arena(root: Path, session_id: str) -> Path:
+    """Where the memory arena of *session_id* lives in this workspace."""
+    name = require_name(session_id, "session id")
+    return root / ".ract" / "memory" / f"{name}.json"
 
 
-def _git_listing(root: Path) -> list[str] | None:
-    """Tracked and untracked files git does not ignore, or None outside git."""
-    from ract.git_run import run_git
+# ------------------------------------------------------------------ the store
 
+
+def _private_dir(path: Path) -> None:
+    """Make *path* (and its parents); on POSIX the store's folders are 0700."""
+    path.mkdir(parents=True, exist_ok=True)
+    if os.name != "nt":
+        path.chmod(0o700)
+
+
+def _write_private(path: Path, data: bytes, *, sync: bool) -> None:
+    """Write a store file whole: an exclusive temporary file (0600), then one rename.
+
+    Objects are not synced, since every read checks their digest; a
+    manifest is.
+    """
+    _private_dir(path.parent)
+    handle, temp = tempfile.mkstemp(prefix=".", suffix=".tmp", dir=path.parent)
     try:
-        # Outside a work tree ls-files fails, and the tree is walked instead.
-        listed = run_git(
-            "ls-files",
-            "-z",
-            "--cached",
-            "--others",
-            "--exclude-standard",
-            cwd=root,
-        )
-    except OSError as exc:
-        print(f"[tree_snapshot] git could not list the files: {exc}", flush=True)
-        return None
-    if listed.returncode != 0:
-        return None
-    names = listed.stdout.decode("utf-8", errors="surrogateescape").split("\0")
-    return sorted({name for name in names if name})
+        with os.fdopen(handle, "wb") as out:
+            out.write(data)
+            if sync:
+                out.flush()
+                os.fsync(out.fileno())
+        os.replace(temp, path)
+    except BaseException:
+        try:
+            os.unlink(temp)
+        except OSError as exc:
+            print(f"[tree_snapshot] a temporary file stays: {_masked(exc)}", flush=True)
+        raise
 
 
-def _walk_listing(root: Path, skipped: list[tuple[str, str]]) -> list[str]:
-    """Every file under *root* outside .git and .ract, links not followed."""
-    found: list[str] = []
-    for current, dirs, files in os.walk(root, followlinks=False):
-        here = Path(current)
-        rel_dir = here.relative_to(root).as_posix()
-        keep = []
-        for name in sorted(dirs):
-            rel = name if rel_dir == "." else f"{rel_dir}/{name}"
-            if rel_dir == "." and name in (".git", ".ract"):
+class StoreBusy(Exception):
+    """Another RACT holds this project's snapshot store."""
+
+
+_held = threading.local()
+
+
+@contextmanager
+def _store_lock(store: Path) -> Iterator[None]:
+    """Hold the store for take, prune and rewind; re-entrant within a thread."""
+    depth: dict[str, int] = getattr(_held, "depth", None) or {}
+    _held.depth = depth
+    key = os.fspath(store)
+    if depth.get(key):
+        depth[key] += 1
+        try:
+            yield
+        finally:
+            depth[key] -= 1
+        return
+    _private_dir(store)
+    lock = store / "lock"
+    deadline = time.monotonic() + LOCK_WAIT_SECONDS
+    while True:
+        try:
+            lock.mkdir()
+            break
+        except FileExistsError:
+            try:
+                age = time.time() - lock.stat().st_mtime
+            except OSError:
+                age = 0.0
+            if age > LOCK_STALE_SECONDS and not _is_link(lock):
+                try:
+                    lock.rmdir()
+                except OSError as exc:
+                    print(
+                        f"[tree_snapshot] a stale lock stays: {_masked(exc)}",
+                        flush=True,
+                    )
                 continue
-            if _is_link(here / name):
-                skipped.append((rel, "a link or junction, not followed"))
-                continue
-            keep.append(name)
-        dirs[:] = keep
-        for name in sorted(files):
-            found.append(name if rel_dir == "." else f"{rel_dir}/{name}")
-    return found
+            if time.monotonic() > deadline:
+                raise StoreBusy(
+                    "another RACT is using this project's snapshots; try again"
+                ) from None
+            time.sleep(0.05)
+    depth[key] = 1
+    try:
+        yield
+    finally:
+        depth[key] = 0
+        try:
+            lock.rmdir()
+        except OSError as exc:
+            print(f"[tree_snapshot] the lock stays: {_masked(exc)}", flush=True)
+
+
+# ------------------------------------------------------------------ rules
+
+
+def _part_problem(part: str) -> str | None:
+    if os.name == "nt" and part.rstrip(" .") != part:
+        return "a name ending in a dot or a space, which Windows reads differently"
+    if part.rstrip(" .").casefold() in _STATE_FOLDERS:
+        return "a .git or .ract folder, never copied or written"
+    return None
 
 
 def _text_problem(rel: str) -> str | None:
-    """The path-text part of ``check_entry``, without touching the disk."""
+    """The path-text rules, without touching the disk."""
     from ract.undo_backup import _is_device_name
 
     if not rel or "\x00" in rel:
@@ -182,41 +305,67 @@ def _text_problem(rel: str) -> str | None:
     parts = text.split("/")
     if any(part in ("", ".", "..") for part in parts):
         return "a path with an empty, '.' or '..' part"
-    if parts[0].casefold() in (".git", ".ract"):
-        return f"a path under {parts[0]}/"
+    for part in parts:
+        problem = _part_problem(part)
+        if problem is not None:
+            return problem
     if os.name == "nt" and any(_is_device_name(part) for part in parts):
         return "a Windows device name"
     return None
 
 
-def _folder_problem(
-    root: Path, folder: str, cache: dict[str, str | None]
-) -> str | None:
+def _secret_problem(rel: str) -> str | None:
+    """Why *rel* is never copied or restored as a secret, or None (``SECRET_RULE``)."""
+    from ract.workspace_path import is_secret_shaped
+
+    parts = [part.rstrip(" .").casefold() for part in rel.replace("\\", "/").split("/")]
+    folders = parts[:-1]
+    if any(part in _SECRET_FOLDERS for part in folders) or any(
+        a == ".config" and b == "gcloud" for a, b in zip(folders, folders[1:])
+    ):
+        return "in a credentials folder, not copied"
+    name = parts[-1]
+    bare = name[: -len(".bak")] if name.endswith(".bak") else name
+    if (
+        is_secret_shaped(rel)
+        or bare in _SECRET_NAMES
+        or any(fnmatch.fnmatchcase(bare, glob) for glob in _SECRET_GLOBS)
+    ):
+        return "a secret-shaped file is not copied"
+    return None
+
+
+_MISSING = object()
+
+
+def _folder_problem(root: Path, folder: str, cache: dict[str, Any]) -> str | None:
     """Why files in *folder* (relative) are not copied, one disk check per folder."""
-    if folder in cache:
-        return cache[folder]
-    if folder == "":
-        cache[folder] = None
-        return None
-    head, _, _name = folder.rpartition("/")
-    problem = _folder_problem(root, head, cache)
-    if problem is None and _is_link(root / folder):
-        problem = "in a linked or junctioned folder, not followed"
+    hit = cache.get(folder, _MISSING)
+    if hit is not _MISSING:
+        return hit
+    problem: str | None = None
+    current = ""
+    for part in folder.split("/") if folder else []:
+        current = f"{current}/{part}" if current else part
+        found = cache.get(current, _MISSING)
+        if found is _MISSING:
+            found = (
+                "in a linked or junctioned folder, not followed"
+                if _is_link(root / current)
+                else None
+            )
+            cache[current] = found
+        problem = found
+        if problem is not None:
+            break
     cache[folder] = problem
     return problem
 
 
 def _why_left_out(
-    root: Path, rel: str, cache: dict[str, str | None] | None = None
+    root: Path, rel: str, cache: dict[str, Any] | None = None
 ) -> str | None:
-    """Why *rel* is not snapshotted (and so never removed by a rewind), or None.
-
-    The same refusals as ``check_entry``: the text is checked first, then
-    each folder on the way once (a link or junction is not followed), then
-    the file itself.
-    """
-    from ract.workspace_path import is_secret_shaped
-
+    """Why *rel* is not snapshotted (and so never removed by a rewind), or None."""
     problem = _text_problem(rel)
     if problem is not None:
         return problem
@@ -224,9 +373,7 @@ def _why_left_out(
     problem = _folder_problem(root, folder, {} if cache is None else cache)
     if problem is not None:
         return problem
-    if is_secret_shaped(rel):
-        return "a secret-shaped file is not copied"
-    return None
+    return _secret_problem(rel)
 
 
 _REPARSE_POINT = 0x400
@@ -239,40 +386,111 @@ def _plain_stat(path: str) -> tuple[os.stat_result | None, str | None]:
     except FileNotFoundError:
         return None, None
     except OSError as exc:
-        return None, f"could not be read: {exc.strerror or exc}"
+        return None, f"could not be read: {_masked(exc)}"
     if (
         stat.S_ISLNK(info.st_mode)
         or getattr(info, "st_file_attributes", 0) & _REPARSE_POINT
     ):
         return None, "a link or junction, not followed"
     if not stat.S_ISREG(info.st_mode):
-        return None, None  # a folder (a submodule) or a device: not a file to copy
+        return None, None  # a folder (a nested repository) or a device: not a file
     return info, None
 
 
-def _listing(
-    root: Path,
-) -> tuple[dict[str, os.stat_result], list[tuple[str, str]], bool]:
-    """``(files to copy with their stat, files left out with why, git used)``."""
+# ------------------------------------------------------------------ listing
+
+
+def _git_listing(root: Path) -> list[str] | None:
+    """Tracked and untracked files git does not ignore, or None outside git."""
+    from ract.git_run import run_git
+
+    try:
+        # Outside a work tree ls-files fails, and the tree is walked instead.
+        listed = run_git(
+            "ls-files", "-z", "--cached", "--others", "--exclude-standard", cwd=root
+        )
+    except OSError as exc:
+        print(
+            f"[tree_snapshot] git could not list the files: {_masked(exc)}", flush=True
+        )
+        return None
+    if listed.returncode != 0:
+        return None
+    names = listed.stdout.decode("utf-8", errors="surrogateescape").split("\0")
+    return sorted({name for name in names if name})
+
+
+def _walk_listing(root: Path, skipped: list[tuple[str, str]]) -> list[str]:
+    """Every file under *root*: no .git or .ract folder at any depth, links not followed."""
+    found: list[str] = []
+    for current, dirs, files in os.walk(root, followlinks=False):
+        here = Path(current)
+        rel_dir = here.relative_to(root).as_posix()
+        keep = []
+        for name in sorted(dirs):
+            rel = name if rel_dir == "." else f"{rel_dir}/{name}"
+            problem = _part_problem(name)
+            if problem is not None:
+                if rel_dir != ".":
+                    skipped.append((rel, problem))
+                continue
+            if _is_link(here / name):
+                skipped.append((rel, "a link or junction, not followed"))
+                continue
+            secret = _secret_problem(f"{rel}/x")
+            if secret is not None and secret.startswith("in a credentials folder"):
+                skipped.append((rel, "a credentials folder, not copied"))
+                continue
+            keep.append(name)
+        dirs[:] = keep
+        for name in sorted(files):
+            found.append(name if rel_dir == "." else f"{rel_dir}/{name}")
+    return found
+
+
+@dataclass
+class _Listing:
+    files: dict[str, os.stat_result]
+    skipped: list[tuple[str, str]]
+    git: bool
+    # Why the tree cannot be snapshotted (over a bound), or None.
+    problem: str | None = None
+
+
+def _listing(root: Path) -> _Listing:
+    """What a snapshot of *root* would copy and leave out, without reading any file."""
     skipped: list[tuple[str, str]] = []
     names = _git_listing(root)
     used_git = names is not None
     if names is None:
         names = _walk_listing(root, skipped)
     files: dict[str, os.stat_result] = {}
-    cache: dict[str, str | None] = {}
+    cache: dict[str, Any] = {}
     prefix = os.fspath(root)
+    total = 0
     for rel in names:
         why = _why_left_out(root, rel, cache)
         info = None
         if why is None:
             info, why = _plain_stat(os.path.join(prefix, rel))
+        if why is None and info is not None and info.st_size > MAX_FILE_BYTES:
+            why = f"larger than {MAX_FILE_BYTES // (1024 * 1024)} MiB"
         if why is not None:
             skipped.append((rel, why))
         elif info is not None:
             files[rel] = info
-        # else: deleted from the tree but still in the index, or not a file
-    return files, skipped, used_git
+            total += info.st_size
+    listing = _Listing(files, skipped, used_git)
+    if len(files) > MAX_FILES:
+        listing.problem = (
+            f"the tree has {len(files)} files, over the {MAX_FILES} a snapshot holds"
+        )
+    elif total > MAX_SNAPSHOT_BYTES:
+        listing.problem = (
+            f"the tree is over the {MAX_SNAPSHOT_BYTES // (1024 * 1024)} MiB a "
+            "snapshot holds"
+        )
+    return listing
 
 
 # ------------------------------------------------------------------ take
@@ -318,26 +536,55 @@ def _sha256(data: bytes) -> str:
 def _put_object(store: Path, data: bytes) -> str:
     name = _sha256(data)
     target = _object_path(store, name)
-    if not target.is_file() or _is_link(target):
-        write_atomic(target, data)
+    try:
+        present = (
+            not _is_link(target)
+            and target.is_file()
+            and target.stat().st_size == len(data)
+        )
+    except OSError:
+        present = False
+    if not present:
+        _write_private(target, data, sync=False)
     return name
 
 
-def _request_text(request: str) -> tuple[str, bool]:
+def _request_text(request: str) -> tuple[str, bool, bool]:
+    """The request as kept: masked, cut; and whether it was cut, and masked."""
     from ract.redaction import redact
 
-    text = redact(request or "")
+    raw = request or ""
+    text = redact(raw)
+    masked = text != raw
     if len(text) > MAX_REQUEST_CHARS:
-        return text[:MAX_REQUEST_CHARS], True
-    return text, False
+        return text[:MAX_REQUEST_CHARS], True, masked
+    return text, False, masked
 
 
-def _previous_entries(store: Path, root: Path) -> dict[str, dict[str, Any]]:
-    """The newest snapshot's entries, to skip re-reading a file whose size and time match."""
-    for row in _manifests(store, root)[::-1]:
-        files = row[1].get("files")
-        return files if isinstance(files, dict) else {}
-    return {}
+def _newest(store: Path, root: Path) -> dict[str, Any] | None:
+    """The newest readable manifest of this repository, reading no other."""
+    snaps = store / "snaps"
+    if not snaps.is_dir() or _is_link(snaps):
+        return None
+    key = repository_key(root)
+    names = sorted(
+        (p for p in snaps.iterdir() if _MANIFEST_NAME.match(p.name)), reverse=True
+    )
+    for path in names:
+        data = _load(path)
+        if data is not None and data.get("root") == key and data.get("id") == path.stem:
+            return data
+    return None
+
+
+def _entry_for(info: os.stat_result, name: str, size: int) -> dict[str, Any]:
+    return {
+        "o": name,
+        "n": size,
+        "m": info.st_mtime_ns,
+        "c": info.st_ctime_ns,
+        "i": info.st_ino,
+    }
 
 
 def take(
@@ -346,66 +593,66 @@ def take(
     request: str = "",
     session_id: str | None = None,
     kind: str = "turn",
+    prune_after: bool = True,
 ) -> SnapshotResult:
     """Snapshot the whole tree of *root* into the content store.
 
     Over ``MAX_FILES`` files or ``MAX_SNAPSHOT_BYTES`` bytes nothing is kept
-    and the result says why. *session_id* names the session record kept for a
-    conversation rewind.
+    and the result says why. *session_id* names the session whose record and
+    memory arena are kept for a conversation rewind.
     """
     base = Path(os.path.realpath(root))
     store = store_dir(base)
-    files, skipped, used_git = _listing(base)
-    if len(files) > MAX_FILES:
-        return SnapshotResult(
-            taken=False,
-            reason=f"the tree has {len(files)} files, over the {MAX_FILES} a snapshot holds",
-        )
-    previous = _previous_entries(store, base)
+    try:
+        with _store_lock(store):
+            return _take(base, store, request, session_id, kind, prune_after)
+    except StoreBusy as exc:
+        return SnapshotResult(taken=False, reason=str(exc))
+
+
+def _take(
+    base: Path,
+    store: Path,
+    request: str,
+    session_id: str | None,
+    kind: str,
+    prune_after: bool,
+) -> SnapshotResult:
+    listing = _listing(base)
+    if listing.problem is not None:
+        return SnapshotResult(taken=False, reason=listing.problem)
+    newest = _newest(store, base)
+    previous = newest.get("files") if newest is not None else None
+    previous = previous if isinstance(previous, dict) else {}
+    skipped = list(listing.skipped)
     entries: dict[str, dict[str, Any]] = {}
-    total = 0
-    for rel, info in files.items():
-        path = base / rel
-        if info.st_size > MAX_FILE_BYTES:
-            skipped.append((rel, f"larger than {MAX_FILE_BYTES // (1024 * 1024)} MiB"))
-            continue
-        total += info.st_size
-        if total > MAX_SNAPSHOT_BYTES:
-            return SnapshotResult(
-                taken=False,
-                reason=(
-                    "the tree is over the "
-                    f"{MAX_SNAPSHOT_BYTES // (1024 * 1024)} MiB a snapshot holds"
-                ),
-            )
+    for rel, info in listing.files.items():
         old = previous.get(rel)
         if (
             isinstance(old, dict)
             and old.get("n") == info.st_size
             and old.get("m") == info.st_mtime_ns
+            and old.get("c") == info.st_ctime_ns
+            and old.get("i") == info.st_ino
             and isinstance(old.get("o"), str)
             and _OBJECT_NAME.match(old["o"])
         ):
             # The newest snapshot names this content, so pruning kept it; a
-            # copy that is gone anyway is refused and named by the rewind.
-            entries[rel] = {"o": old["o"], "n": info.st_size, "m": info.st_mtime_ns}
+            # copy that is gone anyway stops a rewind before it writes.
+            entries[rel] = _entry_for(info, old["o"], info.st_size)
             continue
         try:
-            data = path.read_bytes()
+            data = (base / rel).read_bytes()
         except OSError as exc:
-            skipped.append((rel, f"could not be read: {exc.strerror or exc}"))
+            skipped.append((rel, f"could not be read: {_masked(exc)}"))
             continue
-        entries[rel] = {
-            "o": _put_object(store, data),
-            "n": len(data),
-            "m": info.st_mtime_ns,
-        }
-    conversation = None
-    if session_id is not None:
-        conversation = _keep_conversation(store, base, session_id)
+        entries[rel] = _entry_for(info, _put_object(store, data), len(data))
+    conversation = (
+        _keep_conversation(store, base, session_id) if session_id is not None else None
+    )
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     snap_id = f"{stamp}-{uuid.uuid4().hex[:6]}"
-    text, cut = _request_text(request)
+    text, cut, masked = _request_text(request)
     manifest = {
         "schema": SCHEMA,
         "root": repository_key(base),
@@ -414,15 +661,19 @@ def take(
         "kind": kind if kind in ("turn", "rewind") else "turn",
         "request": text,
         "request_cut": cut,
-        "git": used_git,
+        "request_masked": masked,
+        "git": listing.git,
         "files": entries,
         "skipped": [{"path": p, "reason": why} for p, why in skipped],
         "conversation": conversation,
     }
-    write_atomic(
-        _manifest_path(store, snap_id), json.dumps(manifest, indent=1).encode("utf-8")
+    _write_private(
+        _manifest_path(store, snap_id),
+        json.dumps(manifest, indent=1).encode("utf-8"),
+        sync=True,
     )
-    prune(base)
+    if prune_after:
+        prune(base)
     return SnapshotResult(
         taken=True,
         snapshot=snap_id,
@@ -432,52 +683,93 @@ def take(
     )
 
 
+def _keep_file(store: Path, path: Path) -> tuple[bool, str | None]:
+    """``(kept, content name)``: (True, None) when there is no file to keep."""
+    if _is_link(path):
+        return False, None
+    if not path.is_file():
+        return True, None
+    if path.stat().st_size > MAX_CONVERSATION_BYTES:
+        return False, None
+    return True, _put_object(store, path.read_bytes())
+
+
 def _keep_conversation(
     store: Path, base: Path, session_id: str
 ) -> dict[str, Any] | None:
-    """The session record as it is now: its content name, or None when there is none."""
+    """The session record and memory arena as they are now, or None when not kept."""
     try:
         record = session_record(base, session_id)
+        arena = memory_arena(base, session_id)
     except ValueError:
         return None
-    if _is_link(record) or not record.is_file():
-        return {"session": session_id, "o": None}
-    if record.stat().st_size > MAX_CONVERSATION_BYTES:
+    kept_record, record_name = _keep_file(store, record)
+    kept_arena, arena_name = _keep_file(store, arena)
+    if not (kept_record and kept_arena):
         return None
-    return {"session": session_id, "o": _put_object(store, record.read_bytes())}
+    return {"session": session_id, "o": record_name, "memory": arena_name}
+
+
+def _named_objects(data: dict[str, Any]) -> set[str]:
+    named: set[str] = set()
+    files = data.get("files")
+    for entry in files.values() if isinstance(files, dict) else []:
+        if isinstance(entry, dict) and isinstance(entry.get("o"), str):
+            named.add(entry["o"])
+    conversation = data.get("conversation")
+    if isinstance(conversation, dict):
+        for key in ("o", "memory"):
+            if isinstance(conversation.get(key), str):
+                named.add(conversation[key])
+    return named
 
 
 def prune(root: Path | str, keep: int | None = None) -> None:
-    """Keep the newest *keep* (``KEEP_SNAPSHOTS``) snapshots and the contents they name."""
+    """Keep the newest *keep* (``KEEP_SNAPSHOTS``) snapshots and the contents they name.
+
+    Only files named like a manifest count. Nothing is pruned at or under
+    *keep*, and no content is removed when any kept manifest cannot be read
+    (it may name that content).
+    """
     keep = KEEP_SNAPSHOTS if keep is None else keep
     base = Path(os.path.realpath(root))
     store = store_dir(base)
     snaps = store / "snaps"
-    if not snaps.is_dir():
+    if not snaps.is_dir() or _is_link(snaps):
         return
-    manifests = sorted(
-        p for p in snaps.iterdir() if p.suffix == ".json" and not _is_link(p)
-    )
-    for old in manifests[: max(0, len(manifests) - keep)]:
-        old.unlink(missing_ok=True)
-    named: set[str] = set()
-    for _path, data in _manifests(store, base, any_root=True):
-        files = data.get("files")
-        for entry in (files or {}).values() if isinstance(files, dict) else []:
-            if isinstance(entry, dict) and isinstance(entry.get("o"), str):
-                named.add(entry["o"])
-        conversation = data.get("conversation")
-        if isinstance(conversation, dict) and isinstance(conversation.get("o"), str):
-            named.add(conversation["o"])
-    objects = store / "objects"
-    if not objects.is_dir():
-        return
-    for folder in objects.iterdir():
-        if not folder.is_dir() or _is_link(folder):
-            continue
-        for item in folder.iterdir():
-            if folder.name + item.name not in named and not _is_link(item):
-                item.unlink(missing_ok=True)
+    try:
+        with _store_lock(store):
+            manifests = sorted(
+                p
+                for p in snaps.iterdir()
+                if _MANIFEST_NAME.match(p.name) and not _is_link(p)
+            )
+            if len(manifests) <= keep:
+                return
+            for old in manifests[: len(manifests) - keep]:
+                old.unlink(missing_ok=True)
+            named: set[str] = set()
+            for path in manifests[len(manifests) - keep :]:
+                data = _load(path)
+                if data is None:
+                    return  # it may name content: keep every object
+                named |= _named_objects(data)
+            objects = store / "objects"
+            if not objects.is_dir() or _is_link(objects):
+                return
+            for folder in objects.iterdir():
+                if not folder.is_dir() or _is_link(folder):
+                    continue
+                for item in folder.iterdir():
+                    name = folder.name + item.name
+                    if (
+                        _OBJECT_NAME.match(name)
+                        and name not in named
+                        and not _is_link(item)
+                    ):
+                        item.unlink(missing_ok=True)
+    except StoreBusy as exc:
+        print(f"[tree_snapshot] not pruned now: {exc}", flush=True)
 
 
 # ------------------------------------------------------------------ read
@@ -485,50 +777,59 @@ def prune(root: Path | str, keep: int | None = None) -> None:
 
 def _load(path: Path) -> dict[str, Any] | None:
     """A manifest's data when it is a plain, bounded, well-formed file, else None."""
-    if _is_link(path) or not path.is_file():
-        return None
-    if path.stat().st_size > MAX_MANIFEST_BYTES:
-        return None
     try:
+        if _is_link(path) or not path.is_file():
+            return None
+        if path.stat().st_size > MAX_MANIFEST_BYTES:
+            return None
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
     if not isinstance(data, dict) or set(data) != _TOP_KEYS or data["schema"] != SCHEMA:
         return None
     return data
 
 
-def _manifests(
-    store: Path, root: Path, *, any_root: bool = False
-) -> list[tuple[Path, dict[str, Any]]]:
+def _manifests(store: Path, root: Path) -> list[tuple[Path, dict[str, Any]]]:
     snaps = store / "snaps"
     if not snaps.is_dir() or _is_link(snaps):
         return []
     key = repository_key(root)
     found = []
-    for path in sorted(snaps.glob("*.json")):
+    for path in sorted(p for p in snaps.iterdir() if _MANIFEST_NAME.match(p.name)):
         data = _load(path)
-        if data is None:
-            continue
-        if not any_root and (data.get("root") != key or data.get("id") != path.stem):
+        if data is None or data.get("root") != key or data.get("id") != path.stem:
             continue
         found.append((path, data))
     return found
 
 
 def snapshots(root: Path | str) -> list[dict[str, Any]]:
-    """This repository's snapshots, newest first: id, time, kind, request, request_cut."""
+    """This repository's snapshots, newest first.
+
+    Each row: id, time, kind, request, request_cut, request_masked, and
+    session (the session whose conversation it kept, or None).
+    """
     base = Path(os.path.realpath(root))
     rows = []
     for _path, data in _manifests(store_dir(base), base):
         request = data.get("request")
+        conversation = data.get("conversation")
+        session = (
+            conversation.get("session")
+            if isinstance(conversation, dict)
+            and isinstance(conversation.get("session"), str)
+            else None
+        )
         rows.append(
             {
                 "id": data["id"],
                 "time": _local_time(data["id"]),
-                "kind": data.get("kind") if data.get("kind") == "rewind" else "turn",
+                "kind": "rewind" if data.get("kind") == "rewind" else "turn",
                 "request": request if isinstance(request, str) else "",
-                "request_cut": data.get("request_cut") is True,
+                "request_cut": data.get("request_cut") is not False,
+                "request_masked": data.get("request_masked") is not False,
+                "session": session,
             }
         )
     rows.reverse()
@@ -548,37 +849,52 @@ def _local_time(snap_id: str) -> str:
 
 @dataclass
 class RewindResult:
-    """What a rewind put back, removed, refused, and could not cover."""
+    """What a rewind put back, removed, kept, refused, and could not cover."""
 
     snapshot: str
     scope: str
     restored: list[str] = field(default_factory=list)
     removed: list[str] = field(default_factory=list)
+    # Files left as they are because nothing could give them back.
+    kept: list[tuple[str, str]] = field(default_factory=list)
     refused: list[tuple[str, str]] = field(default_factory=list)
     not_covered: list[str] = field(default_factory=list)
-    conversation: str | None = None
+    conversation: list[str] = field(default_factory=list)
+    # Why nothing was changed at all, or None.
+    blocked: str | None = None
     before: str | None = None
     request: str = ""
     request_cut: bool = False
+    request_masked: bool = False
 
     def lines(self, *, preview: bool = False) -> list[str]:
-        """Plain lines for the person: what goes back, what goes, what cannot."""
-        put, gone = ("puts back", "removes") if preview else ("put back", "removed")
-        out = [f"{put} {p}" for p in self.restored]
-        out += [f"{gone} {p} (made after the snapshot)" for p in self.removed]
-        if self.conversation:
-            out.append(f"conversation: {self.conversation}")
-        out += [f"refused {p!r}: {why}" for p, why in self.refused]
-        if not (self.restored or self.removed or self.refused or self.conversation):
-            out.append("the files are already as the snapshot holds them")
+        """Plain lines for the person: what goes back, what goes, what stays, what cannot."""
+        if self.blocked is not None:
+            out = [f"rewind refused, nothing was changed: {self.blocked}"]
+        else:
+            put, gone = ("puts back", "removes") if preview else ("put back", "removed")
+            out = [f"{put} {p}" for p in self.restored]
+            out += [f"{gone} {p} (made after the snapshot)" for p in self.removed]
+            out += [f"conversation: {line}" for line in self.conversation]
+            out += [f"kept {p}: {why}" for p, why in self.kept]
+            out += [f"refused {p!r}: {why}" for p, why in self.refused]
+            if not (
+                self.restored
+                or self.removed
+                or self.kept
+                or self.refused
+                or self.conversation
+            ):
+                out.append("nothing differs from the snapshot")
         out.append("cannot undo:")
         out += [f"- {item}" for item in self.not_covered]
         return out
 
     def event_skipped(self) -> list[dict[str, str]]:
-        return [
-            {"path": p, "reason": why} for p, why in self.refused[:EVENT_LIST_LIMIT]
-        ]
+        rows = [*self.refused, *self.kept]
+        if self.blocked is not None:
+            rows.insert(0, ("(the tree)", self.blocked))
+        return [{"path": p, "reason": why} for p, why in rows[:EVENT_LIST_LIMIT]]
 
 
 def _read_object(store: Path, name: object, size: object = None) -> bytes | None:
@@ -586,11 +902,14 @@ def _read_object(store: Path, name: object, size: object = None) -> bytes | None
     if not isinstance(name, str) or not _OBJECT_NAME.match(name):
         return None
     path = _object_path(store, name)
-    if _is_link(path) or not path.is_file():
+    try:
+        if _is_link(path) or not path.is_file():
+            return None
+        if path.stat().st_size > max(MAX_FILE_BYTES, MAX_CONVERSATION_BYTES):
+            return None
+        data = path.read_bytes()
+    except OSError:
         return None
-    if path.stat().st_size > max(MAX_FILE_BYTES, MAX_CONVERSATION_BYTES):
-        return None
-    data = path.read_bytes()
     if _sha256(data) != name or (size is not None and len(data) != size):
         return None
     return data
@@ -603,24 +922,96 @@ def _file_digest(path: Path) -> str | None:
         return None
 
 
-def _write_target_problem(base: Path, rel: str) -> str | None:
-    """Why *rel* may not be written or removed in *base*; None when it may."""
-    from ract.workspace_path import is_secret_shaped
-
-    problem = check_entry(base, base, rel)
-    if problem is not None:
-        return problem
-    if is_secret_shaped(rel):
-        return "a secret-shaped name is never restored"
-    target = base / rel
+def _link_on_the_way(base: Path, rel: str) -> bool:
+    """True when a folder on the way to *rel*, or *rel* itself, is a link or junction."""
     current = base
-    for part in Path(rel).parts:
+    for part in rel.replace("\\", "/").split("/"):
         current = current / part
         if _is_link(current):
-            return "a path through a link or junction"
+            return True
+    return False
+
+
+def _write_target_problem(base: Path, rel: str) -> str | None:
+    """Why *rel* may not be written or removed in *base*; None when it may."""
+    problem = _text_problem(rel)
+    if problem is None and _secret_problem(rel) is not None:
+        problem = "a secret-shaped name or credentials folder is never restored"
+    if problem is None:
+        problem = check_entry(base, base, rel)
+    if problem is not None:
+        return problem
+    if _link_on_the_way(base, rel):
+        return "a path through a link or junction"
+    target = base / rel
     if target.exists() and not target.is_file():
         return "not a plain file in the workspace"
     return None
+
+
+class _Moved(Exception):
+    """A folder on the way became a link between the check and the write."""
+
+
+def _same_place(a: str, b: str) -> bool:
+    return os.path.normcase(os.path.realpath(a)) == os.path.normcase(
+        os.path.realpath(b)
+    )
+
+
+def _restore_write(base: Path, rel: str, data: bytes) -> None:
+    """Write *data* at *rel*: checked again just before the temporary file and the rename.
+
+    The temporary file is made in the target's folder; its real folder must
+    be the one expected inside the workspace, and no folder on the way may
+    have become a link in between.
+    """
+    from ract.atomic_write import _mode_for
+
+    target = base / rel
+    parent = target.parent
+    parent.mkdir(parents=True, exist_ok=True)
+    if _link_on_the_way(base, rel):
+        raise _Moved
+    expected = os.path.join(os.fspath(base), *rel.replace("\\", "/").split("/")[:-1])
+    handle, temp = tempfile.mkstemp(prefix=".", suffix=".ract-tmp", dir=parent)
+    try:
+        with os.fdopen(handle, "wb") as out:
+            if not _same_place(os.path.dirname(temp), expected):
+                raise _Moved
+            if os.name != "nt":
+                os.fchmod(out.fileno(), _mode_for(target))  # type: ignore[attr-defined]
+            out.write(data)
+            out.flush()
+            os.fsync(out.fileno())
+        if _link_on_the_way(base, rel):
+            raise _Moved
+        os.replace(temp, target)
+    except BaseException:
+        try:
+            os.unlink(temp)
+        except OSError as exc:
+            print(f"[tree_snapshot] a temporary file stays: {_masked(exc)}", flush=True)
+        raise
+
+
+def _restore_unlink(base: Path, rel: str) -> None:
+    if _link_on_the_way(base, rel):
+        raise _Moved
+    (base / rel).unlink(missing_ok=True)
+
+
+def _attempt(result: RewindResult, rel: str, action: Any) -> bool:
+    """Run *action*; a failure is recorded as refused (masked, no path) and the rewind goes on."""
+    try:
+        action()
+    except _Moved:
+        result.refused.append((rel, "a folder on the way became a link or junction"))
+        return False
+    except OSError as exc:
+        result.refused.append((rel, _masked(exc)))
+        return False
+    return True
 
 
 def rewind(
@@ -628,13 +1019,15 @@ def rewind(
     snapshot: object,
     *,
     scope: str = "both",
+    session_id: str | None = None,
     preview: bool = False,
 ) -> RewindResult:
-    """Put the tree (and with *scope* the conversation) back as *snapshot* holds it.
+    """Put the tree (and with *scope* the conversation of *session_id*) back as *snapshot* holds it.
 
-    With *preview* nothing is written: the result says what would happen.
-    Before anything is written the tree as it is now is snapshotted, so a
-    rewind can itself be rewound. A bad id or scope raises ValueError.
+    With *preview* nothing is written: the result says what would happen,
+    including a refusal. Only the conversation of *session_id*, the current
+    session, is rewound. A bad id or scope, or a store another RACT holds,
+    raises ValueError.
     """
     if scope not in _SCOPES:
         raise ValueError(
@@ -643,6 +1036,21 @@ def rewind(
     snap_id = require_name(snapshot, "snapshot")
     base = Path(os.path.realpath(root))
     store = store_dir(base)
+    try:
+        with _store_lock(store):
+            return _rewind(base, store, snap_id, scope, session_id, preview)
+    except StoreBusy as exc:
+        raise ValueError(str(exc)) from None
+
+
+def _rewind(
+    base: Path,
+    store: Path,
+    snap_id: str,
+    scope: str,
+    session_id: str | None,
+    preview: bool,
+) -> RewindResult:
     data = _load(_manifest_path(store, snap_id))
     if (
         data is None
@@ -651,49 +1059,124 @@ def rewind(
     ):
         raise ValueError(f"no snapshot {snap_id!r} is recorded for this repository")
     raw_request = data.get("request")
-    request = raw_request if isinstance(raw_request, str) else ""
     result = RewindResult(
         snapshot=snap_id,
         scope=scope,
-        request=request,
-        request_cut=data.get("request_cut") is True,
+        request=raw_request if isinstance(raw_request, str) else "",
+        request_cut=data.get("request_cut") is not False,
+        request_masked=data.get("request_masked") is not False,
     )
     result.not_covered.extend(ALWAYS_NOT_COVERED)
     if data.get("git") is True:
         result.not_covered.append("files git ignores, which a snapshot does not copy")
-    skipped_raw = data.get("skipped")
+    result.not_covered.append(f"files a snapshot never copies: {SECRET_RULE}")
     left_out: set[str] = set()
+    skipped_raw = data.get("skipped")
     for item in skipped_raw if isinstance(skipped_raw, list) else []:
         if isinstance(item, dict) and isinstance(item.get("path"), str):
-            left_out.add(item["path"])
+            left_out.add(_fold(item["path"]))
             reason = item.get("reason") if isinstance(item.get("reason"), str) else ""
             result.not_covered.append(f"{item['path']}: {reason or 'left out'}")
-    if not preview:
-        before = take(base, request="(the tree before a rewind)", kind="rewind")
-        result.before = before.snapshot
-        if not before.taken:
-            result.not_covered.append(
-                f"the tree as it was before this rewind: {before.reason}"
+    code = scope in ("code", "both")
+    talk = scope in ("conversation", "both")
+    conversation = _conversation_plan(data, session_id, result) if talk else None
+
+    # 1. The tree as it is now must fit a snapshot, or nothing is changed.
+    now = _listing(base)
+    if now.problem is not None:
+        result.blocked = (
+            f"the tree as it is now cannot be snapshotted first: {now.problem}"
+        )
+        return result
+    # 2. Every copy that will be written is read and checked before any write.
+    files = data.get("files")
+    if code and not isinstance(files, dict):
+        result.blocked = "the snapshot's file list is not readable"
+        return result
+    writes = _plan_writes(base, store, files, result) if code else []
+    if code and result.blocked is not None:
+        return result
+    if conversation is not None:
+        for _path, name in conversation:
+            if name is not None and _read_object(store, name) is None:
+                result.blocked = "the snapshot's copy of the conversation is missing or does not match"
+                return result
+    # 3. The tree as it is now is snapshotted, so every change can be given back.
+    before_files: dict[str, Any] = {}
+    before_talk: dict[str, Any] | None = None
+    if preview:
+        before_files = {rel: True for rel in now.files}
+    else:
+        before = take(
+            base,
+            request="(the tree before a rewind)",
+            # The current session's conversation too, so this can be rewound.
+            session_id=session_id,
+            kind="rewind",
+            prune_after=False,
+        )
+        if not before.taken or before.snapshot is None:
+            result.blocked = (
+                f"the tree as it is now could not be snapshotted first: {before.reason}"
             )
-    if scope in ("code", "both"):
-        _rewind_code(base, store, data, left_out, result, preview)
-    if scope in ("conversation", "both"):
-        _rewind_conversation(base, store, data, result, preview)
+            return result
+        result.before = before.snapshot
+        kept_now = _load(_manifest_path(store, before.snapshot)) or {}
+        raw_files = kept_now.get("files")
+        before_files = raw_files if isinstance(raw_files, dict) else {}
+        raw_talk = kept_now.get("conversation")
+        before_talk = raw_talk if isinstance(raw_talk, dict) else None
+    try:
+        if code:
+            assert isinstance(files, dict)
+            _apply_code(
+                base,
+                store,
+                data,
+                files,
+                writes,
+                now,
+                left_out,
+                before_files,
+                result,
+                preview,
+            )
+        if conversation is not None:
+            assert session_id is not None  # a plan exists only for the current session
+            _apply_conversation(
+                base, store, session_id, conversation, before_talk, result, preview
+            )
+    finally:
+        if not preview:
+            prune(base)
     return result
 
 
-def _rewind_code(
-    base: Path,
-    store: Path,
-    data: dict[str, Any],
-    left_out: set[str],
-    result: RewindResult,
-    preview: bool,
-) -> None:
-    files = data.get("files")
-    if not isinstance(files, dict):
-        result.refused.append(("files", "the snapshot's file list is not readable"))
-        return
+def _holds(store: Path, before_files: dict[str, Any], rel: str) -> bool:
+    """True when the pre-rewind snapshot holds *rel*'s content (a preview: would hold it)."""
+    entry = before_files.get(rel)
+    if entry is True:
+        return True
+    if not isinstance(entry, dict) or not isinstance(entry.get("o"), str):
+        return False
+    if not _OBJECT_NAME.match(entry["o"]):
+        return False
+    path = _object_path(store, entry["o"])
+    try:
+        return (
+            not _is_link(path)
+            and path.is_file()
+            and path.stat().st_size == entry.get("n")
+        )
+    except OSError:
+        return False
+
+
+def _plan_writes(
+    base: Path, store: Path, files: Any, result: RewindResult
+) -> list[tuple[str, dict[str, Any]]]:
+    """The entries to write, each copy read and verified; a bad copy blocks the rewind."""
+    writes: list[tuple[str, dict[str, Any]]] = []
     for rel, entry in files.items():
         if not isinstance(rel, str):
             result.refused.append((repr(rel), "not a path"))
@@ -707,73 +1190,174 @@ def _rewind_code(
         target = base / rel
         if target.is_file() and _file_digest(target) == entry["o"]:
             continue  # already as the snapshot holds it
-        content = _read_object(store, entry["o"], entry["n"])
-        if content is None:
+        if _read_object(store, entry["o"], entry["n"]) is None:
+            result.blocked = (
+                f"the snapshot's copy of {rel} is missing or does not match"
+            )
+            return writes
+        writes.append((rel, entry))
+    return writes
+
+
+def _apply_code(
+    base: Path,
+    store: Path,
+    data: dict[str, Any],
+    files: dict[str, Any],
+    writes: list[tuple[str, dict[str, Any]]],
+    now: _Listing,
+    left_out: set[str],
+    before_files: dict[str, Any],
+    result: RewindResult,
+    preview: bool,
+) -> None:
+    for rel, entry in writes:
+        if (base / rel).exists() and not _holds(store, before_files, rel):
+            result.kept.append((rel, "kept: no copy to undo the change"))
+            continue
+        content = None if preview else _read_object(store, entry["o"], entry["n"])
+        if not preview and content is None:
             result.refused.append(
                 (rel, "the snapshot's copy is missing or does not match")
             )
             continue
-        if not preview:
-            write_atomic(target, content)
-        result.restored.append(rel)
-    now, _skipped, _git = _listing(base)
-    for rel in now:
-        if rel in files or rel in left_out:
+        if preview or _attempt(
+            result, rel, lambda r=rel, c=content: _restore_write(base, r, c)
+        ):
+            result.restored.append(rel)
+    held = {_fold(rel) for rel in files if isinstance(rel, str)}
+    same: set[tuple[int, int]] = set()
+    for rel in files:
+        if isinstance(rel, str):
+            info, _why = _plain_stat(os.path.join(os.fspath(base), rel))
+            if info is not None:
+                same.add((info.st_dev, info.st_ino))
+    mode_changed = data.get("git") is not now.git
+    for rel, info in now.files.items():
+        folded = _fold(rel)
+        if folded in held or folded in left_out or (info.st_dev, info.st_ino) in same:
+            continue
+        if mode_changed:
+            result.kept.append(
+                (
+                    rel,
+                    "kept: the snapshot listed files another way (git or a folder "
+                    "walk), so it cannot tell what was made since",
+                )
+            )
             continue
         why = _write_target_problem(base, rel)
         if why is not None:
             result.refused.append((rel, why))
             continue
-        if not preview:
-            (base / rel).unlink(missing_ok=True)
-        result.removed.append(rel)
+        if not _holds(store, before_files, rel):
+            result.kept.append((rel, "kept: no copy to undo the removal"))
+            continue
+        if preview or _attempt(result, rel, lambda r=rel: _restore_unlink(base, r)):
+            result.removed.append(rel)
+    # A file the snapshot of now could not hold (too large, unreadable) and the
+    # target does not name is never removed: it is kept and named.
+    for rel, why in now.skipped:
+        folded = _fold(rel)
+        if (
+            why.startswith(("larger than", "could not be read"))
+            and folded not in held
+            and folded not in left_out
+        ):
+            result.kept.append((rel, "kept: no copy to undo the removal"))
 
 
-def _rewind_conversation(
+def _conversation_plan(
+    data: dict[str, Any], session_id: str | None, result: RewindResult
+) -> list[tuple[str, str | None]] | None:
+    """``[(which, content name)]`` for the current session's conversation, or None."""
+    kept = data.get("conversation")
+    if not isinstance(kept, dict) or set(kept) != _CONVERSATION_KEYS:
+        result.not_covered.append("the conversation: the snapshot kept no record of it")
+        return None
+    if session_id is None or kept.get("session") != session_id:
+        result.not_covered.append(
+            f"the conversation of session {kept.get('session')!s}: only the current "
+            "session's conversation is rewound"
+        )
+        return None
+    names = [kept.get("o"), kept.get("memory")]
+    if any(
+        n is not None and not (isinstance(n, str) and _OBJECT_NAME.match(n))
+        for n in names
+    ):
+        result.not_covered.append(
+            "the conversation: the snapshot's record is not readable"
+        )
+        return None
+    return [("record", names[0]), ("memory", names[1])]
+
+
+def _apply_conversation(
     base: Path,
     store: Path,
-    data: dict[str, Any],
+    session: str,
+    plan: list[tuple[str, str | None]],
+    before_talk: dict[str, Any] | None,
     result: RewindResult,
     preview: bool,
 ) -> None:
-    from ract.workspace_state import check_state_path
+    from ract.workspace_state import StateDirRefused, check_state_path
 
-    kept = data.get("conversation")
-    if not isinstance(kept, dict) or set(kept) != {"session", "o"}:
-        result.not_covered.append("the conversation: the snapshot kept no record of it")
-        return
-    try:
-        record = session_record(base, kept["session"])
-        check_state_path(record)
-    except ValueError as exc:
-        result.refused.append(("conversation", str(exc)))
-        return
-    if kept["o"] is None:
-        if record.is_file():
-            if not preview:
-                record.unlink()
-            result.conversation = (
-                "the session record made after the snapshot is removed"
+    words = {"record": "the session record", "memory": "the memory arena"}
+    for which, name in plan:
+        try:
+            path = (
+                session_record(base, session)
+                if which == "record"
+                else memory_arena(base, session)
             )
-        return
-    content = _read_object(store, kept["o"])
-    try:
-        parsed = json.loads(content.decode("utf-8")) if content is not None else None
-    except ValueError:
-        parsed = None
-    if not isinstance(parsed, dict):
-        result.refused.append(
-            ("conversation", "the snapshot's copy is missing or does not match")
-        )
-        return
-    if record.is_file() and _file_digest(record) == kept["o"]:
-        return
-    if not preview:
-        write_atomic(record, content)  # type: ignore[arg-type]
-    result.conversation = "the session record is put back as it was"
+            check_state_path(path)
+        except (ValueError, StateDirRefused, OSError) as exc:
+            result.refused.append((words[which], _masked(exc)))
+            continue
+        if not preview and before_talk is None:
+            result.kept.append(
+                (words[which], "kept: the conversation as it is now could not be kept")
+            )
+            continue
+        now_digest = _file_digest(path) if path.is_file() else None
+        if now_digest == name:
+            continue
+        if path.exists() and not preview:
+            assert before_talk is not None
+            if before_talk.get("o" if which == "record" else "memory") != now_digest:
+                result.kept.append((words[which], "kept: no copy to undo the change"))
+                continue
+        rel = path.relative_to(base).as_posix()
+        if name is None:
+            if not path.exists():
+                continue
+            if preview or _attempt(
+                result, rel, lambda p=path: p.unlink(missing_ok=True)
+            ):
+                result.conversation.append(
+                    f"{words[which]} made after the snapshot is removed"
+                )
+            continue
+        content = None if preview else _read_object(store, name)
+        if not preview and content is None:
+            result.refused.append(
+                (words[which], "the snapshot's copy is missing or does not match")
+            )
+            continue
+        if preview or _attempt(
+            result, rel, lambda r=rel, c=content: _restore_write(base, r, c)
+        ):
+            result.conversation.append(f"{words[which]} is put back as it was")
 
 
 # ------------------------------------------------------------------ turns
+
+# The run whose first iteration was snapshotted: a --loop run's later
+# iterations share its trace writer and take no snapshot of their own, so
+# they never push the interactive snapshots out of KEEP_SNAPSHOTS.
+_snapshotted_runs: weakref.WeakSet[Any] = weakref.WeakSet()
 
 
 def before_turn(
@@ -782,26 +1366,31 @@ def before_turn(
     *,
     session_id: str | None,
     can_write: bool,
+    run: Any = None,
 ) -> SnapshotResult | None:
     """Snapshot the tree before a turn that can write, and report it.
 
     In a session the result is a ``checkpoint.created`` event; elsewhere a
     snapshot that was not taken is one ``note:`` line. A turn that cannot
-    write (a plan, a question) takes none. A failure to snapshot never stops
-    the turn: it is said plainly instead.
+    write (a plan, a question) takes none, and neither does a later
+    iteration of the run *run* (a --loop run). A failure to snapshot never
+    stops the turn: it is said plainly instead.
     """
     if not can_write:
         return None
+    if run is not None:
+        try:
+            if run in _snapshotted_runs:
+                return None
+            _snapshotted_runs.add(run)
+        except TypeError:
+            pass  # a run object that cannot be tracked: every iteration snapshots
     from ract import turn_context
 
     try:
         result = take(root, request=intent, session_id=session_id)
-    except (OSError, ValueError) as exc:
-        from ract.redaction import redact
-
-        result = SnapshotResult(
-            taken=False, reason=f"it failed: {redact(str(exc))[:200]}"
-        )
+    except Exception as exc:  # noqa: BLE001 -- a snapshot must never stop the turn
+        result = SnapshotResult(taken=False, reason=f"it failed: {_masked(exc)}")
     if turn_context.has_reporter():
         turn_context.report("checkpoint.created", result.event_data())
     else:
@@ -822,8 +1411,11 @@ __all__ = [
     "MAX_FILES",
     "MAX_SNAPSHOT_BYTES",
     "RewindResult",
+    "SECRET_RULE",
     "SnapshotResult",
+    "StoreBusy",
     "before_turn",
+    "memory_arena",
     "prune",
     "rewind",
     "session_record",

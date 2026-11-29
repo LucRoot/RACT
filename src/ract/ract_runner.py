@@ -564,16 +564,18 @@ def _trusted_run(
     """
     root = Path(config_path).resolve().parent
     # The whole tree before a turn that can write, so /rewind can put back
-    # what a shell command changed too (a plan or a question writes nothing).
+    # what a shell command changed too (a plan or a question writes nothing; a
+    # rollback writes, so it is snapshotted). The iterations of a --loop run
+    # share its trace writer, and only the first one is snapshotted.
     from ract import tree_snapshot
+    from ract.trace import sink as _trace_sink
 
     tree_snapshot.before_turn(
         root,
         intent,
         session_id=kwargs.get("session_id"),
-        can_write=not (
-            kwargs.get("dry_run") or kwargs.get("ask") or kwargs.get("rollback")
-        ),
+        can_write=not (kwargs.get("dry_run") or kwargs.get("ask")),
+        run=_trace_sink.current_writer(),
     )
     # Previous versions of the files this turn replaces (S-026). A session
     # turn binds its own and reports it in the turn summary instead.

@@ -250,12 +250,14 @@ def test_conversation_rewind_puts_the_session_record_back(tmp_path: Path) -> Non
     record.write_text(json.dumps({"intent": "second"}), encoding="utf-8")
     (ws / "a.txt").write_text("two\n", encoding="utf-8")
 
-    result = tree_snapshot.rewind(ws, snap.snapshot, scope="conversation")
+    result = tree_snapshot.rewind(
+        ws, snap.snapshot, scope="conversation", session_id="repl-1"
+    )
     assert json.loads(record.read_text(encoding="utf-8")) == {"intent": "first"}
     assert (ws / "a.txt").read_text(encoding="utf-8") == "two\n"  # code untouched
     assert result.conversation and result.request == "second"
 
-    result = tree_snapshot.rewind(ws, snap.snapshot, scope="both")
+    result = tree_snapshot.rewind(ws, snap.snapshot, scope="both", session_id="repl-1")
     assert (ws / "a.txt").read_text(encoding="utf-8") == "one\n"
 
 
@@ -265,7 +267,7 @@ def test_a_session_with_no_record_yet_loses_the_later_one(tmp_path: Path) -> Non
     record = tree_snapshot.session_record(ws, "repl-2")
     record.parent.mkdir(parents=True)
     record.write_text("{}", encoding="utf-8")
-    tree_snapshot.rewind(ws, snap.snapshot, scope="conversation")
+    tree_snapshot.rewind(ws, snap.snapshot, scope="conversation", session_id="repl-2")
     assert not record.exists()
 
 
