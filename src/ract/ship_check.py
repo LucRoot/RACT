@@ -94,7 +94,7 @@ def commands_note(gate_id: str) -> str:
 
 def network_off_note(off_because: str) -> str:
     """The plain reason a command gate is not run while the network is off."""
-    return f"the network is off ({off_because}), so the command gate does not run"
+    return f"the network is off ({off_because}), so this gate's command does not run"
 
 
 def repository_command_refusal(gate_id: str) -> str | None:
