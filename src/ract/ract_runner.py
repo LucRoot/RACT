@@ -519,6 +519,7 @@ def run_ract(
             started_ns = time.monotonic_ns()
             begin = _event_count(writer)
             if not nested:
+                _TRACE_OPENS[0] += 1
                 trace_id = getattr(writer, "run_id", None)
                 if isinstance(trace_id, bytes):
                     _LAST_TRACE_ID[:] = [trace_id.hex()]
@@ -559,6 +560,17 @@ def run_ract(
 
 
 _LAST_TRACE_ID: list[str] = []
+# How many runs (not inside another run) opened their trace in this process.
+_TRACE_OPENS: list[int] = [0]
+
+
+def trace_opens() -> int:
+    """How many runs not inside another run opened their trace in this process.
+
+    A caller compares the count before and after a run to tell whether that
+    run opened its trace at all (a run refused before it opened none).
+    """
+    return _TRACE_OPENS[0]
 
 
 def last_trace_id() -> str | None:

@@ -276,9 +276,9 @@ def _intent_as_json(parser: argparse.ArgumentParser, args: argparse.Namespace) -
         flags += ["--token-budget", str(args.token_budget)]
     if getattr(args, "keep_prompts", False):
         flags += ["--keep-prompts"]
-    from ract.ract_runner import last_trace_id
+    from ract.ract_runner import last_trace_id, trace_opens
 
-    before = last_trace_id()
+    opens_before = trace_opens()
     code = run_headless(
         [
             "-p",
@@ -293,7 +293,7 @@ def _intent_as_json(parser: argparse.ArgumentParser, args: argparse.Namespace) -
     # stdout is the ract.result/1 object, which has no field for the trace;
     # the run id goes to stderr, as notes do.
     trace_id = last_trace_id()
-    if trace_id and trace_id != before:
+    if trace_id and trace_opens() > opens_before:
         for line in run_id_lines(trace_id):
             print(line, file=sys.stderr, flush=True)
     return code
@@ -6224,9 +6224,9 @@ def main(argv: list[str] | None = None) -> int:
             "[ract] --accept-version-change has an effect only with --resume; ignored.",
             file=sys.stderr,
         )
-    from ract.ract_runner import last_trace_id
+    from ract.ract_runner import trace_opens
 
-    trace_before = last_trace_id()
+    opens_before = trace_opens()
     result: Any = "not returned"
     try:
         result = _interruptible(
@@ -6266,7 +6266,7 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         # A run that opened its trace ends by naming it, whatever it returned
         # or raised; a run refused before its trace was opened names nothing.
-        if _run_has_trace(args.config, run_id, trace_before):
+        if _run_has_trace(opens_before):
             for line in run_id_lines(run_id):
                 print(line, file=sys.stderr, flush=True)
             if result is None:
@@ -6279,19 +6279,15 @@ def main(argv: list[str] | None = None) -> int:
                     print(line, file=sys.stderr, flush=True)
 
 
-def _run_has_trace(config: Path, run_id: str, trace_before: str | None) -> bool:
-    """True when this run opened a trace: a new one was opened in this
-    process, or the trace its run id names is there."""
-    from ract.ract_runner import last_trace_id
-    from ract.trace.run_trace import find_trace
+def _run_has_trace(opens_before: int) -> bool:
+    """True when this run opened its trace: the count of trace opens grew.
 
-    if last_trace_id() not in (None, trace_before):
-        return True
-    try:
-        return find_trace(Path(config).resolve().parent, run_id) is not None
-    except (OSError, ValueError) as exc:
-        print(f"note: the run's trace could not be looked up: {exc}", file=sys.stderr)
-        return False
+    An older trace for the same session does not count; a run refused before
+    it opened its trace names nothing.
+    """
+    from ract.ract_runner import trace_opens
+
+    return trace_opens() > opens_before
 
 
 def _fold(text: str, width: int | None = None) -> list[str]:

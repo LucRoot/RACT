@@ -150,6 +150,36 @@ def test_a_run_refused_before_its_trace_names_no_run(
     assert "run id:" not in err and "trace inspect" not in err
 
 
+def test_a_refused_run_names_nothing_even_when_an_older_trace_exists(
+    tmp_path: Path,
+    fake_model_server,  # noqa: ANN001
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The first run leaves a trace for the session; the second is refused
+    (a bad token budget) before it opens its own, and names no run."""
+    ws = _workspace(tmp_path, fake_model_server)
+    config = str(ws / "ract.yaml")
+    first = ["run", "--config", config, "--dry-run", "--session", NAME, "fix add"]
+    assert cli.main(first) == 0
+    assert run_trace.find_trace(ws, NAME) is not None
+    capsys.readouterr()
+    second = [
+        "run",
+        "--config",
+        config,
+        "--yolo",
+        "--session",
+        NAME,
+        "--resume",
+        "--token-budget",
+        "-5",
+        "fix add",
+    ]
+    assert cli.main(second) != 0
+    err = capsys.readouterr().err
+    assert "run id:" not in err and "trace inspect" not in err, err
+
+
 def test_a_run_that_raises_still_names_its_trace(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
