@@ -43,6 +43,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- An optional advisory reviewer (`advisory_reviewer:` in
+  `ract.yaml`, off by default). When it is turned on, each
+  step, tier-2, tier-3 and plan question a person is about
+  to answer first sends the named provider slot the user's
+  message and the proposed action, masked, and nothing
+  else. Its reply must be exactly `{"flag", "reason"}`; a
+  flag adds one line beside the question, and any other
+  reply, an error, a timeout or a Ctrl-C adds a line saying
+  the request could not be reviewed. The question is always
+  asked and only the person's answer counts; the reviewer
+  never approves, removes a question or changes a tier. It
+  is skipped with a note when the network is off, when the
+  user configuration says `advisory_reviewer: disabled`, or
+  for a slot on this machine unless `local_model: true` is
+  set. Each verdict is recorded as `approval.reviewed`. The
+  docs say such reviewers miss about one in six real
+  overeager actions in published measurements.
+
 - Three documents written from real runs: `docs/TRACE.md`
   (where a run's trace, kept bodies and replies, verify
   checkpoint and item key are kept, how a run names itself

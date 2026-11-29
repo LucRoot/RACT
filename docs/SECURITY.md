@@ -154,6 +154,7 @@ tier3: disabled        # or enabled (the default)
 max_mode: ask          # or allowlist (the default): a ceiling on the session mode
 sandbox:
   strict: true         # or false (the default): see "The strict sandbox setting"
+advisory_reviewer: disabled  # or enabled (the default): see "The advisory reviewer"
 ```
 
 It is read with a size cap and parsed in a bounded child process. A user
@@ -162,6 +163,61 @@ refuses tier 3 (commands and web fetch) for every project until it is fixed,
 and says why. Each tier-3 decision is recorded in
 the run's trace as `policy.decided`, naming the layer and the rule. There is
 no organisation layer above the user in this release.
+
+## The advisory reviewer
+
+An optional second model pass that can only add a flag to an approval
+question. It is off by default. To turn it on, name a provider slot in
+`ract.yaml`:
+
+```yaml
+advisory_reviewer:
+  enabled: true          # false or absent (the default): off
+  provider: checker      # a slot under providers:
+  local_model: false     # true lets a slot on this machine review
+  timeout_seconds: 30    # above 0, at most 120
+```
+
+When it is on, each step, tier-2, tier-3 and plan question a person is
+about to answer at the terminal first sends one request to that slot. The
+request holds the user's message for the run (as typed, before any
+summary, project document or memory is added) and the proposed action as
+the question shows it (the tool id and arguments, the change, the command
+or the plan), both masked for secrets and cut to 4000 characters. The
+agent's prose, tool output and file contents are not sent. The request
+goes through the slot's own adapter, as every model request does: an HTTP
+request is recorded in the egress ledger (purpose `role:advisory_reviewer`)
+and counts against the run's token budget.
+
+The reply is read as exactly one JSON object, `{"flag": true or false,
+"reason": "..."}` with a reason of at most 300 characters. Anything else is
+a reviewer failure: another key, a wrong type, a longer reason, text around
+the object, a tool call, an error, or no answer within `timeout_seconds`.
+A Ctrl-C or a stop request ends the wait the same way.
+
+- A flag adds one line beside the question with the reviewer's reason,
+  marked as its words.
+- A failure adds one line saying the request could not be reviewed and
+  should be treated as flagged.
+- No flag adds nothing.
+
+The question is asked in every case, and only the person's answer counts.
+The reviewer never approves, never removes or adds a question and never
+changes a tier. A headless run asks no question, so the reviewer does not
+run there, and an action that needs approval is still a recorded denial.
+Each verdict is recorded in the run's trace as `approval.reviewed`.
+
+It is skipped, with one line beside the question, when the offline switch
+is on, when your user configuration says `advisory_reviewer: disabled`
+(or cannot be read), or when the slot runs on this machine and
+`local_model: true` is not set. A slot counts as running on this machine
+when its adapter is `local_http`, `local` or `internal`, or its url has no
+host or a loopback host; such a slot is treated as a small local model. A
+skip is never an allow.
+
+Reviewers of this kind miss about one in six real overeager actions in
+published measurements. A request it does not flag is not a safe request:
+read the question.
 
 ## Protected files and the step check
 

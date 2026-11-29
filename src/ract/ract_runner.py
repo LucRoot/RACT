@@ -9,7 +9,14 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any, cast
 
-from ract import approval_notice, run_checkpoint, trust, turn_context, undo_backup
+from ract import (
+    advisory_reviewer,
+    approval_notice,
+    run_checkpoint,
+    trust,
+    turn_context,
+    undo_backup,
+)
 from ract.executor import ExecutionReport
 from ract.harness import Harness
 from ract.harness_report_enricher import enrich_harness_run
@@ -1021,6 +1028,10 @@ def _run_ract(
             profile=profile,
         )
 
+    # The user's own message, before any summary, document or memory is added:
+    # the only text of the run the advisory reviewer is sent besides the action.
+    user_message = intent
+
     if resume and resumed_plan is None:
         assert session_id is not None  # guarded by the resume check above
         try:
@@ -1194,8 +1205,16 @@ def _run_ract(
         rollback_engine.capture(session_id, artifact_paths)
 
     def _execute_once(plan: Plan | None = None) -> Rooted[ExecutionReport | Plan]:
-        # The run's notify hooks hear each approval question it asks.
-        with approval_notice.bound(_notify_folder(harness), session_id):
+        # The run's notify hooks hear each approval question it asks, and the
+        # advisory reviewer (when turned on) may add a flag beside it.
+        with (
+            approval_notice.bound(_notify_folder(harness), session_id),
+            advisory_reviewer.bound(
+                getattr(harness, "config", None),
+                getattr(harness, "router", None),
+                user_message,
+            ),
+        ):
             return cast(
                 Rooted[ExecutionReport | Plan],
                 enrich_harness_run(
