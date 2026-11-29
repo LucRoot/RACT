@@ -371,15 +371,39 @@ no enforcing backend exists (Windows, macOS) strict does not pretend: every
 tier-3 command is refused and `ract doctor` says so. Process, memory and CPU
 limits are not enforced with strict on either.
 
-Strict covers tier-3 commands, the loop's test run, mutation and coverage
-test runs, and ship command gates. The last four have no sandboxed path, so
-with strict on they never run, whatever the platform: the loop's test run
-reports that it did not run, a mutation or coverage gate reports that it is
-unavailable (a hard-fail gate fails the run), and a ship command gate is
-`not_run`, each with the reason. Hooks, MCP servers, the provider command
-and language servers are trust items, approved by you, and still run
-unconfined with strict on; an unconfined hook could change the user
-configuration itself, strict setting included.
+With strict on, these routes start nothing unless it runs inside the
+enforcing backend:
+
+- tier-3 commands (`run_tests`, the verifiers, `git push`): they run only
+  inside the backend, and are refused where it cannot start;
+- routes that have no sandboxed path, which never run with strict on,
+  whatever the platform:
+  - the loop's test run: the iteration records that the tests did not run,
+    a test milestone stays unverified (retry), the loop never finishes
+    `done`, and its summary says the tests did not run under the strict
+    setting;
+  - the loop's lint and type check (`ruff`, `ruff format`, `mypy`): no
+    repair is queued;
+  - the harness's mutation and coverage gates: unavailable (a hard-fail
+    gate fails the run);
+  - every process `ract ship` starts: command gates, the coverage and
+    mutation gates and adapter gates (and their version probes) are
+    `not_run`;
+  - `ract --self-test`, which refuses and exits 1.
+
+Each says why it did not run. A user file that exists but cannot be used
+(it does not parse, does not fit its schema, or writes the strict value
+any other way) stops the same unsandboxed routes, with the reason and "strict
+is taken as on", as well as refusing tier 3.
+
+These are trust items, approved by you, and still run unconfined with
+strict on: hooks, MCP servers, the provider command and language servers.
+An unconfined hook could change the user configuration itself, strict
+setting included.
+
+Without strict, the loop's lint and type check still runs its tools with
+the interpreter's `-I` flag, so a project file named `ruff.py` or
+`mypy.py` is not what runs.
 
 With strict on, the path jail also refuses every tool write to the agent
 instruction files (`ract.md`, `AGENTS.md`, `CLAUDE.md`), which RACT and
@@ -387,11 +411,17 @@ other agents read, and to `.cursorrules`, `.windsurfrules`, `GEMINI.md`,
 `AGENTS.override.md` and `CLAUDE.local.md`, at any depth and in any case,
 and to the prompts folder; without it a write tool asks first for the first
 three and the prompts folder (tier 2). A user file that cannot be used is
-read as strict for this, never as off. Absent, or `false`, nothing changes.
-Only `strict: true` or `strict: false`, written once, is taken: `yes`, `no`,
-`on`, `off`, `True`, a key given twice or any other value refuses tier 3 for
-every project until it is fixed, as any user file that does not fit its
-schema does. A key given twice anywhere in the user file refuses it too.
+read as strict for this, never as off, and the refusal names why the file
+cannot be used. Absent, or `false`, nothing changes. The value is read from
+the parsed YAML node: only a plain (unquoted, untagged) `true` or `false` is
+taken, whatever the key's own quoting and whatever comments say. `yes`,
+`no`, `on`, `off`, `True`, `!!bool true` or any other value refuses tier 3
+for every project until it is fixed ("line N: sandbox.strict must be
+written true or false"), as any user file that does not fit its schema
+does. A key given twice anywhere in the user file refuses it too; the
+release approval setting and the operator key pin read the file the same
+way, and pinning the operator key (`ract policy keygen`) refuses, before
+any key is made, to rewrite a user file that does not parse.
 
 ## The trace and the agent's own tools
 

@@ -87,6 +87,11 @@ class SelfTestBenchmarkMode:
         If ``test_paths`` is empty or None, pytest is invoked with no positional
         arguments and will discover tests in the current directory.
         """
+        # V7-R08: pytest runs the tests of the folder it starts in, unsandboxed;
+        # under strict it does not start (StrictRefused).
+        from ract.security.command_sandbox import refuse_unconfined
+
+        refuse_unconfined("the self-test")
         # B-136: the interpreter running RACT when none is named.
         command = [python_executable or sys.executable, "-m", "pytest", "-q"]
         if test_paths:

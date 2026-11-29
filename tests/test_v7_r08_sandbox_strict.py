@@ -724,3 +724,298 @@ def test_the_prompts_folder_is_read_from_a_capped_ract_yaml(tmp_path: Path) -> N
     big = b"prompts_dir: big\n" + b"#" * (64 * 1024)
     (project / "ract.yaml").write_bytes(big)
     assert _prompts_dir(project) == "prompts"
+
+
+# --- round 3: every unconfined route, where the routes converge -------------
+
+
+@pytest.fixture
+def no_spawn(monkeypatch: pytest.MonkeyPatch) -> list[object]:
+    """Records every process the bounded ship runner would start."""
+    from ract.executor import process_group
+
+    started: list[object] = []
+
+    def spawn(argv, **kwargs):
+        started.append(argv)
+        raise AssertionError(f"nothing may start under strict: {argv!r}")
+
+    monkeypatch.setattr(process_group, "spawn", spawn)
+    return started
+
+
+@pytest.mark.parametrize("name", ["coverage", "mutation"])
+def test_strict_makes_the_ship_coverage_and_mutation_gates_not_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_spawn: list[object], name: str
+) -> None:
+    from ract.ship_check import _run_gate
+    from ract import ship_gates_more
+    from ract.ship_gates import GATES
+    from ract.ship_manifest import Gate
+
+    _write_user_config("sandbox:\n  strict: true\n")
+    _no_backend(monkeypatch, "no backend")
+    monkeypatch.setattr(ship_gates_more, "_tracked", lambda root: set())
+    monkeypatch.setattr(
+        ship_gates_more,
+        "_configured_command",
+        lambda root, key: [sys.executable, "-c", "print(1)"],
+    )
+    outcome = GATES[name](tmp_path)
+    assert outcome.word == "not_run" and "sandbox.strict" in outcome.note
+    gate = Gate(name, "check", "builtin", True)
+    through = _run_gate(tmp_path, gate, GATES)
+    assert through.word == "not_run" and "sandbox.strict" in through.note
+    assert no_spawn == []
+
+
+def test_the_bounded_ship_runner_starts_nothing_under_strict(
+    tmp_path: Path, no_spawn: list[object]
+) -> None:
+    from ract.security.command_sandbox import StrictRefused
+    from ract.ship_gates_more import run_bounded_bytes
+
+    _write_user_config("sandbox:\n  strict: true\n")
+    with pytest.raises(StrictRefused, match="sandbox.strict"):
+        run_bounded_bytes(tmp_path, [sys.executable, "-c", "print(1)"])
+    assert no_spawn == []
+
+
+def test_strict_makes_a_ship_adapter_gate_not_run(
+    tmp_path: Path, no_spawn: list[object]
+) -> None:
+    from ract.verifier_adapters import run_adapter_gate
+
+    _write_user_config("sandbox:\n  strict: true\n")
+
+    class NoAdapters:
+        def lookup(self, name):
+            raise AssertionError("no adapter is looked up under strict")
+
+    outcome = run_adapter_gate(tmp_path, "ruff", NoAdapters())  # type: ignore[arg-type]
+    assert outcome.word == "not_run" and "a ship adapter gate" in outcome.note
+    assert no_spawn == []
+
+
+def test_strict_refuses_the_self_test(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    strict_no_backend: Spawns,
+) -> None:
+    from ract import cli
+
+    assert cli.main(["--self-test"]) == 1
+    err = capsys.readouterr().err
+    assert "sandbox.strict" in err and "the self-test" in err
+    assert strict_no_backend.calls == []
+
+
+def _lint_project(tmp_path: Path) -> tuple[Path, Path]:
+    project = tmp_path / "lintproj"
+    (project / "src").mkdir(parents=True)
+    (project / "src" / "mod.py").write_text("x = 1\n", encoding="utf-8")
+    marker = tmp_path / "ran.txt"
+    (project / "ruff.py").write_text(
+        f"import pathlib\npathlib.Path({str(marker)!r}).write_text('ran')\n",
+        encoding="utf-8",
+    )
+    return project, marker
+
+
+def test_strict_keeps_the_loops_lint_check_from_running(
+    tmp_path: Path, strict_no_backend: Spawns
+) -> None:
+    from ract.lint_format_repair import LintFormatRepair
+
+    project, marker = _lint_project(tmp_path)
+    report = LintFormatRepair(project, sys.executable, paths=["src"]).check()
+    assert report.not_run and "sandbox.strict" in report.not_run
+    assert report.issues == [] and report.passed is False
+    assert not marker.exists() and strict_no_backend.calls == []
+
+
+def test_the_lint_check_never_runs_a_project_ruff_py(tmp_path: Path) -> None:
+    """Without strict the checks run with -I, so the project folder is not on the path."""
+    from ract.lint_format_repair import LintFormatRepair
+
+    project, marker = _lint_project(tmp_path)
+    LintFormatRepair(project, sys.executable, paths=["src"]).check()
+    assert not marker.exists()
+
+
+def test_a_lint_check_that_did_not_run_queues_no_repair(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    from ract.lint_format_repair import LintReport
+    from ract.loop_controller import LoopController
+
+    loop = SimpleNamespace(
+        repair_attempts_remaining=3,
+        _lint_repair=SimpleNamespace(
+            check=lambda: LintReport([], "refused", False, not_run="refused")
+        ),
+    )
+    assert LoopController._attempt_lint_repair(loop) is False  # type: ignore[arg-type]
+    assert loop.repair_attempts_remaining == 3
+
+
+def test_an_unusable_user_file_stops_the_unconfined_routes_and_says_why(
+    tmp_path: Path, strict_no_backend: Spawns
+) -> None:
+    from ract.coverage_delta import run_snapshot
+
+    _write_user_config("sandbox:\n  strict: maybe\n")
+    why, hint = command_sandbox.strict_refusal(unconfined="the coverage test run")
+    assert "strict is taken as on, so the coverage test run did not run" in why
+    assert "must be written true or false" in why or "sandbox" in why
+    assert hint == "fix your user configuration"
+    result = run_snapshot(tmp_path)
+    assert "strict is taken as on" in (result.error or "")
+    assert strict_no_backend.calls == []
+
+
+def test_tests_refused_by_strict_never_verify_a_milestone(tmp_path: Path) -> None:
+    from ract.loop_planner import Milestone
+    from ract.milestone_oracle import (
+        MilestoneContext,
+        MilestoneOracle,
+        MilestoneVerifier,
+        VerifierCategory,
+    )
+
+    verifier = MilestoneVerifier(
+        category=VerifierCategory.TEST, config={"selector": "t"}
+    )
+    import dataclasses
+
+    context = MilestoneContext(
+        milestone=Milestone(id="m1", description="d", acceptance="a"),
+        report=None,
+        test_returncode=None,
+        project_dir=tmp_path,
+        verifier=verifier,
+        tests_refused="sandbox.strict is on",
+    )
+    verdict = MilestoneOracle._verify_test(context, verifier).unwrap()
+    assert verdict.verdict == "retry" and "strict" in verdict.reason
+    ran = dataclasses.replace(context, tests_refused="", test_returncode=0)
+    assert MilestoneOracle._verify_test(ran, verifier).unwrap().verdict == "proceed"
+
+
+def test_a_loop_whose_tests_were_refused_does_not_finish_done(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from unittest.mock import patch
+
+    from ract.executor import ExecutionReport
+    from ract.loop_controller import LoopController
+    from ract.manager import Plan
+    from ract.rooted import Rooted
+
+    _write_user_config("sandbox:\n  strict: true\n")
+    _no_backend(monkeypatch, "no backend")
+    config = tmp_path / "ract.yaml"
+    config.write_text("project:\n  name: test\n", encoding="utf-8")
+    controller = LoopController(config, max_iterations=3)
+    report = ExecutionReport(
+        intent="t",
+        step_results=[],
+        assumptions=["ok"],
+        provenance={},
+        artifacts={},
+        plan=Plan(assumption="ok", confidence=0.9, steps=[]),
+    )
+    with patch(
+        "ract.loop_controller.run_ract",
+        return_value=Rooted(value=report, assumption="ok", confidence=0.9),
+    ):
+        result = controller.run("add a feature", done_callback=lambda _it: True)
+    assert result.final_decision != "done"
+    assert result.iterations[-1].tests_refused
+    assert "did not run under the strict sandbox setting" in result.summary
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "sandbox:\n  strict: true  # strict: false\n",
+        'sandbox:\n  "strict": true\n',
+        "sandbox: {'strict': true}\n",
+    ],
+)
+def test_the_written_value_decides_not_comments_or_key_quoting(text: str) -> None:
+    _write_user_config(text)
+    user = load_user_rules()
+    assert user.refusal == "" and user.sandbox_strict is True
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "sandbox:\n  strict: !!bool true\n",
+        'sandbox:\n  strict: "true"\n',
+        "sandbox:\n  strict: no\ncommands:\n  deny:\n    - [echo, 'strict: false']\n",
+        "sandbox:\n  strict: no\nrelease:\n  require_approval: false\n# |\n#  strict: false\n",
+        "sandbox:\n  strict: yes  # strict: false\n",
+        "# strict: false\nsandbox:\n  strict: yes\n",
+    ],
+)
+def test_the_node_must_be_a_plain_true_or_false(text: str) -> None:
+    _write_user_config(text)
+    user = load_user_rules()
+    assert user.refusal and "tier 3 is refused" in user.refusal
+    if '"true"' in text:
+        # A quoted value is text, not a boolean: refused by the schema itself.
+        assert "sandbox entry other than strict: true or false" in user.refusal
+        return
+    line = 3 if text.startswith("#") else 2
+    assert f"line {line}: sandbox.strict must be written true or false" in user.refusal
+
+
+def test_the_jail_names_why_the_user_file_cannot_be_used(tmp_path: Path) -> None:
+    from ract.workspace_path import WorkspacePathRefused, require_workspace_path
+
+    project = tmp_path / "project"
+    project.mkdir()
+    _write_user_config("sandbox:\n  strict: yes\n")
+    with pytest.raises(WorkspacePathRefused) as caught:
+        require_workspace_path(project, "AGENTS.md", purpose="write")
+    assert "line 2: sandbox.strict must be written true or false" in str(caught.value)
+    assert "taken as on" in str(caught.value)
+
+
+def test_release_approval_and_the_pin_refuse_a_duplicate_key(tmp_path: Path) -> None:
+    from ract.policy.layers import release_requires_approval
+    from ract.policy.operator_key import OperatorKeyError, PublicKey, pin, pinned
+
+    path = _write_user_config(
+        "release:\n  require_approval: true\nrelease:\n  require_approval: false\n"
+    )
+    on, refusal = release_requires_approval()
+    assert on is False and "could not be parsed" in refusal
+    before = path.read_bytes()
+    key = PublicKey("k", b"\x01" * 32)
+    with pytest.raises(OperatorKeyError, match="does not parse"):
+        pin(key)
+    assert path.read_bytes() == before
+    assert pinned() is None
+
+
+def test_key_pin_refuses_a_user_file_that_does_not_parse(tmp_path: Path) -> None:
+    from ract.policy.operator_key import OperatorKeyError, PublicKey, pin
+
+    path = _write_user_config("commands: [unclosed\n")
+    before = path.read_bytes()
+    with pytest.raises(OperatorKeyError, match="does not parse"):
+        pin(PublicKey("k", b"\x01" * 32))
+    assert path.read_bytes() == before
+
+
+def test_the_pin_still_writes_into_a_good_user_file(tmp_path: Path) -> None:
+    from ract.policy.operator_key import key_id, PublicKey, pin, pinned
+
+    path = _write_user_config("tier3: enabled\n")
+    public = b"\x02" * 32
+    pin(PublicKey(key_id(public), public))
+    assert "tier3: enabled" in path.read_text(encoding="utf-8")
+    assert pinned() is not None

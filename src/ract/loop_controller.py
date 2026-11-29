@@ -71,6 +71,8 @@ class LoopIteration:
     repair_attempt: bool = False
     metrics: dict[str, Any] = field(default_factory=dict)
     content_snapshot: dict[str, str] = field(default_factory=dict)
+    # V7-R08: why the tests did not run (the strict sandbox setting), or "".
+    tests_refused: str = ""
 
 
 @dataclass(frozen=True)
@@ -180,6 +182,8 @@ class LoopController:
         self._previous_snapshot: dict[str, str] = {}
         self._baseline_snapshot: dict[str, str] = {}
         self._snapshot_initialized: bool = False
+        # V7-R08: why the last test run was refused (strict sandbox), or "".
+        self._tests_refused: str = ""
         self._failure_diagnoser = TestFailureDiagnoser(
             self.project_dir,
             python_executable=self.python_executable,
@@ -1104,6 +1108,7 @@ class LoopController:
                 assumptions=assumptions,
                 metrics=metrics,
                 content_snapshot=current_snapshot,
+                tests_refused=self._tests_refused,
             )
 
             if self._detect_intent_oscillation(current_snapshot, iterations):
@@ -1132,6 +1137,7 @@ class LoopController:
                 repair_attempt=iteration.repair_attempt,
                 metrics=iteration.metrics,
                 content_snapshot=iteration.content_snapshot,
+                tests_refused=iteration.tests_refused,
             )
             iterations.append(iteration)
             self._error_memory.record(iteration)
@@ -1189,6 +1195,7 @@ class LoopController:
                                 report=report,
                                 test_returncode=test_returncode,
                                 project_dir=self.project_dir,
+                                tests_refused=self._tests_refused,
                             )
                         }
                     )
@@ -2471,6 +2478,7 @@ class LoopController:
 
         # V7-R08: this run has no sandboxed path; under strict it never runs.
         strict_why, _hint = strict_refusal(unconfined="the loop's test run")
+        self._tests_refused = strict_why
         if strict_why:
             return None, strict_why, ""
         env, _digest = command_env([], "real", None)
@@ -2570,7 +2578,7 @@ class LoopController:
             ):
                 return TerminationCause.PROVIDER_TIMEOUT
             return TerminationCause.REGRESSED
-        if self._ledger_breach_message():
+        if self._ledger_breach_message() or iteration.tests_refused:
             return TerminationCause.REGRESSED
         return TerminationCause.BUDGET_EXHAUSTED
 
@@ -2609,6 +2617,9 @@ class LoopController:
             ledger_message = self._ledger_breach_message()
             if ledger_message:
                 return "stop"
+            if iteration.tests_refused:
+                # V7-R08: tests that never ran do not make a finished loop.
+                return "stop"
             return "done"
 
         if iteration.index >= self.max_iterations:
@@ -2641,7 +2652,7 @@ class LoopController:
         if self.repair_attempts_remaining <= 0:
             return False
         report = self._lint_repair.check()
-        if report.passed:
+        if report.passed or report.not_run:
             return False
 
         rooted = self._lint_repair.build_repair_prompt(report)
@@ -2672,6 +2683,11 @@ class LoopController:
         ledger_message = self._ledger_breach_message()
         if ledger_message and last.decision == "stop":
             base += f" {ledger_message}"
+        if any(it.tests_refused for it in iterations):
+            base += (
+                " The tests did not run under the strict sandbox setting, so "
+                "nothing was verified."
+            )
         return base
 
     def write_report(self, result: LoopResult, path: Path | str | None = None) -> Path:

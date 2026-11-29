@@ -17,21 +17,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   that fails inside the sandbox is never run again outside
   it. Where no enforcing backend exists (Windows, macOS)
   every tier-3 command is refused and the reports say so.
-  Strict covers tier-3 commands, the loop's test run,
-  mutation and coverage test runs and ship command gates;
-  the last four have no sandboxed path and do not run with
-  strict on. Hooks, MCP servers, the provider command and
-  language servers are trust items and still run
-  unconfined; an unconfined hook could change the user
-  configuration. With strict on the path jail also refuses
+  Routes with no sandboxed path never run with strict on:
+  the loop's test run (the loop then never finishes done,
+  a test milestone stays unverified and the summary says
+  the tests did not run), the loop's lint and type check,
+  the harness's mutation and coverage gates, every process
+  `ract ship` starts (command, coverage, mutation and
+  adapter gates) and `ract --self-test`. A user file that
+  cannot be used stops these routes too, with the reason.
+  Hooks, MCP servers, the provider command and language
+  servers are trust items and still run unconfined; an
+  unconfined hook could change the user configuration. The
+  loop's lint and type check now always runs its tools with
+  `-I`, so a project `ruff.py` is not what runs. With strict
+  on the path jail also refuses
   tool writes to agent instruction files (ract.md,
   AGENTS.md, CLAUDE.md), which RACT and other agents read,
   to `.cursorrules`, `.windsurfrules`, `GEMINI.md`,
   `AGENTS.override.md` and `CLAUDE.local.md`, and to the
-  prompts folder. Absent or false, nothing changes; only
-  `true` or `false` written once is taken, and any other
-  value or a key given twice in the user file refuses tier
-  3 with a plain message. The path jail now refuses the
+  prompts folder. Absent or false, nothing changes; only a
+  plain `true` or `false` in the parsed YAML is taken, and
+  any other value or a key given twice in the user file
+  refuses tier 3 with a plain message naming the line. The
+  release approval setting and the operator key pin read
+  the user file the same way, and `ract policy keygen`
+  refuses to rewrite one that does not parse. The path jail
+  now refuses the
   configuration folders of coding agents (`.claude`,
   `.cursor` and the rest) for every write route, not only the
   write tools. `ract doctor --extensions` and `ract doctor

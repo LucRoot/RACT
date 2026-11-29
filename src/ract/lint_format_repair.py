@@ -34,6 +34,8 @@ class LintReport:
     issues: list[LintIssue]
     raw_output: str
     passed: bool
+    # V7-R08: why the checks did not run (the strict sandbox setting), or "".
+    not_run: str = ""
 
 
 _RUFF_CHECK_RE = re.compile(
@@ -84,15 +86,28 @@ class LintFormatRepair:
         if not python_files:
             return LintReport(issues=[], raw_output="", passed=True)
 
+        # V7-R08: these checks run in the project folder with no sandboxed
+        # path; under strict they do not run, and nothing is repaired.
+        from ract.security.command_sandbox import strict_refusal
+
+        strict_why, _hint = strict_refusal(unconfined="the loop's lint and type check")
+        if strict_why:
+            return LintReport(
+                issues=[], raw_output=strict_why, passed=False, not_run=strict_why
+            )
+
+        # -I: the interpreter does not put the project folder on its path, so
+        # a project file named ruff.py or mypy.py is not what runs.
         for tool, args in [
             (
                 "ruff-check",
-                [self.python_executable, "-m", "ruff", "check", *self.paths],
+                [self.python_executable, "-I", "-m", "ruff", "check", *self.paths],
             ),
             (
                 "ruff-format",
                 [
                     self.python_executable,
+                    "-I",
                     "-m",
                     "ruff",
                     "format",
@@ -100,7 +115,7 @@ class LintFormatRepair:
                     *self.paths,
                 ],
             ),
-            ("mypy", [self.python_executable, "-m", "mypy", *self.paths]),
+            ("mypy", [self.python_executable, "-I", "-m", "mypy", *self.paths]),
         ]:
             try:
                 proc = subprocess.run(

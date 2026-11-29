@@ -1749,8 +1749,9 @@ def sandbox_report(system: str | None = None) -> dict[str, Any]:
         strict_effect = "no enforcing backend here, so every tier-3 command is refused"
     if strict == "on":
         strict_effect += (
-            "; the loop, mutation and coverage test runs and ship command "
-            "gates do not run; hooks, MCP servers, the provider command and "
+            "; the loop's tests and lint, mutation and coverage runs, ship "
+            "command, coverage, mutation and adapter gates and the self-test "
+            "do not run; hooks, MCP servers, the provider command and "
             "language servers are trust items and still run unconfined"
         )
     return {
@@ -5999,9 +6000,15 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.self_test:
+        from ract.security.command_sandbox import StrictRefused
+
         print("[ract] running self-test suite")
         benchmark = SelfTestBenchmarkMode()
-        test_result = benchmark.run_tests(python_executable=sys.executable)
+        try:
+            test_result = benchmark.run_tests(python_executable=sys.executable)
+        except StrictRefused as exc:
+            print(f"[ract] refused: {safe_text(str(exc))}", file=sys.stderr)
+            return 1
         test_report = benchmark.report()
         print(test_report.summary)
         return 0 if test_result.returncode == 0 else 1

@@ -295,6 +295,12 @@ def strict_refusal(
         from ract.policy.layers import load_user_rules
 
         user = load_user_rules()
+    if user.refusal and unconfined:
+        cause = user.refusal.removesuffix("; tier 3 is refused until it is fixed")
+        return (
+            f"{cause}; strict is taken as on, so {unconfined} did not run",
+            "fix your user configuration",
+        )
     if user.refusal:
         return user.refusal, "fix your user configuration to run tier 3"
     if not user.sandbox_strict:
@@ -324,6 +330,22 @@ def strict_refusal(
     )
 
 
+class StrictRefused(RuntimeError):
+    """A route with no sandboxed path was asked to start a process under strict."""
+
+
+def refuse_unconfined(route: str) -> None:
+    """Raise :class:`StrictRefused` when strict stops *route* (V7-R08).
+
+    For the routes that converge on one process starter (the bounded ship
+    runner): the starter calls this first, so no caller can reach the
+    process without the check.
+    """
+    why, _hint = strict_refusal(unconfined=route)
+    if why:
+        raise StrictRefused(why)
+
+
 def _reset_for_tests() -> None:
     _checked.clear()
 
@@ -332,7 +354,9 @@ __all__ = [
     "STRICT_HINT",
     "SYSTEM_READ",
     "SandboxedRunner",
+    "StrictRefused",
     "enforcing_backend",
+    "refuse_unconfined",
     "manifest_for",
     "runner_for",
     "strict_refusal",

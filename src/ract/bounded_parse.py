@@ -59,13 +59,43 @@ def parse(kind: str, text: str, *, seconds: float = PARSE_SECONDS) -> Any:
     ``workflow-uses`` returns ``[[value, line], ...]``, every ``uses`` key with a scalar value,
     sorted by line; a file that uses YAML aliases is refused (aliases are not followed).
     """
+    return _ask(kind, text, seconds)["data"]
+
+
+def parse_with_scalars(
+    kind: str, text: str, *, seconds: float = PARSE_SECONDS
+) -> tuple[Any, list[dict[str, Any]]]:
+    """``parse`` of a YAML config, with how each second-level scalar was written.
+
+    Each entry is ``{"path": [key, key], "style": "", "raw": ..., "line": n}``
+    for a scalar value under a mapping under the root mapping: its quoting
+    style ("" for plain), the text it was written as (tags and anchors
+    included, at most 64 characters) and its line. A key's own quoting does
+    not matter (``path`` holds the key values). Only ``yaml-config`` and
+    ``yaml-definition`` give scalars.
+    """
+    if kind not in ("yaml-config", "yaml-definition"):
+        raise ValueError(f"no scalars for parse kind: {kind}")
+    answer = _ask(kind, text, seconds, scalars=True)
+    scalars = answer.get("scalars")
+    if not isinstance(scalars, list):
+        raise Unparsed("the parser's answer could not be read")
+    return answer["data"], scalars
+
+
+def _ask(
+    kind: str, text: str, seconds: float, *, scalars: bool = False
+) -> dict[str, Any]:
     if kind not in KINDS:
         raise ValueError(f"unknown parse kind: {kind}")
     if seconds <= 0:
         raise Unparsed("no time left to parse")
+    argv = [sys.executable, "-I", str(Path(__file__).resolve()), kind]
+    if scalars:
+        argv.append("scalars")
     try:
         done = subprocess.run(  # noqa: S603 -- fixed argv: this interpreter, isolated, this file
-            [sys.executable, "-I", str(Path(__file__).resolve()), kind],
+            argv,
             input=text.encode("utf-8", "surrogatepass"),
             capture_output=True,
             timeout=seconds,
@@ -88,7 +118,7 @@ def parse(kind: str, text: str, *, seconds: float = PARSE_SECONDS) -> Any:
         raise Unparsed(str(answer["error"])[:200])
     if "data" not in answer:
         raise Unparsed("the parser's answer could not be read")
-    return answer["data"]
+    return answer
 
 
 # ---- the child ------------------------------------------------------------------------------
@@ -171,7 +201,37 @@ def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return seen
 
 
-def _yaml_config(text: str, loader_class: Any = None) -> Any:
+def _second_level_scalars(root: Any, text: str) -> list[dict[str, Any]]:
+    """How each scalar under a mapping under the root mapping was written."""
+    import yaml
+
+    found: list[dict[str, Any]] = []
+    if not isinstance(root, yaml.MappingNode):
+        return found
+    for key, value in root.value:
+        if not (
+            isinstance(key, yaml.ScalarNode) and isinstance(value, yaml.MappingNode)
+        ):
+            continue
+        for inner_key, inner in value.value:
+            if isinstance(inner_key, yaml.ScalarNode) and isinstance(
+                inner, yaml.ScalarNode
+            ):
+                raw = text[inner.start_mark.index : inner.end_mark.index]
+                found.append(
+                    {
+                        "path": [str(key.value), str(inner_key.value)],
+                        "style": inner.style or "",
+                        "raw": raw[:64],
+                        "line": inner.start_mark.line + 1,
+                    }
+                )
+    return found
+
+
+def _yaml_config(
+    text: str, loader_class: Any = None, scalars: list[dict[str, Any]] | None = None
+) -> Any:
     """One YAML document. Anchors are allowed; an expansion past the budget is refused.
 
     The size each node would have once every alias is expanded is counted
@@ -210,6 +270,8 @@ def _yaml_config(text: str, loader_class: Any = None) -> Any:
             for child in _children(node):
                 if id(child) not in size:
                     stack.append((child, False))
+        if scalars is not None:
+            scalars.extend(_second_level_scalars(root, text))
         return loader.construct_document(root)
     finally:
         loader.dispose()
@@ -225,7 +287,7 @@ def _children(node: Any) -> list[Any]:
     return []
 
 
-def _child(kind: str, text: str) -> dict[str, Any]:
+def _child(kind: str, text: str, with_scalars: bool = False) -> dict[str, Any]:
     try:
         if kind == "toml":
             import tomllib
@@ -244,6 +306,10 @@ def _child(kind: str, text: str) -> dict[str, Any]:
 
             loader_class = unique_key_loader() if kind == "yaml-definition" else None
             try:
+                if with_scalars:
+                    found: list[dict[str, Any]] = []
+                    data = _yaml_config(text, loader_class, found)
+                    return {"data": data, "scalars": found}
                 return {"data": _yaml_config(text, loader_class)}
             except yaml.MarkedYAMLError as exc:
                 # The line, column and the parser's own words, never the text.
@@ -272,7 +338,7 @@ def _child(kind: str, text: str) -> dict[str, Any]:
 def _main() -> int:
     kind = sys.argv[1] if len(sys.argv) > 1 else ""
     text = sys.stdin.buffer.read().decode("utf-8", "surrogatepass")
-    answer = _child(kind, text)
+    answer = _child(kind, text, len(sys.argv) > 2 and sys.argv[2] == "scalars")
     sys.stdout.write(json.dumps(answer, default=str))
     return 0
 

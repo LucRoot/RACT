@@ -373,7 +373,7 @@ def _strict_instruction_file(
     setting = (
         "sandbox.strict is on in your user configuration"
         if why == "on"
-        else "your user configuration cannot be used, so sandbox.strict is taken as on"
+        else f"{why}, so sandbox.strict is taken as on"
     )
     return _refuse(
         "instruction_file",

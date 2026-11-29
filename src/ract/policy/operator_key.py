@@ -285,6 +285,14 @@ def generate(
             f"choose a longer passphrase ({WARN_PASSPHRASE} or more is better); it "
             "protects every grant you sign",
         )
+    # The pin is written last; a user config it could not rewrite refuses
+    # before any key is made or moved.
+    loaded = _read_user_config(_config_file(config))
+    if loaded is not None and not isinstance(loaded, dict):
+        raise OperatorKeyError(
+            "the user config config.yaml is not a mapping",
+            "fix or remove it, then run the command again",
+        )
     path = operator_dir(config) / KEY_FILE
     if path.exists():
         if not rotate:
@@ -435,22 +443,53 @@ def _config_file(config: Path | None) -> Path:
     return (config or config_dir()) / "config.yaml"
 
 
+def _read_user_config(path: Path) -> Any:
+    """The user config parsed as hostile input, or None when there is none.
+
+    Read capped and parsed in a bounded child process; a key given twice
+    in one mapping is refused (``yaml-definition``), as the user layer
+    reads it. Raises :class:`OperatorKeyError` with a plain reason.
+    """
+    from ract.bounded_parse import Unparsed, parse
+    from ract.policy.layers import MAX_USER_CONFIG_BYTES
+    from ract.untrusted_file import UntrustedFileRefused, read_untrusted
+
+    try:
+        raw = read_untrusted(path, max_bytes=MAX_USER_CONFIG_BYTES)
+    except UntrustedFileRefused as exc:
+        raise OperatorKeyError(
+            f"the user config {path.name} is not read: it {exc.reason}",
+            "fix or remove it, then run the command again",
+        ) from exc
+    if raw is None:
+        return None
+    try:
+        return parse("yaml-definition", raw.decode("utf-8", "replace"))
+    except Unparsed as exc:
+        raise OperatorKeyError(
+            f"the user config {path.name} does not parse ({exc.reason})",
+            "fix or remove it, then run the command again",
+        ) from exc
+
+
 def pin(key: PublicKey, *, config: Path | None = None) -> None:
-    """Pin *key* as the operator key in the user config, replacing an earlier pin."""
+    """Pin *key* as the operator key in the user config, replacing an earlier pin.
+
+    A user config that cannot be read or does not parse is never rewritten:
+    the pin is refused and the file is left as it is.
+    """
     import yaml
 
     path = _config_file(config)
     data: dict[str, Any] = {}
-    if path.is_file():
-        try:
-            loaded = yaml.safe_load(path.read_text(encoding="utf-8"))
-        except (OSError, yaml.YAMLError) as exc:
-            raise OperatorKeyError(
-                f"the user config {path.name} cannot be read: {exc}",
-                "fix or remove it, then run the command again",
-            ) from exc
-        if isinstance(loaded, dict):
-            data = loaded
+    loaded = _read_user_config(path)
+    if loaded is not None and not isinstance(loaded, dict):
+        raise OperatorKeyError(
+            f"the user config {path.name} is not a mapping",
+            "fix or remove it, then run the command again",
+        )
+    if isinstance(loaded, dict):
+        data = loaded
     data["operator_key"] = {"key_id": key.key_id, "public_key": _b64(key.public_key)}
     path.parent.mkdir(parents=True, exist_ok=True)
     # B-224: a fresh temporary file, never the predictable ".tmp" name.
@@ -459,19 +498,11 @@ def pin(key: PublicKey, *, config: Path | None = None) -> None:
 
 def pinned(config: Path | None = None) -> PublicKey | None:
     """The pinned operator key from the user config, or None when nothing is pinned."""
-    import yaml
-
     path = _config_file(config)
-    if not path.is_file():
-        return None
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError) as exc:
-        print(
-            f"[operator_key] the user config cannot be read: {exc}",
-            file=sys.stderr,
-            flush=True,
-        )
+        data = _read_user_config(path)
+    except OperatorKeyError as exc:
+        print(f"[operator_key] {exc}", file=sys.stderr, flush=True)
         return None
     entry = data.get("operator_key") if isinstance(data, dict) else None
     if not isinstance(entry, dict):

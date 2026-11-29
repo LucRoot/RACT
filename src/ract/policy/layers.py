@@ -27,7 +27,6 @@ exists in this release.
 
 from __future__ import annotations
 
-import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -109,7 +108,8 @@ def release_requires_approval(config: Path | None = None) -> tuple[bool, str]:
     if raw is None:
         return False, ""
     try:
-        data = parse("yaml", raw.decode("utf-8", "replace"))
+        # A key given twice is refused, as the user layer reads the file.
+        data = parse("yaml-definition", raw.decode("utf-8", "replace"))
     except Unparsed as exc:
         return False, f"{where} could not be parsed ({exc.reason})"
     if data is not None and not isinstance(data, dict):
@@ -249,11 +249,11 @@ def _rules_from_bytes(raw: bytes, path: Path) -> UserRules:
     A key given twice in one mapping is refused (``yaml-definition``): a
     reader could see one value while the loader used another.
     """
-    from ract.bounded_parse import Unparsed, parse  # noqa: PLC0415
+    from ract.bounded_parse import Unparsed, parse_with_scalars  # noqa: PLC0415
 
     text = raw.decode("utf-8", "replace")
     try:
-        data = parse("yaml-definition", text)
+        data, scalars = parse_with_scalars("yaml-definition", text)
     except Unparsed as exc:
         print(f"[policy] {path} could not be parsed: {exc.reason}", file=sys.stderr)
         return UserRules(
@@ -262,45 +262,35 @@ def _rules_from_bytes(raw: bytes, path: Path) -> UserRules:
             source=str(path),
         )
     rules = parse_user_rules(data, str(path))
-    if not rules.refusal and isinstance(data, dict) and data.get("sandbox"):
-        problem = strict_token_problem(text, rules.sandbox_strict)
-        if problem:
-            return UserRules(
-                refusal=f"your user configuration {path} {problem}; tier 3 is "
-                "refused until it is fixed",
-                source=str(path),
-            )
+    if rules.refusal:
+        return rules
+    problem = strict_node_problem(data, scalars)
+    if problem:
+        return UserRules(
+            refusal=f"your user configuration {path}: {problem}; tier 3 is "
+            "refused until it is fixed",
+            source=str(path),
+        )
     return rules
 
 
-# One ``strict:`` key and its value as written (a comment line is skipped).
-_STRICT_TOKEN = re.compile(r"(?<![\w.-])strict\s*:\s*([^\s,}#]*)")
+def strict_node_problem(data: Any, scalars: list[dict[str, Any]]) -> str:
+    """Why the written ``sandbox.strict`` is refused, or "" (V7-R08).
 
-
-def strict_token_problem(text: str, value: bool) -> str:
-    """Why the written ``strict`` value is refused, or "" (V7-R08).
-
-    The YAML loader reads ``yes``, ``on`` and ``True`` as booleans too; only
-    the words ``true`` and ``false``, written once as ``strict: <word>``, are
-    taken. Anything else refuses (fail closed): a value the operator may have
-    meant otherwise never decides.
+    Read from the composed YAML node, not the converted value: the loader
+    also reads ``yes``, ``on``, ``True`` and ``!!bool true`` as booleans.
+    Only a plain (unquoted, untagged) ``true`` or ``false`` is taken; the
+    key's own quoting does not matter.
     """
-    tokens = [
-        match.group(1)
-        for line in text.splitlines()
-        if not line.lstrip().startswith("#")
-        for match in _STRICT_TOKEN.finditer(line)
-    ]
-    if (
-        len(tokens) != 1
-        or tokens[0] not in ("true", "false")
-        or ((tokens[0] == "true") is not value)
-    ):
-        return (
-            "has sandbox.strict written other than once as strict: true "
-            "or strict: false"
-        )
-    return ""
+    sandbox = data.get("sandbox") if isinstance(data, dict) else None
+    if not isinstance(sandbox, dict) or "strict" not in sandbox:
+        return ""
+    for entry in scalars:
+        if entry.get("path") == ["sandbox", "strict"]:
+            if entry.get("style") == "" and entry.get("raw") in ("true", "false"):
+                return ""
+            return f"line {entry.get('line')}: sandbox.strict must be written true or false"
+    return "sandbox.strict must be written true or false"
 
 
 _strict_seen: dict[str, tuple[Any, str]] = {}
@@ -309,11 +299,12 @@ _strict_seen: dict[str, tuple[Any, str]] = {}
 def strict_writes(config: Path | None = None) -> str:
     """Why the jail treats this machine as strict, or "" when it does not (V7-R08).
 
-    "on" when ``sandbox.strict`` is true; "unreadable" when the user file
-    exists but cannot be used (never looser: it is read as strict). The
-    file (at most 64 KiB) is read on each call and the answer is kept by
-    the SHA-256 of its bytes, its size and its modification time, so an
-    unchanged file is not parsed again and any rewrite is seen.
+    "on" when ``sandbox.strict`` is true. When the user file exists but
+    cannot be used it is read as strict (never looser), and the answer is
+    why the file cannot be used. The file (at most 64 KiB) is read on each
+    call and the answer is kept by the SHA-256 of its bytes, its size and
+    its modification time, so an unchanged file is not parsed again and any
+    rewrite is seen.
     """
     import hashlib  # noqa: PLC0415
     import os  # noqa: PLC0415
@@ -324,9 +315,11 @@ def strict_writes(config: Path | None = None) -> str:
     try:
         raw = read_untrusted(path, max_bytes=MAX_USER_CONFIG_BYTES)
         info = os.lstat(path) if raw is not None else None
-    except (UntrustedFileRefused, OSError) as exc:
+    except UntrustedFileRefused as exc:
+        return f"your user configuration {path} is not read ({exc.reason})"
+    except OSError as exc:
         print(f"[policy] {path} could not be read: {exc}", file=sys.stderr)
-        return "unreadable"
+        return f"your user configuration {path} could not be read"
     if raw is None or info is None:
         return ""
     stamp: Any = (hashlib.sha256(raw).hexdigest(), len(raw), info.st_mtime_ns)
@@ -334,7 +327,10 @@ def strict_writes(config: Path | None = None) -> str:
     if seen is not None and seen[0] == stamp:
         return seen[1]
     user = _rules_from_bytes(raw, path)
-    answer = "unreadable" if user.refusal else "on" if user.sandbox_strict else ""
+    if user.refusal:
+        answer = user.refusal.removesuffix("; tier 3 is refused until it is fixed")
+    else:
+        answer = "on" if user.sandbox_strict else ""
     _strict_seen[str(path)] = (stamp, answer)
     return answer
 
