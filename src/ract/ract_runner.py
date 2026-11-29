@@ -582,7 +582,7 @@ def last_trace_id() -> str | None:
     return _LAST_TRACE_ID[0] if _LAST_TRACE_ID else None
 
 
-def _end_word(result: Rooted[Any]) -> str:
+def _end_word(result: object) -> str:
     """The outcome word of a finished single run, as a session turn words it.
 
     ``done`` for a run that finished, else ``refused``, ``budget``,
