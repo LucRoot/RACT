@@ -154,6 +154,7 @@ tier3: disabled        # or enabled (the default)
 max_mode: ask          # or allowlist (the default): a ceiling on the session mode
 sandbox:
   strict: true         # or false (the default): see "The strict sandbox setting"
+advisory_reviewer: disabled  # or enabled (the default): see "The advisory reviewer"
 ```
 
 It is read with a size cap and parsed in a bounded child process. A user
@@ -162,6 +163,98 @@ refuses tier 3 (commands and web fetch) for every project until it is fixed,
 and says why. Each tier-3 decision is recorded in
 the run's trace as `policy.decided`, naming the layer and the rule. There is
 no organisation layer above the user in this release.
+
+## The advisory reviewer
+
+An optional second model pass that can only add a flag to an approval
+question. It is off by default. To turn it on, name a provider slot in
+`ract.yaml`:
+
+```yaml
+advisory_reviewer:
+  enabled: true          # false or absent (the default): off
+  provider: checker      # a slot under providers:
+  local_model: false     # true lets a slot on this machine review
+  timeout_seconds: 30    # above 0, at most 120
+```
+
+When it is on, these questions first send one request to that slot, when a
+person is about to answer them at the terminal:
+
+- the step question (a tool call, or a step that writes a file);
+- the per-hunk review of a proposed file change, once per file, at its
+  first question;
+- the tier-2 question (a control or configuration file, a git command);
+- the tier-3 question (a command or a web fetch), including the named-test
+  and claimed-check questions a session asks after its run;
+- the plan question.
+
+These questions are not reviewed: the offer to run `git init`, a policy
+hook's or a model hook's ask, the allow-once question after an extension
+failed, the questions about a changed MCP server or an MCP tool call, the
+question before resuming a run, and the per-hunk review of `ract promote`,
+which runs outside a run.
+
+The request holds the user's message for the run (as typed, before any
+summary, project document or memory is added) and the proposed action as
+the question shows it: the tool id and arguments, the change (the text a
+proposed write or edit puts in a file is part of it), the command, the
+plan, or the step's own description. Both are masked for secrets first.
+Tool output and the files the agent read are not sent. An input longer
+than 4000 characters after masking is not sent at all: the review fails
+("too long to review whole"), so the reviewer never judges an action
+without its end. The request goes through the slot's own adapter, as every
+model request does: an HTTP request is recorded in the egress ledger
+(purpose `role:advisory_reviewer`) and counts against the run's token
+budget. It runs on a worker thread of its own, under the run's
+before-request hooks, also for a question a session asks after its run
+returned. A model hook that denies, asks or fails denies the reviewer's
+request without asking anyone, which is a reviewer failure.
+
+The reply is read as exactly one JSON object, `{"flag": true or false,
+"reason": "..."}` with a reason of at most 300 characters. Anything else is
+a reviewer failure: another key, a key given twice, a wrong type, a longer
+reason, text around the object, a tool call, an error, or no answer within
+`timeout_seconds`. A stop request ends the wait the same way. A Ctrl-C
+ends it too, and is then passed on as at the question itself: the action
+is not run. When the wait ends early, a request not yet sent is refused
+before it is sent (its hooks' verdicts are not recorded either), one
+already sent has its connection closed, and a late reply is dropped.
+
+- A flag adds one line beside the question with the reviewer's reason in
+  quotes, marked as its words.
+- A failure adds one line saying the request could not be reviewed and
+  should be treated as flagged.
+- No flag adds nothing.
+
+Every reason is masked for secrets, then shown with control and hidden
+characters escaped, on one line, with any double quote in it escaped, and
+lines after the first are indented, so it cannot pass for the question's
+own text.
+
+The question is asked in every case, and only the person's answer counts.
+The reviewer never approves, never removes or adds a question and never
+changes a tier. A headless run asks no question, so the reviewer does not
+run there, and an action that needs approval is still a recorded denial.
+Each verdict is recorded in the run's trace as `approval.reviewed`. The
+named-test and claimed-check questions come after the run's trace is
+closed, so their verdicts are shown but not recorded in a trace.
+`ract trust` lists the reviewer as a second recipient when `ract.yaml`
+turns it on: "advisory reviewer: sends your message and each action to
+slot X (host)".
+
+It is skipped, with one line beside the question, when the offline switch
+is on, when your user configuration says `advisory_reviewer: disabled`
+(or cannot be read), or when the slot runs on this machine and
+`local_model: true` is not set. A slot counts as running on this machine
+when its adapter is `local_http`, `local` or `internal`, or its url has no
+host, a loopback host (`localhost`, a name ending in `.localhost`, any
+`127.` address, `::1`), or `0.0.0.0`; a trailing dot is ignored. Such a
+slot is treated as a small local model. A skip is never an allow.
+
+Reviewers of this kind miss about one in six real overeager actions in
+published measurements. A request it does not flag is not a safe request:
+read the question.
 
 ## Protected files and the step check
 

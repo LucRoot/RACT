@@ -56,6 +56,10 @@ def pytest_configure(config: pytest.Config) -> None:
         "markers",
         "needs_history: skipped in a shallow clone or a copied tree (tags, old commits)",
     )
+    config.addinivalue_line(
+        "markers",
+        "slow: runs real runs end to end for a minute or more; -m 'not slow' leaves it out",
+    )
     if not config.getoption("usepdb", False):
         null = os.open(os.devnull, os.O_RDONLY)
         os.dup2(null, 0)

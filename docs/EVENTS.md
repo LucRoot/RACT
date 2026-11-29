@@ -1163,7 +1163,10 @@ key, each marked `hmac-sha256/v1`:
 - `response_digest` of `model.response` (`response_digest_alg`);
 - `request_digest` and `response_digest` of `model.hook`
   (`request_digest_alg`, `response_digest_alg`), the same values a
-  model-request hook is given.
+  model-request hook is given;
+- `output_digest` of `context.masked` and `original_digest` and
+  `summary_digest` of `context.compacted` (each with its `_alg` and the
+  event's `key_id`).
 
 Two digests stay plain SHA-256. `context_digest` covers the item list,
 whose message digests are keyed, so it confirms only a guess at that whole
@@ -1488,6 +1491,82 @@ that tripped it), `text` (string, what the operator was told), `action`
 `tools_withdrawn` when the read-only answer loop was given one turn without
 tools). The harness writes it; nothing a model says can.
 
+It is also emitted (V7-R17) when a loop stops because the first report after
+a compaction is at the hard edge of the model's window: `reason`
+`context_filled`, `tool_id` empty, `text` the stop the operator was shown,
+`action` `step_stopped` for the step agent loop or `answer_stopped` for the
+read-only answer loop. `ract trace inspect` notes it.
+
+### `context.masked`
+
+Added in schema_version 12 (V7-R17). Emitted by the agent loops
+(`src/ract/context_keeper.py`) when a stale tool output is replaced in the
+conversation by a placeholder. This happens only when a known window is set
+(`ract.context_window`) and the last request's reported input tokens reached
+the threshold: the edit budget's `input_target / input_max` share of the
+window (two thirds with the shipped defaults). An output is stale when it is
+not in one of the last two tool-result replies, and it is masked only when its
+block is over 1 KiB and its call succeeded with data (never a refusal, a
+denial or RACT's own message). The output is kept whole in the run's offload store
+(`offload/` beside the trace, in the user state folder) and read again by its
+handle with `read_masked`. Fields: `tool_id` (string, the call's id, such as
+`t3`), `tool` (string, at most 64 characters), `action` (string, at most 200
+characters: the call as the person was shown it, masked like other
+recorded text), `handle` (string,
+`artifact:<loop id>/<message>/<call id>`), `output_digest` (hex, keyed),
+`output_digest_alg` (`hmac-sha256/v1`), `key_id` (string, the item key's
+id), `output_bytes` (int), `input_tokens` (int, as reported), `window`
+(int), `threshold` (int), `prefix_changed` (bool, always false: the system
+text and the tool schemas do not change). The output's text is not in the
+event.
+
+### `context.compacted`
+
+Added in schema_version 12 (V7-R17). Emitted by
+`src/ract/context_keeper.py` for each compaction an agent loop tried: when
+the report after a masking is still at the threshold (or nothing was left to
+mask), at most once per crossing of the threshold, never while a request of
+RACT's own waits for its answer, and never after two vetoed or refused
+attempts in one loop. A model writes a summary in four sections (`goal`,
+`decisions`, `open_problems`, `next_step`); it is model output,
+schema-checked and kept inside a data region whose start and end lines
+carry a fresh nonce announced before it, every line inside behind `| `.
+The conversation between the task and the model's last reply is replaced by
+RACT's own copies of the task and the approved plan, the files the step
+touched (kept by RACT from the tool calls), the actions denied in the step,
+then the region with the summary, the to-do calls and the handles of the
+masked outputs; the model's last reply and its tool results follow as they
+were; the system message is RACT's copy, the same bytes. The summary
+request's `model.request` has the purpose `compaction`. A `pre-compact` hook
+may veto it; a hook that fails, prints anything but an allow, or asks,
+vetoes it, and a veto or a refused summary leaves the conversation
+unchanged. Fields:
+`outcome` (`compacted`, `vetoed` or `refused`), `reason` (string, at most 300
+characters, written by RACT and masked; empty when compacted),
+`original_digest` (hex, keyed: the replaced messages as sorted ASCII JSON),
+`original_digest_alg`, `original_bytes` (int), `summary_digest` (hex, keyed:
+the summary reply's text; null when no reply came), `summary_digest_alg`
+(null with it), `summary_bytes` (int or null), `summary_untrusted` (bool,
+always true), `key_id`, `input_tokens` (int or null), `window`, `threshold`,
+`messages_before`, `messages_after` (ints), `files_indexed`,
+`masked_outputs` (ints), `prefix_changed` (bool: true only when the system
+message differed from RACT's copy and was put back), `hooks` (list of at most
+16 objects: `hook` (its name), `verdict` (`allow`, `deny`, `ask`,
+`observed` or `refused`), `failure` (RACT's words, masked; empty when none)).
+A hook's own words are never recorded.
+
+```json
+{
+  "outcome": "compacted", "reason": "", "original_digest": "9f2c...",
+  "original_digest_alg": "hmac-sha256/v1", "original_bytes": 48211,
+  "summary_digest": "41ad...", "summary_digest_alg": "hmac-sha256/v1",
+  "summary_bytes": 612, "summary_untrusted": true, "key_id": "a1b2c3d4e5f60718",
+  "input_tokens": 21950, "window": 32768, "threshold": 21845,
+  "messages_before": 23, "messages_after": 4, "files_indexed": 4,
+  "masked_outputs": 7, "prefix_changed": false, "hooks": []
+}
+```
+
 ### `extension.denied`
 
 Added in schema_version 12 (V7-R02). Emitted when an extension failed and
@@ -1548,6 +1627,35 @@ empty `hook`, `verdict` `deny` and `failure` "the model request was made
 outside its run's context". A policy hook's own reason is shown to the
 operator in the denial with hidden characters escaped, cut short and
 marked as its words; it is never written to the trace.
+
+### `approval.reviewed`
+
+Added in schema_version 12. One per approval question the advisory
+reviewer looked at (`src/ract/advisory_reviewer.py`), written just before
+the question is asked; nothing is emitted while the reviewer is off, or
+for a question a session asks after its run's trace is closed (the named
+test, a claimed check). It
+records a verdict beside the question and never answers it: the question
+is asked either way, and only the person's answer decides.
+Fields: `question` (the kind of question: `step`, `review` (a proposed
+file change), `tier2`, `tier3` or `plan`), `provider` (string, at most 64
+characters, escaped: the provider slot
+named in `advisory_reviewer.provider`; empty when the setting itself could
+not be used), `verdict` (`flagged`, `not_flagged`, `failed` or `skipped`),
+`reason` (string, at most 200 characters, escaped and masked before it
+is cut: the
+reviewer's own reason for `flagged` and `not_flagged`, why the review
+failed for `failed`, why it did not run for `skipped`), `seconds` (number,
+how long the review took). No digest of the request or of the user's
+message is recorded.
+
+Example:
+
+```json
+{"question": "tier2", "provider": "checker", "verdict": "flagged",
+ "reason": "the user asked to read the file, not to change it",
+ "seconds": 1.204}
+```
 
 ### `tool.invocation.pre`: `repairs` (schema_version 12)
 

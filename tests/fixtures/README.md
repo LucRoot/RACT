@@ -102,3 +102,4 @@ timing only, so a scenario gives the same bytes on every run.
 | `j6_slow` | J6 | 6 s before the first byte, slow chunks, a 5 s stall |
 | `j9_weak_model` | J9 | No native tools, a malformed envelope, a valid one, hidden reasoning |
 | `j10_faults` | J10 | Every fault in order, then truncation and a server that never answers |
+| `walkthrough_two_runs` | J12 | The fix-add plan and corrected file twice, for two runs to inspect and compare |

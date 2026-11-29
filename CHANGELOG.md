@@ -43,6 +43,94 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- An optional advisory reviewer (`advisory_reviewer:` in
+  `ract.yaml`, off by default). When it is turned on, each
+  step, tier-2, tier-3 and plan question a person is about
+  to answer first sends the named provider slot the user's
+  message and the proposed action, masked, and nothing
+  else. Its reply must be exactly `{"flag", "reason"}`; a
+  flag adds one line beside the question, and any other
+  reply, an error, a timeout or a Ctrl-C adds a line saying
+  the request could not be reviewed. The question is always
+  asked and only the person's answer counts; the reviewer
+  never approves, removes a question or changes a tier. It
+  is skipped with a note when the network is off, when the
+  user configuration says `advisory_reviewer: disabled`, or
+  for a slot on this machine unless `local_model: true` is
+  set. Each verdict is recorded as `approval.reviewed`. The
+  docs say such reviewers miss about one in six real
+  overeager actions in published measurements.
+- The agent loops mask stale tool outputs and compact the
+  conversation near the model's window, when the window is
+  known and the run keeps a trace. At the edit budget's
+  `input_target / input_max` share of the window (two thirds
+  by default) of the reported input tokens, each stale output
+  over 1 KiB is kept in the run's offload store and replaced
+  by a placeholder with its call id, the action as shown and
+  a handle, which `read_masked` reads again (a handle this
+  loop issued, never a path, bounded and scanned). If the next
+  report is still there, a model's summary in four checked
+  sections replaces the conversation between the task and the
+  last reply, inside a data region fenced by a nonce on both
+  lines with every line behind `| `, after RACT's own copies of
+  the system message, the task, the plan, an index of the files
+  the tool calls touched and the denied actions; the last reply
+  and its tool results are kept as they were. It is tried once
+  per crossing, never while RACT's own request waits, and a
+  loop at the hard edge of the window after it stops, recorded
+  as `loop.stopped` with reason `context_filled`. A new
+  `pre-compact` hook
+  phase can veto it; a failing hook vetoes. New events
+  `context.masked` and `context.compacted` carry keyed digests
+  (the output, the replaced conversation and the summary),
+  never the text; the summary request is recorded with the
+  purpose `compaction`, and `ract trace inspect` notes each
+  event with whether the system text and tools changed and
+  leaves the summary request out of its prefix comparison.
+
+- Three documents written from real runs: `docs/TRACE.md`
+  (where a run's trace, kept bodies and replies, verify
+  checkpoint and item key are kept, how a run names itself
+  when it ends, what each command reads and writes,
+  `ract verify --run` and `ract doctor`'s runs report),
+  `docs/SHIP.md` (the manifest, what each built-in gate
+  checks, the four words, every reason a gate says
+  `not_run`, the report, approval and verify, and what a
+  pass means, with the `not_run` notes `sandbox.strict`
+  and an unusable user configuration give), and
+  `docs/ux/v07/J12_TRACE_INSPECT_AND_COMPARE.md` (a
+  step-by-step walk-through of `ract trace inspect` and
+  `ract eval compare` on two runs, with a body changed on
+  purpose). Their output samples are copied from captures that
+  `python tests/docs/walkthrough_captures.py --write` makes
+  against the test server with `COLUMNS=60` and pinned git
+  dates, with digests and counts that vary by run made
+  generic; a slow test makes them again and compares. A
+  docs test checks that each sample is in a capture and
+  fits 60 columns, and that each sentence that says
+  something does not happen names a test that exists. New
+  tests check that inspect, compare, replay, diff, fork and
+  plain `ract doctor` change no file in the temporary tree,
+  that `ract verify --run` and `ract trace verify` add only
+  the `.verify.json` checkpoint, that none of them opens a
+  socket, that an approval with an empty reason records
+  nothing, and that a working-tree snapshot is kept in the
+  state folder and copies no `.git`, `.ract` or
+  secret-shaped file. `docs/TRACE.md` also says where the
+  snapshots `/rewind` reads are kept. The ship guard test
+  now reads the source from its own checkout, fails when
+  it scans no file, and also refuses a git `tag`, `merge`
+  or `publish`, and also reads the git runner and the
+  verifier adapters. Further tests check that no listed
+  command or `ract doctor` removes a file under `runs/` or
+  `prompts/`, that `ract eval replay` adds only its own
+  trace and its copy of the bodies and replies, and that a
+  state-folder trace holding another run's events fails
+  `ract verify --run`; the docs test also checks that every
+  test the documents name exists. The command scan of the
+  documents knows `--no-network` before a verb. Tests gain a
+  `slow` marker, and the test server gains the
+  `walkthrough_two_runs` scenario.
 - `ract eval replay <run> [--json]` builds a recorded run's
   completion requests again with the current provider code
   (from the messages, temperature, output cap, streaming

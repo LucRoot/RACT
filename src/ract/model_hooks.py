@@ -90,8 +90,26 @@ def bound(
             _mine.set(None)
 
 
+def current_hooks() -> Tuple[bool, Optional[HookManager]]:
+    """(bound, hooks): whether this context carries a run's binding, and its hooks."""
+    mine = _mine.get()
+    return (mine is not None, mine[0] if mine is not None else None)
+
+
+def bind_here(hooks: Optional[HookManager], question: Optional[Question]) -> None:
+    """Bind *hooks* in this context only, for a worker thread whose context ends with it.
+
+    Unlike :func:`bound`, nothing is added to the open runs, so a worker
+    left running after its caller gave up never makes another context's
+    request look like one made outside its run.
+    """
+    _mine.set((hooks, question))
+
+
 # A request with no binding of its own while a run is open.
 OUTSIDE = "the model request was made outside its run's context"
+# A request whose turn was cancelled before it could be sent.
+CANCELLED = "the model request was interrupted before it was sent; nothing was sent"
 
 
 def _binding() -> Tuple[bool, Optional[Tuple[HookManager, Optional[Question]]]]:
@@ -108,6 +126,16 @@ def _binding() -> Tuple[bool, Optional[Tuple[HookManager, Optional[Question]]]]:
     with _active_lock:
         any_open = bool(_active)
     return any_open, None
+
+
+def bound_hooks() -> Tuple[bool, Optional[HookManager]]:
+    """(outside, hooks): this context's run's hooks, as :func:`_binding` decides.
+
+    Used by the pre-compact hooks (V7-R17), which meet the same run's hooks
+    as its model requests do.
+    """
+    outside, binding = _binding()
+    return outside, (binding[0] if binding is not None else None)
 
 
 def outside_open_run() -> bool:
@@ -262,6 +290,12 @@ def before_request(
             f"the before-request hooks could not run ({type(exc).__name__}), "
             "so the model request was denied; nothing was sent"
         ) from exc
+    from ract import turn_context  # noqa: PLC0415
+
+    if turn_context.cancelled():
+        # Abandoned while its hooks ran: nothing is sent, and nothing is
+        # recorded, since the caller's run may already have ended.
+        raise RequestDenied(CANCELLED)
     _record(BEFORE_REQUEST, event, results)
     ask = question or hook_system.operator_ask("model_request_ask")
     action = f"model request {request['request_id']} (attempt {attempt})"

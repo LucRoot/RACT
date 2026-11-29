@@ -63,6 +63,12 @@ unless a server reported one, and the turn count is not stored yet.
 
 {{sample context.txt 8 11}}
 
+## Find what a turn recorded
+
+Each turn that runs a plan writes a trace in your user state folder, not in the
+project. [Run traces](TRACE.md) says where it is kept and how `ract trace inspect`,
+`ract eval compare` and `ract verify --run` read it.
+
 ## A question that completes
 
 This capture uses the fake server's `ask_read_calc` scenario (`docs/ux/guide/ask_read_calc.txt`).

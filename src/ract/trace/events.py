@@ -419,6 +419,13 @@ EventKind = Literal[
     # v0.7 (V7-R14): the loop detector stopped an agent loop. Producer:
     # :func:`ract.tools.loop._record_loop_stop`.
     "loop.stopped",
+    # v0.7 (V7-R17): an agent loop replaced a stale tool output with a
+    # placeholder (the output kept in the offload store, by handle), and an
+    # agent loop's conversation was compacted, or the compaction was vetoed or
+    # refused. Keyed digests and counts, never the text. Producer:
+    # :mod:`ract.context_keeper`.
+    "context.masked",
+    "context.compacted",
     # v0.7 (V7-R02): an extension (a policy hook, a model hook, an MCP
     # server) failed, so the action it guarded was denied; and an operator
     # at a terminal allowed one such action anyway. Producer:
@@ -428,6 +435,10 @@ EventKind = Literal[
     # v0.7 (V7-R22): one hook's verdict before or after a model request.
     # Producer: :mod:`ract.model_hooks`.
     "model.hook",
+    # v0.7: the advisory reviewer's verdict on one approval question,
+    # recorded beside it; it never answers the question. Producer:
+    # :mod:`ract.advisory_reviewer`.
+    "approval.reviewed",
     # ``compensator.installed|discarded|applied|refused`` -- commit
     # compensators installed on a commit that moved HEAD and drained on a
     # non-T1 exit. Producer:

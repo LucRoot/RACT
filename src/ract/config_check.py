@@ -31,6 +31,7 @@ TOP_LEVEL_ONLY_KEYS: tuple[str, ...] = (
     "mutation_gate",
     "mcp_servers",
     "verify",
+    "advisory_reviewer",
 )
 
 # Provider-block spellings that look plausible but are not read.
