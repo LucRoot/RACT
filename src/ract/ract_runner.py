@@ -587,8 +587,12 @@ def _end_word(result: Rooted[Any]) -> str:
 
     ``done`` for a run that finished, else ``refused``, ``budget``,
     ``interrupted`` or ``failed`` from the run's error, by the same table
-    the turn path and the exit codes use.
+    the turn path and the exit codes use. Anything that is not a result
+    is ``failed``: an end event never says ``done`` for a run that did not
+    say it finished.
     """
+    if not isinstance(result, Rooted):
+        return "failed"
     if result.is_ok():
         return "done"
     from ract import plan_gate  # noqa: PLC0415
