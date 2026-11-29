@@ -701,7 +701,12 @@ def cmd_verify(args: argparse.Namespace) -> int:
     if args.json_output:
         print_machine(payload)
     else:
-        print(f"[ract trace verify] {args.run_id}")
+        from ract.trace.inspect import _wrap, screen_width  # noqa: PLC0415
+
+        # Shown once, then folded (a long run name or path wraps at 40 columns).
+        header = shown_line(f"[ract trace verify] {args.run_id}")
+        for out in _wrap(header, screen_width(), rest="  "):
+            builtins.print(out)
         print(f"  status: {result.status}")
         print(f"  events verified: {result.events_verified}")
         if result.events_torn:

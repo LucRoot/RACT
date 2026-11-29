@@ -85,6 +85,38 @@ def test_trace_verify_kept_bodies_line_fits(
     assert "kept bodies not checked: request 7 (no key for this run)" in flat
 
 
+@pytest.mark.parametrize("width", WIDTHS)
+def test_trace_verify_header_folds_a_long_name(width: int, tmp_path: Path) -> None:
+    import os
+    import sys
+
+    from ract.trace.writer import JsonlEventWriter
+
+    folder = tmp_path / ("a-long-folder-name-" * 3) / "run"
+    folder.mkdir(parents=True)
+    events = folder / "events.jsonl"
+    writer = JsonlEventWriter(events, bytes.fromhex("ab" * 16))
+    writer.emit("prompt.sent", {"n": 1})
+    writer.close()
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("RACT_")}
+    env.pop("NO_COLOR", None)
+    env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1] / "src")
+    env["COLUMNS"] = str(width)
+    done = subprocess.run(
+        [sys.executable, "-m", "ract.cli", "trace", "verify", str(events)],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=120,
+    )
+    lines = done.stdout.splitlines()
+    assert lines and lines[0].startswith("[ract trace verify]"), done.stdout
+    assert all(len(line) <= width for line in lines), done.stdout
+
+
 def _committed(root: Path) -> None:
     subprocess.run(["git", "add", "-A"], cwd=root, check=True)
     subprocess.run(
