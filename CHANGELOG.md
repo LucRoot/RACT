@@ -10,6 +10,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Three documents written from real runs: `docs/TRACE.md`
+  (where a run's trace, kept bodies, verify checkpoint and
+  item key are kept, what each command reads and writes,
+  `ract verify --run` and `ract doctor`'s runs report),
+  `docs/SHIP.md` (the manifest, what each built-in gate
+  checks, the four words, every reason a gate says
+  `not_run`, the report, approval and verify, and what a
+  pass means), and
+  `docs/ux/v07/J12_TRACE_INSPECT_AND_COMPARE.md` (a
+  step-by-step walk-through of `ract trace inspect` and
+  `ract eval compare` on two runs, with a body changed on
+  purpose). Their output samples are copied from captures
+  that `python tests/docs/walkthrough_captures.py --write`
+  makes against the test server, at 60 columns; a docs test
+  checks that each sample is in a capture and fits 60
+  columns, and that each "does not" names a test that
+  exists. New tests check that inspect, compare, replay,
+  diff, fork and doctor change no file in the state folder,
+  that `ract verify --run` and `ract trace verify` add only
+  the `.verify.json` checkpoint, that none of them opens a
+  socket, and that an approval with an empty reason records
+  nothing. The test server gains the `walkthrough_two_runs`
+  scenario.
 - `ract eval compare <run_a> <run_b>` prints two runs side
   by side: tool calls, requests by purpose, tokens in and
   out, gate denials, halt cause, step verdicts,

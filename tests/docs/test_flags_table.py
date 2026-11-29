@@ -28,6 +28,8 @@ USER_DOCS = (
     "docs/THREAT_MODEL.md",
     "docs/troubleshooting.md",
     "docs/cli_json_cheat_sheet.md",
+    "docs/TRACE.md",
+    "docs/SHIP.md",
 )
 
 # Each exception: the flag, and the reason it is not a flag of ract's parser.

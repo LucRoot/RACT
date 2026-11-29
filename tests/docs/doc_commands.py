@@ -22,6 +22,8 @@ DOC_FILES = (
     "docs/PROVIDER_SETUP.md",
     "docs/UPGRADING.md",
     "docs/SESSION_GUIDE.md",
+    "docs/TRACE.md",
+    "docs/SHIP.md",
 )
 FENCE_TAGS = {"bash", "sh", "console", "powershell"}
 # Commands the scratch-project run may execute: an allowlist, not a denylist.

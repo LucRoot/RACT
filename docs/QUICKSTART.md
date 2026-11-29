@@ -371,6 +371,8 @@ A trace keeps digests, not the text of the prompts. To keep each request body as
 
 `ract doctor` reports how many runs and kept prompts there are, how large they are, and where the folders are.
 
+[Run traces](TRACE.md) lists every file a run leaves in the state folder and what each command reads, and [the walk-through](ux/v07/J12_TRACE_INSPECT_AND_COMPARE.md) inspects and compares two runs step by step.
+
 ## Inspect a run
 
 `ract trace inspect` reads a run's trace and prints its timeline: each step, the model requests by purpose with their token counts, the gate decisions, and why the run stopped. Under `prompt prefix` it lists each request with the first 12 characters of its prefix digest and whether the system text and tools are unchanged from the last request to the same provider and model (`first for this model`, `system and tools unchanged`, `system and tools changed`, or `not recorded`). The digest covers only the system text and the tool schemas, not the context, the files or what you typed, so a changed context still reads `system and tools unchanged`. The tool descriptions of configured MCP servers are text from those servers, and they do reach the plan request's system message, so they are in the digest too. The trace holds no provider cache counts, so the screen never says that a cache was hit. Give it the run id, as for `ract verify --run`:
@@ -418,6 +420,8 @@ ract ship verify
 - Each `ract ship` command takes `--json` and prints one JSON document.
 
 Nothing in `ract ship` deploys, publishes, pushes, tags or merges.
+
+[Ship checks](SHIP.md) says what each gate checks, why a gate says `not_run`, and what a pass means.
 
 ## Operator handshakes
 

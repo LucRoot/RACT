@@ -1,0 +1,449 @@
+# Captured: two runs, then inspect, compare and verify; fake server, no real model; 60 columns, piped.
+# Driver: python tests/docs/walkthrough_captures.py --write
+# Generic: the temporary folder is <tmp>; run ids are a... and b...;
+# the repository digest is c...; kept body names d... and e...; date 2026-11-28.
+$ ract run "fix add" --yolo
+ intent: fix add
+▸ yolo mode: executing without approval
+note: previous version of 1 file saved; /undo restores them
+▸ assumptions:
+  • The failing test is caused by add() subtracting.
+  • Step 1 (Fix add() in src/calc.py so it adds) produced
+artifact: src/calc.py
+▸ results:
+─────── Step 1: Fix add() in src/calc.py so it adds ────────
+def add(a, b):
+    return a + b
+
+
+def sub(a, b):
+    return a - b
+
+▸ quality score: 0.425
+[exit 0]
+
+$ ract run "fix add" --yolo --keep-prompts
+ intent: fix add
+▸ yolo mode: executing without approval
+note: previous version of 1 file saved; /undo restores them
+▸ assumptions:
+  • The failing test is caused by add() subtracting.
+  • Step 1 (Fix add() in src/calc.py so it adds) produced
+artifact: src/calc.py
+▸ results:
+─────── Step 1: Fix add() in src/calc.py so it adds ────────
+def add(a, b):
+    return a + b
+
+
+def sub(a, b):
+    return a - b
+
+▸ quality score: 0.425
+[exit 0]
+
+# the trace files under the state folder <tmp>/state/ract
+keys/
+keys/cccccccccccccccc/
+keys/cccccccccccccccc/trace/
+keys/cccccccccccccccc/trace/items.key
+prompts/
+prompts/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/
+prompts/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd.json
+prompts/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.json
+runs/
+runs/cccccccccccccccc/
+runs/cccccccccccccccc/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/
+runs/cccccccccccccccc/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/events.jsonl
+runs/cccccccccccccccc/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/
+runs/cccccccccccccccc/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/events.jsonl
+
+$ ract verify --run aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+ract verify
+run: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+trace: valid (10 events; status VALID)
+command records are not part of the signed Rootknot; in this version they are in the user state dir under keys/<repo-digest>/commands.jsonl, which is not signed
+[exit 0]
+
+$ ract trace inspect bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+run bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: 1 step, 2 requests
+halt: not recorded (the run has no end event)
+
+steps
+  1  completion  done
+     1 request, 716 in / 16 out tokens
+
+requests by purpose
+  completion  2 requests  2,150 in / 68 out tokens
+
+prompt prefix
+  1  run     completion  digest 1fadcc53872f
+     first for this model
+  2  step 1  completion  digest f1d63a81b77a
+     system and tools changed
+  The digest covers only the system text and the tool
+  schemas, not the context, the files or the task; each
+  request is compared with the last one to the same provider
+  and model. The trace holds no provider cache counts, so a
+  cache hit is not shown.
+
+gate decisions
+  (none recorded)
+
+halt cause
+  not recorded (the run has no end event)
+[exit 0]
+
+$ ract trace inspect bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb --model-view 1
+run bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: 1 step, 2 requests
+halt: not recorded (the run has no end event)
+
+steps
+  1  completion  done
+     1 request, 716 in / 16 out tokens
+
+requests by purpose
+  completion  2 requests  2,150 in / 68 out tokens
+
+prompt prefix
+  1  run     completion  digest 1fadcc53872f
+     first for this model
+  2  step 1  completion  digest f1d63a81b77a
+     system and tools changed
+  The digest covers only the system text and the tool
+  schemas, not the context, the files or the task; each
+  request is compared with the last one to the same provider
+  and model. The trace holds no provider cache counts, so a
+  cache hit is not shown.
+
+gate decisions
+  (none recorded)
+
+halt cause
+  not recorded (the run has no end event)
+
+model view: run bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb, step 1,
+  request 1 of 1 (completion)
+request digest: 6c433211ac1a (first 12 characters)
+body: kept, 2,940 bytes
+result: MODEL_VIEW_OK
+the body's digest matches the recorded digest.
+manifest: 2 message items; check against the kept body: pass
+[exit 0]
+
+$ ract trace inspect aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --model-view 1
+run aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: 1 step, 2 requests
+halt: not recorded (the run has no end event)
+
+steps
+  1  completion  done
+     1 request, 277 in / 16 out tokens
+
+requests by purpose
+  completion  2 requests  1,269 in / 68 out tokens
+
+prompt prefix
+  1  run     completion  digest 1fadcc53872f
+     first for this model
+  2  step 1  completion  digest f1d63a81b77a
+     system and tools changed
+  The digest covers only the system text and the tool
+  schemas, not the context, the files or the task; each
+  request is compared with the last one to the same provider
+  and model. The trace holds no provider cache counts, so a
+  cache hit is not shown.
+
+gate decisions
+  (none recorded)
+
+halt cause
+  not recorded (the run has no end event)
+
+model view: run aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, step 1,
+  request 1 of 1 (completion)
+request digest: 4b3435ae530a (first 12 characters)
+body: not kept (the run did not keep prompts)
+result: MODEL_VIEW_UNAVAILABLE
+this is not a failure: only the manifest is shown.
+manifest: 2 message items; check against the kept body:
+  unavailable
+  no body was kept, so the messages cannot be compared
+  this is not a pass: nothing was compared.
+[exit 0]
+
+$ ract eval compare aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+eval compare: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa and
+  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+
+tool calls
+  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: 0
+  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: 0
+requests: completion
+  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: 2
+  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: 2
+tokens in
+  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: 1,269
+  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: 2,150
+tokens out
+  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: 68
+  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: 68
+gate denials
+  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: 0
+  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: 0
+halt cause
+  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: not finished
+  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: not finished
+step verdicts
+  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: done
+  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: done
+verification
+  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: verified
+  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: verified
+wall time
+  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: not recorded
+  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: not recorded
+
+notes
+  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: not finished (no end
+    event). A trace cut short by whole lines reads the same
+    way; ract trace anchor, then ract trace verify --anchor,
+    catch a cut.
+  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: not finished (no end
+    event). A trace cut short by whole lines reads the same
+    way; ract trace anchor, then ract trace verify --anchor,
+    catch a cut.
+
+replay checklist
+  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: pass (0 fail, 5
+    unavailable)
+  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: pass (0 fail, 4
+    unavailable)
+
+result: both runs pass the checklist (exit 0)
+[exit 0]
+
+$ ract trace verify bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+[ract trace verify] bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+  status: VALID
+  events verified: 10
+  reason: chain intact
+  pass        hash chain
+  unavailable Rootknot receipts: 1 receipt is recorded as
+              created and none as verified
+  pass        request digests: 2 kept
+  unavailable retrieval attestations: no retrieval in this
+              run
+  unavailable gate decision before every tool execution: no
+              tool was run in this run
+  unavailable termination cause: older log or run not
+              finished: no end event
+[exit 0]
+
+# the runs folder after ract verify --run and ract trace verify
+cccccccccccccccc/
+cccccccccccccccc/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/
+cccccccccccccccc/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.verify.json
+cccccccccccccccc/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/events.jsonl
+cccccccccccccccc/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/
+cccccccccccccccc/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.verify.json
+cccccccccccccccc/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/events.jsonl
+
+# one byte of the kept body of step 1's request changed
+
+$ ract trace inspect bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb --model-view 1
+run bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: 1 step, 2 requests
+halt: not recorded (the run has no end event)
+
+steps
+  1  completion  done
+     1 request, 716 in / 16 out tokens
+
+requests by purpose
+  completion  2 requests  2,150 in / 68 out tokens
+
+prompt prefix
+  1  run     completion  digest 1fadcc53872f
+     first for this model
+  2  step 1  completion  digest f1d63a81b77a
+     system and tools changed
+  The digest covers only the system text and the tool
+  schemas, not the context, the files or the task; each
+  request is compared with the last one to the same provider
+  and model. The trace holds no provider cache counts, so a
+  cache hit is not shown.
+
+gate decisions
+  (none recorded)
+
+halt cause
+  not recorded (the run has no end event)
+
+model view: run bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb, step 1,
+  request 1 of 1 (completion)
+request digest: 6c433211ac1a (first 12 characters)
+body: kept, 2,940 bytes
+result: MODEL_VIEW_MISMATCH
+the stored body does not match the recorded digest. The body
+was changed or damaged. ract trace verify reports the run as
+not verified and exits 1.
+manifest: 2 message items; check against the kept body: fail
+  1 of 2 message items do not match the kept body
+  the recorded manifest does not match the kept body; exit
+  1.
+[exit 1]
+
+$ ract trace verify bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+[ract trace verify] bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+  status: VALID
+  events verified: 10
+  reason: chain intact
+  kept bodies: not verified (request 2 does not match its record)
+  pass        hash chain
+  unavailable Rootknot receipts: 1 receipt is recorded as
+              created and none as verified
+  fail        request digests: request 2 does not match its
+              record
+  unavailable retrieval attestations: no retrieval in this
+              run
+  unavailable gate decision before every tool execution: no
+              tool was run in this run
+  unavailable termination cause: older log or run not
+              finished: no end event
+[exit 1]
+
+$ ract verify --run bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ract verify
+run: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+trace: valid (10 events; status VALID); kept bodies: request 2 does not match its record
+command records are not part of the signed Rootknot; in this version they are in the user state dir under keys/<repo-digest>/commands.jsonl, which is not signed
+[exit 1]
+
+$ ract eval compare aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+eval compare: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa and
+  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+
+tool calls
+  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: 0
+  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: 0
+requests: completion
+  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: 2
+  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: 2
+tokens in
+  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: 1,269
+  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: 2,150
+tokens out
+  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: 68
+  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: 68
+gate denials
+  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: 0
+  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: 0
+halt cause
+  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: not finished
+  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: not finished
+step verdicts
+  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: done
+  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: done
+verification
+  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: verified
+  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: not verified
+wall time
+  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: not recorded
+  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: not recorded
+
+notes
+  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: not finished (no end
+    event). A trace cut short by whole lines reads the same
+    way; ract trace anchor, then ract trace verify --anchor,
+    catch a cut.
+  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: not finished (no end
+    event). A trace cut short by whole lines reads the same
+    way; ract trace anchor, then ract trace verify --anchor,
+    catch a cut.
+
+replay checklist
+  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: pass (0 fail, 5
+    unavailable)
+  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: fail (1 fail, 4
+    unavailable)
+    request digests: fail (request 2
+    does not match its record)
+
+result: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb fails the checklist
+(exit 1)
+[exit 1]
+
+$ ract doctor --json
+{
+  "passed": 9,
+  "total": 9,
+  "providers_contacted": false,
+  "step_branches": {
+    "count": 2,
+    "oldest_days": 0.0,
+    "pruned": []
+  },
+  "sandbox": {
+    "platform": "Windows",
+    "backend": "none",
+    "backend_binary_found": false,
+    "executes_commands": false,
+    "properties": {
+      "filesystem": "not enforced in this build",
+      "network": "not enforced in this build",
+      "process limits": "not enforced in this build",
+      "environment": "scrubbed by allowlist for hook commands; inherited from your shell for test, lint and step commands",
+      "tier-3 commands": "not confined on this platform (sandbox: best_effort)"
+    }
+  },
+  "checks": [
+    {
+      "check": "config_exists",
+      "passed": true,
+      "message": "Found ract.yaml."
+    },
+    {
+      "check": "config_parse",
+      "passed": true,
+      "message": "ract.yaml parses cleanly."
+    },
+    {
+      "check": "project_name",
+      "passed": true,
+      "message": "Project name is 'demo'."
+    },
+    {
+      "check": "manager_provider",
+      "passed": true,
+      "message": "Manager provider 'local' is configured."
+    },
+    {
+      "check": "providers",
+      "passed": true,
+      "message": "1 provider(s) configured."
+    },
+    {
+      "check": "prompt_file",
+      "passed": true,
+      "message": "Manager prompt found at prompts\\manager.txt."
+    },
+    {
+      "check": "skills",
+      "passed": true,
+      "message": "No skill configured; optional."
+    },
+    {
+      "check": "operator_key",
+      "passed": true,
+      "message": "Operator key: no operator key on this machine; `ract policy keygen` makes one."
+    },
+    {
+      "check": "trace_storage",
+      "passed": true,
+      "message": "Run traces: 2 runs, 0.0 MiB in <tmp>\\state\\ract\\runs; kept prompts: 1 run, 0.0 MiB in <tmp>\\state\\ract\\prompts. RACT never deletes them; remove old runs by hand."
+    }
+  ],
+  "providers": [],
+  "advice": []
+}
+[exit 0]
+
