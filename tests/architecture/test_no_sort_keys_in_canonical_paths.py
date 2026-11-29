@@ -61,6 +61,12 @@ _ALLOWLIST: dict[str, str] = {
     # Trace CLI: report artifacts; the on-disk trace line uses dumps_jcs
     # via ``JsonlEventWriter._write_line`` (canonical bytes surface).
     "trace/cli_trace.py": "indent=2 test/inspection artifacts",
+    # Trace anchor: write_record lays the anchor file out for a person to
+    # read; the signature covers signed_bytes, which uses dumps_jcs.
+    "trace/anchor.py": (
+        "indent=2 readable anchor file -- the signed bytes use dumps_jcs "
+        "in signed_bytes"
+    ),
     # Provenance + report writers: indent=2 for human review; the
     # signed knot canonical bytes route through dumps_jcs in rootknot.py.
     "core/provenance.py": (

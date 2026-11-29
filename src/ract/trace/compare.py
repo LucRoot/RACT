@@ -98,8 +98,6 @@ _CALL_KINDS = frozenset(
 )
 _DENIAL_KINDS = frozenset({"tool.invocation.refused", "tool.refused", "sandbox.denied"})
 
-_GREEN, _RED, _RESET = "\x1b[32m", "\x1b[31m", "\x1b[0m"
-
 SAME_TRACE_NOTE = "both arguments are the same trace"
 NOT_FINISHED_NOTE = (
     "not finished (no end event). A trace cut short by whole lines reads the "
@@ -315,8 +313,10 @@ def _note_lines(line: CheckLine, width: int) -> list[str]:
 def _paint(line: str, prefix: str, word: str, colour: bool) -> str:
     if not colour or not line.startswith(prefix + word):
         return line
-    paint = _GREEN if word == "pass" else _RED
-    return prefix + paint + word + _RESET + line[len(prefix) + len(word) :]
+    from ract.tui import verdict_word  # noqa: PLC0415
+
+    painted = verdict_word(word, word == "pass")
+    return prefix + painted + line[len(prefix) + len(word) :]
 
 
 def _result_line(sides: list[Side], width: int) -> list[str]:
