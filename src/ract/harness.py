@@ -78,6 +78,12 @@ _CONTEXT_IGNORE_DIRS = {
     ".pytest_cache",
     ".ruff_cache",
 }
+# A file larger than this many bytes is never put in the request context.
+CONTEXT_MAX_FILE_BYTES = 100_000
+# The context budget in tokens when ract.yaml sets no context_budget_tokens.
+CONTEXT_BUDGET_TOKENS = 4096
+# Projects already told that git could not list their files (said once).
+_GIT_LIST_NOTED: set[str] = set()
 
 
 def _default_manager_prompt_path() -> Path:
@@ -223,15 +229,23 @@ def _build_retrieval_adapter(
     return None
 
 
-def _context_relevance(path: Path, intent: str) -> float:
+def _context_relevance(
+    path: Path, intent: str, project_dir: Path | None = None
+) -> float:
     """Score a file by how likely it is to help with the intent.
 
     LR:: Relevance is intentionally coarse: path-keyword matches plus a small
     bonus for code files. The goal is to surface the right files, not to
     outsmart the model with a perfect ranking.
+
+    Only the path inside the project counts: with *project_dir* given, *path*
+    is read relative to it, so a project kept under a folder named src or
+    tests is not ranked by that folder.
     """
     name = path.name.lower()
-    parts = path.parts
+    parts = (
+        path.relative_to(project_dir).parts if project_dir is not None else path.parts
+    )
     score = 0.0
 
     # Intent-keyword matches in the filename.
@@ -266,8 +280,15 @@ def _curate_context(
     that says "reply with ONLY a JSON plan" was being pasted into every
     execution step as if it were project source, and the model obeyed it by
     returning another plan instead of the requested file.
+
+    The files come from ``tree_snapshot.readable_files``: git lists them in a
+    repository, so a git-ignored file is never sent; links are not followed;
+    every name ``SECRET_RULE`` covers is left out. When git cannot list in a
+    repository the tree is walked with the same rules and a note says, once,
+    that .gitignore was not applied. The ignored folders are matched on the
+    path inside the project only.
     """
-    from ract import held_out, plan_mode
+    from ract import held_out, plan_mode, tree_snapshot
 
     candidates: list[tuple[Path, float, str]] = []
     # verify.held_out: a held-out check is never given to a model.
@@ -278,12 +299,17 @@ def _curate_context(
         print(f"[harness] no context files: {exc}", flush=True)
         return ""
     prompts_prefix = prompts_dir.strip("/\\").replace("\\", "/") + "/"
-    for file_path in project_dir.rglob("*"):
-        if not file_path.is_file():
-            continue
+    listed, note = tree_snapshot.readable_files(project_dir, _CONTEXT_IGNORE_DIRS)
+    if note is not None and str(project_dir) not in _GIT_LIST_NOTED:
+        _GIT_LIST_NOTED.add(str(project_dir))
+        print(f"[harness] request context: {note}", flush=True)
+    for rel, size in listed:
+        file_path = project_dir / rel
         if file_path.suffix.lower() not in _CONTEXT_SUFFIXES:
             continue
-        if any(part in _CONTEXT_IGNORE_DIRS for part in file_path.parts):
+        if any(part in _CONTEXT_IGNORE_DIRS for part in Path(rel).parts):
+            continue
+        if size > CONTEXT_MAX_FILE_BYTES:
             continue
         # V7-R20: a plan file is the model's own earlier text, not project
         # source. Only the project's own top-level plans folder is skipped,
@@ -292,14 +318,6 @@ def _curate_context(
             continue
         if file_path.name.lower() in _CONTEXT_IGNORE_FILES:
             continue
-        try:
-            stat = file_path.stat()
-            if stat.st_size > 100_000:
-                continue
-            content = file_path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
-            continue
-        rel = file_path.relative_to(project_dir).as_posix()
         # Same rule as every path that sends file content to a model: nothing
         # from .git/ or .ract/ in any letter case, no secret-shaped file.
         if is_never_sent(rel) or held_out.is_held_out(rel, held):
@@ -307,7 +325,13 @@ def _curate_context(
         # Skip the harness's own prompt files; they are handled by Manager.
         if rel.startswith(prompts_prefix) or rel.startswith("prompts/"):
             continue
-        relevance = _context_relevance(file_path, intent)
+        try:
+            content = file_path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        if len(content.encode("utf-8")) > CONTEXT_MAX_FILE_BYTES:
+            continue  # grew after it was listed
+        relevance = _context_relevance(file_path, intent, project_dir)
         candidates.append((file_path, relevance, content))
 
     if not candidates:
@@ -1068,7 +1092,7 @@ class Harness:
         supports it.  *stream_callback* receives each content delta as it
         arrives.
         """
-        budget = int(self.config.get("context_budget_tokens", 4096))
+        budget = int(self.config.get("context_budget_tokens", CONTEXT_BUDGET_TOKENS))
         context_block = _curate_context(
             self.project_dir,
             intent,

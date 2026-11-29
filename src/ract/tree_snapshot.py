@@ -442,6 +442,15 @@ def _secret_problem(rel: str) -> str | None:
     return None
 
 
+def is_secret_path(rel: str) -> bool:
+    """True when ``SECRET_RULE`` names the root-relative path *rel*.
+
+    The one rule for a file that is never copied out of the tree: a snapshot
+    leaves it out, and so does the request context a model is shown.
+    """
+    return _secret_problem(rel) is not None
+
+
 _MISSING = object()
 
 
@@ -533,14 +542,22 @@ def _git_listing(root: Path) -> list[str] | None:
     return sorted({name for name in names if name})
 
 
-def _walk_listing(root: Path, skipped: list[tuple[str, str]]) -> list[str]:
-    """Every file under *root*: no .git or .ract folder at any depth, links not followed."""
+def _walk_listing(
+    root: Path, skipped: list[tuple[str, str]], skip_dirs: Iterable[str] = ()
+) -> list[str]:
+    """Every file under *root*: no .git or .ract folder at any depth, links not followed.
+
+    A folder named in *skip_dirs* is not entered and not reported.
+    """
     found: list[str] = []
+    skip = frozenset(skip_dirs)
     for current, dirs, files in os.walk(root, followlinks=False):
         here = Path(current)
         rel_dir = here.relative_to(root).as_posix()
         keep = []
         for name in sorted(dirs):
+            if name in skip:
+                continue
             rel = name if rel_dir == "." else f"{rel_dir}/{name}"
             problem = _part_problem(name)
             if problem is not None:
@@ -560,6 +577,50 @@ def _walk_listing(root: Path, skipped: list[tuple[str, str]]) -> list[str]:
         for name in sorted(files):
             found.append(name if rel_dir == "." else f"{rel_dir}/{name}")
     return found
+
+
+def _in_repository(root: Path) -> bool:
+    """True when *root* or a folder above it holds a ``.git`` entry."""
+    here = Path(os.path.abspath(root))
+    return any(os.path.lexists(folder / ".git") for folder in (here, *here.parents))
+
+
+def readable_files(
+    root: Path, skip_dirs: Iterable[str] = ()
+) -> tuple[list[tuple[str, int]], str | None]:
+    """The plain files under *root* that may be shown to a model, and a note or None.
+
+    Each is ``(relative path, size in bytes)``. In a git work tree git lists
+    them (tracked and untracked, never a file git ignores). Outside git, or
+    when git cannot list in a repository, the tree is walked without entering
+    a folder named in *skip_dirs*; then the note says, in one plain line, that
+    .gitignore was not applied. Either way no name has a ``.git`` or ``.ract``
+    part, passes through a linked or junctioned folder, is itself a link or
+    junction, or is named by ``SECRET_RULE``.
+    """
+    note: str | None = None
+    try:
+        names = _git_listing(root)
+    except subprocess.TimeoutExpired:
+        names = None
+    if names is None:
+        if _in_repository(root):
+            note = (
+                "git could not list the project's files, so .gitignore is not "
+                "applied; secret-shaped files and ignored folders are still "
+                "left out"
+            )
+        names = _walk_listing(root, [], skip_dirs)
+    found: list[tuple[str, int]] = []
+    cache: dict[str, Any] = {}
+    prefix = os.fspath(root)
+    for rel in names:
+        if _why_left_out(root, rel, cache) is not None:
+            continue
+        info, _why = _plain_stat(os.path.join(prefix, rel))
+        if info is not None:
+            found.append((rel, info.st_size))
+    return found, note
 
 
 @dataclass

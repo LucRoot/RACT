@@ -10,6 +10,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Security
 
+- The request context no longer sends git-ignored files or
+  credentials files. In a git repository git lists the
+  files (`git ls-files --cached --others
+  --exclude-standard`); outside git the folder is walked,
+  and links and junctions are never followed. Every name
+  the snapshot's secret rule covers is left out, such as
+  `credentials.json`, `id_rsa.txt` and the `.aws` folder,
+  and key or token data files (`api_key.txt`,
+  `access_token.json` and the like) are now secret-shaped
+  everywhere; `secrets.py` and other source are still sent.
+  If git cannot list the files in a repository, the walk
+  is used with the same rules and a note says once that
+  `.gitignore` was not applied. Ignored folders and the
+  `src` and `tests` ranking now read the path inside the
+  project, so a project under a folder named `_BUILD`,
+  `.venv`, `node_modules` or `src` keeps its context.
 - The tier-3 `policy.decided` event records the command's
   `argv_digest` as an HMAC-SHA256 under the project's item
   key, with `argv_digest_alg` and `key_id`, in place of a
