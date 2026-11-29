@@ -276,7 +276,10 @@ def _intent_as_json(parser: argparse.ArgumentParser, args: argparse.Namespace) -
         flags += ["--token-budget", str(args.token_budget)]
     if getattr(args, "keep_prompts", False):
         flags += ["--keep-prompts"]
-    return run_headless(
+    from ract.ract_runner import last_trace_id
+
+    before = last_trace_id()
+    code = run_headless(
         [
             "-p",
             args.intent,
@@ -287,6 +290,13 @@ def _intent_as_json(parser: argparse.ArgumentParser, args: argparse.Namespace) -
             *flags,
         ]
     )
+    # stdout is the ract.result/1 object, which has no field for the trace;
+    # the run id goes to stderr, as notes do.
+    trace_id = last_trace_id()
+    if trace_id and trace_id != before:
+        for line in run_id_lines(trace_id):
+            print(line, file=sys.stderr, flush=True)
+    return code
 
 
 def _undo_command(verb: str, args: list[str]) -> int:
@@ -6241,7 +6251,47 @@ def main(argv: list[str] | None = None) -> int:
         run_id=run_id,
         accept_version_change=args.accept_version_change,
     )
-    from ract import plan_gate
+    try:
+        return _single_run_outcome(
+            result,
+            args,
+            run_id=run_id,
+            refuse_changes=refuse_changes,
+            stream_redactor=stream_redactor,
+        )
+    finally:
+        # Every run that reached its trace ends by naming it, whatever it returned.
+        for line in run_id_lines(run_id):
+            print(line, file=sys.stderr, flush=True)
+
+
+def run_id_lines(run_id: str, width: int | None = None) -> list[str]:
+    """The closing lines of a single `ract run`: its run id and the command
+    that inspects it, folded to the screen (40 to 80 columns), plain text."""
+    import shutil
+
+    from ract.cell_wrap import wrap_cells
+
+    if width is None:
+        width = shutil.get_terminal_size((80, 24)).columns
+    width = max(40, min(80, width))
+    shown = safe_text(run_id)
+    lines: list[str] = []
+    for text in (f"run id: {shown}", f"inspect it: ract trace inspect {shown}"):
+        lines += wrap_cells(text, width, subsequent_indent="  ")
+    return lines
+
+
+def _single_run_outcome(
+    result: Any,
+    args: argparse.Namespace,
+    *,
+    run_id: str,
+    refuse_changes: bool,
+    stream_redactor: Any,
+) -> int:
+    """What a single `ract run` prints after its run, and its exit code."""
+    from ract import plan_gate, run_checkpoint
 
     if result is None:
         return 5  # the hard stop (a second Ctrl-C); the line was printed

@@ -379,6 +379,8 @@ A trace keeps digests, not the text of the prompts. To keep each request body as
 ract trace inspect <run_id>
 ```
 
+`ract run` ends, whether the run finished or not, with two lines on stderr: `run id: <run_id>` and the `ract trace inspect <run_id>` command that reads it. `ract run --json` keeps stdout for its one JSON document and prints the same lines on stderr, with the trace's 32-character id.
+
 A run that has no end event says so: the halt cause is shown as not recorded. To see what the model was sent for one request, add `--model-view`, which takes a step number, or `STEP.N` for request N of that step (request 1 by default):
 
 ```bash

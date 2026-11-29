@@ -703,6 +703,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- `ract run` ends, finished or not, with two plain lines on
+  stderr naming its run id and the `ract trace inspect`
+  command that reads it, folded to 80, 60 or 40 columns.
+  `ract run --json` keeps stdout for its one JSON document
+  (it has no field for the trace) and prints the same lines
+  on stderr with the trace's id.
 - A single `ract run` (no `--loop`) now ends its trace with
   one end event: `run.completed` with `reason: done` when it
   finished, or `run.aborted` with the outcome word

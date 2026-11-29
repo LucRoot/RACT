@@ -506,6 +506,9 @@ def run_ract(
         ):
             started_ns = time.monotonic_ns()
             if not nested:
+                trace_id = getattr(writer, "run_id", None)
+                if isinstance(trace_id, bytes):
+                    _LAST_TRACE_ID[:] = [trace_id.hex()]
                 # Each invocation opens its own run.started, so a resumed run (which
                 # appends to the same trace) pairs each end event with its start.
                 _record_run_start(writer)
@@ -536,6 +539,18 @@ def run_ract(
             provenance=["ract_runner.run_ract", "trace.run_trace"],
             error=f"Run stopped: {exc}",
         )
+
+
+_LAST_TRACE_ID: list[str] = []
+
+
+def last_trace_id() -> str | None:
+    """The 32-hex id of the trace the last run in this process opened, or None.
+
+    A caller that did not name the run (``ract run --json``) reads it to say
+    which trace to inspect.
+    """
+    return _LAST_TRACE_ID[0] if _LAST_TRACE_ID else None
 
 
 def _end_word(result: Rooted[Any]) -> str:
