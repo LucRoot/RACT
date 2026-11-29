@@ -220,7 +220,7 @@ module_10, Lens A M8 closure).
 - `ract consolidate`: Scan for consolidation candidates and propose merges.
 - `ract report`: Render run reports in markdown or HTML.
 - `ract trace`: Inspect a run's events.jsonl trace. Every run writes one under runs/ in the user state folder.
-- `ract eval`: Compare two recorded runs side by side with their replay checklists (`compare`); exit 1 when either fails the checklist.
+- `ract eval`: Compare two recorded runs side by side with their replay checklists (`compare`); rebuild a run's model requests and answer them from the recording (`replay`).
 - `ract quality`: Compute the plan quality scorecard.
 - `ract load-bearing`: Inspect or manage load-bearing annotations across the workspace.
 - `ract novelty`: Report novelty budget usage and scan for overruns.
