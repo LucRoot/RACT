@@ -582,13 +582,17 @@ def last_trace_id() -> str | None:
     return _LAST_TRACE_ID[0] if _LAST_TRACE_ID else None
 
 
-def _end_word(result: Rooted[Any]) -> str:
+def _end_word(result: object) -> str:
     """The outcome word of a finished single run, as a session turn words it.
 
     ``done`` for a run that finished, else ``refused``, ``budget``,
     ``interrupted`` or ``failed`` from the run's error, by the same table
-    the turn path and the exit codes use.
+    the turn path and the exit codes use. Anything that is not a result
+    is ``failed``: an end event never says ``done`` for a run that did not
+    say it finished.
     """
+    if not isinstance(result, Rooted):
+        return "failed"
     if result.is_ok():
         return "done"
     from ract import plan_gate  # noqa: PLC0415
