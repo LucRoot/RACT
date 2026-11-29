@@ -103,6 +103,42 @@ def test_network_off_stops_the_configured_commands(
         assert note == ship_check.network_off_note("RACT_NO_NETWORK")
 
 
+@pytest.mark.parametrize("flag", [True, False])
+def test_the_cli_with_the_network_off_and_no_allow_runs_nothing(
+    tmp_path: Path, flag: bool
+) -> None:
+    """The reported case: RACT_NO_NETWORK=1 (and --no-network), --trust-project,
+    no --allow-commands; the ract.yaml commands must not start."""
+    import os
+
+    root, cov, mut = _project(tmp_path)
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("RACT_")}
+    state = tmp_path / "cli-state"
+    state.mkdir()
+    for key in ("LOCALAPPDATA", "APPDATA", "HOME", "USERPROFILE", "XDG_STATE_HOME"):
+        env[key] = str(state)
+    env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1] / "src")
+    env["RACT_NO_NETWORK"] = "1"
+    argv = [sys.executable, "-m", "ract.cli"]
+    if flag:
+        argv.append("--no-network")
+    argv += ["ship", "check", "--trust-project", "--json"]
+    done = subprocess.run(
+        argv,
+        cwd=root,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=120,
+    )
+    assert not cov.exists() and not mut.exists(), done.stdout + done.stderr
+    assert done.returncode == 1, done.stdout + done.stderr
+    words = _words(json.loads(done.stdout))
+    assert words["coverage"][0] == "not_run" and words["mutation"][0] == "not_run"
+
+
 def test_a_gate_called_outside_a_check_runs_nothing(tmp_path: Path) -> None:
     """Fail closed: with no check that allowed commands, nothing starts."""
     root, cov, _mut = _project(tmp_path)
