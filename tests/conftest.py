@@ -155,6 +155,19 @@ def _forget_known_values() -> object:
 
 
 @pytest.fixture(autouse=True)
+def _forget_advisory_reviewer_binding() -> object:
+    """A turn run in the test's own thread leaves its per-turn holder in that
+    thread's context; the next test starts with no reviewer binding."""
+    from ract import advisory_reviewer
+
+    bound = advisory_reviewer._bound.set(None)
+    turn = advisory_reviewer._turn.set(None)
+    yield
+    advisory_reviewer._turn.reset(turn)
+    advisory_reviewer._bound.reset(bound)
+
+
+@pytest.fixture(autouse=True)
 def _forget_ledger_run() -> object:
     """V7-08: a turn run in the test's own thread does not attribute the next test's requests."""
     yield

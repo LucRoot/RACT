@@ -70,6 +70,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable
 
+from ract.canonical import CanonicalJSONError, dumps_jcs
 from ract.offload import HANDLE_PATTERN, OffloadError, OffloadStore
 
 # The last two tool-result replies stay whole: the model is working on them.
@@ -627,9 +628,14 @@ class ContextKeeper:
         replaced = messages[2 : len(messages) - len(kept)]
         if not replaced:
             return Relief()
-        original = json.dumps(replaced, ensure_ascii=True, sort_keys=True).encode(
-            "ascii"
-        )
+        try:
+            original = dumps_jcs(replaced)
+        except (CanonicalJSONError, UnicodeEncodeError) as exc:
+            # Fail closed: no canonical bytes, no compaction.
+            reason = (
+                f"the replaced messages have no canonical form ({type(exc).__name__})"
+            )
+            return Relief(compaction="refused", reason=reason)
         original_digest = _keyed(self.key, original)
         base = {
             "input_tokens": reported,

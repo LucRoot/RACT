@@ -1554,8 +1554,9 @@ vetoes it, and a veto or a refused summary leaves the conversation
 unchanged. Fields:
 `outcome` (`compacted`, `vetoed` or `refused`), `reason` (string, at most 300
 characters, written by RACT and masked; empty when compacted),
-`original_digest` (hex, keyed: the replaced messages as sorted ASCII JSON),
-`original_digest_alg`, `original_bytes` (int), `summary_digest` (hex, keyed:
+`original_digest` (hex, keyed: the replaced messages as RFC 8785 canonical
+JSON, UTF-8 with sorted keys), `original_digest_alg`, `original_bytes` (int:
+the length of those canonical bytes), `summary_digest` (hex, keyed:
 the summary reply's text; null when no reply came), `summary_digest_alg`
 (null with it), `summary_bytes` (int or null), `summary_untrusted` (bool,
 always true), `key_id`, `input_tokens` (int or null), `window`, `threshold`,

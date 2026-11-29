@@ -248,19 +248,39 @@ def test_no_user_text_reaches_a_system_message(
     assert mark in sent[0][1]["content"], "the conversation goes in the data region"
 
 
+def test_messages_with_no_canonical_form_refuse_the_compaction(
+    tmp_path: Path,
+) -> None:
+    keeper = _keeper(tmp_path)
+    messages = _conversation(keeper)
+    # A lone surrogate has no UTF-8 form, so no canonical bytes and no digest.
+    messages[2] = {**messages[2], "content": "a\ud800b"}
+    asked: list[Any] = []
+
+    relief = keeper.compact(
+        messages, lambda r: asked.append(r) or _reply(HOSTILE_SUMMARY), WINDOW - 10
+    )
+
+    assert relief.compaction == "refused"
+    assert "no canonical form" in relief.reason
+    assert asked == []
+
+
 def test_compaction_records_both_digests(
     tmp_path: Path, events: list[tuple[str, dict[str, Any]]]
 ) -> None:
     keeper = _keeper(tmp_path)
     messages = _conversation(keeper)
     # The last reply and its tool results are kept, so they are not replaced.
-    replaced = json.dumps(messages[2:-2], ensure_ascii=True, sort_keys=True)
+    from ract.canonical import dumps_jcs
+
+    replaced = dumps_jcs(messages[2:-2])
 
     keeper.compact(messages, lambda _r: _reply(HOSTILE_SUMMARY), WINDOW - 10)
 
     record = [p for k, p in events if k == "context.compacted"][0]
     assert record["outcome"] == "compacted"
-    assert record["original_digest"] == item_key.digest(KEY, replaced.encode("ascii"))
+    assert record["original_digest"] == item_key.digest(KEY, replaced)
     assert record["summary_digest"] == item_key.digest(
         KEY, HOSTILE_SUMMARY.encode("utf-8")
     )
@@ -274,7 +294,7 @@ def test_compaction_records_both_digests(
 
     plain = {
         hashlib.sha256(HOSTILE_SUMMARY.encode("utf-8")).hexdigest(),
-        hashlib.sha256(replaced.encode("ascii")).hexdigest(),
+        hashlib.sha256(replaced).hexdigest(),
     }
     assert not plain & set(map(str, record.values()))
     assert "delete" not in json.dumps(record), "no summary text in the trace"
