@@ -342,8 +342,11 @@ def test_the_body_store_refuses_a_foreign_or_oversized_file(tmp_path: Path) -> N
 
 
 def _kept_bodies() -> list[Path]:
+    # Kept replies (``<event id>.reply.json``) sit beside the bodies.
     root = run_trace.prompts_root()
-    return list(root.glob("*/*.json")) if root.exists() else []
+    if not root.exists():
+        return []
+    return [p for p in root.glob("*/*.json") if not p.name.endswith(".reply.json")]
 
 
 @pytest.mark.parametrize("how", ["flag", "config", "neither"])

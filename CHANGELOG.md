@@ -8,6 +8,39 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Security
+
+- `ract trace verify` walks the whole hash chain from
+  GENESIS on every verify. The `<run>.verify.json` checkpoint
+  is only an extra tail cross-check; it no longer lets a
+  verify re-check only the events after it, so an edit
+  further back (with or without a checkpoint copied back over
+  it) is `TAMPERED` and never `VALID` with exit 0. `--cold`
+  skips the cross-check. `ract verify --run` already walked
+  the whole chain. `trace.incremental_verify_resumed` is no
+  longer emitted; it stays registered.
+
+- Three ship routes run a command a repository chose: a
+  command gate in `ract.ship.yaml`, the `coverage` and
+  `mutation` gates (`coverage_gate.command` and
+  `mutation_gate.command` in `ract.yaml`), and an adapter
+  gate whose definition is the repository's own
+  (`.ract/verifiers/*.yaml`). Each now starts only when
+  `--allow-commands` was given for that `ract ship check` or
+  `ract ship report`, and never while the network is off
+  (`--no-network` or `RACT_NO_NETWORK`), whatever network
+  claim a repository adapter makes. Otherwise the gate is
+  `not_run` with the reason. The coverage and mutation gates
+  used to run their command without `--allow-commands`, and
+  a repository adapter used to run with the network off.
+  Only the value True allows, the default of the ship
+  functions is no, and outside a check, or in a thread the
+  check did not start, nothing starts. Built-in adapters are
+  unchanged. `ract doctor --adapters --allow-commands` follows
+  the same rule for a repository adapter's version probe: it
+  starts the tool only for exactly True and never while the
+  network is off, and the row says so.
+
 ### Added
 
 - Three documents written from real runs: `docs/TRACE.md`
@@ -22,13 +55,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `docs/ux/v07/J12_TRACE_INSPECT_AND_COMPARE.md` (a
   step-by-step walk-through of `ract trace inspect` and
   `ract eval compare` on two runs, with a body changed on
-  purpose). They state, as the code does at this version,
-  that `ract trace inspect` takes the current folder as the
-  repository, that `ract ship report --json --out` writes
-  no copy, and that the `coverage` and `mutation` gates run
-  their `ract.yaml` command once the manifest is trusted,
-  without `--allow-commands` and while the network is off.
-  Their output samples are copied from captures that
+  purpose). Their output samples are copied from captures that
   `python tests/docs/walkthrough_captures.py --write` makes
   against the test server with `COLUMNS=60` and pinned git
   dates, with digests and counts that vary by run made
@@ -49,6 +76,37 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   it scans no file, and also refuses a git `tag`, `merge`
   or `publish`. Tests gain a `slow` marker, and the test
   server gains the `walkthrough_two_runs` scenario.
+- `ract eval replay <run> [--json]` builds a recorded run's
+  completion requests again with the current provider code
+  (from the messages, temperature, output cap, streaming
+  choice and reasoning effort of each kept body, through the
+  matching provider of the current `ract.yaml`, with no wait
+  between retries) and answers each one with the reply the
+  run kept, matched by its request digest made as at record
+  time. Nothing is sent to a model: the provider's HTTP
+  client is replaced by one with no network code and the
+  offline switch is on. The first request not in the
+  recording, a recorded request the current code does not
+  ask, or a reply it reads differently is a divergence named
+  by its request number and step, in RACT's own words and
+  never with a reply's text (exit 1); a run with no kept
+  bodies or replies, a plain digest in a keyed run, a
+  missing item key, a kept file that does not match the
+  trace, a `ract.yaml` whose providers cannot be built, or a
+  trace that cannot be read whole is refused (exit 2). The
+  planner, the steps and the tools do not run. The replay
+  writes a run trace of its own, with start and end events,
+  and prints the `ract eval compare` command for the pair. A
+  run that keeps its request bodies now keeps each reply
+  too, masked as a kept body is, with its HTTP status, the
+  wait its `Retry-After` header asked for, and a keyed digest
+  under the run's item key of the run id, the request event
+  it answers, its status, failure, asked wait and the
+  trace's digest of its text, so none of them can change and
+  the file cannot be moved to another request or run; it is
+  named by the id of the request event it answers. A replay
+  serves the asked wait again and sleeps for none, and reads
+  a stream as the harness does, stopping at its first error.
 - `ract eval compare <run_a> <run_b>` prints two runs side
   by side: tool calls, requests by purpose, tokens in and
   out, gate denials, halt cause, step verdicts,
@@ -149,7 +207,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   part of it was masked or cut. A tree over 256 MiB or 20000
   files is not snapshotted, and the turn says so. The new
   event `checkpoint.created` records each snapshot with counts
-  and paths, never a digest.
+  and paths, never a digest. The snapshot runs beside the
+  turn, so the first model request does not wait for it unless
+  a before-request hook runs, the provider is the internal
+  command, or the repository's stdio MCP servers are started
+  (their tool listing runs before the first request). These wait for it first: a tool that can write or
+  run a command, an MCP tool call, every hook, the internal
+  provider command, the coverage and mutation gates, every
+  write RACT makes into the tree, and the session record,
+  memory arena and project document saved at the end of the
+  turn. The conversation it keeps is read when the turn
+  starts. A turn stopped during the wait writes nothing, and
+  its snapshot stops too. At the prompt, `!` commands,
+  `/review`, `/undo` and `/redo` wait for a stopped turn's
+  snapshot to end.
 - `ract trace anchor <run_id> <file>` checks a run's whole
   hash chain and writes its head to a new file you name: the
   run id, the hash of the last event, the event count, the
@@ -730,6 +801,44 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- `ract ship report --json --out <path>` writes the copy, as
+  the screen form does; the "report copied to" note goes to
+  stderr, so stdout stays one JSON document.
+- `ract trace inspect` finds a run from a subfolder of its
+  repository: the repository is the nearest folder with a
+  `ract.yaml`, as for `ract trace verify`, `ract trace
+  replay` and `ract eval compare`.
+- `ract verify` folds every line, its trace line and closing
+  statement included, `ract trace verify` folds its kept
+  bodies lines, and `ract ship verify` folds its blocking
+  gate message, so each fits 80, 60 and 40 columns; nothing
+  is cut. The gate ids in that message are shown cleaned.
+- `ract run` ends, finished, failed or raised, with two
+  plain lines on stderr naming its run id and the `ract
+  trace inspect` command that reads it, folded to 80, 60 or
+  40 columns, when the run opened its trace; after a second
+  Ctrl-C a third line names `ract trace repair <id> --apply`.
+  `ract run --json` keeps stdout for its one JSON document
+  (it has no field for the trace) and prints the same lines
+  on stderr with the trace's id.
+- Every run that is not inside another run (`ract run`,
+  `ract -p`, `ract run --json` and each interactive session
+  turn) now ends its trace with one end event:
+  `run.completed` with `reason: done` when it finished, or
+  `run.aborted` with the outcome word (`refused`, `budget`,
+  `interrupted`, `failed`) as its cause, so `ract trace
+  inspect` shows the halt and `ract eval compare` no longer
+  shows a finished run as `not finished`. Each invocation
+  has exactly one `run.started`: the compile's, with the
+  suite's fields, when the run executes; one with no fields
+  for a plan or a question (written first), and for a run
+  whose intent compile did not run (written just before its
+  end). A resumed run pairs each end with its start, and
+  `ract trace repair` finds a finished run already coherent.
+  One exception: a session turn started while a turn stopped
+  by a second Ctrl-C is still finishing writes no start or
+  end of its own, and its events go into the stopped turn's
+  trace. Traces written before this still verify.
 - `OtlpExporter` sends only the attributes the file export
   writes, where it used to pass every payload field on as
   recorded, keyed digests and tool arguments included. Its

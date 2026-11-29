@@ -1343,6 +1343,21 @@ class Harness:
         plan_writes = any(
             step.expected_artifact or step.tool_call is not None for step in plan.steps
         )
+        if plan_writes and (self.coverage_gate_enabled or self.mutation_gate_enabled):
+            # The gates run the project's tests, which can change the tree:
+            # the turn's snapshot finishes first.
+            from ract import tree_snapshot
+
+            try:
+                tree_snapshot.wait_for_snapshot()
+            except tree_snapshot.SnapshotWaitStopped as exc:
+                return Rooted(
+                    value=None,
+                    assumption="The turn is still running.",
+                    confidence=0.0,
+                    provenance=["harness.run"],
+                    error=str(exc),
+                )
         if plan_writes and self.coverage_gate_enabled and self.project_dir is not None:
             cg_result = coverage_gate(
                 self.project_dir,

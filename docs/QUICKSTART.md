@@ -381,6 +381,8 @@ A trace keeps digests, not the text of the prompts. To keep each request body as
 ract trace inspect <run_id>
 ```
 
+`ract run` ends, whether the run finished, failed or raised, with two lines on stderr: `run id: <run_id>` and the `ract trace inspect <run_id>` command that reads it. A run refused before its trace was opened prints neither. After a second Ctrl-C it also prints `ract trace repair <run_id> --apply`, which closes a trace the stop left open. `ract run --json` keeps stdout for its one JSON document and prints the same lines on stderr, with the trace's 32-character id.
+
 A run that has no end event says so: the halt cause is shown as not recorded. To see what the model was sent for one request, add `--model-view`, which takes a step number, or `STEP.N` for request N of that step (request 1 by default):
 
 ```bash
@@ -401,6 +403,16 @@ Tool calls count every call asked for, a refused one and one that ran without th
 
 It exits 1 when either run fails a check, and names that run. A tool that ran without the tool gate fails the replay checklist's gate check. An unavailable check (nothing to check, such as a run with no retrieval) is never counted as a pass and never makes it exit 1. A run that cannot be read is refused with exit 2. Add `--json` to print one JSON document instead.
 
+## Replay a run without a model
+
+A run recorded with `--keep-prompts` (or `keep_prompts: true` under `trace:`) keeps each request body and each reply. `ract eval replay` builds that run's model requests again with the current provider code and the providers in your current `ract.yaml`, and answers each one from the recording, matched by its request digest. Nothing is sent to a model, and the offline switch is on while it runs.
+
+```bash
+ract eval replay <run_id>
+```
+
+It covers the provider side of a request: how the payload is built, the output cap, the reasoning effort, the secret scan and the reply parsing. The planner, the steps and the tools do not run, so no tool is called and nothing is approved. The first request that is not in the recording is a divergence: the screen names its request number and step, and it exits 1. A recorded request the current code no longer makes (a retry it skips, a request it refuses before sending, a provider no longer in `ract.yaml`) is a divergence too, and so is a reply the current code reads differently. A run that kept no bodies or replies, whose project item key is missing, or whose kept files no longer match the trace, is refused with exit 2, as is a `ract.yaml` whose providers cannot be built. The replay writes a run trace of its own, keeps a copy of the bodies and replies under its run id, and prints the `ract eval compare` command that reads the two side by side. Add `--json` to print one JSON document instead.
+
 ## Check your project before you ship
 
 `ract ship` runs the gates listed in `ract.ship.yaml` at the project root.
@@ -413,7 +425,7 @@ ract ship verify
 
 - `ract ship check` runs the gates and prints one line per gate. It ends with `result: pass (exit 0)` or `result: fail (exit 1)`. An invalid, missing or untrusted manifest exits 2. A gate that could not run says `not_run`, and that is never a pass.
 - The manifest must be trusted first: run `ract trust`, or pass `--trust-project` for one run. Changing `ract.ship.yaml` makes the repository untrusted again until you run `ract trust`.
-- A gate that runs a command from the manifest needs `--allow-commands`. Without it that gate says `not_run`.
+- A gate that runs a command from the repository's configuration needs `--allow-commands`: a command gate in the manifest, the coverage and mutation gates, which run `coverage_gate.command` and `mutation_gate.command` from `ract.yaml`, and an adapter gate whose definition is the repository's own (`.ract/verifiers/`). Without it that gate says `not_run`. With the network off (`--no-network` or `RACT_NO_NETWORK`) these gates say `not_run` too.
 - `ract ship report` writes a report with the commit, the gate results and a digest, into the state folder, and also to the path you give with `--out`. The report is unsigned.
 - `ract ship approve` records your approval at a terminal, and it is refused when there is no terminal. With the operator's key set up, the approval is signed. Without the key it is a note, and a note is not proof.
 - `ract ship verify` checks the report against its commit. With `--require-approval` it exits 3 unless a signed approval of the report exists and verifies. A changed or stale report, a dirty tree or a blocking gate that did not pass exits 1 before that check is made.

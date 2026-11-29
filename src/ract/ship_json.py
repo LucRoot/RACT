@@ -23,7 +23,7 @@ def check_json(
     *,
     trust_project: bool = False,
     out: TextIO | None = None,
-    allow_commands: bool = True,
+    allow_commands: bool = False,
     allow_network: tuple[str, ...] = (),
 ) -> int:
     """The output is exactly one JSON document: anything a gate prints on its

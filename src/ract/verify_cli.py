@@ -93,23 +93,39 @@ class VerifyReport:
     trace_failed: bool = False
     could_not_check: list[str] = field(default_factory=list)
 
-    def render(self) -> str:
+    def render(self, width: int | None = None) -> str:
+        """The screen, every line folded to *width* (default the terminal's,
+        held between 40 and 80 columns); nothing is cut."""
+        from ract.cell_wrap import wrap_cells  # noqa: PLC0415
+        from ract.trace.inspect import screen_width  # noqa: PLC0415
+
+        width = screen_width(width)
         lines: list[str] = ["ract verify"]
+
+        def add(text: str, first: str = "", rest: str = "  ") -> None:
+            lines.extend(
+                wrap_cells(text, width, initial_indent=first, subsequent_indent=rest)
+            )
+
         if self.range_expr:
-            lines.append(f"range: {self.range_expr}")
+            add(f"range: {_shown(self.range_expr)}")
         if self.run_id:
-            lines.append(f"run: {self.run_id}")
+            add(f"run: {_shown(self.run_id)}")
         if self.files:
             lines.append("files:")
             for fv in self.files:
-                lines.append(f"  {fv.status} {_shown(fv.path)}: {_shown(fv.verdict)}")
+                add(
+                    f"{fv.status} {_shown(fv.path)}: {_shown(fv.verdict)}",
+                    "  ",
+                    "    ",
+                )
         if self.trace_line:
-            lines.append(f"trace: {_shown(self.trace_line)}")
+            add(f"trace: {_shown(self.trace_line)}")
         if self.could_not_check:
             lines.append("could not check:")
             for item in self.could_not_check:
-                lines.append(f"  {_shown(item)}")
-        lines.append(CLOSE_STATEMENT)
+                add(_shown(item), "  ", "    ")
+        add(CLOSE_STATEMENT, rest="")
         return "\n".join(lines)
 
     def exit_code(self, *, strict: bool, checked_anything: bool) -> int:

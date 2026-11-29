@@ -110,6 +110,22 @@ Every kind's payload is a JSON dict; keys with no value are omitted.
 Emitted by `IntentCompiler.compile` after the frozen `AcceptanceSuite`
 is built.
 
+Every run that is not inside another run writes exactly one
+`run.started` and one end event per invocation: `ract run`, `ract -p`,
+`ract run --json` and each turn of an interactive session (all go
+through `run_ract`), so a resumed run, which appends to the same trace,
+pairs each end with its own start. A run that executes compiles its
+intent, and that compile writes the start with the fields below. A plan
+(`--dry-run`) or a question (`--ask`) compiles nothing and writes a start
+with no fields first. When the intent compile does not run (signing is
+off, there is no executor, or the run stopped before the compile), the
+start with no fields is written just before the end event. A run inside
+a `--loop` run writes neither its own start nor its own end.
+
+One exception: a session turn started while a turn stopped by a second
+Ctrl-C is still finishing writes no start and no end of its own; its
+events are written into the stopped turn's trace.
+
 Fields:
 
 - `intent_id` (string, hex UUID), the suite's intent id.
@@ -139,12 +155,35 @@ Emitted at run close when the acceptance gate is satisfied.
 Fields: `final_decision` (string), `duration_ns` (int), `event_count`
 (int).
 
+A run that is not inside another run (see `run.started`) emits it at
+the end when it finished, with `final_decision` and `reason` both `done`, `duration_ns`
+and `event_count` (the events before it). The loop's T8 and T9 halts
+emit it with their `reason`.
+
+A replay (`ract eval replay`) writes these two kinds into its own trace:
+`run.started` with `reason` (`"replay"`) and `run_id` (the recorded run's
+id), and, when the replay's trace has not failed, `run.completed` with
+the outcome in its `final_decision` and `reason`, with or without a
+divergence (a replay never writes `run.aborted`). Its fields:
+`reason` (`"replay: no divergence"` or `"replay: divergence"`, the halt
+cause `ract eval compare` shows), `run_id`, `final_decision`
+(`"no divergence"` or `"divergence"`), `duration_ns` and `event_count`.
+
 #### `run.aborted`
 
 Emitted at run close when the loop halts before the gate is satisfied.
 
 Fields: `termination_cause` (string; one of `TerminationCause` names),
 `reason` (string), `duration_ns` (int).
+
+A run that is not inside another run and did not finish emits it at the
+end with `termination_cause` and `reason` both the outcome word a session
+turn gives: `refused`, `budget`, `interrupted` or `failed`. The error
+text is not recorded. A run stopped at once by a second Ctrl-C may end
+before this is written; `ract run` then prints the `ract trace repair
+<run_id> --apply` command, which closes the run's open `run.started`
+(a plan or a question has one from its first event; a run that executes
+has one once its intent is compiled).
 
 ### Step transactions (module_02)
 
@@ -557,8 +596,10 @@ size of the return value); on failure: `exception` (string;
 Emitted by `ToolInvocationGate._refuse` when any of the four
 gates rejects a call. Fields: `run_id` (string, hex), `tool_id`
 (string), `gate` (string; one of `manifest` / `registry` /
-`args` / `budget`), `reason` (string; short human-readable
-diagnostic), `details` (dict; gate-specific structured payload
+`args` / `budget`, or `snapshot` for an MCP tool whose turn was
+stopped while it waited for the turn's snapshot of the tree,
+before it used any budget), `reason` (string; short
+human-readable diagnostic), `details` (dict; gate-specific structured payload
 carrying e.g. the missing schema field name for `args`, the
 ceiling / used counts for `budget`, or the declared-set diff for
 `manifest` / `registry`).
@@ -1282,12 +1323,34 @@ counts are null, never zero)), `response_digest` (hex; the keyed digest,
 under the key of its request, of the response body bytes as the HTTP
 client hands them over: after it removes a `gzip` or `deflate` transfer
 encoding, so the digest covers the decoded reply, not the compressed bytes
-on the wire), `response_digest_alg`. Nothing checks a response digest
-against a reply: no reply body is kept.
+on the wire), `response_digest_alg`. A run that keeps its request bodies
+keeps each reply too, in the same body store folder, as
+`<request event id>.reply.json` (schema `ract.reply_body/1`: the reply
+text, masked by the redactor as a kept body is, whether it was masked,
+the HTTP status, null when no reply came, the name of the exception
+that ended the attempt, or null, `retry_after`, the seconds the reply's
+`Retry-After` header asked for, or null, `omitted`, `over_cap` when the
+reply was over the 1 MiB cap and its text is not kept, else null, and
+`mac`, the keyed digest under the run's item key of the canonical JSON of
+the run id, the id of the `model.request` event the reply answers, the
+status, the failure, `retry_after`, `omitted` and this
+`response_digest`). The file is named by the id of the `model.request`
+event it answers, never by a digest. No event changes: `ract eval replay`
+uses a kept reply only when its `mac` holds and its text digests to this
+`response_digest`, so a reply masked when kept, one whose text, status,
+failure or asked wait changed since, and one moved to another request or
+copied to another run, are refused; so is one whose status disagrees
+with this `finish_reason` (a failure, no reply or a status of 400 or more
+is recorded as `error`). A replay serves a kept `retry_after` as the
+reply's `Retry-After` header and waits for nothing: a wait at or under
+the retry cap is retried at once and one over it stops the retries, as
+it did when recorded.
 
-In this build `ract eval` makes no model request of its own, so an eval run
-records no `model.*` events and keeps no bodies; ADR-0051 D4's "always on in
-`ract eval`" has no code to apply to yet.
+`ract eval compare` makes no model request. `ract eval replay` makes
+none either: it builds a recorded run's requests again with the current
+provider code and answers them from the recording, in a run trace of its
+own that always keeps its bodies and replies; its `model.*` events are
+recorded as a live run's are.
 
 ```json
 {
@@ -1312,12 +1375,15 @@ itself is in the command record, not here).
 The tool gate (`run_tool` in `src/ract/tools/__init__.py`) also writes one
 for each call it decides on, before the tool runs: an allow just before the
 run, or a deny when plan mode refuses the call (V7-R20), a tier-3 call
-has no grant in its step or a tier-2 call has no yes from the operator. A
-call refused for its name, its arguments or by the tool's own prepare
-writes none. Its `layer` is `tool_gate` (the tool's tier decided),
-`plan_mode` (plan mode denied it), `operator` (the operator answered a
-tier-2 question) or `none` (nobody could answer); its `rule` is `tier 0`
-to `tier 3`, `plan mode`, or `tier-2 approval`; its `argv_digest` is
+has no grant in its step, a tier-2 call has no yes from the operator, or
+the turn was stopped while a call that can write or run a command waited
+for the turn's snapshot of the tree. A call refused for its name, its
+arguments or by the tool's own prepare writes none. Its `layer` is
+`tool_gate` (the tool's tier decided), `plan_mode` (plan mode denied it),
+`operator` (the operator answered a tier-2 question), `harness` (the turn
+was stopped during the snapshot wait) or `none` (nobody could answer);
+its `rule` is `tier 0` to `tier 3`, `plan mode`, `tier-2 approval` or
+`snapshot`; its `argv_digest` is
 empty, and it adds `tool` (string,
 the tool's name), `tier` (string, `T0` to `T3`, the call's tier after the
 paths it touches raised it), `args_bytes` (int, the byte length of the
@@ -1708,11 +1774,11 @@ of the partial bytes.
 
 ### `trace.incremental_verify_resumed`
 
-Emitted by `ract.trace.verify._emit_incremental_resumed_event` when
-`verify_trace` takes the warm path (sidecar valid, header check passed,
-tail spot-check passed) and is about to replay only the delta past
-`last_verified_offset`. The load-bearing signal that the warm-verify fast
-path is doing work rather than silently cold-verifying.
+Not emitted in this version: `verify_trace` walks the whole chain from
+GENESIS on every verify and never replays only the delta past a
+checkpoint, so a verify says VALID only for events it re-checked. The
+kind stays registered, so a log that holds it keeps verifying. Older
+versions emitted it when a verify resumed past `last_verified_offset`.
 
 Payload: `run_id` (string, hex), `last_offset` (int),
 `file_size` (int), `new_bytes` (int; `file_size - last_offset`, floored
@@ -1726,7 +1792,9 @@ every verify pass, cold and warm, regardless of status. The
 an auditor sees the refuse-then-cold sequence in the log.
 
 Payload: `run_id` (string, hex; empty when not warm-known), `mode`
-(string; one of `cold` / `warm` / `spot_check_refused`), `status` (string;
+(string; one of `cold` / `warm` / `spot_check_refused`; `warm` means a
+checkpoint was present and passed its tail cross-check, and the whole
+chain was still walked), `status` (string;
 one of `VALID` / `INVALID` / `TORN_TAIL` / `TAMPERED`),
 `events_verified` (int), `events_torn` (int), `events_tampered` (int),
 `verified_offset` (int).

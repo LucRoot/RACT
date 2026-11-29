@@ -34,6 +34,13 @@ def plain_mode() -> bool:
     return _PLAIN or os.environ.get("TERM", "") == "dumb"
 
 
+def verdict_word(word: str, ok: bool) -> str:
+    """``word`` in green when ``ok``, otherwise red, for a screen that has
+    already decided colour is on. The escape codes live here, with the
+    console, so no other module writes them."""
+    return ("\x1b[32m" if ok else "\x1b[31m") + word + "\x1b[0m"
+
+
 def _reconfigure_utf8() -> None:
     """Force stdout/stderr to UTF-8 so branded Unicode renders everywhere.
 

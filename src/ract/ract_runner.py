@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import functools
 import sys
+import time
 from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
@@ -148,6 +149,18 @@ def _resume_intent(
     augmented = "\n".join(summary_parts)
     augmented += f"\n\nContinue with original intent: {prior_intent}"
     return augmented, prior_plan
+
+
+def _snapshot_finished() -> bool:
+    """Wait for the turn's snapshot before the session record, memory arena or
+    project document is saved; False when the turn was stopped during the wait."""
+    from ract import tree_snapshot
+
+    try:
+        tree_snapshot.wait_for_snapshot()
+    except tree_snapshot.SnapshotWaitStopped:
+        return False
+    return True
 
 
 def _note(line: str) -> None:
@@ -501,9 +514,39 @@ def run_ract(
                 Path(config_path).resolve().parent,
                 _trace_run_id(kwargs.get("run_id")),
                 keep_prompts=keep_prompts,
-            ),
+            ) as writer,
         ):
-            return _trusted_run(config_path, intent, **kwargs)
+            started_ns = time.monotonic_ns()
+            begin = _event_count(writer)
+            if not nested:
+                _TRACE_OPENS[0] += 1
+                trace_id = getattr(writer, "run_id", None)
+                if isinstance(trace_id, bytes):
+                    _LAST_TRACE_ID[:] = [trace_id.hex()]
+                # Each invocation has exactly one run.started, so a resumed run
+                # (which appends to the same trace) pairs each end with its start.
+                # A run that executes compiles its intent, and the compile writes
+                # the start with the suite's fields; a plan or a question compiles
+                # nothing, so its start is written here, first.
+                if kwargs.get("dry_run") or kwargs.get("ask"):
+                    _record_run_start(writer)
+            try:
+                result = _trusted_run(config_path, intent, **kwargs)
+            except run_trace.TraceUnavailable:
+                raise
+            except BaseException as exc:
+                if not nested:
+                    word = (
+                        "interrupted"
+                        if isinstance(exc, KeyboardInterrupt)
+                        else "failed"
+                    )
+                    _record_run_end(writer, started_ns, word, begin)
+                raise
+            if not nested:
+                # A loop iteration's end is the loop's to record.
+                _record_run_end(writer, started_ns, _end_word(result), begin)
+            return result
     except run_trace.TraceUnavailable as exc:
         if nested:
             raise
@@ -514,6 +557,127 @@ def run_ract(
             provenance=["ract_runner.run_ract", "trace.run_trace"],
             error=f"Run stopped: {exc}",
         )
+
+
+_LAST_TRACE_ID: list[str] = []
+# How many runs (not inside another run) opened their trace in this process.
+_TRACE_OPENS: list[int] = [0]
+
+
+def trace_opens() -> int:
+    """How many runs not inside another run opened their trace in this process.
+
+    A caller compares the count before and after a run to tell whether that
+    run opened its trace at all (a run refused before it opened none).
+    """
+    return _TRACE_OPENS[0]
+
+
+def last_trace_id() -> str | None:
+    """The 32-hex id of the trace the last run in this process opened, or None.
+
+    A caller that did not name the run (``ract run --json``) reads it to say
+    which trace to inspect.
+    """
+    return _LAST_TRACE_ID[0] if _LAST_TRACE_ID else None
+
+
+def _end_word(result: Rooted[Any]) -> str:
+    """The outcome word of a finished single run, as a session turn words it.
+
+    ``done`` for a run that finished, else ``refused``, ``budget``,
+    ``interrupted`` or ``failed`` from the run's error, by the same table
+    the turn path and the exit codes use.
+    """
+    if result.is_ok():
+        return "done"
+    from ract import plan_gate  # noqa: PLC0415
+    from ract.session_turn import exit_code_for  # noqa: PLC0415
+
+    error = result.error or ""
+    if error.startswith(plan_gate.CANCELLED):
+        return "refused"
+    if "stopped: this run reached" in error or error.startswith(
+        "stopped: this run used"
+    ):
+        return "budget"
+    code = exit_code_for(error)
+    if code == 3:
+        return "refused"
+    if code == 5:
+        return "interrupted"
+    return "failed"
+
+
+def _event_count(writer: Any) -> int:
+    """How many events the writer's chain holds now (0 when it keeps none)."""
+    events = getattr(getattr(writer, "chain", None), "events", None)
+    return len(events) if isinstance(events, list) else 0
+
+
+def _started_since(writer: Any, begin: int) -> bool:
+    """True when a ``run.started`` was written after the first *begin* events."""
+    events = getattr(getattr(writer, "chain", None), "events", None)
+    if not isinstance(events, list):
+        return False
+    return any(str(event.kind) == "run.started" for event in events[begin:])
+
+
+def _record_run_start(writer: Any) -> None:
+    """Write the invocation's ``run.started`` with no field (no suite was
+    compiled), so its end event has a start to close, as a loop pass has."""
+    from ract.trace import sink  # noqa: PLC0415
+    from ract.trace.run_trace import TraceWriteError  # noqa: PLC0415
+
+    if getattr(writer, "failure", None) is not None:
+        return
+    try:
+        sink.emit("run.started", {})
+    except TraceWriteError:
+        return  # the writer kept the failure; require_trace stops the run
+
+
+def _record_run_end(writer: Any, started_ns: int, word: str, begin: int) -> None:
+    """Write the run's one end event: ``run.completed`` when it finished,
+    ``run.aborted`` otherwise, with the outcome word as its cause.
+
+    When this invocation wrote no ``run.started`` (it stopped before its
+    intent was compiled), a start with no field is written first, so the
+    invocation still has exactly one start and one end.
+
+    A trace that has already failed gets nothing more; its close stops the
+    run with the failure (ADR-0051 D6). The payload holds the word and
+    counts, never the error text.
+    """
+    from ract.trace import sink  # noqa: PLC0415
+    from ract.trace.run_trace import TraceWriteError  # noqa: PLC0415
+
+    if getattr(writer, "failure", None) is not None:
+        return
+    if not _started_since(writer, begin):
+        _record_run_start(writer)
+        if getattr(writer, "failure", None) is not None:
+            return
+    duration_ns = max(time.monotonic_ns() - started_ns, 0)
+    try:
+        if word == "done":
+            chain = getattr(writer, "chain", None)
+            events = getattr(chain, "events", None)
+            payload: dict[str, Any] = {
+                "final_decision": "done",
+                "reason": "done",
+                "duration_ns": duration_ns,
+            }
+            if isinstance(events, list):
+                payload["event_count"] = len(events)
+            sink.emit("run.completed", payload)
+        else:
+            sink.emit(
+                "run.aborted",
+                {"termination_cause": word, "reason": word, "duration_ns": duration_ns},
+            )
+    except TraceWriteError:
+        return  # the writer kept the failure; the trace's close reports it
 
 
 def _current_trace_run_id() -> str | None:
@@ -566,33 +730,39 @@ def _trusted_run(
     # The whole tree before a turn that can write, so /rewind can put back
     # what a shell command changed too (a plan or a question writes nothing; a
     # rollback writes, so it is snapshotted). The iterations of a --loop run
-    # share its trace writer, and only the first one is snapshotted.
+    # share its trace writer, and only the first one is snapshotted. It runs
+    # beside the turn, so the first model request is not delayed; every write
+    # waits for it (tree_snapshot.wait_for_snapshot), and it is joined here
+    # when the turn ends.
     from ract import tree_snapshot
     from ract.trace import sink as _trace_sink
 
-    tree_snapshot.before_turn(
+    snapshot = tree_snapshot.start_before_turn(
         root,
         intent,
         session_id=kwargs.get("session_id"),
         can_write=not (kwargs.get("dry_run") or kwargs.get("ask")),
         run=_trace_sink.current_writer(),
     )
-    # Previous versions of the files this turn replaces (S-026). A session
-    # turn binds its own and reports it in the turn summary instead.
-    with undo_backup.turn(
-        root, announce=lambda line: print(f"note: {line}", flush=True)
-    ):
-        if turn_context.extensions_off():
-            return _run_ract(config_path, intent, **kwargs)
-        interactive = sys.stdin.isatty() and sys.stderr.isatty()
-        config_file = Path(config_path).resolve()
-        if trust.decide(root, interactive=interactive, config_path=config_file):
-            from ract.security.sandbox_env import trusted_repository_allowlist
-
-            with trusted_repository_allowlist(root, config_file):
+    try:
+        # Previous versions of the files this turn replaces (S-026). A session
+        # turn binds its own and reports it in the turn summary instead.
+        with undo_backup.turn(
+            root, announce=lambda line: print(f"note: {line}", flush=True)
+        ):
+            if turn_context.extensions_off():
                 return _run_ract(config_path, intent, **kwargs)
-        with turn_context.repository_extensions_off():
-            return _run_ract(config_path, intent, **kwargs)
+            interactive = sys.stdin.isatty() and sys.stderr.isatty()
+            config_file = Path(config_path).resolve()
+            if trust.decide(root, interactive=interactive, config_path=config_file):
+                from ract.security.sandbox_env import trusted_repository_allowlist
+
+                with trusted_repository_allowlist(root, config_file):
+                    return _run_ract(config_path, intent, **kwargs)
+            with turn_context.repository_extensions_off():
+                return _run_ract(config_path, intent, **kwargs)
+    finally:
+        tree_snapshot.finish_turn_snapshot(snapshot)
 
 
 def _run_ract(
@@ -733,6 +903,19 @@ def _run_ract(
 
     if rollback:
         assert session_id is not None  # guarded by the rollback check above
+        from ract import tree_snapshot
+
+        # The rollback writes files: the turn snapshot finishes first.
+        try:
+            tree_snapshot.wait_for_snapshot()
+        except tree_snapshot.SnapshotWaitStopped as exc:
+            return Rooted(
+                value=None,
+                assumption="The turn is still running.",
+                confidence=0.0,
+                provenance=["ract_runner.run_ract"],
+                error=str(exc),
+            )
         try:
             restored, missing = rollback_engine.restore(session_id)
         except SnapshotNotFoundError as exc:
@@ -890,7 +1073,7 @@ def _run_ract(
             harness.planner.plan(planning_intent).with_step("ract_runner.dry_run"),
         )
         with turn_context.persisting() as allowed:
-            if not allowed:
+            if not allowed or not _snapshot_finished():
                 return result  # an interrupted turn leaves no history (see below)
             if result.is_ok() and project_doc_obj is not None:
                 plan = result.unwrap()
@@ -1075,7 +1258,7 @@ def _run_ract(
     # document (G-027). The check runs under the session's write lock, so
     # it cannot race the next turn's write (G-029).
     with turn_context.persisting() as allowed:
-        if not allowed:
+        if not allowed or not _snapshot_finished():
             return result
         if result.is_ok() and project_doc_obj is not None:
             value = result.unwrap()
@@ -1093,7 +1276,7 @@ def _run_ract(
             return second
 
     with turn_context.persisting() as allowed:
-        if not allowed:
+        if not allowed or not _snapshot_finished():
             return result
         if memory_arena is not None:
             assert session_id is not None

@@ -98,8 +98,6 @@ _CALL_KINDS = frozenset(
 )
 _DENIAL_KINDS = frozenset({"tool.invocation.refused", "tool.refused", "sandbox.denied"})
 
-_GREEN, _RED, _RESET = "\x1b[32m", "\x1b[31m", "\x1b[0m"
-
 SAME_TRACE_NOTE = "both arguments are the same trace"
 NOT_FINISHED_NOTE = (
     "not finished (no end event). A trace cut short by whole lines reads the "
@@ -315,8 +313,10 @@ def _note_lines(line: CheckLine, width: int) -> list[str]:
 def _paint(line: str, prefix: str, word: str, colour: bool) -> str:
     if not colour or not line.startswith(prefix + word):
         return line
-    paint = _GREEN if word == "pass" else _RED
-    return prefix + paint + word + _RESET + line[len(prefix) + len(word) :]
+    from ract.tui import verdict_word  # noqa: PLC0415
+
+    painted = verdict_word(word, word == "pass")
+    return prefix + painted + line[len(prefix) + len(word) :]
 
 
 def _result_line(sides: list[Side], width: int) -> list[str]:
@@ -524,7 +524,9 @@ def eval_command(argv: list[str]) -> int:
         prog="ract eval",
         description=(
             "Work with recorded runs. compare shows two runs side by side and "
-            "their replay checklists; it does not change the runs it reads."
+            "their replay checklists; it does not change the runs it reads. "
+            "replay builds a recorded run's model requests again with the "
+            "current code and answers them from the recording."
         ),
     )
     subparsers = parser.add_subparsers(dest="verb", required=True)
@@ -553,9 +555,40 @@ def eval_command(argv: list[str]) -> int:
         dest="json_output",
         help="print one JSON document (schema ract.eval.compare/1) instead of the screen",
     )
+    replay = subparsers.add_parser(
+        "replay",
+        help=(
+            "Build a recorded run's model requests again with the current "
+            "provider code and answer each from the recording, matched by its "
+            "request digest; exit 1 on the first request not in the recording."
+        ),
+        description=(
+            "Build each recorded completion request again with the current "
+            "provider code (from its kept messages, through the matching "
+            "provider of the current ract.yaml), match it by its request "
+            "digest and answer it with its kept reply. The planner, the steps "
+            "and the tools do not run. Nothing is sent to a model and the "
+            "offline switch is on. The replay writes a run trace of its own, "
+            "so ract eval compare reads the pair. The run must have kept its "
+            "request bodies and replies (--keep-prompts). Exit 0 when the "
+            "replay finishes with no divergence, 1 on a divergence, 2 when the "
+            "run cannot be replayed."
+        ),
+    )
+    replay.add_argument("run", metavar="RUN")
+    replay.add_argument(
+        "--json",
+        action="store_true",
+        dest="json_output",
+        help="print one JSON document (schema ract.eval.replay/1) instead of the screen",
+    )
     parsed = parser.parse_args(argv)
     if parsed.verb == "compare":
         return run_compare(parsed.run_a, parsed.run_b, json_output=parsed.json_output)
+    if parsed.verb == "replay":
+        from ract.trace.replay_run import run_replay  # noqa: PLC0415
+
+        return run_replay(parsed.run, json_output=parsed.json_output)
     return 2  # pragma: no cover -- argparse enforces
 
 

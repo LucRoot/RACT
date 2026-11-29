@@ -533,7 +533,9 @@ def test_ship_check_uses_a_trusted_repository_adapter(
     _repo_adapter(root)
     _fake_tool(tmp_path, monkeypatch, _results())
     out = io.StringIO()
-    assert check_project(root, trust_project=True, out=out) == 0, out.getvalue()
+    assert check_project(root, trust_project=True, out=out, allow_commands=True) == 0, (
+        out.getvalue()
+    )
 
 
 def test_run_check_without_adapters_knows_only_the_built_in_ones(

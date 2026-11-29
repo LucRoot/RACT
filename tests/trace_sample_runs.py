@@ -244,8 +244,15 @@ def _change_kept_body(run_hex: str, digest: str) -> None:
 
 
 def kept_body_files(run_id_hex: str = RUN_ID) -> list[Path]:
-    """The kept body files of a run in the user state folder (for tamper tests)."""
+    """The kept request body files of a run in the user state folder (for tamper tests).
+
+    Kept replies (``<event id>.reply.json``) sit beside them and are not listed.
+    """
     from ract.trace.run_trace import prompts_root  # noqa: PLC0415
 
     folder = prompts_root() / run_id_hex
-    return sorted(folder.glob("*.json")) if folder.is_dir() else []
+    if not folder.is_dir():
+        return []
+    return sorted(
+        p for p in folder.glob("*.json") if not p.name.endswith(".reply.json")
+    )
