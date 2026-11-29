@@ -149,7 +149,7 @@ KEY_HELP = {
         "inside an enforcing sandbox whose self-test passed; routes with no sandboxed path "
         "(the loop's test run and its lint and type check, the coverage and mutation gates, "
         "the command and adapter gates of `ract ship`, `ract --self-test`) do not run; and "
-        "tool writes to the agent instruction files are refused"
+        "tool writes to the agent instruction files and the prompts folder are refused"
     ),
     (
         USER_FILE,

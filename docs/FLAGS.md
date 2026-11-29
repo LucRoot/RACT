@@ -191,7 +191,7 @@ Other `ract.yaml` keys are not listed here.
 | `max_mode` | user config.yaml | `allowlist` (the default) or `ask`: a ceiling on the session mode |
 | `operator_key` | user config.yaml | the operator key's public half, pinned by `ract policy keygen` |
 | `release.require_approval` | user config.yaml | `true` or `false` (the default): true makes `ract release` require an approval |
-| `sandbox.strict` | user config.yaml | `true` or `false` (the default), written plain: true runs a tier-3 command only inside an enforcing sandbox whose self-test passed; routes with no sandboxed path (the loop's test run and its lint and type check, the coverage and mutation gates, the command and adapter gates of `ract ship`, `ract --self-test`) do not run; and tool writes to the agent instruction files are refused |
+| `sandbox.strict` | user config.yaml | `true` or `false` (the default), written plain: true runs a tier-3 command only inside an enforcing sandbox whose self-test passed; routes with no sandboxed path (the loop's test run and its lint and type check, the coverage and mutation gates, the command and adapter gates of `ract ship`, `ract --self-test`) do not run; and tool writes to the agent instruction files and the prompts folder are refused |
 | `tier3` | user config.yaml | `enabled` (the default) or `disabled`: disabled refuses tier 3 in every project |
 | `advisory_reviewer.enabled` | ract.yaml | `true` turns the advisory reviewer on; `false` or absent (the default): off |
 | `advisory_reviewer.local_model` | ract.yaml | `true` lets a slot on this machine review; `false` (the default) does not |
