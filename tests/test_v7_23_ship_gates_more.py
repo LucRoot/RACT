@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from ract.ship_check import builtin_ids, run_check
+from ract.ship_check import builtin_ids, commands_allowed, run_check
 from ract.ship_gates import GATES, provenance, secrets, trust_inventory, unverified
 from ract.ship_manifest import MANIFEST_NAME, Gate, Manifest, load_manifest
 
@@ -196,7 +196,8 @@ def test_coverage_gate_runs_the_configured_command(tmp_path: Path) -> None:
             )
         },
     )
-    outcome = GATES["coverage"](root)
+    with commands_allowed(True):
+        outcome = GATES["coverage"](root)
     assert outcome.word == "pass"
 
 
@@ -211,7 +212,8 @@ def test_a_failing_configured_command_fails_its_gate(tmp_path: Path) -> None:
             )
         },
     )
-    outcome = GATES["coverage"](root)
+    with commands_allowed(True):
+        outcome = GATES["coverage"](root)
     assert outcome.word == "fail"
     assert "exited 3" in outcome.note
 
@@ -313,7 +315,7 @@ def test_a_command_gate_runs_argv_and_passes(tmp_path: Path) -> None:
     subprocess.run(["git", "add", "-A"], cwd=root, check=True)
     manifest = load_manifest(root, builtin_ids())
     assert manifest is not None
-    result = run_check(root, manifest)
+    result = run_check(root, manifest, allow_commands=True)
     assert result.exit_code == 0
     assert result.results[0].word == "pass"
 
@@ -327,8 +329,9 @@ def test_a_failing_command_gate_fails_the_check(tmp_path: Path) -> None:
     subprocess.run(["git", "add", "-A"], cwd=root, check=True)
     manifest = load_manifest(root, builtin_ids())
     assert manifest is not None
-    result = run_check(root, manifest)
+    result = run_check(root, manifest, allow_commands=True)
     assert result.exit_code == 1
+    assert result.results[0].word == "fail", result.results[0].note
 
 
 def test_the_command_gate_environment_is_scrubbed(tmp_path: Path) -> None:
@@ -347,7 +350,7 @@ def test_the_command_gate_environment_is_scrubbed(tmp_path: Path) -> None:
     subprocess.run(["git", "add", "-A"], cwd=root, check=True)
     manifest = load_manifest(root, builtin_ids())
     assert manifest is not None
-    result = run_check(root, manifest)
+    result = run_check(root, manifest, allow_commands=True)
     gate = result.results[0]
     assert gate.word == "pass"
     assert "absent" in gate.note

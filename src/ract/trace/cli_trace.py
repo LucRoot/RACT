@@ -66,6 +66,13 @@ def print_machine(data: Any) -> None:
         raise SystemExit(2) from exc
 
 
+def _repository_here() -> Path:
+    """The repository a trace verb runs in: the current folder or the nearest
+    one above it with a ract.yaml (the current folder when there is none)."""
+    here = Path.cwd().resolve()
+    return next((p for p in (here, *here.parents) if (p / "ract.yaml").is_file()), here)
+
+
 def _run_events_path(runs_root: Path, run_id: str) -> Path:
     """Return the event-log path for ``run_id``: a run id under ``runs_root``, a run's
     folder, or the events file itself (B-220: a path was refused with rc 2 or 3)."""
@@ -74,10 +81,8 @@ def _run_events_path(runs_root: Path, run_id: str) -> Path:
     # current folder or the nearest one above it with a ract.yaml.
     from ract.trace.run_trace import TraceRefused, locate_trace  # noqa: PLC0415
 
-    here = Path.cwd().resolve()
-    repo = next((p for p in (here, *here.parents) if (p / "ract.yaml").is_file()), here)
     try:
-        found = locate_trace(repo, run_id, runs_root, allow_path=True)
+        found = locate_trace(_repository_here(), run_id, runs_root, allow_path=True)
     except (TraceRefused, OSError) as exc:
         print(f"[ract] trace refused: {exc}", file=sys.stderr)
         raise SystemExit(2) from exc
@@ -236,6 +241,24 @@ def cmd_replay(args: argparse.Namespace) -> int:
 
 
 _CHECK_INDENT = " " * 14  # "  " plus the result word padded to 11, plus a space
+
+
+def _print_kept_bodies(
+    problems: list[str], not_checked: list[str], columns: int | None = None
+) -> None:
+    """The kept-body lines of ``ract trace verify``, folded to the screen."""
+    from ract.trace.inspect import _wrap, screen_width  # noqa: PLC0415
+
+    width = screen_width(columns)
+    texts = []
+    if problems:
+        texts.append(f"kept bodies: not verified ({'; '.join(problems[:2])})")
+    if not_checked:
+        texts.append(f"kept bodies not checked: {'; '.join(not_checked[:2])}")
+    for text in texts:
+        # Shown once, then folded; the folded lines are printed as they are.
+        for out in _wrap(shown_line(text), width, first="  ", rest="    "):
+            builtins.print(out)
 
 
 def _print_checklist(lines: list[Any], columns: int | None = None) -> None:
@@ -571,12 +594,10 @@ def cmd_repair(args: argparse.Namespace) -> int:
 def cmd_verify(args: argparse.Namespace) -> int:
     """Verify a run's event-log hash chain (v0.5.2 module_05).
 
-    Warm path by default: reads
-    ``<run_dir>/{run_id}.verify.json`` sidecar and replays only
-    the delta past ``last_verified_offset``. Cold verify
-    (``--cold``) ignores the sidecar and re-reads the whole
-    file from GENESIS. On a suspected-tamper investigation,
-    always use ``--cold``.
+    Every verify re-reads the whole file from GENESIS. When a
+    ``{run_id}.verify.json`` checkpoint is present, its tail
+    spot-check is run as well, as an extra cross-check; it never
+    lets the verify skip events. ``--cold`` skips the cross-check.
 
     Prints one status line + a summary. Exit codes:
 
@@ -680,7 +701,12 @@ def cmd_verify(args: argparse.Namespace) -> int:
     if args.json_output:
         print_machine(payload)
     else:
-        print(f"[ract trace verify] {args.run_id}")
+        from ract.trace.inspect import _wrap, screen_width  # noqa: PLC0415
+
+        # Shown once, then folded (a long run name or path wraps at 40 columns).
+        header = shown_line(f"[ract trace verify] {args.run_id}")
+        for out in _wrap(header, screen_width(), rest="  "):
+            builtins.print(out)
         print(f"  status: {result.status}")
         print(f"  events verified: {result.events_verified}")
         if result.events_torn:
@@ -690,10 +716,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
             if result.tamper_details:
                 print(f"  tamper offset: {result.tamper_details.get('offset')}")
         print(f"  reason: {result.reason}")
-        if body_problems:
-            print(f"  kept bodies: not verified ({'; '.join(body_problems[:2])})")
-        if body_not_checked:
-            print(f"  kept bodies not checked: {'; '.join(body_not_checked[:2])}")
+        _print_kept_bodies(body_problems, body_not_checked)
         _print_checklist(checklist)
         if anchor_data is not None:
             for line in anchor_data["lines"]:
@@ -843,7 +866,9 @@ def cmd_inspect(args: argparse.Namespace) -> int:
     from ract.trace.run_trace import TraceRefused, _plain_name, locate_trace  # noqa: PLC0415
 
     try:
-        events = locate_trace(Path.cwd(), args.run_id, args.runs_root, allow_path=True)
+        events = locate_trace(
+            _repository_here(), args.run_id, args.runs_root, allow_path=True
+        )
     except (TraceRefused, OSError) as exc:
         print(f"[ract] the trace is not read: {exc}", file=sys.stderr)
         return 2
@@ -1065,8 +1090,8 @@ def _trace_command(argv: list[str]) -> int:
         "--cold",
         action="store_true",
         help=(
-            "Ignore any warm-verify sidecar and re-verify from "
-            "GENESIS. Use when tamper is suspected."
+            "Skip the verify checkpoint's cross-check. The whole chain "
+            "is re-verified from GENESIS with or without it."
         ),
     )
     verify_parser.add_argument(

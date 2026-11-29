@@ -96,6 +96,28 @@ def test_doctor_probes_a_repository_tool_with_allow_commands(
 # ---------------------------------------------------------------- P1: honest wording
 
 
+def test_doctor_does_not_start_a_repository_tool_with_the_network_off(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _trusted_project(tmp_path)
+    probed = _recording_probe(monkeypatch)
+    monkeypatch.setenv("RACT_NO_NETWORK", "1")
+    rows = {
+        row["name"]: row
+        for row in verifier_adapters.doctor_rows(
+            root, trusted=True, allow_commands=True
+        )
+    }
+    assert "sample-auditor" not in probed
+    assert rows["sample-auditor"]["version"] is None
+    note = rows["sample-auditor"]["note"]
+    assert note.startswith("not probed: the network is off (RACT_NO_NETWORK)")
+    # A truthy value that is not True starts nothing either.
+    monkeypatch.delenv("RACT_NO_NETWORK")
+    verifier_adapters.doctor_rows(root, trusted=True, allow_commands=1)  # type: ignore[arg-type]
+    assert "sample-auditor" not in probed
+
+
 def test_the_docs_say_an_adapter_is_a_command_the_repository_chose() -> None:
     doc = " ".join(
         (ROOT / "docs" / "VERIFIER_ADAPTERS.md").read_text(encoding="utf-8").split()
