@@ -248,6 +248,24 @@ def test_no_user_text_reaches_a_system_message(
     assert mark in sent[0][1]["content"], "the conversation goes in the data region"
 
 
+def test_messages_with_no_canonical_form_refuse_the_compaction(
+    tmp_path: Path,
+) -> None:
+    keeper = _keeper(tmp_path)
+    messages = _conversation(keeper)
+    # A lone surrogate has no UTF-8 form, so no canonical bytes and no digest.
+    messages[2] = {**messages[2], "content": "a\ud800b"}
+    asked: list[Any] = []
+
+    relief = keeper.compact(
+        messages, lambda r: asked.append(r) or _reply(HOSTILE_SUMMARY), WINDOW - 10
+    )
+
+    assert relief.compaction == "refused"
+    assert "no canonical form" in relief.reason
+    assert asked == []
+
+
 def test_compaction_records_both_digests(
     tmp_path: Path, events: list[tuple[str, dict[str, Any]]]
 ) -> None:
