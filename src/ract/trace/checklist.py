@@ -98,6 +98,25 @@ def run_checklist(
     ]
 
 
+def cold_checklist(path: Path) -> list[CheckLine]:
+    """The checklist after a cold verify of the trace at *path*.
+
+    A verify that raises is an ``INVALID`` verdict in words, never a crash.
+    ``ract trace replay`` and ``ract eval compare`` both read a run this way.
+    """
+    from ract.trace.verify import cold_verify  # noqa: PLC0415
+
+    try:
+        verdict = cold_verify(path)
+    except Exception as exc:  # noqa: BLE001 -- a verify that raises is a verdict in words
+        return run_checklist(
+            path,
+            "INVALID",
+            f"the trace could not be verified ({type(exc).__name__})",
+        )
+    return run_checklist(path, verdict.status, verdict.reason, verdict.tamper_details)
+
+
 def _plural(count: int, one: str, many: str) -> str:
     return f"{count} {one if count == 1 else many}"
 
@@ -143,8 +162,23 @@ def _digest_line(path: Path, events: list[Event]) -> CheckLine:
     report = check_kept_bodies(path)
     if report.mismatched:
         first = report.mismatched[0]
-        ref, sep, _ = first.partition(": ")
+        ref, sep, rest = first.partition(": ")
         if sep and ref.endswith(".json"):
+            # The request is named by its place among the run's requests (the
+            # numbering ``ract trace inspect`` shows), the first one that keeps
+            # this body.
+            position = next(
+                (
+                    index
+                    for index, ev in enumerate(requests, 1)
+                    if str(ev.payload.get("body_ref")) == ref
+                ),
+                None,
+            )
+            if position is not None and rest.startswith("does not match"):
+                return CheckLine(
+                    name, "fail", f"request {position} does not match its record"
+                )
             return CheckLine(
                 name, "fail", f"the kept request body {ref} does not match its digest"
             )

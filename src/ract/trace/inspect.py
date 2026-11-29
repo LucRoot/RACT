@@ -201,6 +201,9 @@ class GateRow:
     target: str
     tier: str
     decision: str
+    # The event kind the row was read from (``ract eval compare`` counts
+    # tool calls and gate denials by it).
+    kind: str = ""
 
 
 @dataclass
@@ -217,6 +220,12 @@ class RunView:
     # The events file the view was read from: the key of a keyed digest is
     # found from the project folder it is filed under, never the current one.
     events_path: Path | None = None
+    # The first event's time and the last end event's time (nanoseconds, as
+    # recorded; None when not recorded or not a plain count), and whether the
+    # run has an end event at all.
+    first_ns: int | None = None
+    end_ns: int | None = None
+    ended: bool = False
     _by_step: dict[int, list[RequestRow]] = field(default_factory=dict, repr=False)
 
     def index_requests(self) -> None:
@@ -252,9 +261,17 @@ def view_from_events(events: list[Any], run_id: str = "") -> RunView:
     pending_prefix_alg = ""
     pending_items: list[Any] = []
     last_prefix: dict[tuple[str, str], str] = {}
-    for event in events:
+    for index, event in enumerate(events):
         payload = event.payload if isinstance(event.payload, dict) else {}
         kind = str(event.kind)
+        stamp = getattr(event, "timestamp_ns", None)
+        stamp = (
+            stamp
+            if isinstance(stamp, int) and not isinstance(stamp, bool) and stamp >= 0
+            else None
+        )
+        if index == 0:
+            view.first_ns = stamp
         if not view.run_id and getattr(event, "run_id", None):
             view.run_id = bytes(event.run_id).hex()
         if kind in _PREFIX_BOUNDARIES or kind.startswith("run."):
@@ -357,9 +374,12 @@ def view_from_events(events: list[Any], run_id: str = "") -> RunView:
                     )
                     or _GATE_KINDS[kind]
                     or kind,
+                    kind=kind,
                 )
             )
         elif kind in ("run.completed", "run.aborted"):
+            view.ended = True
+            view.end_ns = stamp
             view.halt_cause = _first(
                 payload, "termination_cause", "cause", "reason"
             ) or ("done" if kind == "run.completed" else "stopped")

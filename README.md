@@ -220,6 +220,7 @@ module_10, Lens A M8 closure).
 - `ract consolidate`: Scan for consolidation candidates and propose merges.
 - `ract report`: Render run reports in markdown or HTML.
 - `ract trace`: Inspect a run's events.jsonl trace. Every run writes one under runs/ in the user state folder.
+- `ract eval`: Compare two recorded runs side by side with their replay checklists (`compare`); exit 1 when either fails the checklist.
 - `ract quality`: Compute the plan quality scorecard.
 - `ract load-bearing`: Inspect or manage load-bearing annotations across the workspace.
 - `ract novelty`: Report novelty budget usage and scan for overruns.
@@ -293,6 +294,7 @@ ract conformance run --provider fake     # run the per-provider conformance corp
 ract trace replay <run_id>               # replays a run's trace (every run writes one)
 ract trace verify <run_id>               # check a run's event-log hash chain (--cold re-reads the whole file)
 ract trace diff <run_a> <run_b>           # structured diff of two runs' event logs
+ract eval compare <run_a> <run_b>         # two runs side by side; exit 1 when either fails the replay checklist
 ract trace to-test <run_id> --out tests/test_run.py   # turn a run into a pytest regression test
 ract doctor --extensions                 # each repository extension and what this machine can enforce
 ract ship check                          # run the gates in ract.ship.yaml

@@ -30,12 +30,11 @@ import json
 import os
 import sys
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 from ract.git_run import run_git
 from ract.trace.events import ChainBrokenError, Event
-from ract.trace.checklist import any_failed, rows, run_checklist
+from ract.trace.checklist import any_failed, cold_checklist, rows, run_checklist
 from ract.trace.repair import repair as repair_events
 from ract.trace.shown import MachineJSONRefused, machine_json, shown_line
 from ract.trace.writer import EventReader, JsonlEventWriter
@@ -222,10 +221,7 @@ def cmd_replay(args: argparse.Namespace) -> int:
         "warnings": warnings,
     }
     log_path = _run_events_path(args.runs_root, run_id)
-    verdict = _verdict_for(log_path)
-    checklist = run_checklist(
-        log_path, verdict.status, verdict.reason, verdict.tamper_details
-    )
+    checklist = cold_checklist(log_path)
     if args.json_output:
         print_machine({"summary": summary, "reel": reel, "checklist": rows(checklist)})
     else:
@@ -260,20 +256,6 @@ def _print_checklist(lines: list[Any], columns: int | None = None) -> None:
         wrapped[0] = f"  {line.result:<11} " + wrapped[0][len(_CHECK_INDENT) :]
         for out in wrapped:
             builtins.print(out)
-
-
-def _verdict_for(log_path: Path) -> Any:
-    """A cold verify of the run, or an INVALID verdict when it cannot be read."""
-    from ract.trace.verify import cold_verify  # noqa: PLC0415
-
-    try:
-        return cold_verify(log_path)
-    except Exception as exc:  # noqa: BLE001 -- a verify that raises is a verdict in words
-        return SimpleNamespace(
-            status="INVALID",
-            reason=f"the trace could not be verified ({type(exc).__name__})",
-            tamper_details=None,
-        )
 
 
 def _last_committed_snapshot(events: list[Event]) -> str | None:

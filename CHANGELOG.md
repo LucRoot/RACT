@@ -10,6 +10,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `ract eval compare <run_a> <run_b>` prints two runs side
+  by side: tool calls, requests by purpose, tokens in and
+  out, gate denials, halt cause, step verdicts,
+  verification and wall time. Under the table it gives
+  each run's replay checklist result with its count of
+  `fail` and `unavailable` lines, names each failing
+  check, and ends with a result line. It exits 1 when
+  either run has a `fail` line and names that run, 2 when
+  a run cannot be read, and 0 otherwise; `unavailable` is
+  never counted as a pass and never makes it exit 1. A run
+  is found as the trace verbs find it and is read through
+  the same bounded loader as `ract trace inspect`. The
+  screen fits 80, 60 and 40 columns and is plain under
+  `NO_COLOR` and in a pipe. `--json` prints one
+  `ract.eval.compare/1` document. The replay checklist now
+  names a kept request body that does not match by the
+  request's number ("request 3 does not match its
+  record").
 - `ract trace anchor <run_id> <file>` checks a run's whole
   hash chain and writes its head to a new file you name: the
   run id, the hash of the last event, the event count, the

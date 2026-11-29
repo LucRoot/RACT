@@ -141,6 +141,8 @@ CLI_VERBS: tuple[str, ...] = (
     "session",
     "conformance",
     "trace",
+    # v0.7 WP4: two recorded runs side by side (``ract eval compare``).
+    "eval",
     "provenance",
     "source-digest",
     # B-039 (ADR-0050 D4 as amended by D-174): one offline check for a
@@ -5571,6 +5573,10 @@ def main(argv: list[str] | None = None) -> int:
         from ract.trace.cli_trace import _trace_command
 
         return _trace_command(argv[1:])
+    if argv and argv[0] == "eval":
+        from ract.trace.compare import eval_command
+
+        return eval_command(argv[1:])
     if argv and argv[0] == "provenance":
         from ract.provenance_cli import _provenance_command
 
