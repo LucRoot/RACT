@@ -1,0 +1,58 @@
+"""The QUICKSTART and help sentences for the CLI expectations rows say what the code does.
+
+Each test reads the sentence where a first-time user meets it and checks it
+against the code that does the work, so a later change to either side fails here.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from ract import harness
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def _wrapped(text: str) -> str:
+    """The text as a sentence flow: wrapped lines joined, spaces collapsed."""
+    return re.sub(r"\s+", " ", text)
+
+
+def _paragraph(doc: str, opening: str) -> str:
+    parts = doc.split(opening, 1)
+    assert len(parts) == 2, f"the QUICKSTART has no paragraph opening {opening!r}"
+    return _wrapped(parts[1].split("\n\n", 1)[0])
+
+
+def _quickstart() -> str:
+    return (ROOT / "docs" / "QUICKSTART.md").read_text(encoding="utf-8")
+
+
+def test_the_instruction_files_paragraph_matches_the_context_the_model_gets(
+    tmp_path: Path,
+) -> None:
+    paragraph = _paragraph(_quickstart(), "Project instructions:")
+    # Every kind of file the context takes is named, and the budget key.
+    for suffix in sorted(harness._CONTEXT_SUFFIXES):
+        assert f"`{suffix}`" in paragraph, f"{suffix} is not named"
+    assert "context_budget_tokens" in paragraph
+    assert "100 KB" in paragraph
+    for name in ("AGENTS.md", "CLAUDE.md", "ract.md"):
+        assert name in paragraph
+    # The code gives a README no first place and reads files at any depth.
+    assert "README first" not in paragraph
+    assert "at the top level" not in paragraph
+
+    (tmp_path / "README.md").write_text("readme\n", encoding="utf-8")
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "AGENTS.md").write_text("rules\n", encoding="utf-8")
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "a.py").write_text("x = 1\n", encoding="utf-8")
+    shown = [
+        line
+        for line in harness._curate_context(tmp_path, "add a greeting", 4096).splitlines()
+        if line.startswith("--- ")
+    ]
+    assert "--- docs/AGENTS.md ---" in shown
+    assert shown[0] == "--- src/a.py ---"
