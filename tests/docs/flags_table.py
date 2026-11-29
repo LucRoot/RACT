@@ -113,6 +113,82 @@ def collect() -> list[tuple[str, str, str]]:
     return sorted((flag, where, help_text) for flag, (where, help_text) in seen.items())
 
 
+USER_FILE = "user config.yaml"
+PROJECT_FILE = "ract.yaml"
+HOOK_FILE = "hook file"
+
+# The sub-keys of the user file's closed entries, as the parsers in
+# src/ract/policy/layers.py accept them (parse_user_rules, release_setting,
+# sandbox_setting).
+USER_SUB_KEYS = {
+    "commands": ("deny",),
+    "release": ("require_approval",),
+    "sandbox": ("strict",),
+}
+
+# What each key of a closed block does. The key names come from the code
+# (config_keys); this table holds only the words. A key the code accepts with
+# no words here fails tests/docs/test_flags_table.py.
+KEY_HELP = {
+    (USER_FILE, "operator_key"): "the operator key's public half, pinned by `ract policy keygen`",
+    (USER_FILE, "commands.deny"): "deny rules for every project: at most 256, each a list of plain words",
+    (USER_FILE, "tier3"): "`enabled` (the default) or `disabled`: disabled refuses tier 3 in every project",
+    (USER_FILE, "max_mode"): "`allowlist` (the default) or `ask`: a ceiling on the session mode",
+    (USER_FILE, "release.require_approval"): "`true` or `false` (the default): true makes `ract release` require an approval",
+    (USER_FILE, "sandbox.strict"): "`true` or `false` (the default), written plain: true runs a tier-3 command only inside an enforcing sandbox whose self-test passed",
+    (USER_FILE, "advisory_reviewer"): "`enabled` (the default) or `disabled`: disabled keeps the advisory reviewer off in every project",
+    (PROJECT_FILE, "advisory_reviewer.enabled"): "`true` turns the advisory reviewer on; `false` or absent (the default): off",
+    (PROJECT_FILE, "advisory_reviewer.provider"): "the provider slot under `providers:` that reviews",
+    (PROJECT_FILE, "advisory_reviewer.local_model"): "`true` lets a slot on this machine review; `false` (the default) does not",
+    (PROJECT_FILE, "advisory_reviewer.timeout_seconds"): "seconds for the review request: above 0, at most 120 (default 30)",
+    (PROJECT_FILE, "verify.held_out"): "project paths (files or folders, at most 500) the model is never shown",
+    (HOOK_FILE, "phase"): "when the hook runs: {phases}",
+    (HOOK_FILE, "name"): "a plain name; the file is `.ract/hooks/<phase>_<name>.json`",
+    (HOOK_FILE, "command"): "the command the hook runs",
+    (HOOK_FILE, "can_block"): "`true` makes it a policy hook in a blocking phase (pre, before-request, pre-compact); a notify hook may not",
+    (HOOK_FILE, "permissions"): "what the hook declares (`read`, `write`, `network`, `env`, `executes`, `model_body`); a hook without it is not run",
+    (HOOK_FILE, "on"): "the one event a notify hook runs on; only a notify hook has it",
+}
+
+
+def config_keys() -> list[tuple[str, str]]:
+    """(file, key) for every key of the closed blocks, read from the code."""
+    from ract import advisory_reviewer, held_out, hook_system
+    from ract.policy import layers
+
+    keys: list[tuple[str, str]] = []
+    for key in sorted(layers._USER_KEYS):
+        for sub in USER_SUB_KEYS.get(key, ("",)):
+            keys.append((USER_FILE, f"{key}.{sub}" if sub else key))
+    for key in sorted(advisory_reviewer._KEYS):
+        keys.append((PROJECT_FILE, f"{advisory_reviewer.SETTING}.{key}"))
+    for key in sorted(held_out.KNOWN_KEYS):
+        keys.append((PROJECT_FILE, f"verify.{key}"))
+    for key in sorted(hook_system._REQUIRED_KEYS | hook_system._OPTIONAL_KEYS):
+        keys.append((HOOK_FILE, key))
+    return keys
+
+
+def render_keys() -> list[str]:
+    from ract import hook_system
+
+    phases = ", ".join(f"`{phase}`" for phase in hook_system.PHASES)
+    lines = [
+        "",
+        "## Configuration keys",
+        "",
+        "The keys of the blocks whose key set the code closes: a key outside them is refused or reported.",
+        "The names are read from the code by `tests/docs/flags_table.py`. Other `ract.yaml` keys are not listed here.",
+        "",
+        "| Key | File | What it does |",
+        "| --- | --- | --- |",
+    ]
+    for where, key in config_keys():
+        cell = KEY_HELP[(where, key)].format(phases=phases).replace("|", "\\|")
+        lines.append(f"| `{key}` | {where} | {cell} |")
+    return lines
+
+
 def render(rows: list[tuple[str, str, str]]) -> str:
     lines = [
         "# Flags",
@@ -124,8 +200,9 @@ def render(rows: list[tuple[str, str, str]]) -> str:
         "| --- | --- | --- |",
     ]
     for flag, where, help_text in rows:
-        cell = help_text.replace("|", "\|") or "-"
+        cell = help_text.replace("|", "\\|") or "-"
         lines.append(f"| `{flag}` | `{where}` | {cell} |")
+    lines.extend(render_keys())
     return "\n".join(lines) + "\n"
 
 
@@ -135,9 +212,10 @@ def main(argv: list[str]) -> int:
         return 2
     sys.path.insert(0, str(ROOT))
     os.environ.setdefault("COLUMNS", "120")
-    text = render(collect())
+    rows = collect()
+    text = render(rows)
     (ROOT / "docs" / "FLAGS.md").write_text(text, encoding="utf-8", newline="\n")
-    print(f"wrote docs/FLAGS.md ({text.count(chr(10)) - 6} flags)")
+    print(f"wrote docs/FLAGS.md ({len(rows)} flags, {len(config_keys())} keys)")
     return 0
 
 
