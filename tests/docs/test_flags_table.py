@@ -125,7 +125,11 @@ def test_every_key_of_a_closed_block_has_words():
 
 def test_the_new_configuration_keys_are_in_the_table():
     table = (ROOT / "docs" / "FLAGS.md").read_text(encoding="utf-8")
-    keys = table.split("## Configuration keys", 1)[-1] if "## Configuration keys" in table else ""
+    keys = (
+        table.split("## Configuration keys", 1)[-1]
+        if "## Configuration keys" in table
+        else ""
+    )
     for key in (
         "sandbox.strict",
         "advisory_reviewer",

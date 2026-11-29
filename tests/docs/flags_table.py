@@ -130,23 +130,65 @@ USER_SUB_KEYS = {
 # (config_keys); this table holds only the words. A key the code accepts with
 # no words here fails tests/docs/test_flags_table.py.
 KEY_HELP = {
-    (USER_FILE, "operator_key"): "the operator key's public half, pinned by `ract policy keygen`",
-    (USER_FILE, "commands.deny"): "deny rules for every project: at most 256, each a list of plain words",
-    (USER_FILE, "tier3"): "`enabled` (the default) or `disabled`: disabled refuses tier 3 in every project",
-    (USER_FILE, "max_mode"): "`allowlist` (the default) or `ask`: a ceiling on the session mode",
-    (USER_FILE, "release.require_approval"): "`true` or `false` (the default): true makes `ract release` require an approval",
-    (USER_FILE, "sandbox.strict"): "`true` or `false` (the default), written plain: true runs a tier-3 command only inside an enforcing sandbox whose self-test passed",
-    (USER_FILE, "advisory_reviewer"): "`enabled` (the default) or `disabled`: disabled keeps the advisory reviewer off in every project",
-    (PROJECT_FILE, "advisory_reviewer.enabled"): "`true` turns the advisory reviewer on; `false` or absent (the default): off",
-    (PROJECT_FILE, "advisory_reviewer.provider"): "the provider slot under `providers:` that reviews",
-    (PROJECT_FILE, "advisory_reviewer.local_model"): "`true` lets a slot on this machine review; `false` (the default) does not",
-    (PROJECT_FILE, "advisory_reviewer.timeout_seconds"): "seconds for the review request: above 0, at most 120 (default 30)",
-    (PROJECT_FILE, "verify.held_out"): "project paths (files or folders, at most 500) the model is never shown",
+    (
+        USER_FILE,
+        "operator_key",
+    ): "the operator key's public half, pinned by `ract policy keygen`",
+    (
+        USER_FILE,
+        "commands.deny",
+    ): "deny rules for every project: at most 256, each a list of plain words",
+    (
+        USER_FILE,
+        "tier3",
+    ): "`enabled` (the default) or `disabled`: disabled refuses tier 3 in every project",
+    (
+        USER_FILE,
+        "max_mode",
+    ): "`allowlist` (the default) or `ask`: a ceiling on the session mode",
+    (
+        USER_FILE,
+        "release.require_approval",
+    ): "`true` or `false` (the default): true makes `ract release` require an approval",
+    (
+        USER_FILE,
+        "sandbox.strict",
+    ): "`true` or `false` (the default), written plain: true runs a tier-3 command only inside an enforcing sandbox whose self-test passed",
+    (
+        USER_FILE,
+        "advisory_reviewer",
+    ): "`enabled` (the default) or `disabled`: disabled keeps the advisory reviewer off in every project",
+    (
+        PROJECT_FILE,
+        "advisory_reviewer.enabled",
+    ): "`true` turns the advisory reviewer on; `false` or absent (the default): off",
+    (
+        PROJECT_FILE,
+        "advisory_reviewer.provider",
+    ): "the provider slot under `providers:` that reviews",
+    (
+        PROJECT_FILE,
+        "advisory_reviewer.local_model",
+    ): "`true` lets a slot on this machine review; `false` (the default) does not",
+    (
+        PROJECT_FILE,
+        "advisory_reviewer.timeout_seconds",
+    ): "seconds for the review request: above 0, at most 120 (default 30)",
+    (
+        PROJECT_FILE,
+        "verify.held_out",
+    ): "project paths (files or folders, at most 500) the model is never shown",
     (HOOK_FILE, "phase"): "when the hook runs: {phases}",
     (HOOK_FILE, "name"): "a plain name; the file is `.ract/hooks/<phase>_<name>.json`",
     (HOOK_FILE, "command"): "the command the hook runs",
-    (HOOK_FILE, "can_block"): "`true` makes it a policy hook in a blocking phase (pre, before-request, pre-compact); a notify hook may not",
-    (HOOK_FILE, "permissions"): "what the hook declares (`read`, `write`, `network`, `env`, `executes`, `model_body`); a hook without it is not run",
+    (
+        HOOK_FILE,
+        "can_block",
+    ): "`true` makes it a policy hook in a blocking phase (pre, before-request, pre-compact); a notify hook may not",
+    (
+        HOOK_FILE,
+        "permissions",
+    ): "what the hook declares (`read`, `write`, `network`, `env`, `executes`, `model_body`); a hook without it is not run",
     (HOOK_FILE, "on"): "the one event a notify hook runs on; only a notify hook has it",
 }
 
