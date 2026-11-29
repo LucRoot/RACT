@@ -113,6 +113,84 @@ def test_a_failed_run_also_ends_with_its_run_id(
     assert err.rstrip("\n").splitlines()[-2:] == cli.run_id_lines(NAME)
 
 
+def _plain_ws(tmp_path: Path) -> Path:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "ract.yaml").write_text("project:\n  name: demo\n", encoding="utf-8")
+    return ws
+
+
+def _run_argv(ws: Path) -> list[str]:
+    return [
+        "run",
+        "--config",
+        str(ws / "ract.yaml"),
+        "--dry-run",
+        "--session",
+        NAME,
+        "x",
+    ]
+
+
+def test_a_run_refused_before_its_trace_names_no_run(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ract.rooted import Rooted
+
+    ws = _plain_ws(tmp_path)
+    monkeypatch.setattr(
+        cli,
+        "run_ract",
+        lambda *a, **k: Rooted(value=None, error="token_budget is bad", confidence=0.0),
+    )
+    cli.main(_run_argv(ws))
+    err = capsys.readouterr().err
+    assert "run id:" not in err and "trace inspect" not in err
+
+
+def test_a_run_that_raises_still_names_its_trace(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ract import ract_runner
+
+    def boom(*a, **k):  # noqa: ANN002, ANN003, ANN202
+        raise RuntimeError("something broke")
+
+    ws = _plain_ws(tmp_path)
+    monkeypatch.setattr(ract_runner, "_trusted_run", boom)
+    with pytest.raises(RuntimeError):
+        cli.main(_run_argv(ws))
+    err = capsys.readouterr().err
+    assert err.rstrip("\n").splitlines()[-2:] == cli.run_id_lines(NAME)
+
+
+def test_the_hard_stop_names_the_repair_command(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ract import ract_runner
+    from ract.rooted import Rooted
+
+    ws = _plain_ws(tmp_path)
+    monkeypatch.setattr(ract_runner, "_trusted_run", lambda *a, **k: Rooted(value="ok"))
+
+    def hard_stop(call, *a, **k):  # noqa: ANN001, ANN002, ANN003, ANN202
+        call(*a, **k)  # the run opens its trace, then the second Ctrl-C
+        return None
+
+    monkeypatch.setattr(cli, "_interruptible", hard_stop)
+    assert cli.main(_run_argv(ws)) == 5
+    err = capsys.readouterr().err
+    tail = " ".join(line.strip() for line in err.splitlines()[-3:])
+    assert f"ract trace repair {NAME} --apply" in tail
+    assert all(len(line) <= 80 for line in err.splitlines()[-3:])
+
+
 def test_ract_run_json_keeps_stdout_one_document_and_names_the_run_on_stderr(
     tmp_path: Path,
     fake_model_server,  # noqa: ANN001

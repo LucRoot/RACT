@@ -6224,34 +6224,38 @@ def main(argv: list[str] | None = None) -> int:
             "[ract] --accept-version-change has an effect only with --resume; ignored.",
             file=sys.stderr,
         )
-    result = _interruptible(
-        run_ract,
-        args.config,
-        args.intent,
-        refuse_changes=refuse_changes,
-        token_budget=args.token_budget,
-        max_minutes=args.max_minutes,
-        profile=args.profile,
-        keep_prompts=args.keep_prompts,
-        dry_run=args.dry_run,
-        mode=args.mode,
-        session_id=args.session_id,
-        resume=args.resume,
-        force=args.force,
-        rollback=args.rollback,
-        project_doc=args.project_doc,
-        yolo=args.yolo,
-        auto=args.auto,
-        reload=args.reload,
-        stream=args.stream,
-        stream_callback=_stream_callback if args.stream else None,
-        allow_load_bearing_override=args.allow_load_bearing,
-        allow_novelty_overrun=args.allow_novelty_overrun,
-        ask=args.ask,
-        run_id=run_id,
-        accept_version_change=args.accept_version_change,
-    )
+    from ract.ract_runner import last_trace_id
+
+    trace_before = last_trace_id()
+    result: Any = "not returned"
     try:
+        result = _interruptible(
+            run_ract,
+            args.config,
+            args.intent,
+            refuse_changes=refuse_changes,
+            token_budget=args.token_budget,
+            max_minutes=args.max_minutes,
+            profile=args.profile,
+            keep_prompts=args.keep_prompts,
+            dry_run=args.dry_run,
+            mode=args.mode,
+            session_id=args.session_id,
+            resume=args.resume,
+            force=args.force,
+            rollback=args.rollback,
+            project_doc=args.project_doc,
+            yolo=args.yolo,
+            auto=args.auto,
+            reload=args.reload,
+            stream=args.stream,
+            stream_callback=_stream_callback if args.stream else None,
+            allow_load_bearing_override=args.allow_load_bearing,
+            allow_novelty_overrun=args.allow_novelty_overrun,
+            ask=args.ask,
+            run_id=run_id,
+            accept_version_change=args.accept_version_change,
+        )
         return _single_run_outcome(
             result,
             args,
@@ -6260,9 +6264,45 @@ def main(argv: list[str] | None = None) -> int:
             stream_redactor=stream_redactor,
         )
     finally:
-        # Every run that reached its trace ends by naming it, whatever it returned.
-        for line in run_id_lines(run_id):
-            print(line, file=sys.stderr, flush=True)
+        # A run that opened its trace ends by naming it, whatever it returned
+        # or raised; a run refused before its trace was opened names nothing.
+        if _run_has_trace(args.config, run_id, trace_before):
+            for line in run_id_lines(run_id):
+                print(line, file=sys.stderr, flush=True)
+            if result is None:
+                # The hard stop (a second Ctrl-C) may leave the run without its
+                # end event; repair closes it.
+                for line in _fold(
+                    f"hint: ract trace repair {safe_text(run_id)} --apply closes "
+                    "this run's trace"
+                ):
+                    print(line, file=sys.stderr, flush=True)
+
+
+def _run_has_trace(config: Path, run_id: str, trace_before: str | None) -> bool:
+    """True when this run opened a trace: a new one was opened in this
+    process, or the trace its run id names is there."""
+    from ract.ract_runner import last_trace_id
+    from ract.trace.run_trace import find_trace
+
+    if last_trace_id() not in (None, trace_before):
+        return True
+    try:
+        return find_trace(Path(config).resolve().parent, run_id) is not None
+    except (OSError, ValueError) as exc:
+        print(f"note: the run's trace could not be looked up: {exc}", file=sys.stderr)
+        return False
+
+
+def _fold(text: str, width: int | None = None) -> list[str]:
+    """*text* folded to the screen (40 to 80 columns), continuation indented."""
+    import shutil
+
+    from ract.cell_wrap import wrap_cells
+
+    if width is None:
+        width = shutil.get_terminal_size((80, 24)).columns
+    return wrap_cells(text, max(40, min(80, width)), subsequent_indent="  ")
 
 
 def run_id_lines(run_id: str, width: int | None = None) -> list[str]:
