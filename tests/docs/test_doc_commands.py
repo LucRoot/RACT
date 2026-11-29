@@ -16,6 +16,7 @@ import pytest
 
 from tests.docs.doc_commands import (
     DOC_FILES,
+    Block,
     classify,
     extract_blocks,
     check_block,
@@ -46,6 +47,46 @@ def test_a_correct_flag_passes(tmp_path):
     doc = _write(tmp_path, "```bash\nract run --config ract.yaml\n```\n")
     result = check_block(extract_blocks(doc)[0])
     assert result.status in {"flag-ok", "ran"}
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "ract trace no-such-sub <run_id>",
+        "ract mcp no-such-sub --config ract.yaml",
+        "ract eval no-such-sub <run_a> <run_b>",
+    ],
+)
+def test_a_subcommand_the_verb_does_not_offer_fails(command):
+    result = check_block(Block("doc.md", 1, command))
+    assert result.status == "fail", result
+    assert "no-such-sub" in result.reason
+
+
+@pytest.mark.parametrize(
+    "command, prefix",
+    [
+        ("ract trace verify <run_id> --anch <file>", "--anch"),
+        ("ract promote <id> --dro", "--dro"),
+        ("ract -p --no-promp x", "--no-promp"),
+    ],
+)
+def test_a_flag_prefix_is_not_a_flag(command, prefix):
+    result = check_block(Block("doc.md", 1, command))
+    assert result.status == "fail", result
+    assert prefix in result.reason
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "ract trace verify <run_id> --anchor <file>",
+        "ract promote <id> --drop",
+        'ract sketch "add a retry" --config ract.yaml',
+    ],
+)
+def test_a_real_subcommand_and_whole_flag_pass(command):
+    assert check_block(Block("doc.md", 1, command)).status == "flag-ok"
 
 
 def test_a_block_with_curl_or_sudo_is_never_run(tmp_path, monkeypatch):

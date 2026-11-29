@@ -163,9 +163,27 @@ def _check_flags(args: list[str], help_text: str, label: str, where: str) -> Res
     for token in args:
         if FLAG.match(token):
             name = token.split("=", 1)[0]
-            if name not in help_text:
+            # A whole token: --anch is not --anchor, and --dro is not --drop.
+            if not re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", help_text):
                 return Result("fail", f"flag {name} is not in {label} --help", where)
     return Result("flag-ok", "verb and flags exist", where)
+
+
+def _subcommand_choices(help_text: str) -> set[str]:
+    """The ``{a,b,...}`` choice set under a verb's positional arguments, if any."""
+    choices: set[str] = set()
+    in_positional = False
+    for line in help_text.splitlines():
+        if line.strip() == "positional arguments:":
+            in_positional = True
+            continue
+        if line and not line.startswith(" "):
+            in_positional = False
+        if in_positional:
+            match = re.match(r"^\s+\{([a-z][\w,-]*)\}", line)
+            if match:
+                choices.update(part for part in match.group(1).split(",") if part)
+    return choices
 
 
 def check_block(block: Block) -> Result:
@@ -197,6 +215,13 @@ def check_block(block: Block) -> Result:
             return _check_flags(argv[1:], _help("run") or "", "ract run", where)
         return Result("fail", f"unknown verb: {argv[0]}", where)
     help_text = _help(argv[0]) or ""
+    choices = _subcommand_choices(help_text)
+    # The word right after the verb; a word after a flag may be its value.
+    sub = argv[1] if len(argv) > 1 and not argv[1].startswith("-") else None
+    if choices and sub is not None and sub not in choices:
+        return Result(
+            "fail", f"subcommand {sub} is not offered by ract {argv[0]}", where
+        )
     if len(argv) > 1 and not argv[1].startswith("-"):
         # A subcommand, such as `conformance run`: its own help counts too.
         sub_help = _help(argv[0], argv[1])
