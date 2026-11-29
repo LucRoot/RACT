@@ -51,7 +51,9 @@ def test_the_instruction_files_paragraph_matches_the_context_the_model_gets(
     (tmp_path / "src" / "a.py").write_text("x = 1\n", encoding="utf-8")
     shown = [
         line
-        for line in harness._curate_context(tmp_path, "add a greeting", 4096).splitlines()
+        for line in harness._curate_context(
+            tmp_path, "add a greeting", 4096
+        ).splitlines()
         if line.startswith("--- ")
     ]
     assert "--- docs/AGENTS.md ---" in shown
@@ -85,10 +87,16 @@ def test_the_troubleshooting_guide_tells_a_timeout_from_a_refusal() -> None:
     from ract.providers.openai_provider import OpenAICompatibleProvider
 
     guide = (ROOT / "docs" / "troubleshooting.md").read_text(encoding="utf-8")
-    section = _wrapped(guide.split("## Provider connection failures", 1)[1].split("\n## ", 1)[0])
+    section = _wrapped(
+        guide.split("## Provider connection failures", 1)[1].split("\n## ", 1)[0]
+    )
     request = httpx.Request("POST", "http://x")
-    local = OpenAICompatibleProvider({"url": "http://127.0.0.1:9/v1", "model": "m", "timeout": 30})
-    remote = OpenAICompatibleProvider({"url": "https://api.example.invalid/v1", "model": "m"})
+    local = OpenAICompatibleProvider(
+        {"url": "http://127.0.0.1:9/v1", "model": "m", "timeout": 30}
+    )
+    remote = OpenAICompatibleProvider(
+        {"url": "https://api.example.invalid/v1", "model": "m"}
+    )
     said = {
         "refused": local.describe_error(httpx.ConnectError("r", request=request)),
         "silent": local.describe_error(httpx.ConnectTimeout("t", request=request)),
@@ -97,9 +105,11 @@ def test_the_troubleshooting_guide_tells_a_timeout_from_a_refusal() -> None:
     }
     # The guide quotes each wording with the address written as <url>.
     for name, text in said.items():
-        shown = text.replace("http://127.0.0.1:9/v1", "<url>").replace(
-            "https://api.example.invalid/v1", "<url>"
-        ).replace("30 s", "N s")
+        shown = (
+            text.replace("http://127.0.0.1:9/v1", "<url>")
+            .replace("https://api.example.invalid/v1", "<url>")
+            .replace("30 s", "N s")
+        )
         assert f"`{shown}`" in section, (name, shown)
 
 
@@ -113,7 +123,9 @@ def test_the_web_fetch_note_says_what_the_tool_refuses() -> None:
         "headless runs and `--yolo` never fetch",
     ):
         assert claim in paragraph, claim
-    code = _wrapped((ROOT / "src" / "ract" / "tools" / "web_tools.py").read_text(encoding="utf-8"))
+    code = _wrapped(
+        (ROOT / "src" / "ract" / "tools" / "web_tools.py").read_text(encoding="utf-8")
+    )
     # The same refusal, in the tool's own words.
     assert "headless runs and --yolo never fetch" in code
     assert 'parts.scheme != "https"' in code
