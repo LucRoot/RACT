@@ -889,10 +889,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `ract run --mode git` (and a session's `/set task git`)
   is refused before the run starts, with exit 2 and
   nothing written or sent to the model, when ract.yaml
-  lacks `git_mode: true` (exactly true) or the project
-  folder is not in a git repository; the commit at the
-  end of a run keeps its own check and runs git in the
-  project folder.
+  lacks `git_mode: true` or the project folder is not the
+  top of a git repository; a quoted or numeric `git_mode`
+  value no longer turns git mode on. `--dry-run`, `--ask`
+  and `--rollback` commit nothing and are not refused;
+  `--loop` with `--mode git` is refused. The commit at the
+  end of a run keeps its own check, runs git in the
+  project folder with a time limit, and a failed commit
+  gets a hint.
+- The help and the documents say what the code does for four
+  first-run questions: the QUICKSTART says which files the
+  request context takes (`.json`, `.md`, `.py`, `.txt`,
+  `.yaml`, `.yml` under 100 KB, at any depth, as many as fit
+  `context_budget_tokens`) and that `AGENTS.md`, `CLAUDE.md`
+  and `ract.md` get no extra weight, where it said README
+  first; the `ract run --mode` help and docs/FLAGS.md name
+  `git_mode: true`; the troubleshooting guide quotes each
+  connection failure wording and says what it means; and the
+  web_fetch note says headless runs and `--yolo` never fetch.
+  When a `ract doctor` provider check gets no answer, its next
+  step now says the check waits 15 s whatever `timeout` is set
+  to, where it said to raise `timeout` in ract.yaml.
 - The help and the documents name what this release added:
   `ract --help` and the README index name the `trace`
   subcommands `inspect`, `anchor` and `export`, the `mcp`

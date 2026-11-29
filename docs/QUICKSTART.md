@@ -105,12 +105,16 @@ are not. A very large or slow paste may not be recognised as a paste; type only
 commands you mean to run. The model never reaches this path, and the model's
 own commands still go through the ask screen (see "Let RACT run your tests" below).
 
-Project instructions: RACT reads the project's small text files into the request
-context: README first, and any `.md` file at the top level (so a file named
-`AGENTS.md`, `CLAUDE.md`, or `ract.md` works; keep them short and plain).
+Project instructions: RACT puts the project's small readable files into the
+request context: `.json`, `.md`, `.py`, `.txt`, `.yaml` and `.yml` files under
+100 KB, at any depth, as many whole files as fit `context_budget_tokens` (4096 by
+default). Files whose names match words of the request, and code under `src` and
+`tests`, come first. A file named `AGENTS.md`, `CLAUDE.md`, or `ract.md` is read
+this way, with no extra weight; keep it short and plain.
 
 Fetching web pages is a tier-3 tool (see `docs/TIER3.md`): it asks before every fetch,
 only over https, and only to domains a grant names; with no grant it never runs.
+With nobody to answer the question, headless runs and `--yolo` never fetch.
 
 Known limits in this release: Ctrl-C at the prompt clears the line. Ctrl-C during a
 running turn stops it at the next checkpoint (the call in hand finishes and is kept); a
