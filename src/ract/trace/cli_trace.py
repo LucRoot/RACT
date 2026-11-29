@@ -66,6 +66,13 @@ def print_machine(data: Any) -> None:
         raise SystemExit(2) from exc
 
 
+def _repository_here() -> Path:
+    """The repository a trace verb runs in: the current folder or the nearest
+    one above it with a ract.yaml (the current folder when there is none)."""
+    here = Path.cwd().resolve()
+    return next((p for p in (here, *here.parents) if (p / "ract.yaml").is_file()), here)
+
+
 def _run_events_path(runs_root: Path, run_id: str) -> Path:
     """Return the event-log path for ``run_id``: a run id under ``runs_root``, a run's
     folder, or the events file itself (B-220: a path was refused with rc 2 or 3)."""
@@ -74,10 +81,8 @@ def _run_events_path(runs_root: Path, run_id: str) -> Path:
     # current folder or the nearest one above it with a ract.yaml.
     from ract.trace.run_trace import TraceRefused, locate_trace  # noqa: PLC0415
 
-    here = Path.cwd().resolve()
-    repo = next((p for p in (here, *here.parents) if (p / "ract.yaml").is_file()), here)
     try:
-        found = locate_trace(repo, run_id, runs_root, allow_path=True)
+        found = locate_trace(_repository_here(), run_id, runs_root, allow_path=True)
     except (TraceRefused, OSError) as exc:
         print(f"[ract] trace refused: {exc}", file=sys.stderr)
         raise SystemExit(2) from exc
@@ -858,7 +863,9 @@ def cmd_inspect(args: argparse.Namespace) -> int:
     from ract.trace.run_trace import TraceRefused, _plain_name, locate_trace  # noqa: PLC0415
 
     try:
-        events = locate_trace(Path.cwd(), args.run_id, args.runs_root, allow_path=True)
+        events = locate_trace(
+            _repository_here(), args.run_id, args.runs_root, allow_path=True
+        )
     except (TraceRefused, OSError) as exc:
         print(f"[ract] the trace is not read: {exc}", file=sys.stderr)
         return 2

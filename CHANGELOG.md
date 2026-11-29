@@ -703,6 +703,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- `ract trace inspect` finds a run from a subfolder of its
+  repository: the repository is the nearest folder with a
+  `ract.yaml`, as for `ract trace verify`, `ract trace
+  replay` and `ract eval compare`.
 - `ract verify` folds every line, its trace line and closing
   statement included, `ract trace verify` folds its kept
   bodies lines, and `ract ship verify` folds its blocking
