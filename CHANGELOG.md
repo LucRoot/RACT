@@ -141,7 +141,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   part of it was masked or cut. A tree over 256 MiB or 20000
   files is not snapshotted, and the turn says so. The new
   event `checkpoint.created` records each snapshot with counts
-  and paths, never a digest.
+  and paths, never a digest. The snapshot runs beside the
+  turn, so the first model request does not wait for it unless
+  a before-request hook runs, the provider is the internal
+  command, or the repository's stdio MCP servers are started
+  (their tool listing runs before the first request). These wait for it first: a tool that can write or
+  run a command, an MCP tool call, every hook, the internal
+  provider command, the coverage and mutation gates, every
+  write RACT makes into the tree, and the session record,
+  memory arena and project document saved at the end of the
+  turn. The conversation it keeps is read when the turn
+  starts. A turn stopped during the wait writes nothing, and
+  its snapshot stops too. At the prompt, `!` commands,
+  `/review`, `/undo` and `/redo` wait for a stopped turn's
+  snapshot to end.
 - `ract trace anchor <run_id> <file>` checks a run's whole
   hash chain and writes its head to a new file you name: the
   run id, the hash of the last event, the event count, the

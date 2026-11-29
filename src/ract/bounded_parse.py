@@ -59,7 +59,7 @@ def parse(kind: str, text: str, *, seconds: float = PARSE_SECONDS) -> Any:
     ``workflow-uses`` returns ``[[value, line], ...]``, every ``uses`` key with a scalar value,
     sorted by line; a file that uses YAML aliases is refused (aliases are not followed).
     """
-    return _ask(kind, text, seconds)["data"]
+    return _run_child(kind, text, seconds)["data"]
 
 
 def parse_with_scalars(
@@ -76,14 +76,14 @@ def parse_with_scalars(
     """
     if kind not in ("yaml-config", "yaml-definition"):
         raise ValueError(f"no scalars for parse kind: {kind}")
-    answer = _ask(kind, text, seconds, scalars=True)
+    answer = _run_child(kind, text, seconds, scalars=True)
     scalars = answer.get("scalars")
     if not isinstance(scalars, list):
         raise Unparsed("the parser's answer could not be read")
     return answer["data"], scalars
 
 
-def _ask(
+def _run_child(
     kind: str, text: str, seconds: float, *, scalars: bool = False
 ) -> dict[str, Any]:
     if kind not in KINDS:

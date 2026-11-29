@@ -583,7 +583,7 @@ class ReplayClient:
         self.sent = 0
         self.divergence: int | None = None
 
-    def _answer(self, url: str, content: Any) -> Any:
+    def _recorded_reply(self, url: str, content: Any) -> Any:
         import httpx  # noqa: PLC0415
 
         from ract.trace import item_key  # noqa: PLC0415
@@ -623,14 +623,14 @@ class ReplayClient:
         raise ReplayDivergence(f"request {self.sent} is not in the recording")
 
     def post(self, url: str, *, content: Any = None, **_: Any) -> Any:
-        return self._answer(url, content)
+        return self._recorded_reply(url, content)
 
     @contextmanager
     def stream(
         self, method: str, url: str, *, content: Any = None, **_: Any
     ) -> Iterator[Any]:
         del method
-        yield self._answer(url, content)
+        yield self._recorded_reply(url, content)
 
     def get(self, url: str, **_: Any) -> Any:
         raise ReplayDivergence("the replay answers model requests only")

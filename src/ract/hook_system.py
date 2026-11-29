@@ -476,8 +476,19 @@ def _run_bounded(
     """
     import threading  # noqa: PLC0415
 
+    from ract import tree_snapshot  # noqa: PLC0415
     from ract.executor import process_group  # noqa: PLC0415
 
+    # A repository program (a hook, a stdio MCP server's call) can change the
+    # tree: the turn's snapshot finishes first. A stop during the wait is a
+    # hook stopped by its turn.
+    try:
+        tree_snapshot.wait_for_snapshot()
+    except tree_snapshot.SnapshotWaitStopped as exc:
+        raise HookInterrupted(str(exc)) from None
+    if deadline is not None and time.monotonic() >= deadline:
+        # The wait used up the time: a program with no time left never starts.
+        raise subprocess.TimeoutExpired(command, 0)
     default_limit = MAX_HOOK_OUTPUT_CHARS * 4 + 1  # bytes; the cap in any encoding
     limits = {
         "out": default_limit if out_limit is None else out_limit,
@@ -732,8 +743,18 @@ class HookManager:
         """
         from ract.extension_manifest import cut_env_to_declaration  # noqa: PLC0415
 
+        from ract import tree_snapshot  # noqa: PLC0415
+
         results: List[Dict[str, Any]] = []
         host_env = dict(os.environ)
+        # The turn's snapshot finishes before the hooks' time starts, so no
+        # hook's time is spent waiting for it. A stop during the wait stops
+        # every hook of this call, as a stop during a hook does.
+        try:
+            tree_snapshot.wait_for_snapshot()
+            stopped = False
+        except tree_snapshot.SnapshotWaitStopped:
+            stopped = True
         deadline = None if budget is None else time.monotonic() + max(0.0, budget)
 
         for hook in self._load_hooks(phase):
@@ -806,6 +827,8 @@ class HookManager:
                     continue
                 limit = min(limit, left)
             try:
+                if stopped:
+                    raise HookInterrupted("the turn was stopped")
                 returncode, stdout, stderr, over = _run_bounded(
                     hook["command"],
                     hook_env,

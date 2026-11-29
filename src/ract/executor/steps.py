@@ -772,7 +772,6 @@ class Executor:
         full_path = require_workspace_path(
             self.project_dir, expected_artifact, purpose="write"
         )
-        full_path.parent.mkdir(parents=True, exist_ok=True)
         cleaned = self._strip_markdown_fences(content)
         old = full_path.read_bytes() if full_path.is_file() else None
         # B-092: a leading BOM is kept on a rewrite, never added or doubled.
@@ -817,6 +816,9 @@ class Executor:
         # Keep the previous bytes for the turn, or record that the turn
         # creates the file: /undo removes it and a resumed run (D13) resets it.
         undo_backup.save_before_replace(self.project_dir, [full_path])
+        # The folder is made only now: after the save (which waits for the
+        # turn's snapshot) and after every check, so a refused write leaves none.
+        full_path.parent.mkdir(parents=True, exist_ok=True)
         full_path.write_text(cleaned, encoding="utf-8")
         run_checkpoint.note_written(self.project_dir, [full_path])
         turn_context.record_written(self.project_dir, [full_path])
@@ -3234,6 +3236,20 @@ class Executor:
                     # ADR-0051 D6: a trace that could not take the bypass event
                     # has failed; the tool never runs.
                     require_trace()
+                    from ract import tree_snapshot
+
+                    # The legacy direct call waits for the turn's snapshot too.
+                    try:
+                        tree_snapshot.wait_for_snapshot()
+                    except tree_snapshot.SnapshotWaitStopped as exc:
+                        return Rooted(
+                            value=None,
+                            assumption="The turn is still running.",
+                            confidence=0.0,
+                            provenance=[f"executor.step:{index}"],
+                            error=str(exc),
+                            hint="mcp",
+                        )
                     tool_result = self.mcp_registry.call_tool(tool_name, tool_args)
                     if not tool_result.is_ok():
                         return Rooted(

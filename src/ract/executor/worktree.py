@@ -1016,8 +1016,10 @@ def apply_commit_to_working_tree(
                     skipped[path] = "git could not read the step's version of this file"
                     continue
                 target = repo / path
-                target.parent.mkdir(parents=True, exist_ok=True)
+                # Saved first (which waits for the turn's snapshot), so no
+                # folder is made in the tree before the snapshot finishes.
                 undo_backup.save_before_replace(repo, [path])
+                target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(content.stdout)
                 run_checkpoint.note_written(repo, [path])
                 applied.append(path)

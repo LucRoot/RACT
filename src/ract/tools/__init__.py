@@ -399,6 +399,20 @@ def run_tool(
                 )
             layer, rule = "operator", "tier-2 approval"
             reason = "the operator said yes"
+        if spec.mutates or tier is not CapabilityTier.TIER_0_READ:
+            # A tool that can write or run a command waits for the turn's
+            # snapshot of the tree; a read-only tool never does.
+            from ract import tree_snapshot
+
+            try:
+                tree_snapshot.wait_for_snapshot()
+            except tree_snapshot.SnapshotWaitStopped as exc:
+                _record_decision(
+                    name, args, tier, "deny", "harness", "snapshot", str(exc)
+                )
+                raise ToolDenied(
+                    f"{name} did not run: {exc}", "the turn was stopped"
+                ) from None
         _record_decision(name, args, tier, "allow", layer, rule, reason)
         result = spec.run(Path(root), args)
         if spec.mutates:

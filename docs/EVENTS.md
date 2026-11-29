@@ -566,8 +566,10 @@ size of the return value); on failure: `exception` (string;
 Emitted by `ToolInvocationGate._refuse` when any of the four
 gates rejects a call. Fields: `run_id` (string, hex), `tool_id`
 (string), `gate` (string; one of `manifest` / `registry` /
-`args` / `budget`), `reason` (string; short human-readable
-diagnostic), `details` (dict; gate-specific structured payload
+`args` / `budget`, or `snapshot` for an MCP tool whose turn was
+stopped while it waited for the turn's snapshot of the tree,
+before it used any budget), `reason` (string; short
+human-readable diagnostic), `details` (dict; gate-specific structured payload
 carrying e.g. the missing schema field name for `args`, the
 ceiling / used counts for `budget`, or the declared-set diff for
 `manifest` / `registry`).
@@ -1343,12 +1345,15 @@ itself is in the command record, not here).
 The tool gate (`run_tool` in `src/ract/tools/__init__.py`) also writes one
 for each call it decides on, before the tool runs: an allow just before the
 run, or a deny when plan mode refuses the call (V7-R20), a tier-3 call
-has no grant in its step or a tier-2 call has no yes from the operator. A
-call refused for its name, its arguments or by the tool's own prepare
-writes none. Its `layer` is `tool_gate` (the tool's tier decided),
-`plan_mode` (plan mode denied it), `operator` (the operator answered a
-tier-2 question) or `none` (nobody could answer); its `rule` is `tier 0`
-to `tier 3`, `plan mode`, or `tier-2 approval`; its `argv_digest` is
+has no grant in its step, a tier-2 call has no yes from the operator, or
+the turn was stopped while a call that can write or run a command waited
+for the turn's snapshot of the tree. A call refused for its name, its
+arguments or by the tool's own prepare writes none. Its `layer` is
+`tool_gate` (the tool's tier decided), `plan_mode` (plan mode denied it),
+`operator` (the operator answered a tier-2 question), `harness` (the turn
+was stopped during the snapshot wait) or `none` (nobody could answer);
+its `rule` is `tier 0` to `tier 3`, `plan mode`, `tier-2 approval` or
+`snapshot`; its `argv_digest` is
 empty, and it adds `tool` (string,
 the tool's name), `tier` (string, `T0` to `T3`, the call's tier after the
 paths it touches raised it), `args_bytes` (int, the byte length of the

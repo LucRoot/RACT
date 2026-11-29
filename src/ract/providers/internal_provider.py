@@ -92,6 +92,20 @@ class InternalProvider(ProviderAdapter):
                 provenance=["internal_provider"],
                 error=str(exc),
             )
+        from ract import tree_snapshot
+
+        # The provider command is a program that can change the tree: the
+        # turn's snapshot finishes first.
+        try:
+            tree_snapshot.wait_for_snapshot()
+        except tree_snapshot.SnapshotWaitStopped as exc:
+            return Rooted(
+                value=None,
+                assumption="The turn is still running.",
+                confidence=0.0,
+                provenance=["internal_provider"],
+                error=str(exc),
+            )
         try:
             proc = subprocess.run(
                 self.command,
