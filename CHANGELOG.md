@@ -28,21 +28,38 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   ranking read the path inside the project, so a project
   under a folder named `_BUILD`, `.venv`, `node_modules`
   or `src` keeps its context. On Windows a path with a
-  part of 8.3 short-name shape is not sent.
+  part of 8.3 short-name shape is not sent. Keyword
+  retrieval lists files the same way: git lists them in a
+  repository, so a git-ignored file is never offered, links
+  are not followed, and the secret rule below applies; its
+  note that `.gitignore` was not applied is printed on each
+  search.
 - New secret-shaped names: `*api_key`, `*apikey`,
   `*secret_key`, `*private_key` and `*access_token`, each
   with `.txt`, `.json`, `.yaml`, `.yml`, `.toml`, `.ini`
   or `.env`. The read and write tools refuse them, git
   staging refuses them, and step worktrees and `/rewind`
   snapshots leave them out. Edit such a file yourself.
-- The secret rule that `/rewind` snapshots, the request
-  context and keyword retrieval share also names
+- One secret rule decides what a `/rewind` snapshot never
+  copies and what the request context and keyword retrieval
+  never send. It names secret-shaped files; the folders
+  `.ssh`, `.aws`, `.gnupg`, `.docker`, `.kube`, `.azure` and
+  `.config/gcloud`; `credentials`, `credentials.json`,
+  `.npmrc`, `.htpasswd`, `.pgpass`, `kubeconfig`,
+  `ract.yaml`, `ract.yml`, `.yarnrc`, `.yarnrc.*`,
+  `*.tfvars`, `*.tfvars.json`, `*.tfstate`,
+  `*.tfstate.backup`, `*.ovpn`, `*.p8`, `secrets.json` (and
+  `.yaml`, `.yml`, `.toml`, `.ini`, `.env`, `.txt`),
+  `*service*account*key*.json`,
+  `*service*account*cred*.json`, `deploy_key`,
+  `*private_key`, `*secret_key`, `*api_key`, `*ssh_key`,
   `local.settings.json`, `kubeconfig.*`, `*.kubeconfig`,
   `*service?account.json`, `*serviceaccount.json`,
   `*firebase-adminsdk*.json`, `client_secret*.json`,
-  `*accesskeys.csv`, `*credentials.csv`, every OpenSSH
-  private key name with any extension (`id_ecdsa_sk`,
-  `id_ed25519_sk` and `id_xmss` too), the data files
+  `*accesskeys.csv`, `*credentials.csv`, the OpenSSH
+  private key names (`id_rsa`, `id_dsa`, `id_ecdsa`,
+  `id_ed25519`, `id_ecdsa_sk`, `id_ed25519_sk`, `id_xmss`)
+  with any extension and a bare `identity`, the data files
   (`.txt`, `.json`, `.yaml`, `.yml`, `.toml`, `.ini` or
   `.env`) named `credentials`, `credentials.*`,
   `credentials-*`, `credentials_*`, `*_credentials`,
@@ -60,27 +77,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `*_passwords` or `*-passwords`, the `.txt` and `.env`
   files named `*_key`, `*-key`, `*_token` or `*-token`
   (not `*public_key` or `*public-key`), and every data
-  file in a folder named `secrets`. A snapshot does not
-  copy them, and the context and retrieval do not send
-  them. Source files with those names (`token.py`,
+  file in a folder named `secrets`, each name also with
+  `.bak`. Source files with those names (`token.py`,
   `credentials.py`) and ordinary data such as
   `sort_key.json`, `public_key.json` or
   `design_token.json` are not named.
-- Keyword retrieval lists files the way the request
-  context does: git lists them in a repository, so a
-  git-ignored file is never offered, and links are not
-  followed.
-- The tier-3 `policy.decided` event records the command's
-  `argv_digest` as an HMAC-SHA256 under the project's item
-  key, with `argv_digest_alg` and `key_id`, in place of a
-  plain SHA-256 that could confirm a guessed command line.
-  With no command, no run trace or no usable key the digest
-  is empty and `argv_digest_error` says why. The event's
-  rule and reason are masked before they are cut. The
-  reply digests of `whisperer.contract_violation` and the
-  `patch_digest` of the patch differentiation gate's
-  `laziness.violated` are keyed the same way, each with its
-  `_alg`, `key_id` and an error field. See EVENTS.md.
 - Each tool now carries labels: `read_private`,
   `read_external`, `write_external` (an MCP tool or a tool
   with no labels carries all three). Once external content
@@ -111,18 +112,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   longer emitted; it stays registered.
 
 - Three ship routes run a command a repository chose: a
-  command gate in `ract.ship.yaml`, the `coverage` and
-  `mutation` gates (`coverage_gate.command` and
-  `mutation_gate.command` in `ract.yaml`), and an adapter
-  gate whose definition is the repository's own
-  (`.ract/verifiers/*.yaml`). Each now starts only when
-  `--allow-commands` was given for that `ract ship check` or
-  `ract ship report`, and never while the network is off
-  (`--no-network` or `RACT_NO_NETWORK`), whatever network
-  claim a repository adapter makes. Otherwise the gate is
-  `not_run` with the reason. The coverage and mutation gates
-  used to run their command without `--allow-commands`, and
-  a repository adapter used to run with the network off.
+  command gate in `ract.ship.yaml` (`kind: command`, an argv
+  list; a shell string is refused when the manifest loads),
+  the `coverage` and `mutation` gates
+  (`coverage_gate.command` and `mutation_gate.command` in
+  `ract.yaml`), and an adapter gate whose definition is the
+  repository's own (`.ract/verifiers/*.yaml`). Each starts
+  only when `--allow-commands` was given for that `ract ship
+  check` or `ract ship report`, never while the network is
+  off (`--no-network` or `RACT_NO_NETWORK`), whatever
+  network claim a repository adapter makes, and never under
+  `sandbox.strict`. Otherwise the gate is `not_run` with the
+  reason, and a blocking `not_run` fails the check. A
+  command gate or a coverage or mutation command runs in the
+  project with the scrubbed sandbox environment, a
+  five-minute limit and a 1 MiB output cap; a non-zero exit
+  fails the gate with the exit code in the note, and the
+  output is cleaned and capped before anything is shown.
   Only the value True allows, the default of the ship
   functions is no, and outside a check, or in a thread the
   check did not start, nothing starts. Built-in adapters are
@@ -135,31 +141,37 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - An optional advisory reviewer (`advisory_reviewer:` in
   `ract.yaml`, off by default). When it is turned on, each
-  step, tier-2, tier-3 and plan question a person is about
-  to answer first sends the named provider slot the user's
-  message and the proposed action, masked, and nothing
-  else. Its reply must be exactly `{"flag", "reason"}`; a
-  flag adds one line beside the question, and any other
-  reply, an error, a timeout or a Ctrl-C adds a line saying
-  the request could not be reviewed. The question is always
-  asked and only the person's answer counts; the reviewer
-  never approves, removes a question or changes a tier. It
-  is skipped with a note when the network is off, when the
-  user configuration says `advisory_reviewer: disabled`, or
-  for a slot on this machine unless `local_model: true` is
-  set. Each verdict is recorded as `approval.reviewed`. The
+  plan, step, file-change, tier-2 and tier-3 question a
+  person is about to answer first sends the named provider
+  slot its fixed instructions, the user's message and the
+  proposed action, masked, and nothing else. Its reply must
+  be exactly `{"flag", "reason"}`; a flag adds one line
+  beside the question, and any other reply, an error or a
+  timeout adds a line saying the request could not be
+  reviewed. A Ctrl-C during the review is recorded as a
+  failed review and then acts as an ordinary Ctrl-C. The
+  question is always asked and only the person's answer
+  counts; the reviewer never approves, removes a question or
+  changes a tier. It is skipped with a note when the network
+  is off, when the user configuration says
+  `advisory_reviewer: disabled` or cannot be read, or for a
+  slot on this machine unless `local_model: true` is set.
+  Each verdict given while the run's trace is open is
+  recorded as `approval.reviewed`. The
   docs say such reviewers miss about one in six real
   overeager actions in published measurements.
 - The agent loops mask stale tool outputs and compact the
   conversation near the model's window, when the window is
   known and the run keeps a trace. At the edit budget's
   `input_target / input_max` share of the window (two thirds
-  by default) of the reported input tokens, each stale output
-  over 1 KiB is kept in the run's offload store and replaced
-  by a placeholder with its call id, the action as shown and
-  a handle, which `read_masked` reads again (a handle this
-  loop issued, never a path, bounded and scanned). If the next
-  report is still there, a model's summary in four checked
+  by default) of the reported input tokens, each older tool
+  result over 1 KiB (not among the last two, not refused and
+  not RACT's own) is kept in the run's offload store and
+  replaced by a placeholder with its call id, the action as
+  shown and a handle, which `read_masked` reads again (a
+  handle this loop issued, never a path, bounded and
+  scanned). If there was nothing to mask, or the next report
+  is still past that share, a model's summary in four checked
   sections replaces the conversation between the task and the
   last reply, inside a data region fenced by a nonce on both
   lines with every line behind `| `, after RACT's own copies of
@@ -174,9 +186,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `context.masked` and `context.compacted` carry keyed digests
   (the output, the replaced conversation and the summary),
   never the text; the summary request is recorded with the
-  purpose `compaction`, and `ract trace inspect` notes each
-  event with whether the system text and tools changed and
-  leaves the summary request out of its prefix comparison.
+  purpose `compaction`, and `ract trace inspect` notes these
+  events (a repeated note once, at most 32) with whether the
+  system message changed, and leaves the summary request out
+  of its prefix comparison.
 
 - Three documents written from real runs: `docs/TRACE.md`
   (where a run's trace, kept bodies and replies, verify
@@ -187,40 +200,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   checks, the four words, every reason a gate says
   `not_run`, the report, approval and verify, and what a
   pass means, with the `not_run` notes `sandbox.strict`
-  and an unusable user configuration give), and
-  `docs/ux/v07/J12_TRACE_INSPECT_AND_COMPARE.md` (a
-  step-by-step walk-through of `ract trace inspect` and
-  `ract eval compare` on two runs, with a body changed on
-  purpose). Their output samples are copied from captures that
-  `python tests/docs/walkthrough_captures.py --write` makes
-  against the test server with `COLUMNS=60` and pinned git
-  dates, with digests and counts that vary by run made
-  generic; a slow test makes them again and compares. A
-  docs test checks that each sample is in a capture and
-  fits 60 columns, and that each sentence that says
-  something does not happen names a test that exists. New
-  tests check that inspect, compare, replay, diff, fork and
-  plain `ract doctor` change no file in the temporary tree,
-  that `ract verify --run` and `ract trace verify` add only
-  the `.verify.json` checkpoint, that none of them opens a
-  socket, that an approval with an empty reason records
-  nothing, and that a working-tree snapshot is kept in the
-  state folder and copies no `.git`, `.ract` or
-  secret-shaped file. `docs/TRACE.md` also says where the
-  snapshots `/rewind` reads are kept. The ship guard test
-  now reads the source from its own checkout, fails when
-  it scans no file, and also refuses a git `tag`, `merge`
-  or `publish`, and also reads the git runner and the
-  verifier adapters. Further tests check that no listed
-  command or `ract doctor` removes a file under `runs/` or
-  `prompts/`, that `ract eval replay` adds only its own
-  trace and its copy of the bodies and replies, and that a
-  state-folder trace holding another run's events fails
-  `ract verify --run`; the docs test also checks that every
-  test the documents name exists. The command scan of the
-  documents knows `--no-network` before a verb. Tests gain a
-  `slow` marker, and the test server gains the
-  `walkthrough_two_runs` scenario.
+  and an unusable user configuration give), and a
+  step-by-step walk-through in docs/ux of `ract trace
+  inspect` and `ract eval compare` on two runs, with a body
+  changed on purpose. Their output samples are copied from
+  captures of real runs against the test server at 60
+  columns, and every sentence in them that says something
+  does not happen names the test that checks it.
+  `docs/TRACE.md` also says where the snapshots `/rewind`
+  reads are kept. The documents say, and tests check, that
+  `ract trace inspect`, `ract eval compare`, `ract trace
+  replay`, `ract trace diff`, `ract trace fork` and plain
+  `ract doctor` change no file, `ract verify
+  --run` and `ract trace verify` add only the `.verify.json`
+  checkpoint, `ract eval replay` adds only its own trace and
+  its copy of the bodies and replies, and none of them opens
+  a socket.
 - `ract eval replay <run> [--json]` builds a recorded run's
   completion requests again with the current provider code
   (from the messages, temperature, output cap, streaming
@@ -299,11 +294,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   loop's lint and type check now always runs its tools with
   `-I`, so a project `ruff.py` is not what runs. With strict
   on the path jail also refuses
-  tool writes to agent instruction files (ract.md,
-  AGENTS.md, CLAUDE.md), which RACT and other agents read,
-  to `.cursorrules`, `.windsurfrules`, `GEMINI.md`,
-  `AGENTS.override.md` and `CLAUDE.local.md`, and to the
-  prompts folder. Absent or false, nothing changes; only a
+  tool writes to the instruction files RACT and other
+  coding agents read (`ract.md`, `AGENTS.md` and the others
+  docs/SECURITY.md lists) and to the prompts folder. Absent or false, nothing changes; only a
   plain `true` or `false` in the parsed YAML is taken, and
   any other value or a key given twice in the user file
   refuses tier 3 with a plain message naming the line. The
@@ -311,8 +304,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the user file the same way, and `ract policy keygen`
   refuses to rewrite one that does not parse. The path jail
   now refuses the
-  configuration folders of coding agents (`.claude`,
-  `.cursor` and the rest) for every write route, not only the
+  configuration folders of coding agents (the list is in
+  docs/SECURITY.md) for every write route, not only the
   write tools. `ract doctor --extensions` and `ract doctor
   --egress` end with what this platform enforces (native
   Windows the weakest; WSL2 or a container the real route)
@@ -328,19 +321,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   snapshot holds them, including files a shell command
   changed, and removes files made since. A snapshot never
   copies files git ignores, links, files over 8 MiB, any `.git`
-  or `.ract` folder at any depth, or secret files: secret-shaped
-  files, the folders `.ssh`, `.aws`, `.gnupg`, `.docker`,
-  `.kube`, `.azure` and `.config/gcloud`, and the names
-  `credentials`, `credentials.json`, `.npmrc`, `.htpasswd`,
-  `.pgpass`, `kubeconfig`, `ract.yaml`, `ract.yml`, `.yarnrc`,
-  `.yarnrc.*`, `*.tfvars`, `*.tfvars.json`, `*.tfstate`,
-  `*.tfstate.backup`, `*.ovpn`, `*.p8`, `secrets.json` (and
-  `.yaml`, `.yml`, `.toml`, `.ini`, `.env`, `.txt`),
-  `*service*account*key*.json`, `*service*account*cred*.json`,
-  `deploy_key`, `*private_key`, `*secret_key`, `*api_key`,
-  `*ssh_key`, and `id_rsa`, `id_dsa`, `id_ecdsa` and
-  `id_ed25519` with any extension, each also with `.bak`. A
-  rewind removes only files a snapshot would list and never
+  or `.ract` folder at any depth, or anything the secret
+  rule (under Security) names. A rewind removes only files a snapshot would list and never
   writes into those folders or secret files. Before it writes,
   a rewind checks every copy and snapshots the tree as it is
   now; if either fails nothing is changed. Just before each
@@ -350,7 +332,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   number and a scope are given. The turn's request is shown
   whole and sent again only on a yes at a terminal, never when
   part of it was masked or cut. A tree over 256 MiB or 20000
-  files is not snapshotted, and the turn says so. The new
+  files is not snapshotted, and the turn says so. In a session the
   event `checkpoint.created` records each snapshot with counts
   and paths, never a digest. The snapshot runs beside the
   turn, so the first model request does not wait for it unless
@@ -385,8 +367,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   read or its pin is damaged, and when its signature is by
   another key or does not hold. With no key
   pinned, a signed record's count and head are still
-  checked and the output says the signature was not
-  checked. Events added after the anchored head are not
+  checked, the output says the signature was not checked,
+  and it exits 1; an unsigned record with no key pinned
+  exits 0 when its count and head hold. Events added after the anchored head are not
   covered. `ract trace anchor` warns when the signing key is
   not the pinned one or no key is pinned. `/trace verify`
   takes `--anchor` in plan mode. The event envelope is
@@ -396,8 +379,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   egress ledger) and in its user config folder (the
   operator key, its pin, your user rules), also when the
   workspace holds that folder (a project at the home
-  folder). Before, such a workspace let a write tool change
-  the trace, the operator key and its pin. A command that runs code is still not confined
+  folder). A command that runs code is still not confined
   on a machine without an enforcing sandbox; the hash chain
   and the anchor are what show a trace changed that way.
 - `ract trace export <run> --otel <file>` writes a run's
@@ -425,8 +407,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   event is not a run end is said to be maybe cut. A prefix of
   a run cut cleanly at an event boundary still verifies, and
   without an anchor (a head hash kept elsewhere) it is not
-  detected as a prefix. The attribute names live in one
-  module, `src/ract/trace/otel_genai.py`.
+  detected as a prefix.
 
 - Plan mode is held by the tool gate, in the REPL's own
   process. While a REPL turn runs in plan mode, `run_tool`
@@ -434,9 +415,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   files directly in the project's `plans` folder; any other
   write and any command is denied, with a `policy.decided`
   deny from the `plan_mode` layer. In plan mode the REPL runs
-  only listed read-only commands and verbs, each with an
-  exact list of flags (`doctor` with none), and no `!`
-  command. The plan of a plan mode turn is written to
+  only listed session commands and listed read-only verbs,
+  each verb with an exact list of flags (`doctor` with
+  none), and no `!` command. The plan of a plan mode turn is written to
   `plans/<name>.md`, named by a hash over every field of
   every step, the intent and the profile, and shows each of
   them; it is a file that survives compaction and is not
@@ -455,7 +436,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   touched, the commit is kept under `refs/ract/held/<id>`,
   and the change is listed in the user state folder with the
   label `unverified`, which the `unverified` ship gate reads.
-  Each held step says so with a `notice` event. Without a
+  Each held step that changed something says so with a
+  `notice` event. Without a
   terminal it is refused unless `--yolo` is given, and a run
   that cannot use step worktrees (no git repository, or
   `substrate_loop: false`) is refused before it writes. An
@@ -471,10 +453,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `git clone --no-local --no-hardlinks` and removed after,
   which may be slow on a large repository. The clone's
   remote is removed, so it has no link back to the live
-  `.git`, and every git call on it runs without the user's
-  or the system's git configuration and with LFS smudging
-  off, so a held `.gitattributes` cannot start a filter
-  driver. The gates run once on the held change and once on
+  `.git`, and the git calls that make, fetch, check out and
+  clean it run without the user's or the system's git
+  configuration and with LFS smudging off, so a held
+  `.gitattributes` cannot start a filter driver while it is
+  made. The gates' own listing of tracked files on the clone
+  runs git with the user's configuration, as RACT's other
+  git calls do. The gates run once on the held change and once on
   its base. A finding counts unless the base has the same
   finding (the same id, severity, category, evidence and
   every other field), and a gate that newly fails or newly
@@ -483,8 +468,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   coverage and mutation gates are not run, which leaves the
   change unverified. The `unverified` gate is left out and
   named, since the change being promoted is a held one. A
-  change that edits `ract.yaml`, `ract.ship.yaml` or a
-  `.gitattributes` file runs no gate and stays unverified,
+  change that edits `ract.yaml` or `ract.ship.yaml` at the
+  top of the repository, or a `.gitattributes` file
+  anywhere, runs no gate and stays unverified,
   since those choose what runs. When every blocking gate passes, the change goes
   through the per-hunk review and the digest-checked apply
   of a normal run; `--yolo` skips the review, never the
@@ -508,28 +494,33 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   commands. The provenance sidecars do not carry the
   `unverified` label.
 - `ract release create` can require an approved ship report.
-  `ract release create` publishes a release to GitHub when a
-  person runs it; this check is opt-in and off by default. The
+  `ract release create` publishes a release to the hosting
+  service when a person runs it; this check is opt-in and
+  off by default. The
   setting is `release.require_approval`, read from the loaded
   project's `ract.yaml` and from the user's own `config.yaml`;
   it is on when either says `true`, so a project can turn it on
   but never off. When it is on, the command runs the
   `ract ship verify --require-approval` check on the newest
   ship report of the project whose `ract.yaml` was loaded,
-  against its HEAD, and stops before any GitHub call unless the
+  against its HEAD, and stops before any call to the hosting
+  service unless the
   report holds and has a signed approval that verifies. It
-  exits 2 with no readable report or when the check fails, 1
-  when the report is stale, changed or made from a dirty tree,
-  and 3 without a signed approval that verifies; each refusal
-  names its cause. A bad value in either file, or a
+  exits 2 with no readable report or when the check itself
+  fails, 1 when the report does not hold (stale, changed,
+  made from a dirty tree, or with a blocking gate that did
+  not pass), and 3 without a signed approval that verifies;
+  each refusal gives a cause, and the exit 1 refusal says
+  stale, changed or made from a dirty tree, also when the
+  cause was a blocking gate. A bad value in either file, or a
   `--config` that loads another file while the current
   folder's project turns the check on, stops it with exit 2.
   Right before the release is sent the tree is checked again,
   and a moved HEAD or any changed or added file stops it with
   exit 1. The release is sent with `target_commitish` set to
   the checked commit, and a tag that already names another
-  commit, in the repository or on GitHub (one read through the
-  same client), stops it with exit 1; a failed read stops it
+  commit, in the repository or on the hosting service (read
+  through the same client), stops it with exit 1; a failed read stops it
   with exit 2. The approval covers the commit and the report,
   not the asset files. The user setting is the control and the
   project setting is advisory; the user setting is read from
@@ -539,30 +530,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   not checked.
 
 - `ract mcp serve`: a read-only evidence server over stdio for the MCP
-  revision `2026-07-28`, and for a client that opens with `initialize`,
-  `2025-11-25` for the rest of the process (with `ping`). It has three
+  revision `2026-07-28`. An `initialize` request with any version is
+  answered with the earlier revision `2025-11-25`, and `ping` is
+  answered. It has three
   tools: `ract_ship_status` (the newest ship report: digest, commit,
   gates; HEAD and approval are not checked), `ract_trace_inspect` and
   `ract_trace_verify` (one run's trace, found by run id in the state
   folder). No link or junction is followed to a trace or a report.
   Messages are capped at 1 MiB and 64 levels, measured in one linear
   pass; batches, bad ids, numbers that are not finite, unknown methods
-  and other revisions are refused; notifications and client responses
+  and a request that names another revision in its metadata are refused; notifications and client responses
   get no reply. Arguments meet a strict schema and a run id is never a
   path. Answers are escaped and capped (300 characters a string, 60 a
   key, 200 items a list or object, 8 MiB a reply), tool calls are
   limited to 30 in 10 seconds, and stderr to 20 lines of a kind before
   the rest are counted. No tool writes, starts a process or opens a
-  socket. `ract mcp config --target claude|cursor|vscode` prints the
-  block that starts it, with absolute paths, and writes nothing. See
+  socket. `ract mcp config --target <editor>` (one of the three editors
+  `ract mcp --help` lists) prints the block that starts it, with absolute paths, and writes nothing. See
   docs/MCP_CONFORMANCE.md.
 - `ract mcp import --from <file>`: reads one editor MCP file
   (`mcpServers` or `servers`, the formats `ract mcp config`
   prints) and prints its entries as a diff against `mcp_servers`
   in ract.yaml. The file is read capped at 64 KiB, a link is
   refused, it is parsed in the bounded child, and a name given
-  twice refuses it. An entry is refused when it uses `${...}`,
-  has a key or type RACT does not read, is an sse server whose
+  twice refuses it. An entry is refused when it uses `${...}` (except
+  an env value that is exactly `${NAME}` for its own key, which is
+  imported as a declared env name), has a key or type RACT does not read, is an sse server whose
   address is not http or https with a host, or fails the
   `mcp_servers` check. It refuses values that look like secrets
   by name or by pattern; it cannot catch every secret. The name
@@ -579,30 +572,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   newline is now refused in ract.yaml too.
 - Protected files and a locked check. Paths are judged the way the file system reads them (links,
   `.`, `..`, repeated slashes and, on Windows, trailing dots and spaces folded). Changing, moving or
-  deleting a test file that exists is tier 2, and so is any write to CI configuration (everything
-  under `.github/`, `.gitlab-ci.yml`, `azure-pipelines.yml`, `.circleci/`, `Jenkinsfile`,
-  `.travis.yml`, `bitbucket-pipelines.yml`), to runner and build configuration even when new
-  (`conftest.py`, `pytest.ini`, `tox.ini`, `setup.cfg`, `pyproject.toml`, `package.json`, jest,
-  vitest and mocha configs, `Makefile`) or to RACT's own configuration. It asks in every
+  deleting a test file that exists is tier 2, and so is any write to CI configuration (the
+  workflow folders and files of the common CI services, listed in docs/SECURITY.md), to runner
+  and build configuration even when new (`conftest.py`, `pytest.ini`, `tox.ini`, `setup.cfg`,
+  `pyproject.toml`, `package.json`, the test runner configs of the common JavaScript runners,
+  `Makefile`) or to RACT's own configuration. It asks in every
   file-change mode, auto-accept included, whatever made the change: a write tool, the step's reply,
   or a command the step ran (judged from the files' contents, not the route); nobody to answer
   refuses it as a denial. Creating a new test file stays an ordinary write. A step that works through
   the tools and changes files outside its declared target fails, naming them, and nothing is
   applied; a run whose changes RACT cannot tell fails the step, and so does a process that is
-  still running after RACT stops the whole Job Object or process group of a model command. The
-  step's acceptance is always the harness's own run of the grant's test rule, at the end of every
-  step, and it decides: a failure fails the step and nothing is applied; a check that did not run
-  leaves the step unverified with a `check.not_run` event. It runs in a read-only copy of the
-  step's result outside the tools' folder, with the project's dependency folders (under their own
+  still running after RACT stops the whole Job Object or process group of a model command. At the
+  end of every step that worked through the tools, the step's acceptance is the harness's own run
+  of the grant's test rule, and it decides: a failure fails the step and nothing is applied; a
+  check that did not run, or a test rule that collects no tests, leaves the step unverified with a
+  `check.not_run` event. It runs in a copy of the step's result, with read-only files, outside the
+  tools' folder, with the project's dependency folders (under their own
   larger limit) and a fresh git repository of its own (one commit, fixed identity, hooks off, no
   remote, no `.env*`, `*.pem` or `*.key` in the commit), recorded as a `check.copied` trace event;
-  without the copy it is not run, never a pass. A run the model asked for is never a receipt and
-  does not count for the turn's verification. `verify.held_out` in `ract.yaml` lists checks the
+  without the copy it is not run, never a pass. `verify.held_out` in `ract.yaml` lists checks the
   model is never shown: they must be untracked and ignored by git (the run refuses otherwise), so
   no step worktree holds them; the copy always refills them from the project; the read, write,
-  test and verifier tools and the
-  context files leave them out in any spelling or through a hard link, and output lines that name
-  them are left out. Bad verify settings stop the run with the reason.
+  test and verifier tools and the context files leave them out in any spelling (the read and
+  write tools also through a hard link), and output lines that name them are left out. Bad verify settings stop the run with the reason.
 - Each request RACT sends to an MCP server in a run is in its trace:
   `mcp.server.call` for a usable answer, `mcp.server.failed` with a
   reason code RACT writes (never the server's words) for anything else,
@@ -610,24 +602,48 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   The events carry the server's name, the transport, the method, the
   tool's name (escaped and cut), the request id, the size of the
   reply, the outcome and the time taken; never the arguments, a digest
-  of them, or the result. A call the trace cannot record is denied
-  ("the call ran, but recording it failed"), and a server whose tool
-  listing cannot be recorded is left out of the tools offered. HTTP
-  requests were already in the egress ledger as kind `mcp` and still
-  are; a stdio server is a local process and has no ledger record.
+  of them, or the result. A call the trace cannot record is denied,
+  with words that say whether it had reached the server, and a server
+  whose tool listing cannot be recorded is left out of the tools
+  offered. HTTP requests are also in the egress ledger as kind `mcp`;
+  a stdio server is a local process and has no ledger record.
   Older traces verify unchanged.
+- The MCP client follows the revision `2026-07-28`, and
+  docs/MCP_CONFORMANCE.md says what it supports, refuses and does not
+  implement. Every request carries the per-request metadata and HTTP
+  headers that revision asks for and offers the server no client
+  capability; replies are capped at 8 MiB and matched to their request.
+  A server's request for input is refused (a form field that asks for a
+  password, key or token is named as forbidden), no redirect is
+  followed, no address a server names is fetched, a cookie a server sets
+  is never sent back, and configured credentials go only to their own
+  server. Every MCP tool call needs a person's yes: the step approval,
+  `--yolo`, or, in a run with no step approval, a question at a real
+  terminal showing the tool name and the whole arguments; where nobody
+  can be asked it is refused. A tool is offered to the model and
+  callable only while its definition (name, description, input schema
+  and annotations) is one you approved at a terminal: the first listing
+  is shown in full, a changed or new tool as a diff, every character
+  escaped. `a` approves and `s` skips for the rest of the process; any
+  other answer skips this time only. Approvals are kept in the user
+  state folder per trust record, so a repository cannot approve its
+  own, and each decision is recorded as
+  `mcp.tool_definitions.decided`. A planning prompt that is not RACT's
+  own and the skill `ract.yaml` names are trust items covering their
+  bytes.
 
-- A claim that the tests pass, lint is clean or the build works now needs a receipt: a passing
-  run of the same kind that the harness recorded after the last change. Each command record keeps
+- A claim that the tests pass, lint is clean or the build works needs a receipt: a passing run
+  of the same kind that the harness itself made after the last change, in the step's checked
+  copy. A run the model asked for is never a receipt. Each command record keeps
   when it started (UTC), the files it changed, and for a test run the passed, failed and skipped
   counts (for display; the verdict reads the exit code). A file a command changes counts as a
   change after it. The claims in
   every step summary (also the unshown summary of a step that writes one file) and in the turn's
   answer are checked; one without a receipt is shown as "not verified" with the reason and recorded
-  as a `claim.unverified` event, and a passing run of another kind no longer clears it. When a claim
+  as a `claim.unverified` event; a passing run of another kind does not clear it. When a claim
   has no receipt, the harness runs the grant's rule for that kind itself, asked like any tier-3
   run and never without the grant; that run, not the model's sentence, is the receipt.
-- `ract ship check` (v0.7 WP6, ADR-0052, V7-22) reads `ract.ship.yaml` at the project root as hostile
+- `ract ship check` reads `ract.ship.yaml` at the project root as hostile
   input (64 KiB, one YAML mapping, a closed key set; an unknown or missing key is refused and named),
   refuses it until the project is trusted (`ract trust`, or `--trust-project` for one run), and runs
   its gates in a fixed phase order. Each gate ends `pass`, `fail`, `warn` or `not_run`; a gate that
@@ -635,60 +651,55 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `not_run` or `warn` exits 1). An invalid, missing or untrusted manifest exits 2; a key given twice,
   a merge key or alias, and booleans other than `true` and `false` are refused. The manifest's digest
   is a new trust item: adding or changing `ract.ship.yaml` makes the whole repository untrusted again,
-  its hooks, MCP servers and provider commands included, until `ract trust`. Three built-in gates ship: `workflow-pins` (every `uses:` in
-  `.github/workflows` and composite actions, read as YAML, pinned to a commit, a local path or a
+  its hooks, MCP servers and provider commands included, until `ract trust`. Nine built-in gates
+  ship. `workflow-pins` (every `uses:` in the repository's CI
+  workflows and composite actions, read as YAML, pinned to a commit, a local path or a
   digest), `lockfile` (a non-empty lockfile beside, or above, each manifest that declares
   dependencies; existence only) and `hidden-text` (bidirectional controls, invisible format and
   control characters in tracked text, UTF-16 included, and agent-aimed phrases as a heuristic
   warning). A finding names a path and a line, never the text, and a gate that could not read a
   file says `warn` with the count, never `pass`. Each parse of a tracked file runs in a separate
   process that is stopped after 5 seconds (the file then counts as unread), and each gate has a
-  five-minute budget after which it says `not_run`. Command gates and adapter gates are described later in this section. Nothing in `ract ship` deploys, publishes, pushes, tags or
-  merges.
-
-- The remaining six built-in ship gates (v0.7 WP6, V7-23): `secrets` (the secret-shaped patterns over
+  five-minute budget after which it says `not_run`. Nothing in `ract ship` deploys, publishes,
+  pushes, tags or merges.
+  The other six built-in gates are `secrets` (the secret-shaped patterns over
   tracked files, reporting the path, the line and the pattern id; the value itself is never printed
   anywhere), `trust-inventory` (the repository's hooks, MCP servers, provider commands and network
-  items listed as information, nothing executed to list them), `provenance` (every tracked Rootknot
-  sidecar is verified; invalid fails, unsigned warns), `unverified` (a held, unpromoted sketch change
-  fails the gate; the held state lives in RACT's state folder, never in the workspace), and
-  `coverage` and `mutation` (the command the project configured in `ract.yaml` runs in a bounded
-  child process with a scrubbed environment, a five-minute limit and a 1 MiB output cap; a shell
-  string is refused; with no command configured the gate is `not_run`, never a pass). All six read
-  tracked files through the same hostile-input helpers as the first three gates.
-
-- `ract ship report`, `ract ship approve` and `ract ship verify` (v0.7 WP6, V7-24): the report
+  items listed as information, nothing executed to list them), `provenance` (every tracked
+  provenance sidecar is verified; invalid fails, unsigned warns), `unverified` (a held, unpromoted
+  sketch change fails the gate; the held state lives in RACT's state folder, never in the
+  workspace), and `coverage` and `mutation` (the command the project configured in `ract.yaml`,
+  run under the command rule in the Security section; a shell string is refused; with no command
+  configured the gate is `not_run`, never a pass). All six read tracked files through the same
+  hostile-input helpers as the first three gates. Command gates are described under Security and
+  verifier adapter gates in their own entry.
+  `ract ship report`, `ract ship approve` and `ract ship verify`: the report
   (schema `ract.ship/1`) records the commit and whether the tree was dirty, RACT's version and
-  source digest, the manifest's digest, one result per gate with its duration, the findings, the
-  network facts (this build is offline) and the time, and is identified by its digest. It is written
+  source digest, the manifest's digest, one result per gate with its duration, the findings,
+  whether any gate used the network, and the time, and is identified by its digest. It is written
   under RACT's state folder for the repository (never into the workspace unless `--out` names a
-  path) and is unsigned (ADR-0052 D5: the report is unsigned and identified by its digest; the
-  approval is the signed object). The approval (`ract.ship.approval/1`) is a person's act at a
+  path, which also works with `--json`, the note then going to stderr so stdout stays one JSON
+  document) and is unsigned: the approval is the signed object. The approval (`ract.ship.approval/1`) is a person's act at a
   terminal: headless runs are refused, as are a report with a blocking failure, a report for another
   commit, and a dirty tree; with the operator's key set up the approval is signed, without one it is
   a note with `signature: unsigned`. `ract ship verify` recomputes the digest, checks the commit
   (or the one named with `--commit`), and, with `--require-approval`, accepts only an approval that
-  verifies against the operator's public key: exits 0 when it holds, 1 when it does not, 3 when the
-  approval is missing or does not verify. Every `ract ship` subcommand takes `--json` and prints
-  exactly one JSON document. The report screen follows the golden captures, and every report ends
-  with one fixed sentence: these checks are a record of what ran, not a security audit.
-
-- The `command` gate kind (v0.7 WP6, V7-29): a manifest gate with `kind: command` carries an argv
-  list (a shell string is refused at load time, and only a command gate carries the key). The
-  command runs inside the project with the scrubbed sandbox environment, a five-minute limit and a
-  1 MiB output cap; a non-zero exit fails the gate with the exit code in the note, and the output is
-  cleaned and capped before anything is shown. Because a command gate runs the project's own
-  program, `ract ship check` and `ract ship report` need `--allow-commands` to run one; without it
-  the gate says `not_run` with that reason, and a blocking `not_run` fails the check.
-- The first Ctrl-C in a session turn, in `ract -p` or in a plain `ract run` stops the turn at its next checkpoint (v0.7,
-  V7-X1c): the screen says `interrupted at the next checkpoint` at once, the model call or tool in hand
+  verifies against the operator's public key: exits 0 when it holds, 1 when it does not, 2 when
+  the report cannot be read or is not a report, 3 when the approval is missing or does not verify.
+  Every `ract ship` subcommand takes `--json` and prints exactly one JSON document. Every report
+  screen ends with a fixed sentence saying these checks are a record of what ran, not a security
+  audit.
+- The first Ctrl-C in a session turn, in `ract -p` or in a plain `ract run` stops the turn at its
+  next checkpoint: the screen says `interrupted at the next checkpoint` at once, the model call or tool in hand
   finishes and its result is kept, and the turn stops before the next step, model request or tool
   call. The step cut there is recorded as `interrupted`, never done, and the turn exits 5 (a turn
   whose last call was in hand, with no checkpoint after it, ends with its own result). A second
-  Ctrl-C is the hard stop: the model reply in hand is closed at once and discarded, and a command's process tree is stopped. The step loops that read and edit files still end the step as skipped on a hard stop. A resumed run runs an interrupted step again. A question
+  Ctrl-C is the hard stop, also exit 5: the model reply in hand is closed at once and discarded
+  (its step is recorded as `interrupted`), and a command's process tree is stopped; other steps cut
+  by a hard stop are recorded as skipped. A resumed run runs an interrupted step again. A question
   open at the first Ctrl-C is asked again: the answer stays the operator's.
-- Each `!<command>` shell escape in a session leaves one record in the project's `commands.jsonl` in
-  the user state folder (v0.7, V7-X1a): `kind: shell_escape`, schema `ract.shell_escape/1`, the line as
+- Each `!<command>` shell escape that runs in a session leaves one record in the project's
+  `commands.jsonl` in the user state folder: `kind: shell_escape`, schema `ract.shell_escape/1`, the line as
   typed (redacted), the folder it ran in, the exit code (null when it could not start or was cut by
   Ctrl-C), when it started and how long it took. The output is never recorded. A run-command
   record has no `kind`. The printed output goes through the known-key redactor, and a line that
@@ -696,7 +707,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   plain command of words) asks once before it runs; Ctrl-C at that question runs nothing.
   A very large or slow paste may not be recognised as a paste; type only commands you
   mean to run.
-- A run keeps a hash-chained trace of what the model saw (v0.7 WP1, ADR-0051, V7-11). `ract run`,
+- A run keeps a hash-chained trace of what the model saw. `ract run`,
   `ract -p`, each session turn and a `--loop` run (one trace for the whole loop) write
   `<state>/runs/<repository key>/<run id>/events.jsonl` in the
   user state folder, never in the workspace. Each model request leaves `context.assembled`,
@@ -704,23 +715,41 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the reply as received, its finish reason and token use): digests and counts, never prompt or
   response text. Every string is redacted before it is written. A trace that cannot be written, or
   that would pass 64 MiB, stops the run with outcome error; RACT never deletes a trace.
-  `ract trace` and `ract verify --run` find a run by its id. `docs/EVENTS.md` is now schema 12.
-- Loop detection in the agent loops (V7-R14): a repeat is judged on the tool call and its result, so
-  polling whose output changes goes on. The same call with the same result three times, two calls
-  alternating with unchanged results, five different calls with one output, or one file changed more
+  `ract trace` and `ract verify --run` find a run by its id. `docs/EVENTS.md` is at schema 12.
+  Every run that is not inside another run (`ract run`, `ract -p`, `ract run --json` and each
+  interactive session turn) ends its trace with one end event: `run.completed` with
+  `reason: done` when it finished, or `run.aborted` with the outcome word (`refused`, `budget`,
+  `interrupted`, `failed`) as its cause, and has exactly one `run.started`: the compile's, with
+  the suite's fields, when the run executes; one with no fields for a plan or a question (written
+  first), and for a run whose intent compile did not run (written just before its end). A resumed
+  run pairs each end with its start, and `ract trace repair` finds a finished run already
+  coherent. One exception: a session turn started while a turn stopped by a second Ctrl-C is
+  still finishing writes no start or end of its own, and its events go into the stopped turn's
+  trace. A `ract run` that opened its trace ends, finished, failed or raised, with two plain lines
+  on stderr naming its run id and the `ract trace inspect` command that reads it, folded to 80,
+  60 or 40 columns; after a second Ctrl-C a third line names `ract trace repair <id> --apply`.
+  `ract run --json` keeps stdout for its one JSON document and prints the same lines on stderr.
+  The trace writer refuses an event whose line would pass 1 MiB, which stops the run the way the
+  whole-file cap does, and refuses to append to a trace whose end is torn or damaged; `ract trace
+  repair --apply` trims a torn tail before it appends. A reader drops a torn last line with a
+  warning, so older logs read and verify as before.
+- Loop detection in the agent loops: a repeat is judged on the tool call and its result, so
+  polling whose output changes goes on. The same call with the same result three times in a step,
+  two calls alternating with unchanged results, five calls in a row with one output that are not
+  all the same call, or one file changed more
   than eight times in a step (a patch or a move counts every file it touches) stops the step and
   leaves the decision to you, and the stop is recorded in the trace as `loop.stopped`. The read-only
   answer loop instead gets one turn without tools to answer from what it read; a reply that still
   calls a tool ends it. Under `ract run --loop` a stopped step ends the loop (it counts as a
   regression); it is not retried.
-- The weak-model tool contract (V7-R21): a read tool's arguments get only deterministic repairs
+- The weak-model tool contract: a read tool's arguments get only deterministic repairs
   (short, exact ASCII text turned into a whole number, a finite decimal, true or false), each
   recorded on the call's `tool.invocation.pre` event in the trace, and are checked again; a tool
   that writes, or any tool above tier 0, never has its arguments repaired (a namespaced or
   differently written tool name is still resolved, and recorded). A key a tool does not take is
   refused in words, never dropped. The tool list offered to the model always ends with the option to
   call no tool.
-- Denials go back to the model, with a circuit breaker (V7-R03): a tier-2 write the operator did not
+- Denials go back to the model, with a circuit breaker: a tier-2 write the operator did not
   approve, a tier-3 command or web fetch a rule refused, the operator declined or nobody could answer,
   and a push whose handshake is not approved return to the model as a denial that gives the reason
   and says not to work around it. Three denials in a row in a step, three of the same action in a
@@ -728,24 +757,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   decision to you, with exit 3; nothing is ever
   allowed by the limit. `agent.max_consecutive_denials` and `agent.max_denials` in ract.yaml can
   lower the limits, never raise them. A tool that fails for another reason is not a denial.
-- Deny-wins layered precedence for tier-3 commands (V7-R01): your user configuration
+- Deny-wins layered precedence for tier-3 commands: your user configuration
   (`config.yaml` in the user config folder) may hold deny rules for every project, `tier3: disabled`
   and a `max_mode` ceiling; it is consulted before the project's signed policy, a deny beats an
   allow in every layer whatever the order, and a project allow never lifts a user deny. A user file
   that cannot be read or does not fit its keys refuses tier 3 until it is fixed. Each decision is
-  recorded in the trace as `policy.decided`, naming the layer and the rule.
-- Every extension point fails closed (V7-R02): a policy hook or a before-request model hook that
+  recorded in the trace as `policy.decided`, naming the layer and the rule. A rule names a
+  program by its plain name and covers it however the command spells it (`bin/git.exe` is
+  `git`); a deny rule's next word may come after options and their values, and its remaining
+  words in order anywhere after that, so `[git, push]` covers `git -C . push`. An interpreter's
+  clustered options are read as it reads them. Option aliases are not folded (`-f` is not
+  `--force`) and `pip3` is not `pip`: deny each spelling you mean.
+- Every extension point fails closed: a policy hook or a before-request model hook that
   crashes, times out, cannot start or prints a malformed or oversized answer denies the step or the
-  request, as before for policy hooks, and an MCP server that crashes, times out, cannot be reached
+  request, and an MCP server that crashes, times out, cannot be reached
   or gives an answer that is not a JSON-RPC object with an object result, a list of content objects
-  and at most 8 MiB, or answers another request id, now denies the tool call instead of failing
-  with a traceback on a malformed answer. A stdio server is read with that cap and stopped with
+  and at most 8 MiB, or answers another request id, denies the tool call. A stdio server is read with that cap and stopped with
   every process it started at the cap, after 60 seconds or when the turn is interrupted. Each such denial says why and is recorded in the trace as `extension.denied`. After a hook
   failed, an operator at a real terminal is asked whether to allow that one step or request (default
   no); a yes is recorded as `extension.allowed_once` and covers that action only. The question is
   never put headless, and `--yolo` approves tool calls but does not override an extension's failure.
-  A failed MCP server is a denial with no such question. The reviewer is
-  not covered here; it is not part of this build. A
+  A failed MCP server is a denial with no such question. The advisory
+  reviewer is not an extension point: when it fails it adds a line beside
+  the question and denies nothing. A
   notify hook is an observer and cannot deny, so a notify hook's failure is
   kept in its result and denies nothing.
 - Notify hooks: a hook file `.ract/hooks/notify_<name>.json` with
@@ -784,7 +818,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   output is redacted, and a timeout or a
   command that cannot start is kept in its result, never raised. Only a
   notify hook may have an `on` key, and it must be a plain dotted name.
-- Hooks before and after each model request (V7-R22): a `before-request` or `after-request` hook in
+- Hooks before and after each model request: a `before-request` or `after-request` hook in
   `.ract/hooks` gets the request id, attempt, provider, model, request and response digests and token
   usage, as a copy on its stdin, and never the request or reply text unless its permissions declare
   `"model_body": true`, which any other extension is refused for declaring. A hook cannot change the
@@ -794,7 +828,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   hook's output. A run's requests, and those of the threads it starts, meet only that run's
   hooks; a request made outside its run's context while a run is open is denied. With no
   such hook nothing runs, so a run without hooks is unchanged.
-- A destructive-command floor (V7-R07): for the programs `docs/SECURITY.md` lists (delete, wipe,
+- A destructive-command floor: for the programs `docs/SECURITY.md` lists (delete, wipe,
   move, overwrite, download, extract and permission programs, also through `busybox` or `npx`),
   every word that can name a place, sources and option values included, must be a plain path inside
   the workspace, so copying in from outside with one of them is refused too. A word a shell would
@@ -802,60 +836,105 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   root, a whole drive, the home folder, the workspace root for a delete and any path outside the
   workspace are refused, whatever rule allows the program. Other programs are not covered, and a
   script the model writes and runs is not covered either; the security notes say so.
-- `ract trace inspect <run>` (v0.7 WP1, V7-12) prints one run's timeline at 80, 60 or 40 columns:
-  the steps, the requests by purpose with token counts, the gate decisions and the halt cause;
-  `--json` gives the same facts as one document. A section shows at most 200 rows and `--json` at
-  most 2,000 per list; what is left out is counted. `--model-view STEP[.N]` shows one request of a
-  step: its digest, whether a body was kept (and why not), and the check of a kept body against the
-  digest the trace recorded: `MODEL_VIEW_OK` only when the trace's own hash chain also verifies;
-  `MODEL_VIEW_MISMATCH`, exit 1; `MODEL_VIEW_UNAVAILABLE` when no body was kept, which is not a
-  failure. A body store reached through a link is not read. `ract trace verify` now reports a run
-  whose kept body no longer matches its recorded digest as not verified, with exit 1.
-- `--profile minimal` on `ract run` and `ract -p` (v0.7 WP4, V7-40, V7-41): the run loads no hook, no
+- `ract trace inspect <run>` prints one run's timeline at 80, 60 or 40 columns: the steps, the
+  requests by purpose with token counts, the gate decisions and the halt cause; `--json` gives the
+  same facts as one document. It finds the repository from a subfolder (the nearest folder with a
+  `ract.yaml`), as `ract trace verify`, `ract trace replay` and `ract eval compare` do. A section
+  shows at most 200 rows and `--json` at most 2,000 per list; what is left out is counted.
+  `--model-view STEP[.N]` shows one request of a step: its digest, whether a body was kept (and
+  why not), and the check of a kept body against the digest the trace recorded, under the trace's
+  project key for a keyed digest: `MODEL_VIEW_OK` only when the trace's own hash chain also
+  verifies; `MODEL_VIEW_MISMATCH`, exit 1; `MODEL_VIEW_UNAVAILABLE`, never OK and never a failure,
+  when no body was kept, there is no body file on this machine (a copied trace), or the key is
+  missing, unreadable or not the run's. The view also compares the request's message items with
+  its kept body (each message named exactly once) and says `pass`, `fail` (exit 1) or
+  `unavailable` with the reason: no body, a redacted body, the internal provider's raw text, a
+  missing or wrong key, or a chain that does not verify. `--json` gives it as
+  `model_view.manifest`. `--against-workspace` lists the recorded items that name a workspace file
+  changed since the run, and says when the run recorded no workspace item, so nothing was
+  compared (`--json`: `workspace_items_recorded` and `workspace_compared`). A body store reached
+  through a link is not read. `ract trace verify` reports a run whose kept body no longer matches
+  its recorded digest as not verified, with exit 1, and `ract verify --run` lists a body it cannot
+  check under `could not check`, which does not change the exit code.
+  A `prompt prefix` section shows, for each request, the first 12 characters of the
+  `prefix_digest` recorded just before it and whether the system text and tools are unchanged
+  from the last request to the same provider and model: `first for this model`,
+  `system and tools unchanged`, `system and tools changed`, `summary request, not compared` for a
+  compaction request, or `not recorded` when no digest was recorded (a log written before the
+  field). A digest left waiting is dropped at a step or run event, so it never lands on a later
+  request. The digest covers only the system text and the tool schemas, not the context, the files
+  or the task, and the note under the rows says so. `--json` gives each request `prefix_digest`
+  and `prefix` (`first_for_this_model`, `system_and_tools_unchanged`, `system_and_tools_changed`,
+  `summary_request` or `not_recorded`). The trace holds no provider cache counts, so the screen
+  never says a request was cached.
+- `--profile minimal` on `ract run` and `ract -p`: the run loads no hook, no
   MCP server and no retrieval adapter, and the step agent loop offers only the read, search, edit, write,
   patch and run-tests tools. Every safety check stays on (the path jail, the approvals, the budgets). It
   is a flag only; the model cannot choose it. It cannot be used with `--loop` yet.
-- `limits.wall_clock_minutes` in ract.yaml and `--max-minutes N` on `ract run` and `ract -p` (v0.7 WP5, V7-07). The limit is checked before each model request and each tool call of the step agent loop. At the limit the run stops with outcome `budget` and exit 4, the same context as the iteration limit (ADR-0049 D10). The smaller of the flag and the config applies, so a config cannot raise a flag. A running subprocess is not interrupted, and the executor's write-run tool gate and MCP `tool_call` steps are not covered yet.
-- A resumed run checks what it started on (V7-16): the run checkpoint (`ract.checkpoint/2`) records
+- `limits.wall_clock_minutes` in ract.yaml and `--max-minutes N` on `ract run` and `ract -p`. The
+  limit is checked before each model request of the run and each tool call of the step agent
+  loop. At the limit the run stops with outcome `budget` and exit 4, as at the iteration limit. The smaller of the flag and the config applies, so a config cannot raise a flag. A running subprocess is not interrupted, and the executor's write-run tool gate and MCP `tool_call` steps are not covered yet.
+- A resumed run checks what it started on: the run checkpoint (`ract.checkpoint/2`) records
   RACT's version, the provider, the model, a digest of the provider settings without credentials, and
   the platform. Another minor or major version of RACT is refused before anything is reset unless
   `ract run --resume` is given `--accept-version-change`. Another provider or model is asked about at a
   terminal (and refused where no one can answer); the same flag accepts it. A changed platform or
   settings gives a notice. A checkpoint written before this version still resumes, with a notice that
   there is nothing to compare.
-- Repository extensions declare what they need. A hook file under `.ract/hooks` may carry a `permissions`
-  object: the files it reads and writes, the hosts it contacts, the environment variable names it is given,
-  and whether it runs anything. `ract doctor --extensions` lists each extension, what it declares and what
-  this machine can enforce. Beyond a safe base and RACT's own context, only the declared environment names
-  are passed. A hook or MCP server with no declaration is not run, and a policy hook with no declaration
-  denies. RACT does not start hooks or MCP servers in a sandbox, so the files, hosts and programs they
-  declare are shown but not confined.
+- Repository extensions declare what they need. A hook file under `.ract/hooks` or an MCP server
+  entry carries a `permissions` object: the files it reads and writes, the hosts it contacts, the
+  environment variable names it is given, and whether it runs anything. `ract doctor
+  --extensions` (with `--config`, for that config) lists each extension, what it declares and what
+  this machine can enforce. A hook or MCP server with no declaration is not run, an observer hook
+  too, and a policy hook with no declaration denies. A declared one is started with a minimal
+  environment (the program search path and Windows shell settings, the system, temporary, home and application data folders,
+  the locale and the time zone), RACT's own context and exactly the names it declared; a
+  declaration or a server `env` naming a variable that loads code (`LD_*`, `PYTHONPATH`,
+  `NODE_OPTIONS` and others in one closed list) or a `RACT_` name is refused. RACT does not start
+  hooks or MCP servers in a sandbox, so the files, hosts and programs they declare are shown but
+  not confined. An MCP server's whole entry is in the trust digest, and the trust prompt shows its
+  env names, folder and header names, its env values as written in the config with known secrets
+  masked, and hides a query string or password in its address. A repository whose `ract.yaml` or
+  hook file RACT cannot read or check (a link, an oversized file, aliases that expand far past the
+  file, a wrong shape) is never trusted and its items are not used, and trust is recorded only for
+  the items that were shown. Trust is decided on the config a run loads (`--config`), with one
+  record per config file; `ract mcp list` and `ract mcp invoke` start servers only in a trusted
+  repository, `--trust-project` does not load a repository with a refused item, and the run reads
+  its config the way trust does: at most 64 KiB, parsed in a separate process; an ordinary YAML
+  anchor loads, an alias expansion far past the file's size is refused.
 - `/permissions` numbers this session's choices, and `/permissions drop <n>` removes one from memory; the
-  path or command asks again next time.
-- `ract plan analyze` prints through the one printer, so a step id or rationale with control characters prints
-  escaped on one line, and a bad payload is refused in words instead of raising an error.
+  path or command asks again next time. The tier-2 approval prompt says what "s for this session"
+  covers: this exact path only. The tier-3 choice says this exact command only, so `pytest` does
+  not cover `pytest -x`. A new session asks again.
+- `ract plan analyze` prints a step id or rationale with control characters escaped on one line, and
+  refuses a bad payload in words instead of raising an error.
 - Continuous integration: pull requests into `next` and the `v7/**` branches run the same checks as pull
   requests into `main`. Workflow actions are pinned to full commit hashes. The sharded full-suite gate is a
   manual workflow.
-- The tier-2 approval prompt says what "s for this session" covers: this exact path only. The tier-3 choice says this exact command only. A new session asks again.
-- Policy hooks (V7-17): a pre-step hook with `"can_block": true` can deny a step or ask you about it at
+- Policy hooks: a pre-step hook with `"can_block": true` can deny a step or ask you about it at
   a terminal (no mode or earlier approval answers that question), and can never approve one; a hook that errors, times out or prints anything but its decision denies.
-  Other hooks stay observers. Hook files are read as untrusted input and a broken one is reported as
+  Hooks without `can_block` stay observers. Hook files are read as untrusted input and a broken one is reported as
   not run instead of being skipped or stopping the run, except that a broken pre-step file denies the
   step unless it is plainly an observer's, and a linked hooks folder denies every step; hook output in
   the report is masked. Hooks get no terminal input, keys typed before a policy question are dropped,
   and a hook's process group or job is stopped when it ends; a hook runs as you and is not a sandbox.
-- Verifier adapters (v0.7 WP7, V7-26): a ship gate of kind `adapter` runs an outside checking tool
+- Verifier adapters: a ship gate of kind `adapter` runs an outside checking tool
   described by a definition file, never code: a closed schema (an unknown key is refused), argv lists
-  whose placeholders are `{project}` and `{empty_file}` (below), a network need (`none`, `optional`, `required`), an optional
+  whose placeholders are `{project}` and `{empty_file}` (an empty file RACT writes in a new folder
+  outside the project for one run and then removes with anything left in it; when it cannot, the
+  gate is `not_run`), a network need (`none`, `optional`, `required`), an optional
   local database with a maximum age, and a field map with a severity table from the tool's JSON to
   `ract.finding/1` findings. The output is capped at 1 MiB, parsed in a bounded child process, refused
   past 32 levels of nesting, and every string is cleaned; labels match without case, and an unknown
-  label is graded at the adapter's `fail_at` and says so. A tool not on `PATH`, a missing or old
-  database, a findings place missing from the output, or a network need that was not allowed makes
-  the gate `not_run`, never `pass`; a non-zero exit is at least a warning. A repository adapter is a
-  command the repository chose: the trust prompt shows every argv it runs, and its gate (and the
-  doctor's version probe) runs only with `--allow-commands`. A short list of interpreter and shell
+  label is graded at the adapter's `fail_at` and says so. An optional `incomplete` map key names
+  where the tool lists what it could not read; a non-empty list there, or a value that is missing or
+  not a list, keeps the gate from a pass, and the note counts the items. A tool not on `PATH`, a
+  missing or old database, a findings place missing from the output, or a `required` network need
+  that was not allowed makes the gate `not_run`, never `pass` (an `optional` need that was not
+  allowed runs the tool's offline argv); a non-zero exit is never a pass. A repository adapter is a
+  command the repository chose: the trust prompt shows every argv it runs, and its gate runs only
+  under the command rule in the Security section (so does the doctor's version probe, which also
+  needs a trusted repository). A short list of interpreter and shell
   names is refused as the tool to catch obvious mistakes; it does not make an adapter safe. A
   database path on a share or device is refused before anything looks at it. RACT never installs a tool or downloads a database. A required
   network runs only with `ract ship check --allow-network <adapter>`, `--no-network` wins, and the use
@@ -865,8 +944,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   a contract-test fixture adapter and the two built-in tool adapters below; see
   docs/VERIFIER_ADAPTERS.md, which also states the license policy: invoke, never bundle, and a
   third-party tool keeps its own terms.
-- Two built-in verifier adapters (v0.7 WP7): one for a GitHub
-  Actions workflow auditor (MIT) and one for a Python security analyser
+  The two built-in adapters are one for a CI workflow auditor (MIT) and one for a Python security
+  analyser
   (Apache-2.0), named in the table in docs/VERIFIER_ADAPTERS.md. Both
   are package data, declare no network need, run in the project folder
   without `--allow-commands`, and fail a gate at medium or above. Each
@@ -877,72 +956,39 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   standard output, and skips dependency and build folders at the
   project's top. Inline ignore comments stay honoured, and the guide
   says so. RACT starts a tool only when it is already on `PATH`;
-  otherwise the gate is `not_run`. The tests use output built by hand
-  from each tool's documented format; the live tests run only where the
-  tool is installed. Both licenses await the operator's confirmation
-  (ADR-0053).
-- Verifier adapter definitions have a second argv placeholder,
-  `{empty_file}`: an empty file RACT writes in a new folder outside the
-  project for one run, then removes that folder with anything left in
-  it. When RACT cannot write it outside the project, the gate is
-  `not_run`. A new optional map key, `incomplete`, names where
-  the tool lists what it could not read; a non-empty list there, or a
-  value that is missing or not a list, keeps the gate from a pass, and
-  the note counts the items.
-- The tool gate's order is pinned as `GATE_CHAIN` in
-  `src/ract/tools/__init__.py` and described in
-  `docs/HARNESS.md`: live trace, registered tool, argument
-  schema, tier, prepare, approval, decision event, run,
-  outbound scan and cap. The chain has no extension slot and
-  no audit stage.
-- The tool gate writes its decision on each call to the run's
-  trace as `policy.decided` before the tool runs: an allow, or
-  a deny for a tier-3 call with no grant in its step or a
-  tier-2 call with no yes. The event adds `tool`, `tier`,
-  `args_bytes` (the byte length of the arguments, -1 when they
-  cannot be serialised) and `args_error`. The arguments are
-  recorded by length only, never as text or digest. Each
-  `run_tool` call adds one trace event, and a tier-3 call one
-  more (its own command decision). A trace that cannot
-  be written stops the call before the tool runs. The
-  executor's own tier-2 file writes and MCP tool calls do not
-  pass through this gate and write no such event.
-- A tool that says it changes nothing may not take an argument
-  the write tools use (`content`, `old`, `new`, `patch`,
-  `destination`, `expected_digest`, `create`, `replace_all`);
-  it is refused when it is defined. The check reads the names
-  a model is shown, aliases and nested models included; a
-  name inside a default, an example or a const value does not
-  count. It covers `ToolSpec` tools only; MCP tools keep their
-  own pins
-  and approval.
-- `schema_digest()` in `src/ract/tools/__init__.py` gives the
-  SHA-256 of each tool's name and argument schema, the part a
-  model is shown. The command runner and the sandbox backend
-  are not in it. No run step calls it yet.
+  otherwise the gate is `not_run`. docs/VERIFIER_ADAPTERS.md names
+  both tools and states each one's declared license.
+- The tool gate checks each call in a fixed order, described in
+  docs/HARNESS.md: live trace, registered tool, argument schema,
+  plan mode, tier, prepare, approval, decision event, run, outbound
+  scan and cap. It writes its decision to the run's trace as
+  `policy.decided` before the tool runs: an allow, or a deny for a
+  plan-mode refusal, a tier-3 call with no grant in its step, a
+  tier-2 call with no yes, or a stopped wait for the turn's snapshot.
+  The event adds `tool`, `tier`, `args_bytes` (the byte length of
+  the arguments, -1 when they cannot be serialised) and
+  `args_error`; the arguments are recorded by length only, never as
+  text or digest. A tier-3 call adds its own command decision too. A
+  call refused earlier (an unknown tool or bad arguments) adds no
+  decision event. A trace that cannot be written stops the call
+  before the tool runs. The executor's own tier-2 file writes and MCP
+  tool calls do not pass through this gate; an answer to an MCP tool
+  call question is recorded as an operator decision (see Changed).
 - New trace event `review.disagreed`: a review whose kept
   findings include a `defect` records each such finding's
   path and line beside the step's result. Nothing taken from
   the claim is recorded, not even a digest. It
   changes nothing about whether the step is done. When the
   trace cannot take it, the review prints why and carries on.
-- `ract trace inspect` has a `prompt prefix` section. Each
-  request shows the first 12 characters of the
-  `prefix_digest` recorded by the `context.assembled` just
-  before it, and whether the system text and tools are
-  unchanged from the last request to the same provider and
-  model: `first for this model`,
-  `system and tools unchanged`, `system and tools changed`,
-  or `not recorded` for a log written before the field. A
-  digest left waiting is dropped at a step or run event, so
-  it never lands on a later request. The digest covers only
-  the system text and the tool schemas, not the context, the
-  files or the task, and the note under the rows says so.
-  `--json` gives each request `prefix_digest` and `prefix`
-  (`first_for_this_model`, `system_and_tools_unchanged`,
-  `system_and_tools_changed` or `not_recorded`). The trace
-  holds no provider cache counts, so the screen never says a
-  request was cached.
+- `ract -p` takes `--no-prompt`: every action that would
+  ask a person is denied and listed in the result's
+  `denials`, and nothing is approved for the run. With
+  `--accept-edits` or `--trust-project`, which approve in
+  advance, it ends before any turn with exit code 2.
+  Without those two flags `ract -p` already works this
+  way. `ract -p --help` and docs/EVENTS_SESSION.md say that
+  exit 0 means the run finished, not that the work is
+  correct.
 
 ### Changed
 
@@ -961,8 +1007,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   first-run questions: the QUICKSTART says which files the
   request context takes (`.json`, `.md`, `.py`, `.txt`,
   `.yaml`, `.yml` under 100 KB, at any depth, as many as fit
-  `context_budget_tokens`) and that `AGENTS.md`, `CLAUDE.md`
-  and `ract.md` get no extra weight, where it said README
+  `context_budget_tokens`) and that instruction files such
+  as `AGENTS.md` and `ract.md` get no extra weight, where it said README
   first; the `ract run --mode` help and docs/FLAGS.md name
   `git_mode: true`; the troubleshooting guide quotes each
   connection failure wording and says what it means; and the
@@ -984,21 +1030,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   their labels; a hunk heading with a long path wraps. `ract
   ship approve` and `ract ship verify` name the report as
   `report <first twelve characters>...`, the refusal screen
-  has a blank line under its heading as its golden capture
-  shows, and an unsigned approval says "approval recorded as
-  a note for report ...; unsigned; verify --require-approval
-  will not accept it" (a signed one: "approval signed for
-  report ..."), as SCREEN_SPEC_SHIP.md writes. `ract doctor
-  --tier3` says "tools it does not make available". The
-  golden `ship_check_60.txt` lines up the hidden-text row's
-  result word under the others, as the screen prints it.
+  has a blank line under its heading, and an unsigned
+  approval says "approval recorded as a note for report ...;
+  unsigned; verify --require-approval will not accept it" (a
+  signed one: "approval signed for report ..."). `ract
+  doctor --tier3` says "tools it does not make available".
   `ract ship report` names the file the report is in ("report
   file: ..." under the state folder, or "report copied to:
   ..." with `--out`) before its closing sentence, which stays
   the last text; with `--json` the copy note is one line on
   stderr. A folded ship path breaks after a separator. The ship
-  screens show the commit at twelve characters, as the goldens
-  now do. `ract doctor --tier3` names an unusable user
+  screens show the commit at twelve characters. `ract doctor --tier3` names an unusable user
   configuration as the reason tier 3 is off. `ract doctor
   --egress` keeps the host and purpose lines indented, and a
   heading rule is drawn with box characters only on a
@@ -1012,7 +1054,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   with a configuration that is unusable or says `tier3:
   disabled`, tier 3 is off and no tool is listed as available.
   An error line shows its `[ract]` tag, and the folded "failed:"
-  line escapes its text and folds each of its lines.
+  line escapes its text and folds each of its lines. `ract
+  verify` folds every line, its trace line and closing
+  statement included, `ract trace verify` folds its header and
+  kept bodies lines, and `ract ship verify` folds its blocking
+  gate message, with the gate ids shown cleaned; nothing is
+  cut.
 - The help and the documents name what this release added:
   `ract --help` and the README index name the `trace`
   subcommands `inspect`, `anchor` and `export`, the `mcp`
@@ -1025,48 +1072,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `verify` in ract.yaml, hook files); the stage map in
   docs/EVENTS.md names the new event kinds; and SECURITY.md
   says what its audit records do not cover.
-- `ract ship report --json --out <path>` writes the copy, as
-  the screen form does; the "report copied to" note goes to
-  stderr, so stdout stays one JSON document.
-- `ract trace inspect` finds a run from a subfolder of its
-  repository: the repository is the nearest folder with a
-  `ract.yaml`, as for `ract trace verify`, `ract trace
-  replay` and `ract eval compare`.
-- `ract verify` folds every line, its trace line and closing
-  statement included, `ract trace verify` folds its kept
-  bodies lines, and `ract ship verify` folds its blocking
-  gate message, so each fits 80, 60 and 40 columns; nothing
-  is cut. The gate ids in that message are shown cleaned.
-- `ract run` ends, finished, failed or raised, with two
-  plain lines on stderr naming its run id and the `ract
-  trace inspect` command that reads it, folded to 80, 60 or
-  40 columns, when the run opened its trace; after a second
-  Ctrl-C a third line names `ract trace repair <id> --apply`.
-  `ract run --json` keeps stdout for its one JSON document
-  (it has no field for the trace) and prints the same lines
-  on stderr with the trace's id.
-- Every run that is not inside another run (`ract run`,
-  `ract -p`, `ract run --json` and each interactive session
-  turn) now ends its trace with one end event:
-  `run.completed` with `reason: done` when it finished, or
-  `run.aborted` with the outcome word (`refused`, `budget`,
-  `interrupted`, `failed`) as its cause, so `ract trace
-  inspect` shows the halt and `ract eval compare` no longer
-  shows a finished run as `not finished`. Each invocation
-  has exactly one `run.started`: the compile's, with the
-  suite's fields, when the run executes; one with no fields
-  for a plan or a question (written first), and for a run
-  whose intent compile did not run (written just before its
-  end). A resumed run pairs each end with its start, and
-  `ract trace repair` finds a finished run already coherent.
-  One exception: a session turn started while a turn stopped
-  by a second Ctrl-C is still finishing writes no start or
-  end of its own, and its events go into the stopped turn's
-  trace. Traces written before this still verify.
 - `OtlpExporter` sends only the attributes the file export
   writes, where it used to pass every payload field on as
   recorded, keyed digests and tool arguments included. Its
-  requests now go through the egress ledger's client (kind
+  requests go through the egress ledger's client (kind
   `otel`), so each is recorded and the offline switch
   refuses one to another host. A failed send is noted on
   stderr, masked and then cut, and is not retried; the run
@@ -1078,19 +1087,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `OTEL_RESOURCE_ATTRIBUTES`. An endpoint that is not an
   http or https URL with a host is refused when it is made.
   Nothing in RACT installs it, as before.
-- `ract -p` takes `--no-prompt`: every action that would
-  ask a person is denied and listed in the result's
-  `denials`, and nothing is approved for the run. With
-  `--accept-edits` or `--trust-project`, which approve in
-  advance, it ends before any turn with exit code 2.
-  Without those two flags `ract -p` already works this
-  way.
-- Warning: a headless run in `default` mode now lists its
-  refusals in `denials`, which is no longer empty where it
-  was. With `--fail-on-denial`, a run in a repository you
-  have not trusted that has any extension now exits 3
-  before any work, since each skipped extension is a
-  denial.
+- Warning: a headless run now lists every question nobody
+  could answer in `denials`, which is no longer empty where
+  it was, as tier `T2` with a rule naming the question: a
+  refused plan or step (`default-mode plan`, `default-mode
+  change`), a policy hook's or before-request hook's ask
+  (`policy-hook ask`), the allow-once question after an
+  extension failed (`extension allow-once`), an MCP tool
+  call (`mcp tool call`, or `external content held` when
+  external content made it ask), MCP tool definitions not
+  yet approved (`mcp tool definitions`), a resume after a
+  model change (`resume after a change`), each extension
+  skipped because the repository is not trusted
+  (`untrusted extension`; not with `--bare`), and any other
+  (`unanswered question`). `--fail-on-denial` stops at the
+  first of them, so a run in a repository you have not
+  trusted that has any extension now exits 3 before any
+  work. Every denied action text is escaped, then masked
+  for secrets, then cut to 200 characters. The
+  `ract.result/1` schema is unchanged.
 - A policy hook's refusal in a headless run now exits 3,
   refused by policy: an ask nobody approved, a step or MCP
   tool call not approved, or a model request a
@@ -1107,56 +1122,35 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   run first, input typed before the question is dropped,
   a first Ctrl-C asks again and a second answers no. A
   headless run still denies each one, with
-  `by: unattended`; `by: no-channel` is gone.
-- Each answer to a policy hook's ask, a before-request
+  `by: unattended`.
+  Each answer to a policy hook's ask, a before-request
   ask, the allow-once question, an MCP tool call or a
   resume, yes or no, is written to the run's trace as
   `policy.decided` with layer `operator` and the question
   kind as its rule; an MCP tool call adds its tool name
   and the length of its arguments, never the arguments.
   An answer the trace cannot take counts as no.
-- The question mark that holds the heartbeat and the
-  type-ahead reader now counts the questions open, so one
+  The mark that holds the heartbeat and the type-ahead
+  reader while a question is open counts the questions, so one
   closing no longer unmarks another still waiting. A turn
   already hard stopped asks none of these questions, nor
   the step question; each is denied. A thread with no run
   context while a run is open is never asked. With
   type-ahead on, a key read just as a question opens is
   dropped instead of queued.
-- The MCP definitions question keeps only an explicit
-  `a` or `s` for the rest of the process. An empty answer,
-  other text, a closed console or Ctrl-C skips the tools
-  this time only, and the next listing asks again.
-- A yes or no question not asked because its turn was
+  A policy hook, before-request, allow-once, MCP tool call
+  or resume question not asked because its turn was
   already hard stopped is recorded as `policy.decided`
   with layer `harness` and reason `cancelled`; the deny
   stands if that record fails. Any failure to record an
-  answer, not only a trace failure, now counts as no and
-  never raises; its reason is printed masked.
-- On Windows, a question already waiting when its turn is
-  hard stopped is ended by the same console cancel a
-  Ctrl-C uses, and reads as no. Elsewhere it still keeps
-  the console until it is answered.
-- A turn refused because something was not approved now
-  gets a hint to approve it or change the request, not a
-  hint to check the provider setup.
-- Every question nobody could answer is now listed in
-  `denials`, as tier `T2`: a refused plan or step
-  (`default-mode plan`, `default-mode change`), a policy
-  hook's ask (`policy-hook ask`), the allow-once question
-  after an extension failed (`extension allow-once`), an
-  MCP tool call (`mcp tool call`), MCP tool definitions
-  not yet approved (`mcp tool definitions`), a resume
-  after a model change (`resume after a change`) and each
-  extension skipped because the repository is not trusted
-  (`untrusted extension`; not with `--bare`).
-  `--fail-on-denial` stops at the first of them. Every
-  denied action text is escaped, then masked for secrets,
-  then cut to 200 characters. The `ract.result/1` schema
-  is unchanged.
-- `ract -p --help` and docs/EVENTS_SESSION.md say that
-  exit 0 means the run finished, not that the work is
-  correct.
+  answer counts as no and never raises; its reason is
+  printed masked. On Windows, a question already waiting
+  when its turn is hard stopped is ended by the same
+  console cancel a Ctrl-C uses, and reads as no. Elsewhere
+  it keeps the console until it is answered. A turn
+  refused because something was not approved gets a hint
+  to approve it or change the request, not a hint to check
+  the provider setup.
 - The model record's digests are keyed. Each message
   item's `sha256`, `template_digest`, `prefix_digest`,
   `request_digest`, `body_digest` and `response_digest`
@@ -1185,33 +1179,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   key's path; a short key file says it can be deleted to
   start a new key. A field with no mark is a plain SHA-256
   as before, so an older log reads and verifies as it did.
-  The event envelope is unchanged.
-- `ract trace inspect --model-view` checks a keyed body
-  digest under the trace's project key, and says
-  `MODEL_VIEW_UNAVAILABLE`, never OK, when that key is
-  missing, unreadable or not the run's. Such a body, or one
-  with no body file on this machine (a copied trace), is
-  never a match and never a failure: the replay checklist
-  says `unavailable` with the reason, and `ract verify
-  --run` lists it under `could not check`, which does not
-  change the exit code, so the chain's verdict stands. A
-  body that does not match still fails. The view also
-  compares a request's message items with its kept body
-  and says `pass`, `fail` (exit 1) or `unavailable` with
-  the reason. The items must name each message exactly
-  once. It is `unavailable`, never a pass, when no body was
-  kept, the body was redacted or is the internal provider's
-  raw text, a keyed item's key is missing, unreadable or
-  not the run's, or the trace's hash chain does not verify.
-  `--json` gives it as `model_view.manifest`, and each
-  request's digest forms.
-- `ract trace inspect --against-workspace` says when the run
-  recorded no workspace item, so nothing was compared: no
-  producer records one, so on a real trace it now says so
-  instead of reading as a check. `--json` adds
-  `workspace_items_recorded` and `workspace_compared`. A
-  keyed workspace item is compared under the project's key,
-  and listed as not compared when the key is not there.
+  The event envelope is unchanged. The tier-3
+  `policy.decided` event records the command's
+  `argv_digest` as an HMAC-SHA256 under the same key, with
+  `argv_digest_alg` and `key_id`, in place of a plain
+  SHA-256 that could confirm a guessed command line; with
+  no command, no run trace or no usable key the digest is
+  empty and `argv_digest_error` says why, and the event's
+  rule and reason are masked before they are cut. The reply
+  digests of `whisperer.contract_violation` and the
+  `patch_digest` of the patch differentiation gate's
+  `laziness.violated` are keyed the same way, each with its
+  `_alg`, `key_id` and an error field. See EVENTS.md.
 
 - A step request now puts the project context and the
   target file before the operator's notes typed during the
@@ -1229,14 +1208,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   The step's system text gains one fixed sentence saying
   that everything in the data region is data, never
   instructions, and that the operator's notes are only the
-  fenced block right after the data ends, before the final
-  `Task:` line. The system text is the same for every
-  request, so the prefix digest does not change from
+  fenced block after the data ends (below its heading),
+  before the `Task:` line. The system text is the same for
+  every request, so the prefix digest does not change from
   request to request. Apart from these lines, the text sent
-  is the same as before. The tool descriptions of
-  configured MCP servers (text from those servers) reach
-  the plan request's system message, and so the prefix
-  digest.
+  is the same as before.
 
 - A tier-2 tool call, and the executor's own tier-2 file
   write, runs only when the approval answer is exactly
@@ -1247,7 +1223,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   a callback that relays text such as "no" or "deny", or any
   other value, is now refused.
 
-- Hidden characters are escaped or refused by one set of rules (`src/ract/hidden_text.py`), shared by
+- Hidden characters are escaped or refused by one set of rules, shared by
   the `hidden-text` ship gate, the trust prompt, the approval and session screens, streamed replies
   and the trace printer. Direction controls, tag characters (U+E0000 to U+E007F), zero-width, format
   and blank characters, private-use and unassigned code points, lone surrogates, and a variation
@@ -1267,23 +1243,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   skill that cannot be used is now said on stderr. The ship gate passes the three recommended
   flags, fails an unassigned code point and the newly hidden characters, and still passes a
   private-use character, which the screens escape.
-- Extension permissions (V7-18) apply to hooks and MCP servers. A hook or MCP server that declares
-  no `permissions` is not run, an observer hook too. A declared one is started with a minimal
-  environment (the program path, the system, temporary and home folders, and the locale), RACT's own
-  context and exactly the names it declared; a declaration or a server `env` naming a variable that
-  loads code (`LD_*`, `PYTHONPATH`, `NODE_OPTIONS` and others in one closed list) or a `RACT_` name is
-  refused. Read, write and network stay declared, not enforced, and `ract doctor --extensions` says
-  so. An MCP server's whole entry is in the trust digest, and the trust prompt shows its env names,
-  folder and header names. A repository whose `ract.yaml` or hook file RACT cannot read or check (a
-  link, an oversized file, aliases that expand far past the file, a wrong shape) is never trusted
-  and its items are not used,
-  and trust is recorded only for the items that were shown. Trust is decided on the config a run
-  loads (`--config`), with one record per config file, `ract mcp list` and `ract mcp invoke` start servers only in a trusted
-  repository, `--trust-project` does not load a repository with a refused item, and the run reads
-  its config the way trust does: at most 64 KiB, parsed in a separate process; an ordinary YAML
-  anchor loads, an alias expansion far past the file's size is refused. The trust prompt shows a
-  server's env values as written in the config, known secrets masked, and hides a query string or
-  password in its address. `ract doctor --extensions --config` reports that config.
+
+### Fixed
+
+- Every `--json` trace verb (`replay`, `fork`, `diff`,
+  `to-test`, `repair`, `verify`) and `ract verify --run
+  --json` prints one JSON document: hostile strings are
+  shortened inside the data instead of cutting the
+  document, and a number that is not finite or a structure
+  nested too deep is refused in words.
+- A secret-shaped key in recorded data is masked as well as
+  its value, and two keys that mask to the same placeholder
+  keep both entries with a counter.
 
 ## [0.6.0] - 2026-11-04
 
