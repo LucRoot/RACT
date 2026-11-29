@@ -640,11 +640,19 @@ to the composed verdict, not the commitment-floor branch alone).
 Fields: `run_id` (string, hex; ambient or empty), `commitment_count`
 (int; sum of AST commitments + factual claims), `floor` (int;
 `MIN_COMMITMENT_FLOOR` at classify time, default 3),
-`response_excerpt_hash` (string; 16-hex prefix of SHA-256 over
-the first 256 bytes of the response),
-`response_full_hash` (string; 64-hex SHA-256 over the entire
-response body -- SP Q4b amendment, disambiguates long-prefix
-collisions), `null_op_score` (float 0.0-1.0),
+`response_excerpt_hash` (string; HMAC-SHA256 over the first 256
+bytes of the response, under the item key of the project the trace
+is filed under), `response_excerpt_hash_alg` (string,
+`hmac-sha256/v1`), `response_full_hash` (string; HMAC-SHA256 over
+the entire response body under the same key, which tells apart two
+replies with the same first 256 bytes), `response_full_hash_alg`
+(string, `hmac-sha256/v1`), `key_id` (string, the item key's id),
+`response_hash_error` (string, at most 300 characters, else empty;
+when no run trace is open at classify time or no item key can be
+made or read, both digests, their forms and `key_id` are empty and
+this says why; a plain digest is never written; traces written
+before this carry plain SHA-256 values and none of the new fields),
+`null_op_score` (float 0.0-1.0),
 `null_op_threshold` (float; the `NULL_OP_SCORE_THRESHOLD` in
 effect at classify time, default 0.7 -- SP Q3 exposes runtime
 overrides that land on this payload), `trigger` (string; one of
@@ -1044,6 +1052,24 @@ it as a tool call.
 Payload: `tool_id` (`mcp:`-prefixed), `reason`, `step_index`,
 `args_repr`.
 
+### `laziness.violated`
+
+Emitted by the anti-laziness gates when one finds a violation; `kind`
+names the gate's finding. The patch differentiation gate
+(`ract.antilazy.pre_commit.enforce_g3`) emits it with `kind`
+`semantic_noop` or `solution_leakage` and these fields: `step_id`,
+`branch`, `patch_digest` (string, HMAC-SHA256 of each hunk's path and
+added or changed content, framed, under the item key of the project the
+trace is filed under), `patch_digest_alg` (string, `hmac-sha256/v1`),
+`key_id` (string, the item key's id), `patch_digest_error` (string, at
+most 300 characters, else empty), `baseline_kind`, `generated_tests`,
+`tests_that_distinguish`, `leakage_matches`, `leakage_below_floor` and
+`retrieval_index_absent`. When no run trace is open or no item key can
+be made or read, `patch_digest`, `patch_digest_alg` and `key_id` are
+empty and `patch_digest_error` says why; a plain digest is never
+written. Traces written before this carry a plain SHA-256 in
+`patch_digest`; no reader recomputes it.
+
 ### `laziness.skipped`
 
 Emitted by :func:`ract.antilazy.pre_commit` when the pre-commit
@@ -1168,7 +1194,11 @@ key, each marked `hmac-sha256/v1`:
   `summary_digest` of `context.compacted` (each with its `_alg` and the
   event's `key_id`);
 - `argv_digest` of a tier-3 command's `policy.decided`
-  (`argv_digest_alg`, `key_id`).
+  (`argv_digest_alg`, `key_id`);
+- `response_excerpt_hash` and `response_full_hash` of
+  `whisperer.contract_violation` (each with its `_alg`, and `key_id`);
+- `patch_digest` of the patch differentiation gate's
+  `laziness.violated` (`patch_digest_alg`, `key_id`).
 
 Two digests stay plain SHA-256. `context_digest` covers the item list,
 whose message digests are keyed, so it confirms only a guess at that whole

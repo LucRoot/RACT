@@ -291,8 +291,7 @@ def _argv_digest(argv: tuple[str, ...]) -> dict[str, str]:
     """
     from ract import redaction
     from ract.canonical import dumps_jcs
-    from ract.trace import item_key, sink
-    from ract.trace.model_record import writer_item_key
+    from ract.trace.model_record import keyed_digest_fields
 
     def empty(why: str) -> dict[str, str]:
         return {
@@ -304,23 +303,11 @@ def _argv_digest(argv: tuple[str, ...]) -> dict[str, str]:
 
     if not argv:
         return empty("no command")
-    writer = sink.current_writer()
-    if writer is None:
-        return empty("no run trace is open, so no key is used")
     try:
         data = dumps_jcs(list(argv))
     except (TypeError, ValueError) as exc:
         return empty(redaction.body(f"the command could not be serialised: {exc}", 300))
-    try:
-        key = writer_item_key(writer)
-    except item_key.ItemKeyUnavailable as exc:
-        return empty(redaction.body(f"no item key: {exc}", 300))
-    return {
-        "argv_digest": item_key.digest(key, data),
-        "argv_digest_alg": item_key.ALG,
-        "key_id": item_key.key_id(key),
-        "argv_digest_error": "",
-    }
+    return keyed_digest_fields({"argv_digest": data}, "argv_digest_error")
 
 
 def run_under_rule(

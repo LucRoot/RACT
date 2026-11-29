@@ -437,15 +437,20 @@ def enforce_g3(
         )
     kind = "solution_leakage" if report.leakage_matches else "semantic_noop"
     try:
+        from ract.trace.model_record import keyed_digest_fields
         from ract.trace.sink import emit as _emit_event
 
+        # Keyed: a plain digest of a small patch would confirm a guess at it.
+        digest_fields = keyed_digest_fields(
+            {"patch_digest": patch.digest_bytes()}, "patch_digest_error"
+        )
         _emit_event(
             "laziness.violated",
             {
                 "kind": kind,
                 "step_id": transaction.step_id.hex(),
                 "branch": transaction.branch_name,
-                "patch_digest": report.patch_digest,
+                **digest_fields,
                 "baseline_kind": report.baseline_kind,
                 "generated_tests": report.generated_tests,
                 "tests_that_distinguish": report.tests_that_distinguish,

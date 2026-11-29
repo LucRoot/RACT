@@ -179,8 +179,11 @@ class TestQ4EmitEventSemantics:
         events = [e for e in sink.events if e.kind == "whisperer.contract_violation"]
         assert events
         p = events[0].payload
-        assert p["response_full_hash"] == r.response_full_hash
-        assert p["response_excerpt_hash"] == r.response_excerpt_hash
+        # The event records keyed digests, never the plain hashes.
+        assert p["response_full_hash"] == r.event_digests["response_full_hash"]
+        assert p["response_excerpt_hash"] == r.event_digests["response_excerpt_hash"]
+        assert p["response_full_hash"] != r.response_full_hash
+        assert p["response_full_hash_alg"] == "hmac-sha256/v1"
         assert p["trigger"] in ("null_op", "commitment_floor", "both")
 
     def test_non_sycophantic_verdict_never_emits(self) -> None:

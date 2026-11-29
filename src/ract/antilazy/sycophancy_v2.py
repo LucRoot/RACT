@@ -436,6 +436,12 @@ class SycophancyClassification:
     effective_floor: int = MIN_COMMITMENT_FLOOR
     effective_null_op_threshold: float = NULL_OP_SCORE_THRESHOLD
     trigger: str = ""  # "null_op" | "commitment_floor" | "both" | ""
+    # The keyed digests the event records (``_event_digests``): the two
+    # plain hashes above stay in memory and never reach the trace, where
+    # a plain digest of a short reply would confirm a guess at it.
+    event_digests: dict[str, str] = field(
+        default_factory=dict, compare=False, repr=False
+    )
 
     def emit_event(self) -> None:
         """Best-effort emit ``whisperer.contract_violation`` when the
@@ -464,8 +470,7 @@ class SycophancyClassification:
                 {
                     "commitment_count": self.commitment_count,
                     "floor": self.effective_floor,
-                    "response_excerpt_hash": self.response_excerpt_hash,
-                    "response_full_hash": self.response_full_hash,
+                    **(self.event_digests or _event_digests(None)),
                     "run_id": run_id_hex,
                     "null_op_score": round(self.null_op_score, 6),
                     "null_op_threshold": round(self.effective_null_op_threshold, 6),
@@ -498,6 +503,34 @@ def _excerpt_hash(response: str) -> str:
 def _full_hash(response: str) -> str:
     """Return a stable hash of the ENTIRE response bytes."""
     return hashlib.sha256(response.encode("utf-8", errors="replace")).hexdigest()
+
+
+def _event_digests(response: str | None) -> dict[str, str]:
+    """The event's reply digests: HMAC-SHA256 under the run's item key.
+
+    ``response_excerpt_hash`` covers the first 256 bytes of the reply and
+    ``response_full_hash`` the whole reply, each with its ``_alg``, the
+    key's ``key_id`` and ``response_hash_error``. With no reply, no run
+    trace or no item key they are empty and the error says why; a plain
+    digest is never recorded.
+    """
+    from ract.trace.model_record import keyed_digest_fields  # noqa: PLC0415
+
+    if response is None:
+        names = ("response_excerpt_hash", "response_full_hash")
+        fields = {name: "" for name in names}
+        fields.update({f"{name}_alg": "" for name in names})
+        fields["key_id"] = ""
+        fields["response_hash_error"] = "the reply's digests were not made"
+        return fields
+    data = response.encode("utf-8", errors="replace")
+    return keyed_digest_fields(
+        {
+            "response_excerpt_hash": data[:_EXCERPT_MAX_BYTES],
+            "response_full_hash": data,
+        },
+        "response_hash_error",
+    )
 
 
 def _compute_new_ast_commitments(
@@ -642,6 +675,7 @@ def classify(
         effective_floor=effective_floor,
         effective_null_op_threshold=effective_threshold,
         trigger=trigger,
+        event_digests=_event_digests(response) if is_sycophantic else {},
     )
 
 

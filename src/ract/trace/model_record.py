@@ -278,6 +278,39 @@ def _item_key_for_record() -> bytes:
         raise TraceUnavailable(reason) from None
 
 
+def keyed_digest_fields(items: dict[str, bytes], error_field: str) -> dict[str, str]:
+    """Event fields for keyed digests of *items* under the run's item key.
+
+    For each name in *items*: the name holds HMAC-SHA256 of its bytes and
+    ``<name>_alg`` holds ``hmac-sha256/v1``; ``key_id`` names the key. When
+    no run trace is open or no item key can be had, every digest, form
+    and key id is empty and *error_field* says why in plain, masked words
+    (the key's path, never the key). A plain digest is never returned.
+    """
+    from ract import redaction  # noqa: PLC0415
+    from ract.trace import item_key  # noqa: PLC0415
+
+    def empty(why: str) -> dict[str, str]:
+        fields = {name: "" for name in items}
+        fields.update({f"{name}_alg": "" for name in items})
+        fields["key_id"] = ""
+        fields[error_field] = why
+        return fields
+
+    writer = sink.current_writer()
+    if writer is None:
+        return empty("no run trace is open, so no key is used")
+    try:
+        key = writer_item_key(writer)
+    except item_key.ItemKeyUnavailable as exc:
+        return empty(redaction.body(f"no item key: {exc}", 300))
+    fields = {name: item_key.digest(key, data) for name, data in items.items()}
+    fields.update({f"{name}_alg": item_key.ALG for name in items})
+    fields["key_id"] = item_key.key_id(key)
+    fields[error_field] = ""
+    return fields
+
+
 def writer_item_key(writer: Any) -> bytes:
     """The item key of the project *writer*'s trace is filed under.
 

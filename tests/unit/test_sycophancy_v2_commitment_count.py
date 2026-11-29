@@ -98,7 +98,11 @@ class TestWhispererContractEvent:
         payload = event.payload
         assert payload["commitment_count"] == r.commitment_count
         assert payload["floor"] == MIN_COMMITMENT_FLOOR
-        assert payload["response_excerpt_hash"] == r.response_excerpt_hash
+        # The event records the keyed digest, never the plain hash.
+        assert (
+            payload["response_excerpt_hash"] == r.event_digests["response_excerpt_hash"]
+        )
+        assert payload["response_excerpt_hash"] != r.response_excerpt_hash
         assert "run_id" in payload
         assert "null_op_score" in payload
         assert payload["used_regex_fallback"] is False
