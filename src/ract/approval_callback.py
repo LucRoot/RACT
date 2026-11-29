@@ -5,7 +5,7 @@ import shutil
 from collections.abc import Callable
 from typing import Any, cast
 
-from ract import approval_notice, question_gate
+from ract import advisory_reviewer, approval_notice, question_gate
 from ract.cell_wrap import wrap_cells, wrap_exact
 from ract.console_interrupt import read_line
 from ract.manager import Plan, Step
@@ -74,6 +74,25 @@ def tool_call_lines(tool_call: dict, width: int) -> list[str]:
     return lines
 
 
+def _call_text(name: str, arguments: object) -> str:
+    """A tool id and its arguments, as one text for the advisory reviewer."""
+    import json as _json
+
+    try:
+        args = _json.dumps(arguments, indent=2, sort_keys=True, ensure_ascii=False)
+    except (TypeError, ValueError):
+        args = repr(arguments)
+    return f"tool: {name}\narguments: {args}"
+
+
+def _step_action(step: Step) -> str:
+    """The step as its question shows it, for the advisory reviewer."""
+    if step.tool_call is not None:
+        call = step.tool_call
+        return _call_text(str(call.get("name", "")), call.get("arguments", {}))
+    return f"{step.action} -> {step.expected_artifact or 'answer, no file written'}"
+
+
 def console_approval_callback(step: Step) -> bool:
     """Prompt the operator for approval before executing *step*.
 
@@ -97,6 +116,8 @@ def console_approval_callback(step: Step) -> bool:
         # The call itself is shown, not only the model's words for it.
         for line in tool_call_lines(step.tool_call, max(_terminal_width() - 1, 20)):
             print(line)
+    # The advisory reviewer can only add a line here; the question is asked anyway.
+    advisory_reviewer.show("step", _step_action(step))
     question = (
         f"Approve step: [{step.provider_hint}] {step.action} "
         f"-> {step.expected_artifact or 'answer, no file written'}? [y/N]:"
@@ -219,6 +240,7 @@ def console_tier_2_choice(name: str, args: object, note: str = "") -> str:
                 for part in wrap_exact(screen_text(line, backslashes=True), width):
                     print(f"  {part}")
             prompt = "Run it once? [y/N]: "
+        advisory_reviewer.show("tier2", "\n".join(question_lines(name, args)))
         question_gate.open_question()
         try:
             response = _read(prompt).strip().lower()
@@ -238,6 +260,7 @@ def console_tier_2_choice(name: str, args: object, note: str = "") -> str:
     _print_wrapped(
         "y allows it once, s for this session (this exact path only), N refuses"
     )
+    advisory_reviewer.show("tier2", "\n".join(_tier_2_change(name, args)))
     question_gate.open_question()
     try:
         response = _read("Allow this change? [y/s/N]: ").strip().lower()
@@ -260,6 +283,18 @@ def console_tier_2_callback(name: str, args: object) -> bool:
     return console_tier_2_choice(name, args) in {"once", "session"}
 
 
+def _file_change(path: str, before: bytes | None, after: bytes | None) -> str:
+    """A proposed file change as a unified diff, for the advisory reviewer."""
+    from ract.review.stage import unified_diff
+
+    def text(data: bytes | None) -> str | None:
+        return None if data is None else data.decode("utf-8", "replace")
+
+    if after is None:
+        return f"delete {path}"
+    return f"write {path}\n" + unified_diff(path, text(before), cast(str, text(after)))
+
+
 def console_proposed_reviewer(path: str, before: bytes | None, after: bytes | None):
     """Ask about each hunk a step proposes for *path*, at the console (B-110 D6).
 
@@ -269,11 +304,17 @@ def console_proposed_reviewer(path: str, before: bytes | None, after: bytes | No
     from ract.review_hunks import review_proposed_file
 
     width = _terminal_width()
+    reviewed: list[bool] = []
 
     def ask(question: str) -> str | None:
         # One notice per run: the review of a run's files is one approval,
         # asked hunk by hunk; a review with nothing to ask sends none.
         approval_notice.requested("review", once=True)
+        if not reviewed:
+            # The advisory reviewer sees the file's whole change once, at its
+            # first question; a file with nothing to ask is not reviewed.
+            reviewed.append(True)
+            advisory_reviewer.show("review", _file_change(path, before, after))
         lines = wrap_cells(question, max(width - 3, 20)) or [""]
         for line in lines[:-1]:
             print(line)
@@ -338,7 +379,14 @@ def console_tier_3_prompt(facts: dict) -> bool | str:
             print(line)
     else:
         return _console_command_tier_3_prompt(facts)
+    advisory_reviewer.show("tier3", f"web_fetch {facts['url']}")
     return _tier_3_read_answer(bool(facts.get("session_choice")))
+
+
+def _tier_3_action(facts: dict) -> str:
+    """The command as its question shows it, for the advisory reviewer."""
+    argv = [str(a) for a in facts.get("argv", [])]
+    return _call_text("command", {"argv": argv, "cwd": str(facts.get("cwd", ""))})
 
 
 def _tier_3_read_answer(session: bool) -> bool | str:
@@ -404,6 +452,7 @@ def _console_command_tier_3_prompt(facts: dict) -> bool | str:
     ):
         print(line)
     _tier_3_answer(facts)
+    advisory_reviewer.show("tier3", _tier_3_action(facts))
     return _tier_3_read_answer(session)
 
 
@@ -542,6 +591,13 @@ def console_plan_approval(plan: Plan, *, profile: str | None = None):
         return screen_lines(shown, max(_terminal_width() - 3, 20))
 
     lines = screen(steps)
+    advisory_reviewer.show(
+        "plan",
+        "\n".join(
+            f"{step.n}. {step.action}" + (f" -> {step.target}" if step.target else "")
+            for step in steps
+        ),
+    )
     edited_n: int | None = None
     while True:
         question_gate.open_question()

@@ -112,6 +112,38 @@ def load_repository_config(
     return load_config_file(config_file(root, config_path))
 
 
+def _advisory_reviewer_items(
+    config: dict[str, Any], providers: dict[str, Any]
+) -> list[TrustItem]:
+    """The advisory reviewer, when ract.yaml turns it on: a second recipient."""
+    from urllib.parse import urlsplit  # noqa: PLC0415
+
+    from ract.advisory_reviewer import SETTING, slot_url  # noqa: PLC0415
+
+    entry = config.get(SETTING)
+    if not isinstance(entry, dict) or entry.get("enabled") is not True:
+        return []
+    slot = str(entry.get("provider", ""))
+    spec = providers.get(slot)
+    url = slot_url(spec) if isinstance(spec, dict) else None
+    try:
+        host = (urlsplit(url).hostname or "") if url else ""
+    except ValueError:
+        host = ""
+    where = host or (
+        "a command on this machine"
+        if isinstance(spec, dict) and spec.get("adapter") == "internal"
+        else "no host configured"
+    )
+    return [
+        TrustItem(
+            "network",
+            "advisory reviewer",
+            f"sends your message and each action to slot {slot} ({where})",
+        )
+    ]
+
+
 def load_config_file(path: Path) -> tuple[dict[str, Any], str | None]:
     """*path* read capped and parsed bounded; see load_repository_config."""
     if not os.path.lexists(path):
@@ -240,6 +272,7 @@ def trust_items(
                     f"{url} (receives your requests and the project files sent with them)",
                 )
             )
+    items.extend(_advisory_reviewer_items(config, providers or {}))
     coverage = _section(config, "coverage_gate", items)
     if coverage.get("enabled"):
         # The trust item names the exact argv the gate runs, so a changed

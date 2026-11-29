@@ -428,6 +428,10 @@ EventKind = Literal[
     # v0.7 (V7-R22): one hook's verdict before or after a model request.
     # Producer: :mod:`ract.model_hooks`.
     "model.hook",
+    # v0.7: the advisory reviewer's verdict on one approval question,
+    # recorded beside it; it never answers the question. Producer:
+    # :mod:`ract.advisory_reviewer`.
+    "approval.reviewed",
     # ``compensator.installed|discarded|applied|refused`` -- commit
     # compensators installed on a commit that moved HEAD and drained on a
     # non-T1 exit. Producer:

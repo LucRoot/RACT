@@ -53,6 +53,8 @@ _USER_KEYS = frozenset(
         "max_mode",
         "release",
         "sandbox",
+        # Read by ract.advisory_reviewer: "disabled" keeps it off everywhere.
+        "advisory_reviewer",
     }
 )
 
@@ -139,6 +141,8 @@ class UserRules:
     source: str = ""
     # V7-R08: tier-3 commands run only inside an enforcing sandbox.
     sandbox_strict: bool = False
+    # The advisory reviewer may not run in any project.
+    advisory_reviewer_off: bool = False
 
     def allows_tier3(self) -> str:
         """Empty when tier 3 may run under this layer, else the reason it may not."""
@@ -216,12 +220,18 @@ def parse_user_rules(data: Any, source: str = "") -> UserRules:
     max_mode = data.get("max_mode", "allowlist")
     if max_mode not in _MODES:
         return refused("has max_mode set to something other than ask or allowlist")
+    reviewer = data.get("advisory_reviewer", "enabled")
+    if reviewer not in ("enabled", "disabled"):
+        return refused(
+            "has advisory_reviewer set to something other than enabled or disabled"
+        )
     return UserRules(
         deny=tuple(deny),
         tier3_off=tier3 == "disabled",
         max_mode=str(max_mode),
         source=source,
         sandbox_strict=strict,
+        advisory_reviewer_off=reviewer == "disabled",
     )
 
 

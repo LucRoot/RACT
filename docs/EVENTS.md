@@ -1549,6 +1549,35 @@ outside its run's context". A policy hook's own reason is shown to the
 operator in the denial with hidden characters escaped, cut short and
 marked as its words; it is never written to the trace.
 
+### `approval.reviewed`
+
+Added in schema_version 12. One per approval question the advisory
+reviewer looked at (`src/ract/advisory_reviewer.py`), written just before
+the question is asked; nothing is emitted while the reviewer is off, or
+for a question a session asks after its run's trace is closed (the named
+test, a claimed check). It
+records a verdict beside the question and never answers it: the question
+is asked either way, and only the person's answer decides.
+Fields: `question` (the kind of question: `step`, `review` (a proposed
+file change), `tier2`, `tier3` or `plan`), `provider` (string, at most 64
+characters, escaped: the provider slot
+named in `advisory_reviewer.provider`; empty when the setting itself could
+not be used), `verdict` (`flagged`, `not_flagged`, `failed` or `skipped`),
+`reason` (string, at most 200 characters, escaped and masked before it
+is cut: the
+reviewer's own reason for `flagged` and `not_flagged`, why the review
+failed for `failed`, why it did not run for `skipped`), `seconds` (number,
+how long the review took). No digest of the request or of the user's
+message is recorded.
+
+Example:
+
+```json
+{"question": "tier2", "provider": "checker", "verdict": "flagged",
+ "reason": "the user asked to read the file, not to change it",
+ "seconds": 1.204}
+```
+
 ### `tool.invocation.pre`: `repairs` (schema_version 12)
 
 When the agent loop made deterministic repairs to a tier-0 read tool's

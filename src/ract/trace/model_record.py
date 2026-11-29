@@ -901,6 +901,12 @@ def record_request(
         request_digest=digest,
         body=body,
     )
+    from ract import turn_context  # noqa: PLC0415
+
+    if turn_context.cancelled():
+        # Cancelled (a turn's hard stop, or a review given up) before it was
+        # sent: nothing is kept, recorded or sent.
+        raise RequestDenied(model_hooks.CANCELLED)
     kept, ref, reason, body_digest = _keep_body(body, digest, key)
     try:
         sink.emit(
