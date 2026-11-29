@@ -123,6 +123,29 @@ def test_every_key_of_a_closed_block_has_words():
     assert missing == [] and stale == [], (missing, stale)
 
 
+def test_the_user_sub_keys_are_read_from_the_parsers_key_sets(monkeypatch):
+    """A sub-key the user-file parser starts to accept shows up in config_keys."""
+    from ract.policy import layers
+
+    monkeypatch.setattr(layers, "_SANDBOX_KEYS", frozenset({"strict", "probe"}))
+    assert (flags_table.USER_FILE, "sandbox.probe") in flags_table.config_keys()
+    # The parser reads the same set: the new key is accepted, an unknown one is not.
+    assert layers.sandbox_setting({"strict": True, "probe": 1}) is True
+    assert layers.sandbox_setting({"strict": True, "other": 1}) is None
+
+
+def test_the_keys_section_names_its_four_blocks_and_points_elsewhere():
+    table = (ROOT / "docs" / "FLAGS.md").read_text(encoding="utf-8")
+    head = table.split("## Configuration keys", 1)[-1].split("| Key |", 1)[0]
+    for words in (
+        "four blocks",
+        "docs/SHIP.md",
+        "docs/VERIFIER_ADAPTERS.md",
+        "Other `ract.yaml` keys are not listed here",
+    ):
+        assert words in head, words
+
+
 def test_the_new_configuration_keys_are_in_the_table():
     table = (ROOT / "docs" / "FLAGS.md").read_text(encoding="utf-8")
     keys = (

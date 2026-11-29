@@ -117,15 +117,6 @@ USER_FILE = "user config.yaml"
 PROJECT_FILE = "ract.yaml"
 HOOK_FILE = "hook file"
 
-# The sub-keys of the user file's closed entries, as the parsers in
-# src/ract/policy/layers.py accept them (parse_user_rules, release_setting,
-# sandbox_setting).
-USER_SUB_KEYS = {
-    "commands": ("deny",),
-    "release": ("require_approval",),
-    "sandbox": ("strict",),
-}
-
 # What each key of a closed block does. The key names come from the code
 # (config_keys); this table holds only the words. A key the code accepts with
 # no words here fails tests/docs/test_flags_table.py.
@@ -153,7 +144,13 @@ KEY_HELP = {
     (
         USER_FILE,
         "sandbox.strict",
-    ): "`true` or `false` (the default), written plain: true runs a tier-3 command only inside an enforcing sandbox whose self-test passed",
+    ): (
+        "`true` or `false` (the default), written plain: true runs a tier-3 command only "
+        "inside an enforcing sandbox whose self-test passed; routes with no sandboxed path "
+        "(the loop's test run and its lint and type check, the coverage and mutation gates, "
+        "the command and adapter gates of `ract ship`, `ract --self-test`) do not run; and "
+        "tool writes to the agent instruction files are refused"
+    ),
     (
         USER_FILE,
         "advisory_reviewer",
@@ -198,9 +195,15 @@ def config_keys() -> list[tuple[str, str]]:
     from ract import advisory_reviewer, held_out, hook_system
     from ract.policy import layers
 
+    # The user file's closed entries and the keys each may hold.
+    sub_keys = {
+        "commands": layers._COMMANDS_KEYS,
+        "release": layers._RELEASE_KEYS,
+        "sandbox": layers._SANDBOX_KEYS,
+    }
     keys: list[tuple[str, str]] = []
     for key in sorted(layers._USER_KEYS):
-        for sub in USER_SUB_KEYS.get(key, ("",)):
+        for sub in sorted(sub_keys.get(key, {""})):
             keys.append((USER_FILE, f"{key}.{sub}" if sub else key))
     for key in sorted(advisory_reviewer._KEYS):
         keys.append((PROJECT_FILE, f"{advisory_reviewer.SETTING}.{key}"))
@@ -219,8 +222,11 @@ def render_keys() -> list[str]:
         "",
         "## Configuration keys",
         "",
-        "The keys of the blocks whose key set the code closes: a key outside them is refused or reported.",
-        "The names are read from the code by `tests/docs/flags_table.py`. Other `ract.yaml` keys are not listed here.",
+        "The keys of four blocks whose key set the code closes, so a key outside them is refused or reported:",
+        "the user `config.yaml`, `advisory_reviewer` in `ract.yaml`, `verify` in `ract.yaml`, and a hook file",
+        "(`.ract/hooks/<phase>_<name>.json`). The names are read from the code by `tests/docs/flags_table.py`.",
+        "`ract.ship.yaml` is described in docs/SHIP.md and adapter files in docs/VERIFIER_ADAPTERS.md.",
+        "Other `ract.yaml` keys are not listed here.",
         "",
         "| Key | File | What it does |",
         "| --- | --- | --- |",
