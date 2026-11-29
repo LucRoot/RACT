@@ -92,7 +92,7 @@ Each flag is listed once, with the first command that accepts it and the first l
 | `--min-age-days` | `ract auction` | Minimum file age in days to be considered (default: 180). |
 | `--min-percent` | `ract coverage` | Minimum required coverage percent for the after snapshot. |
 | `--min-schema` | `ract provenance verify` | Minimum acceptable schema_version. When set, the verifier refuses any sidecar labelled below this floor with a RK-DOWNGRADE-REFUSED reason -- closes the deep-audit A M-1 |
-| `--mode` | `ract run` | Run mode: default, documentation, or git. |
+| `--mode` | `ract run` | Run mode: default, documentation, or git (git needs git_mode: true in ract.yaml). |
 | `--model-view` | `ract trace inspect` | show one step's model request (request N of the step, 1 by default): the digest, whether a body was kept, and the digest check |
 | `--module` | `ract refactor` | Restrict rename to this module (dot notation). If omitted, all module-level symbols named --old are renamed. |
 | `--mutation-current` | `ract merge-gate` | - |
