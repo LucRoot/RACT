@@ -19,6 +19,8 @@ Open at the time of writing (each is a board finding, gated where the board says
 
 The audit records are kept in the project's coordination folder, which is not part of this repository. Each finding has an identifier on the project board. The board is the source of truth for status; this page is updated when a finding is closed.
 
+The records above are dated 2026-10-22, before the changes listed under "Unreleased" in CHANGELOG.md. No record in this table covers those changes.
+
 ## What is trusted
 
 - The user at the terminal, and the files the user owns in the project.
