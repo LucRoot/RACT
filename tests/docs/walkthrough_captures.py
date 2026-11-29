@@ -34,15 +34,20 @@ _GIT_DATES = {"GIT_AUTHOR_DATE": _DATE, "GIT_COMMITTER_DATE": _DATE}
 TWO_RUNS = "walkthrough_two_runs"
 
 # What is made generic, in the words of each capture's header.
-GENERIC = (
-    "# Generic: the temporary folder is <tmp>, and a path of it the screen",
-    "# wrapped is joined on one line first. Run ids are a... and b... (their",
-    "# session names run-20260101T000000Z-aaaaaa and -bbbbbb), the",
-    "# repository digest c..., kept body names d... and e..., kept reply",
-    "# names p... and q...; commit hashes,",
-    "# report, manifest, request and prefix digests are x...; token counts",
-    "# and byte counts that vary by run are n.",
-)
+GENERIC = {
+    "trace": (
+        "# Generic: the temporary folder is <tmp>. Run ids are a... and b...",
+        "# (their session names run-20260101T000000Z-aaaaaa and -bbbbbb), the",
+        "# repository digest c..., kept body names d... and e..., kept reply",
+        "# names p... and q...; request and prefix digests are x...; token",
+        "# counts, byte counts and wall times are n.",
+    ),
+    "ship": (
+        "# Generic: the temporary folder is <tmp>, and a path of it the screen",
+        "# wrapped is joined on one line first; commit hashes, report and",
+        "# manifest digests are x....",
+    ),
+}
 
 
 def _x(match: re.Match[str]) -> str:
@@ -259,11 +264,11 @@ def _names(session: Session, runs: list[str]) -> dict[str, str]:
     return names
 
 
-def _header(what: str) -> list[str]:
+def _header(what: str, kind: str) -> list[str]:
     return [
         f"# Captured: {what}; fake server, no real model; COLUMNS={COLUMNS}, piped.",
         "# Driver: python tests/docs/walkthrough_captures.py --write",
-        *GENERIC,
+        *GENERIC[kind],
         "",
     ]
 
@@ -341,7 +346,7 @@ def trace_walkthrough(tmp: Path) -> str:
         s.lines.append("# only the trace_storage check of the output is kept")
         s.ract("doctor", "--json", keep=_trace_storage_only)
         return (
-            "\n".join(_header("two runs, then inspect, compare and verify"))
+            "\n".join(_header("two runs, then inspect, compare and verify", "trace"))
             + s.text(names)
             + "\n"
         )
@@ -457,7 +462,9 @@ def ship_walkthrough(tmp: Path) -> str:
         text = s.text({})
         if value in text:
             raise SystemExit("the secret-shaped value reached a capture")
-        return "\n".join(_header("the ship commands on one project")) + text + "\n"
+        return (
+            "\n".join(_header("the ship commands on one project", "ship")) + text + "\n"
+        )
 
 
 def write_captures(out: Path) -> list[Path]:

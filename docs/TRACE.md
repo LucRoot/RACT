@@ -23,7 +23,7 @@ Traces are kept in your user state folder:
 
 - on Windows, `%LOCALAPPDATA%\ract\`;
 - on other systems, `$XDG_STATE_HOME/ract/`, or `~/.local/state/ract/` when
-  `XDG_STATE_HOME` is not set.
+  `XDG_STATE_HOME` is unset or empty.
 
 A run writes its trace there and never in the project folder (test:
 `tests/test_trace_docs_claims.py::test_a_run_writes_its_trace_in_the_state_folder_and_none_in_the_project`).
@@ -48,8 +48,9 @@ the machine) and `snapshots/` (below).
 
 A trace can grow to 64 MiB. When a run's trace would pass that size, the run
 stops with an error that names the limit. RACT keeps traces and kept bodies
-until you remove them by hand (test:
-`tests/test_v7_11_run_trace.py::test_nothing_deletes_a_trace`).
+until you remove them by hand (tests:
+`tests/test_v7_11_run_trace.py::test_nothing_deletes_a_trace`,
+`tests/test_trace_docs_claims.py::test_no_documented_verb_removes_a_file_under_runs_or_prompts`).
 
 ### Kept request bodies
 
@@ -124,8 +125,9 @@ Otherwise the folder made last under your repository's
 `runs/<repository digest>/` folder (by creation time) is your latest run.
 
 Every command below takes a run id, and looks for it in the state folder first,
-then under `evals/runs/<run id>/events.jsonl` (`--runs-root` changes that
-folder). `ract trace` and its verbs (`inspect` among them) and `ract eval`
+then under `evals/runs/<run id>/events.jsonl`; `ract trace --runs-root` and
+`ract verify --runs-root` change that second folder, and the other commands
+always use `evals/runs`. `ract trace` and its verbs (`inspect` among them) and `ract eval`
 (`compare` and `replay`) find the repository from the current folder, or the
 nearest folder above it that holds a `ract.yaml`, so they work from a
 subfolder of the project (test:
@@ -136,7 +138,10 @@ subfolder of the project (test:
 The `ract trace` verbs and `ract eval compare` also take a path to an events
 file or to a run folder. A trace reached through a link or a junction, or one
 over 64 MiB, is refused: the `ract trace` verbs and `ract eval compare` exit 2,
-and `ract verify --run` reports it and exits 1.
+and `ract verify --run` reports it and exits 1 (tests:
+`tests/test_v7_11_run_trace.py::test_an_oversized_or_junctioned_trace_is_not_read`,
+`tests/test_v7_11_run_trace.py::test_a_junction_in_the_trace_path_is_refused`,
+`tests/test_v7_12_trace_inspect.py::test_an_over_cap_trace_is_refused_before_reading`).
 
 ## What each command reads
 
@@ -146,8 +151,8 @@ and `ract verify --run` reports it and exits 1.
 | `ract eval compare <run_a> <run_b>` | both traces, their kept bodies and the item key | no file (test: `tests/test_trace_docs_claims.py::test_inspect_compare_and_doctor_change_no_file_in_the_state_folder`) |
 | `ract verify --run <run_id>` | the whole trace, its kept bodies and the item key | the `.verify.json` checkpoint (test: `tests/test_trace_docs_claims.py::test_verify_adds_only_the_verify_checkpoint_beside_the_trace`) |
 | `ract trace verify <run_id>` | the whole trace (and its checkpoint, as a cross-check), the kept bodies and the item key, and with `--anchor` the anchor file | the `.verify.json` checkpoint (test: `tests/test_trace_docs_claims.py::test_verify_adds_only_the_verify_checkpoint_beside_the_trace`) |
-| `ract eval replay <run_id>` | the trace, its kept bodies and replies, the item key and the current `ract.yaml`; it sends nothing to a model (test: `tests/test_eval_replay.py::test_the_replay_reaches_no_socket_and_makes_no_http_client`) | a run trace of its own, then prints the `ract eval compare` command for the pair |
-| `ract trace anchor <run_id> <file>` | the trace | the new file you name; an existing file is refused |
+| `ract eval replay <run_id>` | the trace, its kept bodies and replies, the item key and the current `ract.yaml`; it sends nothing to a model (test: `tests/test_eval_replay.py::test_the_replay_reaches_no_socket_and_makes_no_http_client`) | a run trace of its own under a new run id, and `prompts/<its run id>/` with a copy of the kept bodies and replies it used; then it prints the `ract eval compare` command for the pair (test: `tests/test_trace_docs_claims.py::test_eval_replay_adds_only_its_own_trace_and_its_copy_of_bodies_and_replies`) |
+| `ract trace anchor <run_id> <file>` | the trace | the new file you name; an existing file is refused (test: `tests/test_trace_anchor.py::test_an_anchor_is_never_overwritten`) |
 | `ract trace export <run_id> --otel <file>` | the trace | the file you name |
 | `ract trace repair <run_id>` | the trace | with `--apply`, close events appended to the trace and a torn last line trimmed |
 | `ract trace to-test <run_id> --out <file>` | the trace | the test file you name |
@@ -203,8 +208,10 @@ terminal's width, held between 40 and 80 columns (test:
 `tests/test_long_lines_fit_the_screen.py::test_ract_verify_report_lines_fit`).
 
 - Exit 0: the chain is valid and every kept body that could be checked matches.
-- Exit 1: the chain is broken, the trace holds events of another run, the trace
-  is empty, or a kept body does not match (test:
+- Exit 1: the chain is broken, a trace in the state folder's `runs/` holds
+  events of another run (the check is made only there), the trace is empty, or
+  a kept body does not match (tests:
+  `tests/test_trace_docs_claims.py::test_a_trace_in_the_state_folder_with_another_runs_events_fails_verify`,
   `tests/test_v7_11_model_record.py::test_ract_verify_fails_on_a_tampered_kept_body`).
   A changed body is named by its request number, as in
   `kept bodies: request 2 does not match its record`.
@@ -213,7 +220,8 @@ terminal's width, held between 40 and 80 columns (test:
   `tests/test_trace_docs_claims.py::test_verify_run_with_no_trace_and_no_range_exits_2`).
 
 A kept body that could not be checked is listed under "could not check" and
-leaves the exit code as it is.
+leaves the exit code as it is (test:
+`tests/test_trace_kept_body_checks.py::test_a_copied_trace_lists_its_kept_bodies_as_not_checked`).
 
 ## `ract doctor`'s runs report
 
@@ -223,8 +231,9 @@ their size, and names both folders. The row always passes. From the capture
 (`ract doctor --json`, the `trace_storage` check only):
 
 `Run traces: 2 runs, 0.0 MiB in <tmp>\state\ract\runs; kept prompts: 1 run, 0.0 MiB in <tmp>\state\ract\prompts. RACT never deletes them; remove old runs by hand.`
-The test that holds RACT to that last sentence is
-`tests/test_v7_11_run_trace.py::test_nothing_deletes_a_trace`.
+The tests that hold RACT to that last sentence are
+`tests/test_v7_11_run_trace.py::test_nothing_deletes_a_trace` and
+`tests/test_trace_docs_claims.py::test_no_documented_verb_removes_a_file_under_runs_or_prompts`.
 
 ## What this version records
 

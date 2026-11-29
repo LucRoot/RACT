@@ -256,9 +256,12 @@ def test_ship_never_runs_git_push_or_a_network_call_by_default(tmp_path: Path) -
     paths = sorted(src.glob("ship*.py")) + [
         src / "trust.py",
         src / "bounded_parse.py",
+        # The git runner every ship git call goes through, and the adapters.
+        src / "git_run.py",
+        src / "verifier_adapters.py",
     ]
     # The scan must read real files: a path that moved would make it pass on nothing.
-    assert len(paths) >= 8 and all(path.is_file() for path in paths), paths
+    assert len(paths) >= 10 and all(path.is_file() for path in paths), paths
     for path in paths:
         text = path.read_text(encoding="utf-8")
         assert not network_imports.search(text), f"{path} imports a network client"

@@ -25,7 +25,9 @@ DOCS = (
 CAPTURES = ROOT / "docs" / "ux" / "v07" / "captures"
 FENCE = re.compile(r"^```([^\n]*)\n(.*?)^```", re.S | re.M)
 NEGATIVE = re.compile(
-    r"\b(does not|do not|never|nothing|cannot|without|no [a-z][\w-]*)\b", re.I
+    r"\b(does not|do not|never|nothing|cannot|could not|is not|refused|without"
+    r"|no [a-z][\w-]*)\b",
+    re.I,
 )
 TEST_REF = re.compile(r"`(tests/[\w/]+\.py)::(test_\w+)`")
 MACHINE = re.compile(r"[A-Za-z]:\\Users|/home/\w|AppData\\|/Users/\w")
@@ -111,6 +113,19 @@ def test_every_does_not_names_a_test_that_exists(doc: Path) -> None:
             assert re.search(rf"^def {name}\(", _text(source), re.M), (
                 f"{doc.name}:{number}: no test {name} in {file}"
             )
+
+
+@pytest.mark.parametrize("doc", DOCS, ids=lambda p: p.name)
+def test_every_test_a_document_names_exists(doc: Path) -> None:
+    """Every ``tests/...py::test_...`` in the document, whatever it says around it."""
+    refs = TEST_REF.findall(_text(doc))
+    assert refs, f"{doc.name} names no test"
+    for file, name in refs:
+        source = ROOT / file
+        assert source.is_file(), f"{doc.name}: no file {file}"
+        assert re.search(rf"^(async )?def {name}\(", _text(source), re.M), (
+            f"{doc.name}: no test {name} in {file}"
+        )
 
 
 @pytest.mark.parametrize("doc", DOCS, ids=lambda p: p.name)

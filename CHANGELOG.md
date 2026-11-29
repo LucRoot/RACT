@@ -75,8 +75,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   snapshots `/rewind` reads are kept. The ship guard test
   now reads the source from its own checkout, fails when
   it scans no file, and also refuses a git `tag`, `merge`
-  or `publish`. Tests gain a `slow` marker, and the test
-  server gains the `walkthrough_two_runs` scenario.
+  or `publish`, and also reads the git runner and the
+  verifier adapters. Further tests check that no listed
+  command or `ract doctor` removes a file under `runs/` or
+  `prompts/`, that `ract eval replay` adds only its own
+  trace and its copy of the bodies and replies, and that a
+  state-folder trace holding another run's events fails
+  `ract verify --run`; the docs test also checks that every
+  test the documents name exists. The command scan of the
+  documents knows `--no-network` before a verb. Tests gain a
+  `slow` marker, and the test server gains the
+  `walkthrough_two_runs` scenario.
 - `ract eval replay <run> [--json]` builds a recorded run's
   completion requests again with the current provider code
   (from the messages, temperature, output cap, streaming

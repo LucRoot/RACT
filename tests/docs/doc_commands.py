@@ -34,7 +34,15 @@ RUN_ALLOWLIST = (
     ("trust", "--list"),
     ("setup", "--print-defaults"),
 )
-TOP_LEVEL_FLAGS = {"--version", "--help", "-h", "--plain", "--no-color"}
+TOP_LEVEL_FLAGS = {
+    "--version",
+    "--help",
+    "-h",
+    "--plain",
+    "--no-color",
+    # The offline switch: stripped before any verb's parser, like --no-color.
+    "--no-network",
+}
 # Anything matching these is never run, and its flags are not read.
 NEVER_WORDS = re.compile(r"\b(pip|rm|sudo|curl|wget|chmod|dd|mkfs)\b|git\s+push")
 NON_LOOPBACK_URL = re.compile(r"https?://(?!127\.0\.0\.1|localhost|\[::1\])")

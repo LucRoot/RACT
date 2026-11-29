@@ -45,7 +45,9 @@ The sentence wraps to the terminal's width.
 The manifest is `ract.ship.yaml`, in the project folder: the nearest folder,
 from where you are, that holds a `ract.yaml`. It is read as hostile input: at
 most 64 KiB, one YAML mapping, and an unknown or missing key is refused and
-named. It has one key, `gates`, a list. Each gate has:
+named (tests:
+`tests/test_v7_22_ship_manifest.py::test_a_bad_manifest_is_refused_and_named`,
+`tests/test_v7_22_ship_manifest.py::test_size_is_checked_before_parsing`). It has one key, `gates`, a list. Each gate has:
 
 - `id`: the gate's name; for a `builtin` gate, one of the ids below; for an
   `adapter` gate, the verifier adapter's name.
@@ -55,7 +57,8 @@ named. It has one key, `gates`, a list. Each gate has:
 - `kind`: `builtin`, `adapter` or `command`.
 - `blocking`: `true` or `false`.
 - `command`: for a `command` gate only, the program and its arguments as a
-  list. A shell string is refused.
+  list. A shell string is refused (test:
+  `tests/test_v7_23_ship_gates_more.py::test_command_gate_rejects_a_shell_string`).
 
 The manifest of the capture:
 
@@ -82,7 +85,9 @@ gates:
 
 The manifest is a trust item. Until you run `ract trust` in the project, or pass
 `--trust-project` for one command, it is refused with exit 2, and a change to it
-makes the project untrusted again:
+makes the project untrusted again (tests:
+`tests/test_v7_22_ship_cli.py::test_an_untrusted_manifest_is_refused_with_exit_2`,
+`tests/test_v7_22_ship_manifest.py::test_the_manifest_is_a_ship_trust_item_and_a_change_untrusts_it`):
 
 ```text
 $ ract ship check
@@ -150,7 +155,7 @@ result: pass (exit 0)
   gate that is not blocking it never fails the check (test:
   `tests/test_v7_22_ship_check.py::test_an_advisory_warning_never_fails_the_check`).
 - `not_run`: the gate could not run. A blocking `not_run` fails the check
-  (test: `tests/test_v7_22_ship_check.py::test_a_blocking_not_run_fails_with_exit_1`).
+  (test: `tests/test_v7_22_ship_cli.py::test_a_blocking_not_run_fails_with_exit_1`).
 
 A failing secrets gate, from the capture:
 
@@ -173,7 +178,7 @@ Without git, these gates say `not_run` (test:
 | Gate | What it checks |
 | --- | --- |
 | `workflow-pins` | Every `uses:` in `.github/workflows` and in composite actions is pinned to a 40-character commit, a local path or an image digest. |
-| `lockfile` | Each manifest that declares dependencies (such as `pyproject.toml`, `package.json`, `go.mod`) has a lockfile that is not empty, beside it or in a folder above it. It checks that the lockfile exists, not that it matches. |
+| `lockfile` | Each manifest that declares dependencies (such as `pyproject.toml`, `package.json`, `go.mod`) has a lockfile that is not empty, beside it or in a folder above it. It checks that the lockfile exists, not that it matches (test: `tests/test_v7_22_ship_gates.py::test_lockfile_accepts_a_workspace_root_lock_and_bun_lock_and_refuses_an_empty_one`). |
 | `hidden-text` | Bidirectional, zero-width, invisible format and control characters fail the gate. A line that reads like an instruction to an agent is a low finding; when it is the only finding, the gate says `warn`. |
 | `secrets` | Secret-shaped text, such as private key blocks, access key ids, API keys, bearer tokens and password assignments, by path, line and pattern. |
 | `trust-inventory` | Lists the repository's hooks, MCP servers, provider commands and network items as information, without running them, and passes (or says `warn` when it could not read every file; test: `tests/test_v7_23_ship_gates_more.py::test_trust_inventory_lists_the_extensions`). |
@@ -208,7 +213,9 @@ phase test
 ```
 
 - The same gates while the network is off (`--no-network` on the command
-  line, or `RACT_NO_NETWORK` set), even with `--allow-commands` (tests:
+  line, or `RACT_NO_NETWORK` set to any value but an empty one, `0`, `false`,
+  `no` or `off`), even with `--allow-commands` (tests:
+  `tests/test_v7_0g_security_class.py::test_no_network_any_value_but_an_off_word_refuses`,
   `tests/test_ship_repository_commands.py::test_network_off_stops_the_configured_commands`,
   `tests/test_ship_repository_commands.py::test_a_repository_adapter_does_not_start_with_the_network_off`):
 
@@ -278,7 +285,8 @@ phase test
 - `coverage` or `mutation` with no command configured, or with a command given
   as a string (test:
   `tests/test_v7_23_ship_gates_more.py::test_coverage_gate_is_not_run_when_not_configured`).
-- git could not list the tracked files.
+- git could not list the tracked files (test:
+  `tests/test_v7_22_ship_gates.py::test_a_gate_without_git_is_not_run_never_pass`).
 - The gate ran past its time budget of 300 seconds, or stopped with an error
   (test: `tests/test_v7_22_ship_gates.py::test_every_gate_stops_at_its_time_budget`).
 
@@ -306,8 +314,7 @@ report digest:
   xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 ```
 
-The version line is the package's version string, which still reads `0.6.0` on
-the release branch at this version.
+The version line is the installed package's version string.
 
 The report is written to the state folder, under
 `ship/<repository key>/report-<time>-<first 8 characters of the digest>.json`
@@ -326,7 +333,9 @@ ract ship approve --reason "read the report"
 ```
 
 A person approves a report. It takes the newest report of the repository, or
-the report file you name. It is refused, with exit 2 and the reason, when:
+the report file you name. It is refused, with exit 2 and the reason, in each
+case below (each names its test; the exit code:
+`tests/test_v7_24_ship_report.py::test_approve_is_refused_headless`):
 
 - standard input and output are not a terminal: `approving needs a person at a
   terminal; it is never done headless` (test:

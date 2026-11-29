@@ -1,12 +1,8 @@
 # Captured: the ship commands on one project; fake server, no real model; COLUMNS=60, piped.
 # Driver: python tests/docs/walkthrough_captures.py --write
 # Generic: the temporary folder is <tmp>, and a path of it the screen
-# wrapped is joined on one line first. Run ids are a... and b... (their
-# session names run-20260101T000000Z-aaaaaa and -bbbbbb), the
-# repository digest c..., kept body names d... and e..., kept reply
-# names p... and q...; commit hashes,
-# report, manifest, request and prefix digests are x...; token counts
-# and byte counts that vary by run are n.
+# wrapped is joined on one line first; commit hashes, report and
+# manifest digests are x....
 # ract.ship.yaml
 gates:
   - id: hidden-text

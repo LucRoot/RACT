@@ -27,9 +27,10 @@ digests are made under its own random key, so the capture shows them as
    `add` that subtracts), `src/__init__.py`, and a test in `tests/test_calc.py`.
    The capture used the files of `CALC_FILES` in `tests/ux/run_baseline.py`.
    Commit them.
-4. Give the project a `ract.yaml` with one provider, `adapter: local_http`,
-   the server's address as `url` and `fake-coder` as `model`, and
-   `prompts_dir: prompts`, and copy the planning prompt RACT ships into the
+4. Give the project a `ract.yaml` with a `project:` section that has a `name`
+   (the capture used `name: demo`), one provider under `providers:` with
+   `adapter: local_http`, the server's address as `url` and `fake-coder` as
+   `model`, set as the planning provider, and `prompts_dir: prompts`; and copy the planning prompt RACT ships into the
    project's `prompts/` folder: `_configure` in `tests/ux/run_baseline.py`
    writes both. Commit them.
 
@@ -145,13 +146,14 @@ digests check is unavailable. An unavailable line is never printed as `pass`
 
 ## Step 9: make the second run fail, on purpose
 
-In the temporary state folder only, open `prompts/<run_b>/`. It holds one
-body file per request, named by a 64-character digest, and one
-`<event id>.reply.json` file per reply; leave the replies as they are. The
-plan request's body file holds the task as you typed it
-(`fix add`); step 1's body file is the other one, the one where `fix add` is
-absent.
-It holds the step's own task line (test:
+In the temporary state folder only, open `prompts/<id>/`, where `<id>` is the
+second run's 32-character folder name under `runs/` (the session name it
+printed does not name this folder; test:
+`tests/test_trace_docs_claims.py::test_ract_run_prints_its_run_id_and_the_inspect_command`).
+It holds one body file per request, named by a 64-character digest, and one
+`<event id>.reply.json` file per reply; leave the replies as they are. Step 1's
+body file is the one that holds this exact line, its marker (a search that
+ignores case would also find the plan request's `fix add`; test:
 `tests/test_trace_docs_claims.py::test_the_kept_body_is_the_whole_request_with_the_projects_file`):
 
 ```text
@@ -198,8 +200,9 @@ result: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb fails the checklist
 ## Step 11: clean up
 
 Stop the server with Ctrl-C and delete the temporary state folder yourself;
-RACT keeps every trace until you remove it (test:
-`tests/test_v7_11_run_trace.py::test_nothing_deletes_a_trace`).
+RACT keeps every trace until you remove it (tests:
+`tests/test_v7_11_run_trace.py::test_nothing_deletes_a_trace`,
+`tests/test_trace_docs_claims.py::test_no_documented_verb_removes_a_file_under_runs_or_prompts`).
 
 ## Done looks like
 

@@ -127,7 +127,8 @@ def test_a_run_writes_its_trace_in_the_state_folder_and_none_in_the_project(
     runs: Runs,
 ) -> None:
     folders = [p for p in (runs.state / "runs").glob("*/*") if p.is_dir()]
-    assert {p.name for p in folders} == {runs.a, runs.b}
+    # Two runs; a replay made by a later test in this module adds its own.
+    assert {runs.a, runs.b} <= {p.name for p in folders}
     for folder in folders:
         assert (folder / "events.jsonl").is_file()
     assert not list(runs.session.ws.rglob("events.jsonl"))
@@ -136,7 +137,7 @@ def test_a_run_writes_its_trace_in_the_state_folder_and_none_in_the_project(
 
 def test_a_run_without_keep_prompts_keeps_no_body(runs: Runs) -> None:
     kept = {p.name for p in (runs.state / "prompts").iterdir()}
-    assert kept == {runs.b}
+    assert runs.b in kept and runs.a not in kept
     files = [p.name for p in (runs.state / "prompts" / runs.b).glob("*.json")]
     # One body per request, named by its digest, and one reply per request,
     # named by the request event it answers.
@@ -202,6 +203,12 @@ def test_the_read_verbs_open_no_socket(
     monkeypatch.setattr(socket.socket, "connect", refuse)
     monkeypatch.setattr(socket.socket, "connect_ex", refuse)
     monkeypatch.setattr(socket, "create_connection", lambda *a, **k: refuse(None, a))
+    # RACT's one HTTP client maker: a verb that asked for one would fail here.
+    from ract import egress_ledger
+
+    monkeypatch.setattr(
+        egress_ledger, "client", lambda *a, **k: refuse(None, ("client", a))
+    )
     sent = len(in_state.server.requests)
     for args in [
         *_read_verbs(in_state),
@@ -275,6 +282,10 @@ def test_ract_run_prints_its_run_id_and_the_inspect_command(in_state: Runs) -> N
     for shown in ids:
         assert f"inspect it: ract trace inspect {shown}" in text
         assert _main("trace", "inspect", shown) == 0
+        # The session name finds the trace but is not the folder's name, under
+        # runs/ or prompts/; the folders are named by the 32-character id.
+        assert shown not in (in_state.a, in_state.b)
+        assert not (in_state.state / "prompts" / shown).exists()
 
 
 def test_the_kept_body_is_the_whole_request_with_the_projects_file(
@@ -292,7 +303,11 @@ def test_the_kept_body_is_the_whole_request_with_the_projects_file(
     # The plan request names the task as typed; step 1's request is the other
     # body, where that text is absent and the step's Task: line is present.
     [step] = [text for text in texts if "fix add" not in text]
-    assert "Task: Fix add() in src/calc.py so it adds" in step
+    marker = "Task: Fix add() in src/calc.py so it adds"
+    assert marker in step
+    # The exact line marks step 1's body; ignoring case, "fix add" is in both.
+    assert [marker in text for text in texts].count(True) == 1
+    assert all("fix add" in text.lower() for text in texts)
 
 
 def test_a_sidecar_whose_key_is_not_on_this_machine_fails_the_provenance_gate(
@@ -466,6 +481,98 @@ def test_ship_report_json_with_out_writes_the_copy_and_says_so(
     # The document printed is the report alone; the note goes to stderr.
     assert json.loads(printed.getvalue())["schema"] == "ract.ship/1"
     assert str(copy) in capsys.readouterr().err
+
+
+def _ract_child(r: Runs, *args: str) -> subprocess.CompletedProcess[str]:
+    """``ract *args`` in its own process (eval replay turns the offline switch on
+    for the rest of its process), with the runs' state folder."""
+    return subprocess.run(
+        [sys.executable, "-m", "ract.cli", *args],
+        cwd=r.session.ws,
+        env=r.session.env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=300,
+        stdin=subprocess.DEVNULL,
+    )
+
+
+def test_a_trace_in_the_state_folder_with_another_runs_events_fails_verify(
+    in_state: Runs, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import shutil
+
+    [source] = list((in_state.state / "runs").glob(f"*/{in_state.a}/events.jsonl"))
+    other = "9" * 32
+    folder = source.parent.parent / other
+    folder.mkdir()
+    try:
+        shutil.copyfile(source, folder / "events.jsonl")
+        capsys.readouterr()
+        assert _main("verify", "--run", other) == 1
+        assert "belongs to another run" in capsys.readouterr().out
+    finally:
+        shutil.rmtree(folder)
+
+
+def test_eval_replay_adds_only_its_own_trace_and_its_copy_of_bodies_and_replies(
+    runs: Runs,
+) -> None:
+    before = set(_snapshot(runs.session.tmp))
+    done = _ract_child(runs, "eval", "replay", runs.b)
+    assert done.returncode == 0, done.stdout + done.stderr
+    added = sorted(set(_snapshot(runs.session.tmp)) - before)
+    [trace] = [n for n in added if n.endswith("/events.jsonl")]
+    replay = trace.split("/")[-2]
+    assert replay not in (runs.a, runs.b)
+    prompts = f"state/ract/prompts/{replay}/"
+    kept = [n for n in added if n.startswith(prompts)]
+    assert set(added) == {trace, *kept}, added
+    recorded = list((runs.state / "prompts" / runs.b).glob("*.json"))
+    # One copy of each body (the same digest name) and one reply per request.
+    bodies = {p.name for p in recorded if not p.name.endswith(".reply.json")}
+    copied = {n[len(prompts) :] for n in kept}
+    assert bodies <= copied
+    assert len([n for n in copied if n.endswith(".reply.json")]) == len(
+        [p for p in recorded if p.name.endswith(".reply.json")]
+    )
+    assert len(copied) == len(recorded)
+
+
+def test_no_documented_verb_removes_a_file_under_runs_or_prompts(
+    in_state: Runs, tmp_path: Path
+) -> None:
+    """Every verb the trace guide lists, and doctor: nothing kept disappears."""
+    state = in_state.state
+
+    def kept() -> set[str]:
+        return {
+            n
+            for n in _snapshot(state)
+            if n.startswith(("runs/", "prompts/")) and not n.endswith(".verify.json")
+        }
+
+    before = kept()
+    a, b = in_state.a, in_state.b
+    verbs = [
+        *_read_verbs(in_state),
+        ("verify", "--run", a),
+        ("trace", "verify", b),
+        ("trace", "verify", b, "--cold"),
+        ("trace", "anchor", b, str(tmp_path / "anchor.json")),
+        ("trace", "verify", b, "--anchor", str(tmp_path / "anchor.json")),
+        ("trace", "export", b, "--otel", str(tmp_path / "otel.json")),
+        ("trace", "to-test", b, "--out", str(tmp_path / "test_run.py")),
+        ("trace", "repair", b),
+        ("trace", "repair", b, "--apply"),
+    ]
+    for args in verbs:
+        _main(*args)
+    done = _ract_child(in_state, "eval", "replay", b)
+    assert done.returncode in (0, 1), done.stdout + done.stderr
+    assert before <= kept(), sorted(before - kept())
 
 
 def test_the_ship_capture_never_holds_the_planted_value() -> None:
