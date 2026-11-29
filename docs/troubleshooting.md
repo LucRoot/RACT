@@ -24,6 +24,19 @@ curl http://127.0.0.1:11435/v1/health
 
 Then update `ract.yaml` so the provider URL matches the running server.
 
+The failed request says which of these happened:
+
+- `nothing is answering at <url> (connection refused)`: a server on this machine
+  refused the connection; nothing is listening on that port.
+- `nothing is answering at <url>`: a server on this machine did not take the
+  connection in time. On Windows a refusal is often reported this way, so this
+  can be a stopped server or one that is stuck.
+- `<url> did not answer within N s`: no answer came within the provider's
+  `timeout` (60 s by default). For a server on this machine it took the
+  connection, so it is running but busy or stuck.
+- `could not connect to <url>`: a server on another machine could not be reached
+  (wrong host name, no route, or refused).
+
 ## Thermal throttling during long runs
 
 **Symptom:** Model calls slow to a crawl or the host becomes unresponsive during a council run.  

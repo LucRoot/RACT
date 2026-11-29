@@ -79,6 +79,30 @@ def test_the_git_mode_toggle_is_named_in_the_help_the_flags_table_and_the_error(
     assert toggle in row
 
 
+def test_the_troubleshooting_guide_tells_a_timeout_from_a_refusal() -> None:
+    import httpx
+
+    from ract.providers.openai_provider import OpenAICompatibleProvider
+
+    guide = (ROOT / "docs" / "troubleshooting.md").read_text(encoding="utf-8")
+    section = _wrapped(guide.split("## Provider connection failures", 1)[1].split("\n## ", 1)[0])
+    request = httpx.Request("POST", "http://x")
+    local = OpenAICompatibleProvider({"url": "http://127.0.0.1:9/v1", "model": "m", "timeout": 30})
+    remote = OpenAICompatibleProvider({"url": "https://api.example.invalid/v1", "model": "m"})
+    said = {
+        "refused": local.describe_error(httpx.ConnectError("r", request=request)),
+        "silent": local.describe_error(httpx.ConnectTimeout("t", request=request)),
+        "slow": local.describe_error(httpx.ReadTimeout("t", request=request)),
+        "remote": remote.describe_error(httpx.ConnectError("d", request=request)),
+    }
+    # The guide quotes each wording with the address written as <url>.
+    for name, text in said.items():
+        shown = text.replace("http://127.0.0.1:9/v1", "<url>").replace(
+            "https://api.example.invalid/v1", "<url>"
+        ).replace("30 s", "N s")
+        assert f"`{shown}`" in section, (name, shown)
+
+
 def test_the_web_fetch_note_says_what_the_tool_refuses() -> None:
     paragraph = _paragraph(_quickstart(), "Fetching web pages is a tier-3 tool")
     for claim in (
