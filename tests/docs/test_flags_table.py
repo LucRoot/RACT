@@ -48,6 +48,10 @@ ALLOWLIST = {
     "--soft": "executor internal named in docs/THREAT_MODEL.md (handoff: say it is internal)",
     "--force-overwrite": "designed, not built (docs/THREAT_MODEL.md says so)",
     "--by": "the session command `/cost --by purpose|step|role` (V7-08), not a ract parser flag",
+    "--code": "the session command `/rewind N --code`, not a ract parser flag",
+    "--conversation": "the session command `/rewind N --conversation`, not a ract parser flag",
+    "--both": "the session command `/rewind N --both`, not a ract parser flag",
+    "--yes": "the session command `/rewind N --yes`, not a ract parser flag",
 }
 # Flags that appear in help prose, not as options.
 PROSE_ONLY = {"--cold"}

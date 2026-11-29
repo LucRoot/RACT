@@ -147,6 +147,19 @@ def run_snapshot(
     measurement reflects the same test runner the operator uses.
     """
     project_dir = Path(project_dir)
+    # V7-R08: this run has no sandboxed path; under strict it never runs.
+    from ract.security.command_sandbox import strict_refusal
+
+    strict_why, strict_hint = strict_refusal(unconfined="the coverage test run")
+    if strict_why:
+        return Rooted(
+            value=None,
+            assumption="The coverage run may run here.",
+            confidence=0.0,
+            provenance=["coverage_delta.run_snapshot", "sandbox.strict"],
+            error=strict_why,
+            hint=strict_hint,
+        )
     args = list(pytest_args) if pytest_args else ["tests/", "-q"]
     cmd = [
         sys.executable,

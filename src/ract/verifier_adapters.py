@@ -905,12 +905,17 @@ def probe_version(adapter: Adapter, prefix: list[str], root: Path) -> str:
     """
     from ract import ship_check
 
+    from ract.security.command_sandbox import StrictRefused
+
     ship_check.check_deadline()
-    done = _run(
-        root,
-        [*prefix, *adapter.version_probe[1:]],
-        seconds=ship_check.seconds_left(VERSION_SECONDS),
-    )
+    try:
+        done = _run(
+            root,
+            [*prefix, *adapter.version_probe[1:]],
+            seconds=ship_check.seconds_left(VERSION_SECONDS),
+        )
+    except StrictRefused:
+        return "unknown (not run under the strict sandbox setting)"
     ship_check.check_deadline()
     text = (done.out or done.err)[:4096].decode("utf-8", "replace").strip()
     first = text.splitlines()[0] if text else ""
@@ -1244,6 +1249,12 @@ def run_adapter_gate(
 
     root = Path(root)
     ship_check.check_deadline()
+    # V7-R08: an adapter runs a tool from PATH in the project, unsandboxed.
+    from ract.security.command_sandbox import strict_refusal
+
+    strict_why, _hint = strict_refusal(unconfined="a ship adapter gate")
+    if strict_why:
+        return _outcome("not_run", note=strict_why)
     adapter, why = adapters.lookup(name)
     if adapter is None:
         return _outcome("not_run", note=why)

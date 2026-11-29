@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ract.security.command_sandbox import StrictRefused
 from ract.ship_manifest import Gate, Manifest
 
 WORDS: tuple[str, ...] = ("pass", "fail", "warn", "not_run")
@@ -188,6 +189,8 @@ def _run_adapter(
         raise
     except GateOutOfTime:
         return GateOutcome("not_run", note=f"ran out of time ({GATE_SECONDS:.0f} s)")
+    except StrictRefused as exc:
+        return GateOutcome("not_run", note=str(exc))
     except BaseException as exc:  # noqa: BLE001 -- a gate that could not run is not_run, never pass
         return GateOutcome(
             "not_run", note=f"the adapter could not run: {type(exc).__name__}"
@@ -216,12 +219,20 @@ def _run_gate(
                     f"the network is off ({off_because}), so the command gate does not run"
                 ),
             )
+        # V7-R08: a command gate has no sandboxed path; under strict it never runs.
+        from ract.security.command_sandbox import strict_refusal
+
+        strict_why, _hint = strict_refusal(unconfined="a ship command gate")
+        if strict_why:
+            return GateOutcome("not_run", note=strict_why)
         try:
             return _run_command_gate(root, gate)
         except KeyboardInterrupt:
             raise
         except GateOutOfTime:
             raise
+        except StrictRefused as exc:
+            return GateOutcome("not_run", note=str(exc))
         except BaseException as exc:  # noqa: BLE001 -- a gate that could not run is not_run, never pass
             return GateOutcome(
                 "not_run", note=f"the gate could not run: {type(exc).__name__}"
@@ -238,6 +249,8 @@ def _run_gate(
         raise
     except GateOutOfTime:
         return GateOutcome("not_run", note=f"ran out of time ({GATE_SECONDS:.0f} s)")
+    except StrictRefused as exc:
+        return GateOutcome("not_run", note=str(exc))
     except BaseException as exc:  # noqa: BLE001 -- a gate that could not run is not_run, never pass
         return GateOutcome(
             "not_run", note=f"the gate could not run: {type(exc).__name__}: {exc}"

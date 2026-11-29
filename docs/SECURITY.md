@@ -151,6 +151,8 @@ commands:
     - [git, push]
 tier3: disabled        # or enabled (the default)
 max_mode: ask          # or allowlist (the default): a ceiling on the session mode
+sandbox:
+  strict: true         # or false (the default): see "The strict sandbox setting"
 ```
 
 It is read with a size cap and parsed in a bounded child process. A user
@@ -345,6 +347,82 @@ bubblewrap only after its self-test proves that a write outside the
 workspace and a network connection are refused (B-114); `ract doctor
 --sandbox` runs that self-test and reports it.
 
+Native Windows is the weakest platform: nothing confines a command RACT
+starts. The real route is RACT inside WSL2, where bubblewrap can pass its
+self-test, or inside a container, which bounds everything RACT starts
+(RACT does not detect a container; inside one, its reports still say only
+what RACT itself enforces). `ract doctor --extensions` and `ract doctor
+--egress` end with the same per-platform lines: what confines a tier-3
+command here, whether network off is enforced or only asked of the command,
+and the strict setting.
+
+## The strict sandbox setting
+
+`sandbox.strict: true` in the user configuration only ever tightens. With it
+on, a tier-3 command runs only inside an enforcing backend whose self-test
+passed on this machine. When the backend is missing or its self-test fails,
+the command is refused before you are asked, nothing runs, and the refusal
+names why and says the route (WSL2 or a Linux machine where the self-test
+passes). A runner that does not confine is refused too; the scripted runner
+of `RACT_FAKE_RUNNER` runs nothing and still answers. A command that fails
+inside the sandbox, bubblewrap's own refusal included, is that command's
+failure and is recorded; RACT never runs it again outside the sandbox. Where
+no enforcing backend exists (Windows, macOS) strict does not pretend: every
+tier-3 command is refused and `ract doctor` says so. Process, memory and CPU
+limits are not enforced with strict on either.
+
+With strict on, these routes start nothing unless it runs inside the
+enforcing backend:
+
+- tier-3 commands (`run_tests`, the verifiers, `git push`): they run only
+  inside the backend, and are refused where it cannot start;
+- routes that have no sandboxed path, which never run with strict on,
+  whatever the platform:
+  - the loop's test run: the iteration records that the tests did not run,
+    a test milestone stays unverified (retry), the loop never finishes
+    `done`, and its summary says the tests did not run under the strict
+    setting;
+  - the loop's lint and type check (`ruff`, `ruff format`, `mypy`): no
+    repair is queued;
+  - the harness's mutation and coverage gates: unavailable (a hard-fail
+    gate fails the run);
+  - every process `ract ship` starts: command gates, the coverage and
+    mutation gates and adapter gates (and their version probes) are
+    `not_run`;
+  - `ract --self-test`, which refuses and exits 1.
+
+Each says why it did not run. A user file that exists but cannot be used
+(it does not parse, does not fit its schema, or writes the strict value
+any other way) stops the same unsandboxed routes, with the reason and "strict
+is taken as on", as well as refusing tier 3.
+
+These are trust items, approved by you, and still run unconfined with
+strict on: hooks, MCP servers, the provider command and language servers.
+An unconfined hook could change the user configuration itself, strict
+setting included.
+
+Without strict, the loop's lint and type check still runs its tools with
+the interpreter's `-I` flag, so a project file named `ruff.py` or
+`mypy.py` is not what runs.
+
+With strict on, the path jail also refuses every tool write to the agent
+instruction files (`ract.md`, `AGENTS.md`, `CLAUDE.md`), which RACT and
+other agents read, and to `.cursorrules`, `.windsurfrules`, `GEMINI.md`,
+`AGENTS.override.md` and `CLAUDE.local.md`, at any depth and in any case,
+and to the prompts folder; without it a write tool asks first for the first
+three and the prompts folder (tier 2). A user file that cannot be used is
+read as strict for this, never as off, and the refusal names why the file
+cannot be used. Absent, or `false`, nothing changes. The value is read from
+the parsed YAML node: only a plain (unquoted, untagged) `true` or `false` is
+taken, whatever the key's own quoting and whatever comments say. `yes`,
+`no`, `on`, `off`, `True`, `!!bool true` or any other value refuses tier 3
+for every project until it is fixed ("line N: sandbox.strict must be
+written true or false"), as any user file that does not fit its schema
+does. A key given twice anywhere in the user file refuses it too; the
+release approval setting and the operator key pin read the file the same
+way, and pinning the operator key (`ract policy keygen`) refuses, before
+any key is made, to rewrite a user file that does not parse.
+
 ## The trace and the agent's own tools
 
 A run's trace is written by the RACT process into the user state
@@ -357,6 +435,12 @@ folder, never into the workspace. What holds against the agent's tools:
   traces, keys, the trust store, approvals, the egress ledger) and in
   the user config folder (the operator key, its pin, your user rules)
   when the workspace holds it (a project at the home folder).
+- Every write route (the write tools, a step's target, an accepted
+  review hunk, a plan file) goes through one path jail. It refuses
+  `.git` and `.ract` (RACT's hooks and policy among them), `ract.yaml`,
+  secret-shaped files, the state and user config folders above, and the
+  configuration folders of coding agents (`.agents`, `.claude`,
+  `.cursor`, `.codex`, `.continue`, `.windsurf`, `.aider`) at any depth.
 - A command that deletes, moves or overwrites (the list under
   "Commands that delete or overwrite") refuses a trace path, as any
   path outside the workspace.

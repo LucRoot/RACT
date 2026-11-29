@@ -59,6 +59,81 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   kept body could not be read") and never shows the body's
   file name, and it fails the gate check when a tool ran
   without the tool gate (`tool.invocation.bypassed`).
+- `sandbox.strict: true` in the user configuration runs a
+  tier-3 command only inside an enforcing backend whose
+  self-test passed. When the sandbox cannot start the command
+  is refused before you are asked and nothing runs; a command
+  that fails inside the sandbox is never run again outside
+  it. Where no enforcing backend exists (Windows, macOS)
+  every tier-3 command is refused and the reports say so.
+  Routes with no sandboxed path never run with strict on:
+  the loop's test run (the loop then never finishes done,
+  a test milestone stays unverified and the summary says
+  the tests did not run), the loop's lint and type check,
+  the harness's mutation and coverage gates, every process
+  `ract ship` starts (command, coverage, mutation and
+  adapter gates) and `ract --self-test`. A user file that
+  cannot be used stops these routes too, with the reason.
+  Hooks, MCP servers, the provider command and language
+  servers are trust items and still run unconfined; an
+  unconfined hook could change the user configuration. The
+  loop's lint and type check now always runs its tools with
+  `-I`, so a project `ruff.py` is not what runs. With strict
+  on the path jail also refuses
+  tool writes to agent instruction files (ract.md,
+  AGENTS.md, CLAUDE.md), which RACT and other agents read,
+  to `.cursorrules`, `.windsurfrules`, `GEMINI.md`,
+  `AGENTS.override.md` and `CLAUDE.local.md`, and to the
+  prompts folder. Absent or false, nothing changes; only a
+  plain `true` or `false` in the parsed YAML is taken, and
+  any other value or a key given twice in the user file
+  refuses tier 3 with a plain message naming the line. The
+  release approval setting and the operator key pin read
+  the user file the same way, and `ract policy keygen`
+  refuses to rewrite one that does not parse. The path jail
+  now refuses the
+  configuration folders of coding agents (`.claude`,
+  `.cursor` and the rest) for every write route, not only the
+  write tools. `ract doctor --extensions` and `ract doctor
+  --egress` end with what this platform enforces (native
+  Windows the weakest; WSL2 or a container the real route)
+  and the strict setting; `ract doctor --sandbox` shows the
+  setting too.
+
+- Before each turn that can write, RACT snapshots the whole
+  working tree into a content store in the user state folder,
+  keyed per project (a `--loop` run: its first iteration). It
+  never commits, adds a ref or touches the repository's index
+  or stash. `/rewind` puts back the code, the conversation
+  (this session's record and memory arena) or both as a
+  snapshot holds them, including files a shell command
+  changed, and removes files made since. A snapshot never
+  copies files git ignores, links, files over 8 MiB, any `.git`
+  or `.ract` folder at any depth, or secret files: secret-shaped
+  files, the folders `.ssh`, `.aws`, `.gnupg`, `.docker`,
+  `.kube`, `.azure` and `.config/gcloud`, and the names
+  `credentials`, `credentials.json`, `.npmrc`, `.htpasswd`,
+  `.pgpass`, `kubeconfig`, `ract.yaml`, `ract.yml`, `.yarnrc`,
+  `.yarnrc.*`, `*.tfvars`, `*.tfvars.json`, `*.tfstate`,
+  `*.tfstate.backup`, `*.ovpn`, `*.p8`, `secrets.json` (and
+  `.yaml`, `.yml`, `.toml`, `.ini`, `.env`, `.txt`),
+  `*service*account*key*.json`, `*service*account*cred*.json`,
+  `deploy_key`, `*private_key`, `*secret_key`, `*api_key`,
+  `*ssh_key`, and `id_rsa`, `id_dsa`, `id_ecdsa` and
+  `id_ed25519` with any extension, each also with `.bak`. A
+  rewind removes only files a snapshot would list and never
+  writes into those folders or secret files. Before it writes,
+  a rewind checks every copy and snapshots the tree as it is
+  now; if either fails nothing is changed. Just before each
+  write or removal it checks the file still matches that
+  snapshot's copy; any other file is kept and named. It asks for a yes at a
+  terminal, and without one it is refused unless `--yes`, a
+  number and a scope are given. The turn's request is shown
+  whole and sent again only on a yes at a terminal, never when
+  part of it was masked or cut. A tree over 256 MiB or 20000
+  files is not snapshotted, and the turn says so. The new
+  event `checkpoint.created` records each snapshot with counts
+  and paths, never a digest.
 - `ract trace anchor <run_id> <file>` checks a run's whole
   hash chain and writes its head to a new file you name: the
   run id, the hash of the last event, the event count, the

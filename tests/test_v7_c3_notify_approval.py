@@ -788,7 +788,7 @@ NOT_IN_A_RUN = {
     "repl.py:ReplSession._cmd_shell": "the operator's own typed line",
     "repl.py:ReplSession._read_own_question": "the session's reader",
     "repl.py:ReplSession._cmd_review": "/review, between runs",
-    "repl.py:ReplSession._cmd_rewind": "/rewind, between runs",
+    "repl.py:ReplSession._ask_line": "/rewind's questions, between runs",
     "repl.py:ReplSession._cmd_permissions": "/permissions, between runs",
     "input_broker.py:TurnReader.run": "lines typed during a turn",
     "headless.py:_read_stdin": "the piped prompt of ract -p, not a question",

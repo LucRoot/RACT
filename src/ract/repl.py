@@ -168,9 +168,10 @@ HELP_ROWS: tuple[tuple[str, str], ...] = (
     ("/redo [--force]", "Reverse the last /undo."),
     ("/checkpoint", "List the checkpoints, numbered, newest first."),
     (
-        "/rewind",
-        "Pick an earlier turn by its request and go back to it (Esc Esc where "
-        "the prompt has readline).",
+        "/rewind [N] [--yes]",
+        "Go back to the whole tree, the conversation or both (--code, "
+        "--conversation, --both) as before an earlier turn; says what it "
+        "cannot undo (Esc Esc where the prompt has readline).",
     ),
     (
         "/restore N [--force]",
@@ -994,8 +995,234 @@ class ReplSession:
         )
         return True
 
+    _REWIND_SCOPES = {
+        "--code": "code",
+        "--conversation": "conversation",
+        "--both": "both",
+    }
+
+    def _ask_line(self, question: str) -> str:
+        """Ask *question* folded to the width; the answer, or "" at end of input."""
+        lines = wrap_cells(question, max(self._render_width() - 3, 20)) or [""]
+        for line in lines[:-1]:
+            self._console.print(escape(line))
+        try:
+            return self._read_own_question(lines[-1] + " ").strip()
+        except EOFError:
+            return ""
+
     def _cmd_rewind(self, args: list[str]) -> bool:
-        """``/rewind``: the turns by their requests; the one picked is restored (J7)."""
+        """``/rewind [N] [--code|--conversation|--both] [--yes]``: back to a snapshot.
+
+        Each snapshot holds the whole tree as it was before a turn that could
+        write, so a file a shell command changed goes back too. At a terminal
+        the person picks the snapshot and the scope, sees what goes back and
+        what cannot be undone, and confirms; ``--yes`` does not skip that.
+        Without a terminal nothing is asked, so the rewind is refused unless
+        ``--yes``, a number and a scope say it all. The snapshot's request is
+        re-proposed afterwards: it is sent again only on the person's yes at
+        a terminal, as a new turn whose changes are asked for as the mode asks.
+        With no snapshot recorded, the turns RACT's writers saved are used.
+        """
+        from ract import tree_snapshot
+
+        at_terminal = sys.stdin.isatty()
+        flags = [a for a in args if a.startswith("--")]
+        numbers = [a for a in args if not a.startswith("--")]
+        scopes = [self._REWIND_SCOPES[f] for f in flags if f in self._REWIND_SCOPES]
+        if (
+            any(f not in self._REWIND_SCOPES and f != "--yes" for f in flags)
+            or len(numbers) > 1
+            or len(scopes) > 1
+        ):
+            self._print_wrapped(
+                "usage: /rewind [N] [--code|--conversation|--both] [--yes]"
+            )
+            return True
+        if not at_terminal and "--yes" not in flags:
+            self._print_wrapped(
+                "rewind refused: it needs you at a terminal to confirm it; without "
+                "one, /rewind N --code (or --conversation or --both) --yes does it "
+                "and nothing is asked"
+            )
+            return True
+        root = self.state.config.resolve().parent
+        rows = tree_snapshot.snapshots(root)
+        if not rows:
+            return self._rewind_turns(numbers)
+        if not at_terminal and not (numbers and scopes):
+            self._print_wrapped(
+                "rewind refused: without a terminal, name the snapshot and the "
+                "scope: /rewind N --code --yes"
+            )
+            return True
+        for n, row in enumerate(rows, start=1):
+            # One shown line per snapshot: the first line of the request, cut.
+            first = (row["request"].strip().splitlines() or [""])[0].strip()
+            if len(first) > 60:
+                first = first[:57] + "..."
+            asked = safe_text(first) or "(request not recorded)"
+            if row["kind"] == "rewind":
+                asked = "(the tree before a rewind)"
+            session = safe_text(row["session"]) if row["session"] else "none"
+            if row["session"] == self.state.session_id:
+                session += ", this one"
+            self._print_wrapped(
+                f"{n}. {row['time']}, session {session}, before: {asked}"
+            )
+        answer = (
+            numbers[0]
+            if numbers
+            else self._ask_line(
+                "rewind to which snapshot? (a number; Enter keeps everything)"
+            )
+        )
+        if not answer:
+            self._print_wrapped("nothing rewound")
+            return True
+        if not answer.isdigit() or not 1 <= int(answer) <= len(rows):
+            self._print_wrapped(
+                f"no snapshot {safe_text(answer)}: pick 1 to {len(rows)}"
+            )
+            return True
+        n = int(answer)
+        row = rows[n - 1]
+        if scopes:
+            scope = scopes[0]
+        else:
+            said = self._ask_line(
+                "put back code, conversation or both? (Enter: both)"
+            ).lower()
+            scope = said or "both"
+            if scope not in ("code", "conversation", "both"):
+                self._print_wrapped(
+                    "nothing rewound: the scope is code, conversation or both"
+                )
+                return True
+        from ract.redaction import redact
+
+        session_id = self.state.session_id
+        try:
+            preview = tree_snapshot.rewind(
+                root, row["id"], scope=scope, session_id=session_id, preview=True
+            )
+            if at_terminal or preview.blocked is not None:
+                for line in preview.lines(preview=True):
+                    self._print_wrapped(safe_text(line))
+            if preview.blocked is not None:
+                return True
+            if at_terminal and self._ask_line(
+                "rewind now? (y rewinds; Enter keeps everything)"
+            ).lower() not in ("y", "yes"):
+                self._print_wrapped("nothing rewound")
+                return True
+            progress: list[Any] = []
+            try:
+                result = tree_snapshot.rewind(
+                    root,
+                    row["id"],
+                    scope=scope,
+                    session_id=session_id,
+                    progress=progress,
+                )
+            except KeyboardInterrupt:
+                # Stopped part way: say what was done, as far as it got.
+                self._console.print("")
+                done = progress[0] if progress else None
+                if done is None or not (
+                    done.restored or done.removed or done.conversation
+                ):
+                    self._print_wrapped("rewind interrupted: no file was changed")
+                else:
+                    self._print_wrapped("rewind interrupted; what was done so far:")
+                    for line in done.lines():
+                        self._print_wrapped(safe_text(line))
+                if progress and progress[0].before:
+                    self._print_wrapped(
+                        "the tree as it was before this rewind is kept as snapshot "
+                        f"{safe_text(progress[0].before)}"
+                    )
+                return True
+        except (OSError, ValueError) as exc:
+            # Masked, then cut, then made safe to print; no machine path.
+            text = redact(
+                str(exc) if isinstance(exc, ValueError) else exc.strerror or ""
+            )
+            self._print_wrapped(f"rewind refused: {safe_text(text[:200])}")
+            return True
+        for line in result.lines():
+            self._print_wrapped(safe_text(line))
+        if result.before:
+            self._print_wrapped(
+                f"the tree as it was before this rewind is kept as snapshot "
+                f"{safe_text(result.before)}; /rewind lists it and can go back to it"
+            )
+        if scope != "code":
+            try:
+                record = tree_snapshot.session_record(root, self.state.session_id)
+                if not record.exists():
+                    self.state.session_started = False
+            except ValueError as exc:
+                self._print_wrapped(
+                    "the session record was not checked: "
+                    f"{safe_text(redact(str(exc))[:200])}"
+                )
+        send = self._repropose(result, row["kind"], at_terminal)
+        if self._events is not None:
+            self._events.emit(
+                "session.rewound",
+                {
+                    "to_turn": n,
+                    "scope": scope,
+                    "restored": len(result.restored),
+                    "removed": len(result.removed),
+                    "skipped": result.event_skipped(),
+                    "not_covered": result.not_covered[: tree_snapshot.EVENT_LIST_LIMIT],
+                    "reproposed": send,
+                },
+            )
+        if send:
+            self._run_intent(result.request)
+        return True
+
+    def _repropose(self, result: Any, kind: str, at_terminal: bool) -> bool:
+        """Show the snapshot's request again; True only on the person's yes at a terminal."""
+        request = result.request
+        if kind == "rewind" or not request.strip():
+            return False
+        # The whole kept request, each line folded to the width and escaped.
+        self._print_wrapped("re-proposed, the request that turn ran:")
+        for line in request.splitlines() or [""]:
+            self._print_wrapped(f"  {safe_text(line)}")
+        if result.request_cut:
+            self._print_wrapped(
+                "not sent again: the request is longer than RACT kept; type it again"
+            )
+            return False
+        if result.request_masked:
+            # Masked text is never sent to the model.
+            self._print_wrapped(
+                "not sent again: part of the request was masked as a secret; type it again"
+            )
+            return False
+        if not at_terminal:
+            self._print_wrapped(
+                "not sent again: without a terminal nobody can approve it"
+            )
+            return False
+        answer = self._ask_line(
+            "send it again as a new turn? (y sends it, and its changes are asked "
+            "for as the mode asks; Enter leaves it)"
+        )
+        return answer.lower() in ("y", "yes")
+
+    def _rewind_turns(self, numbers: list[str]) -> bool:
+        """``/rewind`` over the turns RACT's writers saved, when no snapshot exists."""
+        if not numbers and not sys.stdin.isatty():
+            self._print_wrapped(
+                "rewind refused: without a terminal, name the turn: /rewind N --yes"
+            )
+            return True
         rows = self._turn_checkpoints()
         live = [row for row in rows if not row["done"]]
         if len(live) < 2:
@@ -1008,15 +1235,13 @@ class ReplSession:
                 continue
             asked = safe_text(row.get("request") or "") or "(request not recorded)"
             self._print_wrapped(f"{n}. {row['time']}: {asked}")
-        width = self._render_width()
-        question = "rewind to which turn? (a number; Enter keeps everything)"
-        lines = wrap_cells(question, max(width - 3, 20)) or [""]
-        for line in lines[:-1]:
-            self._console.print(escape(line))
-        try:
-            answer = self._read_own_question(lines[-1] + " ").strip()
-        except EOFError:
-            answer = ""
+        answer = (
+            numbers[0]
+            if numbers
+            else self._ask_line(
+                "rewind to which turn? (a number; Enter keeps everything)"
+            )
+        )
         if not answer:
             self._print_wrapped("nothing rewound")
             return True
