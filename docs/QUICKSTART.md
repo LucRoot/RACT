@@ -114,6 +114,7 @@ this way, with no extra weight; keep it short and plain.
 
 Fetching web pages is a tier-3 tool (see `docs/TIER3.md`): it asks before every fetch,
 only over https, and only to domains a grant names; with no grant it never runs.
+With nobody to answer the question, headless runs and `--yolo` never fetch.
 
 Known limits in this release: Ctrl-C at the prompt clears the line. Ctrl-C during a
 running turn stops it at the next checkpoint (the call in hand finishes and is kept); a

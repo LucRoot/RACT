@@ -77,3 +77,19 @@ def test_the_git_mode_toggle_is_named_in_the_help_the_flags_table_and_the_error(
     flags = (ROOT / "docs" / "FLAGS.md").read_text(encoding="utf-8")
     row = next(line for line in flags.splitlines() if line.startswith("| `--mode` |"))
     assert toggle in row
+
+
+def test_the_web_fetch_note_says_what_the_tool_refuses() -> None:
+    paragraph = _paragraph(_quickstart(), "Fetching web pages is a tier-3 tool")
+    for claim in (
+        "asks before every fetch",
+        "only over https",
+        "only to domains a grant names",
+        "with no grant it never runs",
+        "headless runs and `--yolo` never fetch",
+    ):
+        assert claim in paragraph, claim
+    code = _wrapped((ROOT / "src" / "ract" / "tools" / "web_tools.py").read_text(encoding="utf-8"))
+    # The same refusal, in the tool's own words.
+    assert "headless runs and --yolo never fetch" in code
+    assert 'parts.scheme != "https"' in code
