@@ -109,7 +109,7 @@ def bind_here(hooks: Optional[HookManager], question: Optional[Question]) -> Non
 # A request with no binding of its own while a run is open.
 OUTSIDE = "the model request was made outside its run's context"
 # A request whose turn was cancelled before it could be sent.
-CANCELLED = "the model request was cancelled before it was sent; nothing was sent"
+CANCELLED = "the model request was interrupted before it was sent; nothing was sent"
 
 
 def _binding() -> Tuple[bool, Optional[Tuple[HookManager, Optional[Question]]]]:
