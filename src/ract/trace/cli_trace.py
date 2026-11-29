@@ -1087,8 +1087,8 @@ def _trace_command(argv: list[str]) -> int:
         "--cold",
         action="store_true",
         help=(
-            "Ignore any warm-verify sidecar and re-verify from "
-            "GENESIS. Use when tamper is suspected."
+            "Skip the verify checkpoint's cross-check. The whole chain "
+            "is re-verified from GENESIS with or without it."
         ),
     )
     verify_parser.add_argument(

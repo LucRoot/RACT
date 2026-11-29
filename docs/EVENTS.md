@@ -1722,11 +1722,11 @@ of the partial bytes.
 
 ### `trace.incremental_verify_resumed`
 
-Emitted by `ract.trace.verify._emit_incremental_resumed_event` when
-`verify_trace` takes the warm path (sidecar valid, header check passed,
-tail spot-check passed) and is about to replay only the delta past
-`last_verified_offset`. The load-bearing signal that the warm-verify fast
-path is doing work rather than silently cold-verifying.
+Not emitted in this version: `verify_trace` walks the whole chain from
+GENESIS on every verify and never replays only the delta past a
+checkpoint, so a verify says VALID only for events it re-checked. The
+kind stays registered, so a log that holds it keeps verifying. Older
+versions emitted it when a verify resumed past `last_verified_offset`.
 
 Payload: `run_id` (string, hex), `last_offset` (int),
 `file_size` (int), `new_bytes` (int; `file_size - last_offset`, floored
@@ -1740,7 +1740,9 @@ every verify pass, cold and warm, regardless of status. The
 an auditor sees the refuse-then-cold sequence in the log.
 
 Payload: `run_id` (string, hex; empty when not warm-known), `mode`
-(string; one of `cold` / `warm` / `spot_check_refused`), `status` (string;
+(string; one of `cold` / `warm` / `spot_check_refused`; `warm` means a
+checkpoint was present and passed its tail cross-check, and the whole
+chain was still walked), `status` (string;
 one of `VALID` / `INVALID` / `TORN_TAIL` / `TAMPERED`),
 `events_verified` (int), `events_torn` (int), `events_tampered` (int),
 `verified_offset` (int).

@@ -10,6 +10,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Security
 
+- `ract trace verify` walks the whole hash chain from
+  GENESIS on every verify. The `<run>.verify.json` checkpoint
+  is only an extra tail cross-check; it no longer lets a
+  verify re-check only the events after it, so an edit
+  further back (with or without a checkpoint copied back over
+  it) is `TAMPERED` and never `VALID` with exit 0. `--cold`
+  skips the cross-check. `ract verify --run` already walked
+  the whole chain. `trace.incremental_verify_resumed` is no
+  longer emitted; it stays registered.
+
 - The `coverage` and `mutation` ship gates run the command a
   repository's `ract.yaml` names (`coverage_gate.command`,
   `mutation_gate.command`) only with `--allow-commands`, as

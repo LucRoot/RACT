@@ -36,7 +36,7 @@ Each flag is listed once, with the first command that accepts it and the first l
 | `--catalog` | `ract marketplace list` | URL or path to a marketplace catalog JSON file. |
 | `--category` | `ract conformance run` | Restrict the run to one category. |
 | `--check-providers` | `ract doctor` | Ping each configured provider endpoint (slower, requires network). |
-| `--cold` | `ract trace verify` | Ignore any warm-verify sidecar and re-verify from GENESIS. Use when tamper is suspected. |
+| `--cold` | `ract trace verify` | Skip the verify checkpoint's cross-check. The whole chain is re-verified from GENESIS with or without it. |
 | `--commit` | `ract ship verify` | check against this commit instead of HEAD |
 | `--config` | `ract auction` | - |
 | `--corpus-root` | `ract conformance run` | Root of the conformance corpus (default: evals/conformance). |

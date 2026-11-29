@@ -11,12 +11,12 @@ Two responsibilities:
    permission denied) still raise -- content-level failures
    surface as dataclass statuses.
 
-2. :func:`incremental_verify` + :func:`cold_verify` -- warm verify
-   reads a per-run sidecar at
-   ``.ract/trace/{run_id}.verify.json``, seeks to
-   ``last_verified_offset``, replays only the delta, and updates
-   the sidecar atomically at end. Cold verify (no sidecar OR
-   sidecar refused) re-reads the whole file.
+2. :func:`verify_trace` + :func:`cold_verify` -- every verify
+   re-reads the whole file from GENESIS. A per-run sidecar at
+   ``.ract/trace/{run_id}.verify.json`` is read when present and its
+   tail spot-check is run as an extra cross-check; it never lets a
+   verify skip events, so VALID is said only for events re-checked.
+   The sidecar is updated atomically after a valid verify.
 
 TRUST MODEL (Fork 1 verdict + docstring per Ox Alpha co-build):
 the verify sidecar sits on the same filesystem as the trace log.
@@ -1147,7 +1147,8 @@ def verify_trace(
     force_cold: bool = False,
     persist: bool = True,
 ) -> TraceVerifyResult:
-    """Warm verify: reuse a sidecar checkpoint if available.
+    """Verify the whole chain; a sidecar checkpoint, when present, is an extra
+    cross-check (its tail spot-check), never a reason to skip events.
 
     - ``run_id_hex``: the run whose trace we are verifying. When
       None, the run_id is bound from the FIRST event's run_id
@@ -1195,7 +1196,6 @@ def verify_trace(
         result = cold_verify(p)
     else:
         start_offset = int(body["last_verified_offset"])
-        events_prior = int(body["last_verified_events"])
         head_hex = body["last_verified_head"]
         # Ox Alpha co-build Fork 1 (b): near-tail spot-check
         # BEFORE trusting the sidecar's verified_head. Catches
@@ -1224,85 +1224,14 @@ def verify_trace(
                 mode="spot_check_refused",
             )
             return cold_verify(p)
-        # Reconstitute the chain: tip_hash comes from the sidecar;
-        # run_id comes from the caller (warm path REQUIRES
-        # run_id_hex up front).
-        try:
-            run_id_bytes = bytes.fromhex(run_id_hex)
-        except ValueError:
-            # run_id_hex is not hex (a path-shaped run argument, B-220);
-            # fall back to cold, exactly as an invalid head_hex does.
-            _LOG.warning(
-                "trace verify run_id %r is not valid hex; cold-verify fallback",
-                run_id_hex,
-            )
-            return cold_verify(p)
-        if len(run_id_bytes) != 16:
-            raise ValueError(
-                f"verify_trace: run_id_hex must decode to 16 bytes; "
-                f"got {len(run_id_bytes)}"
-            )
-        chain = EventChain(run_id=run_id_bytes)
-        if head_hex is not None:
-            try:
-                chain.tip_hash = bytes.fromhex(head_hex)
-            except ValueError:
-                # Sidecar corrupt head_hex; fall back to cold.
-                _LOG.warning(
-                    "trace verify sidecar %s head_hex invalid; cold-verify fallback",
-                    resolved_sidecar,
-                )
-                return cold_verify(p)
-        file_size = p.stat().st_size
-        if start_offset > file_size:
-            # File shrank (repair / rotation / operator hand-edit);
-            # sidecar is now inconsistent with the file. Cold-verify.
-            _LOG.warning(
-                "trace verify sidecar %s claims offset %d but file %s is only %d bytes; "
-                "cold-verify fallback",
-                resolved_sidecar,
-                start_offset,
-                p,
-                file_size,
-            )
-            return cold_verify(p)
-        _emit_incremental_resumed_event(
-            run_id=run_id_hex,
-            last_offset=start_offset,
-            file_size=file_size,
-        )
-        try:
-            result = _walk_verify(
-                events_path=p,
-                chain=chain,
-                start_offset=start_offset,
-                events_verified_prior=events_prior,
-            )
-        except (OSError, UnicodeDecodeError, ChainBrokenError) as exc:
-            # SP amendment (Ox Alpha A Q4 defect fold, warm-path
-            # variant): surface as INVALID / TAMPERED so warm
-            # callers get a dataclass instead of a raise.
-            if isinstance(exc, OSError):
-                result = TraceVerifyResult.invalid(
-                    reason=f"trace file {p} unreadable: {exc}",
-                )
-            else:
-                result = TraceVerifyResult.tampered(
-                    verified_head=None,
-                    verified_offset=start_offset,
-                    events_verified=events_prior,
-                    tamper_details={
-                        "offset": start_offset,
-                        "event_index": events_prior,
-                        "kind": (
-                            "middle_utf8_corruption"
-                            if isinstance(exc, UnicodeDecodeError)
-                            else "chain_broken"
-                        ),
-                        "reason": str(exc),
-                    },
-                    reason=f"{type(exc).__name__} at offset {start_offset}: {exc}",
-                )
+        # The checkpoint passed the tail cross-check above, but it is never
+        # taken as proof: a verify says VALID only for events it re-checked,
+        # and an edit further back than the spot-check window (with or
+        # without a forged checkpoint) must be caught. So the whole chain is
+        # walked from GENESIS every time; the checkpoint only adds the
+        # cross-check. Measured: about 33 s for a 63 MiB, 53,000-event trace,
+        # the cost `ract verify --run` already pays.
+        result = cold_verify(p)
     _emit_verify_completed_event(
         run_id=run_id_hex,
         result=result,
@@ -1389,25 +1318,6 @@ def _emit_torn_tail_event(events_path: Path, offset: int, raw_repr: str) -> None
         )
     except Exception:  # noqa: BLE001 -- observability failure never breaks verify
         _LOG.debug("trace.torn_tail_detected emit failed", exc_info=True)
-
-
-def _emit_incremental_resumed_event(
-    *, run_id: str, last_offset: int, file_size: int
-) -> None:
-    try:
-        from ract.trace.sink import emit
-
-        emit(
-            "trace.incremental_verify_resumed",
-            {
-                "run_id": run_id,
-                "last_offset": int(last_offset),
-                "file_size": int(file_size),
-                "new_bytes": int(max(0, file_size - last_offset)),
-            },
-        )
-    except Exception:  # noqa: BLE001
-        _LOG.debug("trace.incremental_verify_resumed emit failed", exc_info=True)
 
 
 def _emit_verify_completed_event(

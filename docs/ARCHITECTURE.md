@@ -312,8 +312,9 @@ an events file or a run folder is read as given:
   and trim a torn tail when one is there (see "Write-first invariant +
   repair", below).
 - `ract trace verify <run_id> [--cold] [--json]`: verify a run's
-  event-log hash chain (warm sidecar by default; `--cold` for
-  full-file replay from GENESIS); a kept body whose bytes no longer
+  event-log hash chain, always walked whole from GENESIS (a verify
+  checkpoint, when present, only adds a tail cross-check; `--cold`
+  skips it); a kept body whose bytes no longer
   match the digest the trace recorded makes the run not verified
   (exit 1). With `--anchor <file>`, the trace is also checked
   against an anchor record: exit 2 when it was cut short,
