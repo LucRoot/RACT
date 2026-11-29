@@ -295,6 +295,7 @@ ract trace replay <run_id>               # replays a run's trace (every run writ
 ract trace verify <run_id>               # check a run's event-log hash chain (--cold re-reads the whole file)
 ract trace diff <run_a> <run_b>           # structured diff of two runs' event logs
 ract eval compare <run_a> <run_b>         # two runs side by side; exit 1 when either fails the replay checklist
+ract eval replay <run_id>                 # rebuild a run's model requests, answered from the recording
 ract trace to-test <run_id> --out tests/test_run.py   # turn a run into a pytest regression test
 ract doctor --extensions                 # each repository extension and what this machine can enforce
 ract ship check                          # run the gates in ract.ship.yaml

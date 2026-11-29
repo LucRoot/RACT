@@ -70,7 +70,8 @@ class ToolInvocationRefused(RuntimeError):
 
     - ``tool_id``: the invocation the gate refused.
     - ``gate``: which gate fired (``"manifest"``, ``"args"``,
-      ``"budget"``, ``"registry"``).
+      ``"budget"``, ``"registry"``, or ``"snapshot"`` when the turn was
+      stopped while an MCP tool waited for the turn's snapshot).
     - ``reason``: human-readable explanation.
     - ``details``: dict of gate-specific evidence (e.g. the offending
       arg names, the current budget count).
@@ -377,6 +378,23 @@ class ToolInvocationGate:
                 details=details,
                 args_repr=args_repr,
             )
+
+        if tool_id.startswith("mcp:"):
+            # An MCP tool can change anything: it waits for the turn's
+            # snapshot of the tree, before it uses any budget. The workspace
+            # tools wait in run_tool.
+            from ract import tree_snapshot
+
+            try:
+                tree_snapshot.wait_for_snapshot()
+            except tree_snapshot.SnapshotWaitStopped as exc:
+                self._refuse(
+                    tool_id,
+                    gate="snapshot",
+                    reason=str(exc),
+                    details={},
+                    args_repr=args_repr,
+                )
 
         # Gate 4: side-effect budget.
         if not self._budget.consume():

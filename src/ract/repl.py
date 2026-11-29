@@ -496,6 +496,8 @@ class ReplSession:
         if not command:
             self._console.print("usage: !<command>  (runs it in this project, as you)")
             return True
+        if not self._snapshot_settled("the command"):
+            return True
         import time
         from datetime import datetime, timezone
 
@@ -768,6 +770,8 @@ class ReplSession:
         from ract.tools import ToolRefused
         from ract.tools.tests_tool import RunTestsArgs, run_tests
 
+        if not self._snapshot_settled("/test"):
+            return True
         project = self.state.config.resolve().parent
         grant = getattr(self, "_grant_state", None)
         if grant is None or not getattr(grant, "holds", False):
@@ -833,6 +837,8 @@ class ReplSession:
         """``/spec``: the guided walk from an idea to an approved SPEC.md (B-178)."""
         from ract.spec_guide import walk as spec_walk
 
+        if not self._snapshot_settled("/spec"):
+            return True
         project = self.state.config.resolve().parent
         spec_walk(project, ask=self._read_own_question, width=self._render_width())
         return True
@@ -863,10 +869,30 @@ class ReplSession:
             )
         return True
 
+    def _snapshot_settled(self, what: str) -> bool:
+        """Wait for a stopped turn's snapshot before changing the tree; False when not run.
+
+        A turn stopped with Ctrl-C hands the prompt back while its worker,
+        and its snapshot, may still be ending. Anything typed that changes
+        the tree waits for that snapshot first; Ctrl-C during the wait runs
+        nothing.
+        """
+        from ract import tree_snapshot
+
+        try:
+            tree_snapshot.wait_for_snapshot()
+        except (KeyboardInterrupt, tree_snapshot.SnapshotWaitStopped):
+            self._console.print("")
+            self._print_wrapped(f"{what} was not run: stopped while a snapshot ended")
+            return False
+        return True
+
     def _cmd_review(self, args: list[str]) -> bool:
         """The last turn's change, hunk by hunk: accept, reject, edit or skip (B-014c)."""
         from ract import review_hunks
 
+        if not self._snapshot_settled("/review"):
+            return True
         width = self._render_width()
 
         def ask(question: str) -> str | None:
@@ -926,6 +952,8 @@ class ReplSession:
 
         if args[:1] == ["list"]:
             return self._undo_list()
+        if not self._snapshot_settled("/undo"):
+            return True
         result = undo_backup.undo(
             self.state.config.resolve().parent, force="--force" in args
         )
@@ -935,6 +963,8 @@ class ReplSession:
     def _cmd_redo(self, args: list[str]) -> bool:
         from ract import undo_backup
 
+        if not self._snapshot_settled("/redo"):
+            return True
         result = undo_backup.redo(
             self.state.config.resolve().parent, force="--force" in args
         )

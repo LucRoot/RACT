@@ -345,17 +345,35 @@ def test_a_turn_that_can_write_reports_its_snapshot(tmp_path: Path) -> None:
 def test_ract_run_snapshots_before_the_turn(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from ract import ract_runner
+    from pydantic import BaseModel, ConfigDict
+
+    from ract import ract_runner, tools
+    from ract.core.threat_model import CapabilityTier
 
     ws = _repo(tmp_path)
     (ws / "ract.yaml").write_text("providers: {}\n", encoding="utf-8")
     calls: list[dict[str, Any]] = []
 
+    class _NoArgs(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+
+    def command(root: Path, _args: Any) -> tools.ToolResult:
+        _shell(
+            root, "import pathlib; pathlib.Path('a.txt').write_text('by a command\\n')"
+        )
+        return tools.ToolResult(text="ran", facts={})
+
+    # The command runs as a turn runs one: through the tool gate, which
+    # waits for the turn's snapshot before a tool that can write.
+    spec = tools.ToolSpec(
+        "fake_shell", CapabilityTier.TIER_1_WRITE, _NoArgs, True, 99, command
+    )
+    monkeypatch.setitem(tools.REGISTRY, "fake_shell", spec)
+    monkeypatch.setattr(tools, "_call_tier", lambda *_a: CapabilityTier.TIER_1_WRITE)
+
     def fake_run(config_path: Path, intent: str, **kwargs: Any) -> Any:
         calls.append(kwargs)
-        _shell(
-            ws, "import pathlib; pathlib.Path('a.txt').write_text('by a command\\n')"
-        )
+        assert tools.run_tool(ws, "fake_shell", {}).is_ok()
         return None
 
     monkeypatch.setattr(ract_runner, "_run_ract", fake_run)

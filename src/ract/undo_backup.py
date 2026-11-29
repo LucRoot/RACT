@@ -174,6 +174,12 @@ class TurnBackup:
         )
 
     def save(self, paths: Iterable[Path | str]) -> None:
+        # Every RACT writer into the tree calls this before it acts, so the
+        # turn's whole-tree snapshot finishes first (it holds the file as it
+        # was). A turn stopped during the wait raises, and nothing is written.
+        from ract import tree_snapshot
+
+        tree_snapshot.wait_for_snapshot()
         for path in paths:
             full = Path(os.path.realpath(self.root / path))
             try:

@@ -45,6 +45,7 @@ import json
 import os
 import re
 import stat
+import subprocess
 import sys
 import tempfile
 import threading
@@ -78,6 +79,8 @@ EVENT_LIST_LIMIT = 200
 # The store lock: a holder older than this is taken to have died.
 LOCK_STALE_SECONDS = 120.0
 LOCK_WAIT_SECONDS = 15.0
+# git ls-files must list the tree within this, or no snapshot is taken.
+GIT_LIST_TIMEOUT_SECONDS = 60.0
 # The holder touches the lock this often, so a live holder never looks stale.
 LOCK_REFRESH_SECONDS = 5.0
 
@@ -511,7 +514,13 @@ def _git_listing(root: Path) -> list[str] | None:
     try:
         # Outside a work tree ls-files fails, and the tree is walked instead.
         listed = run_git(
-            "ls-files", "-z", "--cached", "--others", "--exclude-standard", cwd=root
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            cwd=root,
+            timeout=GIT_LIST_TIMEOUT_SECONDS,
         )
     except OSError as exc:
         print(
@@ -565,7 +574,15 @@ class _Listing:
 def _listing(root: Path) -> _Listing:
     """What a snapshot of *root* would copy and leave out, without reading any file."""
     skipped: list[tuple[str, str]] = []
-    names = _git_listing(root)
+    try:
+        names = _git_listing(root)
+    except subprocess.TimeoutExpired:
+        return _Listing(
+            {},
+            [],
+            True,
+            problem=f"git did not list the files within {GIT_LIST_TIMEOUT_SECONDS:g} s",
+        )
     used_git = names is not None
     if names is None:
         names = _walk_listing(root, skipped)
@@ -706,20 +723,61 @@ def take(
     session_id: str | None = None,
     kind: str = "turn",
     prune_after: bool = True,
+    conversation: Any = _MISSING,
 ) -> SnapshotResult:
     """Snapshot the whole tree of *root* into the content store.
 
     Over ``MAX_FILES`` files or ``MAX_SNAPSHOT_BYTES`` bytes nothing is kept
     and the result says why. *session_id* names the session whose record and
-    memory arena are kept for a conversation rewind.
+    memory arena are kept for a conversation rewind; *conversation*, when
+    given, is that conversation as ``read_conversation`` read it earlier
+    (the turn snapshot reads it on the turn's own thread, at turn start).
     """
     base = Path(os.path.realpath(root))
     store = store_dir(base)
     try:
         with _store_lock(store):
-            return _take(base, store, request, session_id, kind, prune_after)
+            return _take(
+                base, store, request, session_id, kind, prune_after, conversation
+            )
     except StoreBusy as exc:
         return SnapshotResult(taken=False, reason=str(exc))
+
+
+def read_conversation(
+    root: Path | str, session_id: str | None
+) -> dict[str, Any] | None:
+    """The session record and memory arena bytes of *session_id* now, each capped.
+
+    None when there is no session, or either cannot be kept (a link, or over
+    ``MAX_CONVERSATION_BYTES``); a missing file is None in the result.
+    """
+    if session_id is None:
+        return None
+    base = Path(os.path.realpath(root))
+    try:
+        paths = {
+            "record": session_record(base, session_id),
+            "memory": memory_arena(base, session_id),
+        }
+    except ValueError:
+        return None
+    read: dict[str, Any] = {"session": session_id}
+    for key, path in paths.items():
+        try:
+            if _is_link(path):
+                return None
+            if not path.is_file():
+                read[key] = None
+                continue
+            with open(path, "rb") as handle:
+                data = handle.read(MAX_CONVERSATION_BYTES + 1)
+        except OSError:
+            return None
+        if len(data) > MAX_CONVERSATION_BYTES:
+            return None
+        read[key] = data
+    return read
 
 
 def _take(
@@ -729,7 +787,10 @@ def _take(
     session_id: str | None,
     kind: str,
     prune_after: bool,
+    conversation_read: Any = _MISSING,
 ) -> SnapshotResult:
+    from ract import turn_context
+
     listing = _listing(base)
     if listing.problem is not None:
         return SnapshotResult(taken=False, reason=listing.problem)
@@ -742,6 +803,9 @@ def _take(
     skipped = list(listing.skipped)
     entries: dict[str, dict[str, Any]] = {}
     for rel, info in listing.files.items():
+        if turn_context.cancelled():
+            # The turn was stopped: its snapshot stops too, and keeps nothing.
+            return SnapshotResult(taken=False, reason="the turn was stopped")
         old = previous.get(rel)
         if (
             isinstance(old, dict)
@@ -771,9 +835,12 @@ def _take(
             continue
         name = _put_object(store, data, verify=careful)
         entries[rel] = _entry_for(info, name, len(data))
-    conversation = (
-        _keep_conversation(store, base, session_id) if session_id is not None else None
-    )
+    if conversation_read is not _MISSING:
+        conversation = _keep_read(store, conversation_read)
+    elif session_id is not None:
+        conversation = _keep_conversation(store, base, session_id)
+    else:
+        conversation = None
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     snap_id = f"{stamp}-{uuid.uuid4().hex[:6]}"
     text, cut, masked = _request_text(request)
@@ -816,6 +883,19 @@ def _keep_file(store: Path, path: Path) -> tuple[bool, str | None]:
     if path.stat().st_size > MAX_CONVERSATION_BYTES:
         return False, None
     return True, _put_object(store, path.read_bytes(), verify=True)
+
+
+def _keep_read(store: Path, read: Any) -> dict[str, Any] | None:
+    """Keep a conversation ``read_conversation`` read; None when it was not readable."""
+    if not isinstance(read, dict) or not isinstance(read.get("session"), str):
+        return None
+    names: dict[str, str | None] = {}
+    for key in ("record", "memory"):
+        data = read.get(key)
+        names[key] = (
+            _put_object(store, data, verify=True) if isinstance(data, bytes) else None
+        )
+    return {"session": read["session"], "o": names["record"], "memory": names["memory"]}
 
 
 def _keep_conversation(
@@ -1515,10 +1595,125 @@ def _apply_conversation(
 
 # ------------------------------------------------------------------ turns
 
+# The turn snapshot runs beside the turn's first model request, so it never
+# delays it. Every route that can change the workspace calls
+# ``wait_for_snapshot`` before it acts: ``tools.run_tool`` for a tool that
+# can write or run a command, the executor's gate for an MCP tool, and
+# ``undo_backup.TurnBackup.save``, which every RACT writer into the tree
+# calls before it replaces or creates a file. A model request or a
+# read-only tool never waits.
+_pending_lock = threading.Lock()
+_pending: list[threading.Thread] = []
+
+
+class SnapshotWaitStopped(Exception):
+    """The turn was stopped while a write waited for its snapshot."""
+
+
+def start_before_turn(
+    root: Path | str,
+    intent: str,
+    *,
+    session_id: str | None,
+    can_write: bool,
+    run: Any = None,
+) -> threading.Thread | None:
+    """Start ``before_turn`` in a thread; ``finish_turn_snapshot`` joins it.
+
+    The thread runs in a copy of the caller's context, so the
+    ``checkpoint.created`` event and the note reach the same turn.
+    """
+    if not can_write:
+        return None
+    import contextvars
+
+    # The conversation is read here, on the turn's own thread, before the
+    # turn runs: the copy kept is the turn-start one by construction.
+    conversation = read_conversation(root, session_id)
+    context = contextvars.copy_context()
+    thread = threading.Thread(
+        target=context.run,
+        args=(_snapshot_thread, root, intent),
+        kwargs={"session_id": session_id, "run": run, "conversation": conversation},
+        name="ract-turn-snapshot",
+        daemon=True,
+    )
+    # Listed under the lock as it starts, so no wait sees it not yet alive.
+    with _pending_lock:
+        thread.start()
+        _pending.append(thread)
+    return thread
+
+
+def wait_for_snapshot() -> None:
+    """Return once no turn snapshot is still running.
+
+    Called before anything changes the workspace. A turn stopped (Ctrl-C)
+    while it waits raises ``SnapshotWaitStopped``, so the write never
+    happens. The wait is bounded by the snapshot's own bounds.
+    """
+    from ract import turn_context
+
+    me = threading.current_thread()
+    while True:
+        with _pending_lock:
+            _pending[:] = [t for t in _pending if t.is_alive()]  # drop ended ones
+            running = [t for t in _pending if t is not me]
+        if not running:
+            return
+        for thread in running:
+            while thread.is_alive():
+                if turn_context.cancelled():
+                    raise SnapshotWaitStopped(
+                        "the turn was stopped while it waited for the snapshot"
+                    )
+                thread.join(0.05)
+
+
+def finish_turn_snapshot(thread: threading.Thread | None) -> None:
+    """Join the turn's snapshot thread at the end of the turn: none outlives it."""
+    if thread is None:
+        return
+    from ract import turn_context
+
+    # In short joins, so a Ctrl-C reaches this thread. A stopped turn does
+    # not wait for its snapshot (stuck in git or the store lock, say): the
+    # thread stays listed, so every later write still waits for it to end.
+    while thread.is_alive():
+        if turn_context.cancelled():
+            return
+        thread.join(0.05)
+    with _pending_lock:
+        if thread in _pending:
+            _pending.remove(thread)
+
+
 # The run whose first iteration was snapshotted: a --loop run's later
 # iterations share its trace writer and take no snapshot of their own, so
 # they never push the interactive snapshots out of KEEP_SNAPSHOTS.
 _snapshotted_runs: weakref.WeakSet[Any] = weakref.WeakSet()
+
+
+def _snapshot_thread(
+    root: Path | str,
+    intent: str,
+    *,
+    session_id: str | None,
+    run: Any,
+    conversation: Any,
+) -> None:
+    """The snapshot thread's body: any failure is a masked note, never a traceback."""
+    try:
+        before_turn(
+            root,
+            intent,
+            session_id=session_id,
+            can_write=True,
+            run=run,
+            conversation=conversation,
+        )
+    except BaseException as exc:  # noqa: BLE001 -- a thread must not die with a traceback
+        print(f"note: the snapshot before this turn failed: {_masked(exc)}", flush=True)
 
 
 def before_turn(
@@ -1528,6 +1723,7 @@ def before_turn(
     session_id: str | None,
     can_write: bool,
     run: Any = None,
+    conversation: Any = _MISSING,
 ) -> SnapshotResult | None:
     """Snapshot the tree before a turn that can write, and report it.
 
@@ -1549,7 +1745,9 @@ def before_turn(
     from ract import turn_context
 
     try:
-        result = take(root, request=intent, session_id=session_id)
+        result = take(
+            root, request=intent, session_id=session_id, conversation=conversation
+        )
     except Exception as exc:  # noqa: BLE001 -- a snapshot must never stop the turn
         result = SnapshotResult(taken=False, reason=f"it failed: {_masked(exc)}")
     if turn_context.has_reporter():

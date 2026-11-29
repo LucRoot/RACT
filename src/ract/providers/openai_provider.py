@@ -210,6 +210,18 @@ USERINFO_REFUSED = (
 _body = redaction.body  # B-165: one helper for every printer of a response body
 
 
+def _asked_wait(response: Any) -> float | None:
+    """The seconds a reply's ``Retry-After`` header asks for, or None (for the kept reply)."""
+    headers = getattr(response, "headers", None)
+    if headers is None:
+        return None
+    try:
+        return parse_retry_after(headers.get("Retry-After"))
+    except AttributeError:
+        # A response whose headers have no get() asks for nothing.
+        return None
+
+
 def _recorded_lines(response: Any, received: bytearray) -> Iterator[str]:
     """The response's lines, as ``iter_lines`` gives them, keeping every byte in *received*.
 
@@ -622,11 +634,11 @@ class OpenAICompatibleProvider(ProviderAdapter):
             response = self.client.post(
                 f"{self.url}/chat/completions", headers=headers, content=body
             )
-        except BaseException:
+        except BaseException as exc:
             # No reply: recorded as an error. A trace that cannot take the record
             # has marked itself failed, and the next request or tool call stops.
             with contextlib.suppress(OSError):
-                model_record.record_response(b"", None)
+                model_record.record_response(b"", None, failure=type(exc).__name__)
             raise
         try:
             parsed: Any = response.json()
@@ -637,7 +649,10 @@ class OpenAICompatibleProvider(ProviderAdapter):
             raw = str(getattr(response, "text", "")).encode("utf-8")
         status = getattr(response, "status_code", 200)
         model_record.record_response(
-            bytes(raw), parsed if isinstance(status, int) and status < 400 else None
+            bytes(raw),
+            parsed if isinstance(status, int) and status < 400 else None,
+            status=status if isinstance(status, int) else None,
+            retry_after=_asked_wait(response),
         )
         response.raise_for_status()
         return response.json()
@@ -885,6 +900,9 @@ class OpenAICompatibleProvider(ProviderAdapter):
             finish: object = None
             usage: object = None
             responded = False
+            # What a kept reply of a broken attempt says: its status, its error.
+            seen_status: int | None = None
+            failure: str | None = None
             try:
                 with (
                     turn_context.on_abort(_aborter(self.client)),
@@ -895,11 +913,18 @@ class OpenAICompatibleProvider(ProviderAdapter):
                         content=body,
                     ) as response,
                 ):
+                    code = getattr(response, "status_code", None)
+                    seen_status = code if type(code) is int else None
                     if response.is_error:
                         # Read the error body while the stream is open, so the
                         # failure can quote it (an unread body raises on .text).
                         response.read()
-                        model_record.record_response(response.content, None)
+                        model_record.record_response(
+                            response.content,
+                            None,
+                            status=seen_status,
+                            retry_after=_asked_wait(response),
+                        )
                         responded = True
                     response.raise_for_status()
                     for line in _recorded_lines(response, received):
@@ -945,7 +970,7 @@ class OpenAICompatibleProvider(ProviderAdapter):
                 reply: dict[str, Any] = {"choices": [{"finish_reason": finish}]}
                 if usage is not None:
                     reply["usage"] = usage
-                model_record.record_response(bytes(received), reply)
+                model_record.record_response(bytes(received), reply, status=seen_status)
                 responded = True
                 return
             except egress_ledger.NetworkRefused as refused:
@@ -959,6 +984,8 @@ class OpenAICompatibleProvider(ProviderAdapter):
                 )
                 return
             except (httpx.HTTPStatusError, httpx.RequestError) as exc:
+                if isinstance(exc, httpx.RequestError):
+                    failure = type(exc).__name__
                 wait = None
                 if (
                     not streamed
@@ -986,7 +1013,9 @@ class OpenAICompatibleProvider(ProviderAdapter):
                 # still leaves a reply in the trace, recorded as an error.
                 if not responded:
                     with contextlib.suppress(OSError):
-                        model_record.record_response(bytes(received), None)
+                        model_record.record_response(
+                            bytes(received), None, status=seen_status, failure=failure
+                        )
 
     def _stream_failure(self, exc: Exception) -> Rooted[dict[str, Any]]:
         """The Rooted error that ends a failed stream."""

@@ -151,6 +151,18 @@ def _resume_intent(
     return augmented, prior_plan
 
 
+def _snapshot_finished() -> bool:
+    """Wait for the turn's snapshot before the session record, memory arena or
+    project document is saved; False when the turn was stopped during the wait."""
+    from ract import tree_snapshot
+
+    try:
+        tree_snapshot.wait_for_snapshot()
+    except tree_snapshot.SnapshotWaitStopped:
+        return False
+    return True
+
+
 def _note(line: str) -> None:
     if turn_context.has_reporter():
         turn_context.report("notice", {"level": "info", "text": line})
@@ -706,33 +718,39 @@ def _trusted_run(
     # The whole tree before a turn that can write, so /rewind can put back
     # what a shell command changed too (a plan or a question writes nothing; a
     # rollback writes, so it is snapshotted). The iterations of a --loop run
-    # share its trace writer, and only the first one is snapshotted.
+    # share its trace writer, and only the first one is snapshotted. It runs
+    # beside the turn, so the first model request is not delayed; every write
+    # waits for it (tree_snapshot.wait_for_snapshot), and it is joined here
+    # when the turn ends.
     from ract import tree_snapshot
     from ract.trace import sink as _trace_sink
 
-    tree_snapshot.before_turn(
+    snapshot = tree_snapshot.start_before_turn(
         root,
         intent,
         session_id=kwargs.get("session_id"),
         can_write=not (kwargs.get("dry_run") or kwargs.get("ask")),
         run=_trace_sink.current_writer(),
     )
-    # Previous versions of the files this turn replaces (S-026). A session
-    # turn binds its own and reports it in the turn summary instead.
-    with undo_backup.turn(
-        root, announce=lambda line: print(f"note: {line}", flush=True)
-    ):
-        if turn_context.extensions_off():
-            return _run_ract(config_path, intent, **kwargs)
-        interactive = sys.stdin.isatty() and sys.stderr.isatty()
-        config_file = Path(config_path).resolve()
-        if trust.decide(root, interactive=interactive, config_path=config_file):
-            from ract.security.sandbox_env import trusted_repository_allowlist
-
-            with trusted_repository_allowlist(root, config_file):
+    try:
+        # Previous versions of the files this turn replaces (S-026). A session
+        # turn binds its own and reports it in the turn summary instead.
+        with undo_backup.turn(
+            root, announce=lambda line: print(f"note: {line}", flush=True)
+        ):
+            if turn_context.extensions_off():
                 return _run_ract(config_path, intent, **kwargs)
-        with turn_context.repository_extensions_off():
-            return _run_ract(config_path, intent, **kwargs)
+            interactive = sys.stdin.isatty() and sys.stderr.isatty()
+            config_file = Path(config_path).resolve()
+            if trust.decide(root, interactive=interactive, config_path=config_file):
+                from ract.security.sandbox_env import trusted_repository_allowlist
+
+                with trusted_repository_allowlist(root, config_file):
+                    return _run_ract(config_path, intent, **kwargs)
+            with turn_context.repository_extensions_off():
+                return _run_ract(config_path, intent, **kwargs)
+    finally:
+        tree_snapshot.finish_turn_snapshot(snapshot)
 
 
 def _run_ract(
@@ -873,6 +891,19 @@ def _run_ract(
 
     if rollback:
         assert session_id is not None  # guarded by the rollback check above
+        from ract import tree_snapshot
+
+        # The rollback writes files: the turn snapshot finishes first.
+        try:
+            tree_snapshot.wait_for_snapshot()
+        except tree_snapshot.SnapshotWaitStopped as exc:
+            return Rooted(
+                value=None,
+                assumption="The turn is still running.",
+                confidence=0.0,
+                provenance=["ract_runner.run_ract"],
+                error=str(exc),
+            )
         try:
             restored, missing = rollback_engine.restore(session_id)
         except SnapshotNotFoundError as exc:
@@ -1030,7 +1061,7 @@ def _run_ract(
             harness.planner.plan(planning_intent).with_step("ract_runner.dry_run"),
         )
         with turn_context.persisting() as allowed:
-            if not allowed:
+            if not allowed or not _snapshot_finished():
                 return result  # an interrupted turn leaves no history (see below)
             if result.is_ok() and project_doc_obj is not None:
                 plan = result.unwrap()
@@ -1215,7 +1246,7 @@ def _run_ract(
     # document (G-027). The check runs under the session's write lock, so
     # it cannot race the next turn's write (G-029).
     with turn_context.persisting() as allowed:
-        if not allowed:
+        if not allowed or not _snapshot_finished():
             return result
         if result.is_ok() and project_doc_obj is not None:
             value = result.unwrap()
@@ -1233,7 +1264,7 @@ def _run_ract(
             return second
 
     with turn_context.persisting() as allowed:
-        if not allowed:
+        if not allowed or not _snapshot_finished():
             return result
         if memory_arena is not None:
             assert session_id is not None

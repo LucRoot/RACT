@@ -350,6 +350,229 @@ def _keep_body(
     return True, name, None, item_key.digest(key, clean.encode("utf-8"))
 
 
+REPLY_SCHEMA = "ract.reply_body/1"
+_REPLY_KEYS = {
+    "schema",
+    "status",
+    "failure",
+    "retry_after",
+    "omitted",
+    "redacted",
+    "body",
+    "mac",
+}
+# A failure is the name of the exception that ended the attempt, nothing more.
+_FAILURE_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,63}")
+# Why a reply's text is not in its file: the only reason is its size.
+REPLY_OVER_CAP = "over_cap"
+
+
+def reply_mac_bytes(
+    *,
+    run_id: str,
+    event_id: str,
+    status: int | None,
+    failure: str | None,
+    retry_after: float | None,
+    omitted: str | None,
+    response_digest: str,
+) -> bytes:
+    """The bytes a kept reply's ``mac`` is the keyed digest of (under the run's item key).
+
+    The canonical JSON of the run id and the id of the ``model.request``
+    event the reply answers (its place), its status, failure, asked wait
+    and omission, with the trace's ``response_digest`` of its text: none of
+    them can be changed, and the file cannot be moved to another request or
+    another run, without the run's item key.
+    """
+    return dumps_jcs(
+        {
+            "run_id": run_id,
+            "event_id": event_id,
+            "status": status,
+            "failure": failure,
+            "retry_after": retry_after,
+            "omitted": omitted,
+            "body_digest": response_digest,
+        }
+    )
+
+
+def _wait_value(value: Any) -> float | None:
+    """An asked wait as kept: a finite, non-negative number of seconds, or None."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not _math.isfinite(value) or value < 0:
+        return None
+    return float(value)
+
+
+def _pending_reply(writer: Any, event: Any) -> None:
+    """Name the request whose reply comes next, when the run keeps bodies."""
+    if not getattr(writer, "keep_prompts", False):
+        return
+    event_id = getattr(event, "id", None)
+    try:
+        writer._ract_reply_for = event_id.hex() if isinstance(event_id, bytes) else None
+    except AttributeError as exc:
+        print(f"[model_record] the reply will not be kept: {exc}", flush=True)
+
+
+def _keep_reply(
+    raw: bytes,
+    status: int | None,
+    failure: str | None,
+    key: bytes,
+    response_digest: str,
+    retry_after: float | None = None,
+) -> None:
+    """Keep the reply of the request recorded last, when the run keeps bodies.
+
+    The reply is kept beside the request bodies, masked as they are, and
+    named by the ``model.request`` event it answers (an event id, never a
+    digest of anything sent). Its ``mac`` is the keyed digest, under *key*
+    (the run's item key), of :func:`reply_mac_bytes`. ``ract eval replay``
+    answers a request again with it, only when the mac holds and its text
+    still digests to the trace's ``response_digest``. A reply over the body
+    cap is kept as a file with no text that says so (``omitted``); one a
+    link stands in the way of is not kept.
+    """
+    from ract.trace import item_key  # noqa: PLC0415
+
+    import json  # noqa: PLC0415
+    import os  # noqa: PLC0415
+
+    from ract.redaction import redact  # noqa: PLC0415
+    from ract.trace.run_trace import TraceUnavailable, prompts_root  # noqa: PLC0415
+
+    writer = sink.current_writer()
+    if not getattr(writer, "keep_prompts", False):
+        return
+    ref = getattr(writer, "_ract_reply_for", None)
+    if not isinstance(ref, str) or not re.fullmatch(r"[0-9a-f]{32}", ref):
+        return
+    try:
+        writer._ract_reply_for = None
+    except AttributeError as exc:
+        print(f"[model_record] the reply is not kept: {exc}", flush=True)
+        return
+    omitted = REPLY_OVER_CAP if len(raw) > MAX_KEPT_BODY_BYTES else None
+    text = "" if omitted else raw.decode("utf-8", errors="replace")
+    clean = redact(text)
+    root = prompts_root()
+    folder = root / writer.run_id.hex()
+    name = f"{ref}.reply.json"
+    if _is_link(root) or _is_link(folder) or _is_link(folder / name):
+        return
+    kept_status = status if type(status) is int else None
+    kept_failure = (
+        failure
+        if isinstance(failure, str) and _FAILURE_NAME.fullmatch(failure)
+        else None
+    )
+    kept_wait = _wait_value(retry_after)
+    mac = item_key.digest(
+        key,
+        reply_mac_bytes(
+            run_id=writer.run_id.hex(),
+            event_id=ref,
+            status=kept_status,
+            failure=kept_failure,
+            retry_after=kept_wait,
+            omitted=omitted,
+            response_digest=response_digest,
+        ),
+    )
+    record = {
+        "schema": REPLY_SCHEMA,
+        "status": kept_status,
+        "failure": kept_failure,
+        "retry_after": kept_wait,
+        "omitted": omitted,
+        "redacted": clean != text,
+        "body": clean,
+        "mac": mac,
+    }
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        if os.name != "nt":
+            os.chmod(root, 0o700)
+            os.chmod(folder, 0o700)
+        if _is_link(folder):
+            return
+        temp = folder / f".{name}.{os.getpid()}.{os.urandom(4).hex()}.tmp"
+        if _is_link(temp):
+            return
+        temp.write_text(json.dumps(record), encoding="utf-8")
+        try:
+            os.replace(temp, folder / name)
+        except OSError:
+            temp.unlink(missing_ok=True)
+            raise
+    except OSError as exc:
+        writer.failure = f"the prompt store cannot be written to {folder}: {exc}"
+        raise TraceUnavailable(writer.failure) from exc
+
+
+class ReplyMissing(ValueError):
+    """No kept reply file is in this machine's body store for that request."""
+
+
+def load_reply(run_id_hex: str, request_event_hex: str) -> dict[str, Any]:
+    """A kept reply, read as untrusted data: checked name, no link, size cap, closed schema."""
+    import json  # noqa: PLC0415
+
+    from ract.trace.run_trace import prompts_root  # noqa: PLC0415
+
+    if not re.fullmatch(r"[0-9a-f]{32}", run_id_hex) or not re.fullmatch(
+        r"[0-9a-f]{32}", request_event_hex
+    ):
+        raise ValueError("a kept reply is named by a run id and a request event id")
+    root = prompts_root()
+    path = root / run_id_hex / f"{request_event_hex}.reply.json"
+    linked = _is_link(root) or _is_link(path.parent) or _is_link(path)
+    if not linked and not path.exists():
+        raise ReplyMissing("no reply was kept")
+    if linked or not path.is_file():
+        raise ValueError("the kept reply is not a plain file")
+    if path.stat().st_size > MAX_BODY_FILE_BYTES:
+        raise ValueError("the kept reply is over the size cap")
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:  # noqa: BLE001 -- an unread reply is a refusal in words
+        raise ValueError(
+            f"the kept reply could not be read ({type(exc).__name__}); it is refused"
+        ) from exc
+    if (
+        not isinstance(record, dict)
+        or set(record) != _REPLY_KEYS
+        or record["schema"] != REPLY_SCHEMA
+        or not isinstance(record["body"], str)
+        or record["redacted"] not in (True, False)
+        or not (
+            record["status"] is None
+            or (type(record["status"]) is int and 100 <= record["status"] <= 599)
+        )
+        or not (
+            record["failure"] is None
+            or (
+                isinstance(record["failure"], str)
+                and _FAILURE_NAME.fullmatch(record["failure"])
+            )
+        )
+        or _LONE_SURROGATE.search(record["body"]) is not None
+        or (
+            record["retry_after"] is not None
+            and _wait_value(record["retry_after"]) is None
+        )
+        or record["omitted"] not in (None, REPLY_OVER_CAP)
+        or not isinstance(record["mac"], str)
+        or not re.fullmatch(r"[0-9a-f]{64}", record["mac"])
+    ):
+        raise ValueError(f"the kept reply is not a {REPLY_SCHEMA} record")
+    return record
+
+
 class BodyMissing(ValueError):
     """No kept body file is in this machine's body store (no link, nothing there)."""
 
@@ -692,7 +915,7 @@ def record_request(
                 "total_bytes": sum(item["bytes"] for item in items),
             },
         )
-        sink.emit(
+        request_event = sink.emit(
             "model.request",
             {
                 "provider": provider,
@@ -714,6 +937,7 @@ def record_request(
                 "body_digest_alg": item_key.ALG if body_digest else None,
             },
         )
+        _pending_reply(sink.current_writer(), request_event)
     except Exception as exc:
         writer = sink.current_writer()
         if writer is not None and hasattr(writer, "failure"):
@@ -721,8 +945,22 @@ def record_request(
         raise
 
 
-def record_response(raw: bytes, parsed: Any) -> None:
-    """Emit ``model.response`` for one reply as received (or an error reply)."""
+def record_response(
+    raw: bytes,
+    parsed: Any,
+    *,
+    status: int | None = None,
+    failure: str | None = None,
+    retry_after: float | None = None,
+) -> None:
+    """Emit ``model.response`` for one reply as received (or an error reply).
+
+    When the run keeps request bodies, the reply is kept too, for ``ract
+    eval replay``: its HTTP *status* (None when no reply came), the name of
+    the exception that ended the attempt (*failure*, None when none did) and
+    the seconds its ``Retry-After`` header asked for (*retry_after*, None
+    when it asked for none).
+    """
     from ract.providers.model_reply import _finish, _usage  # noqa: PLC0415
 
     body: dict[str, Any] = parsed if isinstance(parsed, dict) else {}
@@ -740,7 +978,8 @@ def record_response(raw: bytes, parsed: Any) -> None:
     from ract.trace import item_key  # noqa: PLC0415
 
     # Keyed under the request's key, so a short reply cannot be confirmed.
-    response_digest = item_key.digest(_reply_key(), raw)
+    reply_key = _reply_key()
+    response_digest = item_key.digest(reply_key, raw)
     sink.emit(
         "model.response",
         {
@@ -750,6 +989,7 @@ def record_response(raw: bytes, parsed: Any) -> None:
             "response_digest_alg": item_key.ALG,
         },
     )
+    _keep_reply(raw, status, failure, reply_key, response_digest, retry_after)
     # V7-R22: the after-request hooks observe a copy, after the record is written.
     from ract import model_hooks  # noqa: PLC0415
 
