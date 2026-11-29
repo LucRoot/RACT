@@ -242,6 +242,7 @@ def _record_decision(
     question asked in a run (``hook_system.ask_operator``, the resume
     question) is recorded through this helper too.
     """
+    from ract import redaction
     from ract.canonical import dumps_jcs
     from ract.trace.run_trace import TraceUnavailable, TraceWriteError
     from ract.trace.sink import emit
@@ -258,8 +259,6 @@ def _record_decision(
             args_bytes = len(dumps_jcs(args))
     except (TypeError, ValueError) as exc:
         args_bytes = -1
-        from ract import redaction  # noqa: PLC0415
-
         args_error = redaction.body(
             f"the arguments could not be serialised: {exc}", 300
         )
@@ -269,8 +268,8 @@ def _record_decision(
             {
                 "verdict": verdict,
                 "layer": layer,
-                "rule": rule,
-                "reason": reason,
+                "rule": redaction.body(str(rule), 200),
+                "reason": redaction.body(str(reason), 300),
                 "argv_digest": "",
                 "argv_digest_alg": "",
                 "key_id": "",

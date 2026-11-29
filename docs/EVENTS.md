@@ -1200,7 +1200,7 @@ key, each marked `hmac-sha256/v1`:
 - `patch_digest` of the patch differentiation gate's
   `laziness.violated` (`patch_digest_alg`, `key_id`).
 
-Two digests stay plain SHA-256. `context_digest` covers the item list,
+Two digests of the model records stay plain SHA-256. `context_digest` covers the item list,
 whose message digests are keyed, so it confirms only a guess at that whole
 list, keyed digests included. `tool_schema_digest` covers the tool schemas
 sent, RACT's own and those of configured MCP servers; it confirms a guess
@@ -1210,6 +1210,12 @@ these events is signed or checked away from this machine: `ract verify
 read them here, and `ract mcp serve` passes them on as recorded. The
 OpenTelemetry export sends none of them (see "OpenTelemetry export"
 below).
+
+These other events still record plain SHA-256 digests of user content:
+`expected_prompt_digest` and `actual_prompt_digest` of `run.completed`
+(prompt drift), `tree_digest` of `check.copied`, `requested_hash` of
+`state.budget_capped`, and `artifact_digest` of `rootknot.created` and
+`rootknot.verified`.
 
 The key is 32 random bytes kept in the user state folder under
 `keys/<project digest>/trace/items.key`, where `<project digest>` is the
@@ -1439,7 +1445,8 @@ arguments or by the tool's own prepare writes none. Its `layer` is
 `operator` (the operator answered a tier-2 question), `harness` (the turn
 was stopped during the snapshot wait) or `none` (nobody could answer);
 its `rule` is `tier 0` to `tier 3`, `plan mode`, `tier-2 approval` or
-`snapshot`; its `argv_digest`, `argv_digest_alg`, `key_id` and
+`snapshot`; its rule and reason are masked and cut to 200 and 300
+characters as above; its `argv_digest`, `argv_digest_alg`, `key_id` and
 `argv_digest_error` are empty, and it adds `tool` (string,
 the tool's name), `tier` (string, `T0` to `T3`, the call's tier after the
 paths it touches raised it), `args_bytes` (int, the byte length of the

@@ -127,3 +127,61 @@ def test_the_tool_gate_event_has_the_same_fields(writer: Any) -> None:
     assert digest_fields <= set(gate)
     assert digest_fields <= set(command)
     assert all(gate[name] == "" for name in digest_fields)
+
+
+def test_the_tool_gate_masks_its_rule_and_reason_before_the_cut(writer: Any) -> None:
+    from ract.core.threat_model import CapabilityTier
+    from ract.tools import _record_decision
+
+    rule = "y" * 190 + " " + SECRET
+    reason = "x" * 290 + " " + SECRET
+    _record_decision(
+        "web_fetch", None, CapabilityTier.TIER_3_EXTERNAL, "deny", "none", rule, reason
+    )
+    (event,) = _decided(writer)
+    assert len(event["rule"]) <= 200
+    assert len(event["reason"]) <= 300
+    assert SECRET[:8] not in event["rule"] + event["reason"]
+
+
+def test_a_key_that_cannot_be_read_is_unavailable_not_an_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def denied(path: Path) -> bytes:
+        raise PermissionError(13, "access denied", str(path))
+
+    monkeypatch.setattr(item_key, "read_key", denied)
+    path = tmp_path / "keys" / "p" / "trace" / "items.key"
+    with pytest.raises(item_key.ItemKeyUnavailable, match="could not be read"):
+        item_key.create_key(path)
+    # A second call finds the key file and reads it inside the same guard.
+    with pytest.raises(item_key.ItemKeyUnavailable):
+        item_key.create_key(path)
+
+
+def test_an_unreadable_key_gives_an_empty_digest_with_a_reason(
+    writer: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def denied(path: Path) -> bytes:
+        raise PermissionError(13, "access denied", str(path))
+
+    monkeypatch.setattr(item_key, "read_key", denied)
+    tests_tool._record_decision("deny", "user", "", "refused", ARGV)
+    (event,) = _decided(writer)
+    assert event["argv_digest"] == ""
+    assert event["key_id"] == ""
+    assert "could not be read" in event["argv_digest_error"]
+
+
+def test_an_os_error_from_the_key_helper_gives_an_empty_digest(
+    writer: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(writer: Any) -> bytes:
+        raise PermissionError(13, "access denied")
+
+    monkeypatch.setattr("ract.trace.model_record.writer_item_key", broken)
+    tests_tool._record_decision("deny", "user", "", "refused", ARGV)
+    (event,) = _decided(writer)
+    assert event["argv_digest"] == ""
+    assert event["argv_digest_alg"] == ""
+    assert "could not be read" in event["argv_digest_error"]

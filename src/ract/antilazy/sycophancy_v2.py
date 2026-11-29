@@ -22,7 +22,9 @@ structural commitments (AST + test assertions + factual claims with
 distinguishing predicates). When the count falls below
 ``MIN_COMMITMENT_FLOOR`` (default 3), emit the new
 ``whisperer.contract_violation`` EventKind (payload: commitment_count,
-floor, response_excerpt_hash, run_id).
+floor, the keyed reply digests response_excerpt_hash and
+response_full_hash with their forms and key_id, run_id; see
+docs/EVENTS.md).
 
 **Combine.** ``is_sycophantic = (null_op_score > threshold) OR
 (commitment_count < floor)``. Both signals are permissive
@@ -421,7 +423,10 @@ class SycophancyClassification:
 
     SP Q4b amendment: ``response_full_hash`` covers the entire response
     (not the truncated excerpt) so two long agreement responses with
-    different tails hash distinctly in the audit log.
+    different tails hash distinctly. ``response_excerpt_hash`` and
+    ``response_full_hash`` here are plain hashes kept in memory only;
+    the event records keyed digests of the same bytes
+    (``event_digests``, see docs/EVENTS.md).
     """
 
     is_sycophantic: bool
@@ -491,10 +496,10 @@ def _excerpt_hash(response: str) -> str:
     """Return a stable short hash over a bounded response prefix.
 
     Kept for backward compatibility. New code should prefer
-    :func:`_full_hash`; SP Q4b amendment stores BOTH in the event
-    payload so the audit log can distinguish two long agreement
-    responses with different tails while still surfacing the compact
-    excerpt for quick eyeballing.
+    :func:`_full_hash`. Both plain hashes stay in memory on the
+    classification and never reach the trace: the event records keyed
+    digests of the excerpt and the whole reply (:func:`_event_digests`),
+    which still tell apart two long replies with different tails.
     """
     excerpt = response.encode("utf-8", errors="replace")[:_EXCERPT_MAX_BYTES]
     return hashlib.sha256(excerpt).hexdigest()[:16]

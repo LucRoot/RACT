@@ -304,6 +304,9 @@ def keyed_digest_fields(items: dict[str, bytes], error_field: str) -> dict[str, 
         key = writer_item_key(writer)
     except item_key.ItemKeyUnavailable as exc:
         return empty(redaction.body(f"no item key: {exc}", 300))
+    except OSError as exc:
+        # A belt: the key helper turns these into ItemKeyUnavailable.
+        return empty(redaction.body(f"no item key: it could not be read ({exc})", 300))
     fields = {name: item_key.digest(key, data) for name, data in items.items()}
     fields.update({f"{name}_alg": item_key.ALG for name in items})
     fields["key_id"] = item_key.key_id(key)
