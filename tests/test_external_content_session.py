@@ -392,6 +392,241 @@ def test_an_older_record_with_an_answer_fails_closed_on_resume(tmp_path) -> None
     assert external_content.held()
 
 
+def _probe_config(tmp_path):  # type: ignore[no-untyped-def]
+    import yaml
+
+    cfg = {
+        "project": {"name": "p"},
+        "manager_provider": "local",
+        "providers": {
+            "local": {
+                "adapter": "local_http",
+                "url": "http://127.0.0.1:11434/v1",
+                "model": "m",
+            }
+        },
+    }
+    path = tmp_path / "ract.yaml"
+    path.write_text(yaml.safe_dump(cfg), encoding="utf-8")
+    (tmp_path / "prompts").mkdir()
+    (tmp_path / "prompts" / "manager.txt").write_text("x", encoding="utf-8")
+    return path
+
+
+def test_a_forced_run_in_a_session_replays_its_memory_with_the_flag_held(
+    tmp_path, monkeypatch
+) -> None:
+    from unittest.mock import MagicMock, patch
+
+    from ract import external_content
+    from ract.harness import Harness
+    from ract.manager import Plan, Step
+    from ract.memory_arena import MemoryArena
+    from ract.ract_runner import (
+        _memory_arena_path,
+        _save_session,
+        _session_store_for,
+        run_ract,
+    )
+    from ract.rooted import Rooted
+
+    config_path = _probe_config(tmp_path)
+    report = _mcp_step_report()
+    arena = MemoryArena()
+    for sr in report.unwrap().step_results:
+        arena.record("outcome", sr.outcome(), importance=3)
+    arena.save(_memory_arena_path(config_path, "s1"))
+    store = _session_store_for(config_path)
+    _save_session("s1", store, "read the config", report)
+    # A new process.
+    monkeypatch.setattr(external_content, "_latch", external_content._Latch())
+    plan = Plan(assumption="p", confidence=0.9, steps=[Step("a", "b", "c")])
+    harness = MagicMock(spec=Harness)
+    harness.planner = MagicMock()
+    harness.planner.plan.return_value = Rooted(
+        value=plan, assumption="p", confidence=0.9
+    )
+    with patch(
+        "ract.ract_runner.Harness.from_config_path",
+        return_value=Rooted(value=harness, assumption="l", confidence=1.0),
+    ):
+        result = run_ract(
+            config_path, "next", dry_run=True, session_id="s1", force=True
+        )
+    assert result.is_ok(), result.error
+    assert "contents of c.yaml" in harness.planner.plan.call_args[0][0]
+    assert external_content.held()
+    assert store.load("s1")["external_content"] is True
+
+
+def test_session_files_hold_the_flag_when_unreadable_or_answered(tmp_path) -> None:
+    from ract import external_content
+    from ract.memory_arena import MemoryArena
+    from ract.ract_runner import _restore_from_session_files
+    from ract.session_store import SessionStore
+
+    store = SessionStore(tmp_path / "s")
+    store.save(
+        "ok", {"intent": "i", "plan": None, "outcomes": [], "external_content": False}
+    )
+    _restore_from_session_files(store, "ok", MemoryArena())
+    _restore_from_session_files(store, "none", None)  # no record at all
+    assert not external_content.held()
+
+    answered = MemoryArena()
+    answered.record("outcome", "read config -> answered: server text")
+    _restore_from_session_files(store, "ok", answered)
+    assert external_content.held()
+
+
+def test_an_unreadable_record_holds_the_flag(tmp_path, monkeypatch) -> None:
+    from ract import external_content
+    from ract.ract_runner import _restore_from_session_files
+    from ract.session_store import SessionStore
+
+    store = SessionStore(tmp_path / "s")
+    (store.base_dir / "bad.json").write_text("{not json", encoding="utf-8")
+    _restore_from_session_files(store, "bad", None)
+    assert external_content.held()
+
+
+@pytest.mark.parametrize("value", ["true", 1, None, True, "false", 0])
+def test_any_value_but_false_holds_the_flag_on_resume(tmp_path, value) -> None:
+    from ract import external_content
+    from ract.ract_runner import _resume_intent
+    from ract.session_store import SessionStore
+
+    store = SessionStore(tmp_path / "s")
+    record = {"intent": "i", "plan": None, "artifacts": {}, "outcomes": []}
+    store.save("f", {**record, "external_content": False})
+    _resume_intent("f", store, "x")
+    assert not external_content.held()
+    store.save("v", {**record, "external_content": value})
+    _resume_intent("v", store, "x")
+    assert external_content.held()
+
+
+def test_the_session_record_loader_is_bounded(tmp_path, monkeypatch) -> None:
+    from ract import session_store
+    from ract.session_store import SessionCorruptedError, SessionStore
+
+    store = SessionStore(tmp_path / "s")
+    (store.base_dir / "deep.json").write_text(
+        "[" * 200000 + "]" * 200000, encoding="utf-8"
+    )
+    with pytest.raises(SessionCorruptedError, match="deeply"):
+        store.load("deep")
+    monkeypatch.setattr(session_store, "MAX_RECORD_BYTES", 64)
+    store.save("big", {"intent": "x" * 200, "plan": None})
+    with pytest.raises(SessionCorruptedError, match="larger"):
+        store.load("big")
+    (store.base_dir / "bytes.json").write_bytes(b"\xff\xfe{")
+    with pytest.raises(SessionCorruptedError):
+        store.load("bytes")
+
+
+def test_the_loop_says_why_its_tests_did_not_run_and_stops(tmp_path) -> None:
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from ract import external_content
+    from ract.loop_controller import LoopController
+    from ract.milestone_oracle import MilestoneContext, MilestoneOracle
+
+    refused = SimpleNamespace(
+        index=1,
+        test_returncode=None,
+        quality_score=1.0,
+        decision="stop",
+        tests_refused=external_content.LOOP_NOT_RUN,
+        report=object(),
+    )
+    fake = SimpleNamespace(_ledger_breach_message=lambda: "")
+    text = LoopController._summarize(fake, [refused])  # type: ignore[arg-type]
+    assert "external content" in text and "strict" not in text
+    assert LoopController._decide(fake, refused, 0, None, None) == "stop"  # type: ignore[arg-type]
+
+    ctx = MilestoneContext.__new__(MilestoneContext)
+    object.__setattr__(ctx, "tests_refused", external_content.LOOP_NOT_RUN)
+    object.__setattr__(ctx, "test_returncode", None)
+    verifier = MagicMock()
+    verifier.config = {"selector": "tests/x.py"}
+    out = MilestoneOracle._verify_test(ctx, verifier)
+    assert "external content" in out.unwrap().reason
+    assert "strict" not in out.unwrap().reason
+    assert external_content.RULE in out.provenance
+    # The strict refusal keeps its own words.
+    object.__setattr__(ctx, "tests_refused", "sandbox.strict refused it")
+    assert "strict" in MilestoneOracle._verify_test(ctx, verifier).unwrap().reason
+
+
+@pytest.mark.parametrize(
+    ("field", "error", "held"),
+    [
+        ({"external_content": True}, None, True),
+        ({"external_content": "yes"}, None, True),
+        ({"external_content": False}, "boom", False),
+        ({}, "the server said no", True),
+        ({}, None, False),
+    ],
+)
+def test_a_resumed_loop_holds_the_flag_when_its_state_says_so(
+    tmp_path, field, error, held
+) -> None:
+    import json
+    from types import SimpleNamespace
+
+    from ract import external_content
+    from ract.loop_controller import LoopController
+
+    run_dir = tmp_path / "run1"
+    run_dir.mkdir()
+    entry = {"index": 1, "intent": "i", "error": error}
+    (run_dir / "loop_state.json").write_text(
+        json.dumps({"iterations": [entry], "iterations_count": 1, **field}),
+        encoding="utf-8",
+    )
+    fake = SimpleNamespace(run_dir=run_dir)
+    fake._loop_state_sidecar_path = lambda: run_dir / "loop_state.json"
+    fake._deserialize_iteration = lambda e: LoopController._deserialize_iteration(
+        fake,  # type: ignore[arg-type]
+        e,
+    )
+    assert LoopController.on_resume(fake) is True  # type: ignore[arg-type]
+    assert external_content.held() is held
+
+
+def test_the_loop_saves_the_flag_with_its_state(tmp_path) -> None:
+    from types import SimpleNamespace
+
+    from ract import external_content
+    from ract.loop_controller import LoopController
+
+    fake = SimpleNamespace(
+        _loop_state=None,
+        _rollback_streak=0,
+        _completed_families=[],
+        repair_attempts_remaining=0,
+        _repair_intent=None,
+        handshake_milestones=[],
+    )
+    payload = LoopController._current_persist_payload(
+        fake,  # type: ignore[arg-type]
+        iterations=[],
+        previous_score=None,
+        stagnation_count=0,
+    )
+    assert payload["external_content"] is False
+    external_content.note("mcp server", "fs")
+    payload = LoopController._current_persist_payload(
+        fake,  # type: ignore[arg-type]
+        iterations=[],
+        previous_score=None,
+        stagnation_count=0,
+    )
+    assert payload["external_content"] is True
+
+
 def test_session_new_and_an_in_process_resume_keep_the_flag(tmp_path) -> None:
     import json
 

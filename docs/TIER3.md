@@ -165,6 +165,14 @@ the request's intent to the search service on every run, and in loop mode
 the iteration's memory and feedback too. It is not asked about; its reply
 sets the flag.
 
+Two more requests go out while the flag is held, without a question. The
+advisory reviewer, when it is on, sends your message for the run and the
+action as the question shows it to the provider slot you named for it,
+both masked, and recorded in the egress ledger; it can only add a line to
+a question and never approves anything. When a step's conversation is
+compacted near the model's window, the summary request goes to the step's
+own model.
+
 Once the flag is set, every action labelled `write_external` asks you,
 every time, when the session can also reach private data. That leg is read
 from the labels: it holds when any tool is labelled `read_private`, and the
@@ -186,7 +194,14 @@ a later process that resumes such a session holds external content from
 the start. A record written before the field existed is treated the same
 way when any of its outcomes is an answer. The loop asks no question
 before its own test run or its lint and type check, so once the flag is
-set they do not run and the iteration is not verified. The flag
+set they do not run, the iteration is not verified, and the loop stops
+there with that reason. A run in an existing session (`--session`, with
+or without `--resume` or `--force`) replays that session's memory, so it
+holds the flag when the record says so, when the record cannot be read,
+or when the memory holds an answered outcome; any value of the record's
+field other than `false` holds it. A resumed loop holds it when its saved
+state says so (or, for older saved state, when any iteration recorded an
+error). The flag
 only adds a question: it never approves anything and never lowers a tier.
 A claim check RACT runs itself takes the same command path and asks too.
 The `/test` command you type is your own answer to that question.
