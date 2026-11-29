@@ -18,14 +18,14 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def _paragraph() -> str:
     text = (ROOT / "docs" / "QUICKSTART.md").read_text(encoding="utf-8")
-    parts = text.split("Project instructions and the request context:", 1)
+    parts = text.split("Project instructions:", 1)
     assert len(parts) == 2, "the QUICKSTART has no request-context paragraph"
     return re.sub(r"\s+", " ", parts[1].split("\n\n", 1)[0])
 
 
 def test_the_size_cap_and_default_budget_match_the_code() -> None:
     paragraph = _paragraph()
-    assert f"files over {harness.CONTEXT_MAX_FILE_BYTES} bytes" in paragraph
+    assert f"({harness.CONTEXT_MAX_FILE_BYTES} bytes)" in paragraph
     assert f"{harness.CONTEXT_BUDGET_TOKENS} tokens when it is not set" in paragraph
 
 

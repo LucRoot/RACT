@@ -42,6 +42,16 @@ from ract.retry_policy import RetryConfig, RetryPolicy
 from ract.trust import repository_named_host
 
 PROBE_TIMEOUT_S = 15.0
+# Every probe request waits PROBE_TIMEOUT_S, not the provider's timeout, so a
+# slow server's next step names this wait and never says to raise timeout.
+SLOW_CHAT_NEXT_STEP = (
+    f"this check waits {PROBE_TIMEOUT_S:g} s, whatever timeout is set to; "
+    "check that the server is not busy"
+)
+SLOW_TOOLS_NEXT_STEP = (
+    f"this check waits {PROBE_TIMEOUT_S:g} s, whatever timeout is set to; "
+    "a server slower than that to start a tool call shows unknown here"
+)
 CHAT_PROMPT = "reply with the word ok"
 TOOL_PROMPT = "call the echo tool with text hi"
 ECHO_TOOL: dict[str, Any] = {
@@ -253,7 +263,7 @@ def _chat_next_step(exc: Exception) -> str:
             )
         return "read the server log for this request"
     if isinstance(exc, httpx.TimeoutException):
-        return "check that the server is not busy, or raise timeout in ract.yaml"
+        return SLOW_CHAT_NEXT_STEP
     if isinstance(exc, httpx.RequestError):
         return "start your model server, or fix the provider url in ract.yaml"
     return "the url in ract.yaml must serve the OpenAI chat format"
@@ -326,7 +336,7 @@ def _probe_tools(adapter: Any, name: str, model: str, scrub: _Scrubber) -> Findi
             "tool calling",
             "unknown",
             f"no answer in {PROBE_TIMEOUT_S:g} s",
-            "check that the server is not busy, or raise timeout in ract.yaml",
+            SLOW_TOOLS_NEXT_STEP,
         )
     except Exception as exc:  # noqa: BLE001 - every failure becomes a finding
         return Finding("tool calling", "failed", _explain(exc, adapter, scrub))

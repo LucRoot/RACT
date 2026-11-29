@@ -369,3 +369,59 @@ def test_a_repository_named_host_is_tagged_and_a_loopback_one_is_not(
     assert by_name["remote"].repo_named is True
     assert by_name["local"].repo_named is False
     assert by_name["remote"].to_dict()["repo_named"] is True
+
+
+# ---------------------------------------------------------------- the probe's own wait
+
+
+def _slow(on_tools_only: bool) -> Any:
+    handler, _ = _server()
+
+    def slow(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            body = json.loads(request.content)
+            if not on_tools_only or "tools" in body:
+                raise httpx.ReadTimeout("slow", request=request)
+        return handler(request)
+
+    return slow
+
+
+@pytest.mark.parametrize(
+    ("label", "on_tools_only"), [("chat", False), ("tool calling", True)]
+)
+def test_a_slow_server_hint_names_the_probe_wait_not_the_yaml_timeout(
+    label: str, on_tools_only: bool
+) -> None:
+    # The probe waits PROBE_TIMEOUT_S whatever the provider's timeout is, so
+    # raising timeout in ract.yaml would change nothing here.
+    from ract.providers.capability_probe import PROBE_TIMEOUT_S
+
+    provider = _provider(_slow(on_tools_only))
+    provider.timeout = 600.0
+    probe = probe_provider("local", provider, url=URL, model=MODEL)
+    hint = _finding(probe, label).next_step
+    assert f"waits {PROBE_TIMEOUT_S:g} s" in hint
+    assert "whatever" in hint and "timeout" in hint
+    assert "raise timeout" not in hint
+
+    # The doctor block that prints it fits 80, 60 and 40 columns.
+    import io
+
+    from rich.console import Console
+
+    from ract import cli
+
+    for width in (80, 60, 40):
+        out = io.StringIO()
+        cli_console = Console(file=out, width=width, color_system=None)
+        original = cli.console
+        cli.console = cli_console  # type: ignore[assignment]
+        try:
+            cli._print_provider_probe(probe)
+        finally:
+            cli.console = original
+        lines = out.getvalue().splitlines()
+        hint_lines = [line for line in lines if "whatever" in line or "check" in line]
+        assert hint_lines, width
+        assert all(len(line) <= width for line in hint_lines), (width, hint_lines)

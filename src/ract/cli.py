@@ -5759,7 +5759,10 @@ def main(argv: list[str] | None = None) -> int:
         "--mode",
         choices=["default", "documentation", "git"],
         default="default",
-        help="Run mode: default, documentation, or git.",
+        help=(
+            "Run mode: default, documentation, or git (git needs "
+            "git_mode: true in ract.yaml)."
+        ),
     )
     parser.add_argument(
         "--session",

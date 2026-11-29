@@ -105,29 +105,34 @@ are not. A very large or slow paste may not be recognised as a paste; type only
 commands you mean to run. The model never reaches this path, and the model's
 own commands still go through the ask screen (see "Let RACT run your tests" below).
 
-Project instructions and the request context: before each request RACT puts whole
-project files in front of the model, which may be a cloud provider. Only `.py`,
-`.md`, `.txt`, `.yaml`, `.yml` and `.json` files are read. Files whose name
-contains a word of the request longer than three letters come first, then code
-under `src` (or `source`) and `tests` (or `test`), then other `.py` files; files
-with equal scores are not ordered further. Files are taken in that order while
-they fit the budget, `context_budget_tokens` in `ract.yaml`: 4096 tokens when it
-is not set (`ract init` writes 4096 for a local server and 8192 for a cloud one);
-a file that does not fit is skipped. In a git repository git lists the files, so
-a file git ignores is never sent; outside git the folder is walked. Links and
-junctions are never followed. Always left out: `ract.yaml`, `manager.txt`, the
-prompts folder, the top-level `plans` folder, the `.git`, `.ract`, `.venv`,
+Project instructions: before each request RACT puts whole project files into the
+request context, in front of the model, which may be a cloud provider. Only
+`.json`, `.md`, `.py`, `.txt`, `.yaml` and `.yml` files are read, at any depth.
+Files whose name contains a word of the request longer than three letters come
+first, then files under `src` (or `source`) and `tests` (or `test`), then other
+`.py` files; files with equal scores are not ordered further. A file named
+`AGENTS.md`, `CLAUDE.md`, or `ract.md` is read this way, with no extra weight;
+keep it short and plain. Files are taken in that order while they fit the budget,
+`context_budget_tokens` in `ract.yaml`: 4096 tokens when it is not set (`ract
+init` writes 4096 for a local server and 8192 for a cloud one); a file that does
+not fit is skipped. In a git repository git lists the files, so a file git
+ignores is never sent, and nested repositories and submodules are not listed;
+outside git the folder is walked. Links and junctions are never followed. Always
+left out: `ract.yaml` and `ract.yml`, the planning prompt file, the prompts
+folder, the top-level `plans` folder, the `.git`, `.ract`, `.venv`,
 `node_modules`, `_BUILD`, `htmlcov`, `__pycache__`, `.pytest_cache` and
-`.ruff_cache` folders inside the project, held-out checks, files that are not
-UTF-8, files over 100000 bytes, and secret-shaped names by the rule a `/rewind`
-snapshot uses (such as `credentials.json`, `api_key.txt`, `id_rsa.txt` and the
-`.aws` folder; `secrets.py` is source and is sent). If git cannot list the files
-in a repository, RACT walks the folder with the same rules and says once that
-`.gitignore` was not applied. A short, plain `AGENTS.md`, `CLAUDE.md` or
-`ract.md` at the top level is sent when it fits.
+`.ruff_cache` folders inside the project (in any letter case), held-out checks,
+files that are not UTF-8, files over 100 KB (100000 bytes), and secret-shaped
+names by the rule a `/rewind` snapshot uses (such as `credentials.json`,
+`api_key.txt`, `token.json`, `id_rsa.txt` and the `.aws` folder; `secrets.py` is
+source and is sent). If git cannot list the files in a repository, RACT walks the
+folder with the same rules and says once that `.gitignore` was not applied. If
+the enclosing repository ignores the project folder, no file is sent and RACT
+says so once.
 
 Fetching web pages is a tier-3 tool (see `docs/TIER3.md`): it asks before every fetch,
 only over https, and only to domains a grant names; with no grant it never runs.
+With nobody to answer the question, headless runs and `--yolo` never fetch.
 
 Known limits in this release: Ctrl-C at the prompt clears the line. Ctrl-C during a
 running turn stops it at the next checkpoint (the call in hand finishes and is kept); a

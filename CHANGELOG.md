@@ -902,6 +902,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- The help and the documents say what the code does for four
+  first-run questions: the QUICKSTART says which files the
+  request context takes (`.json`, `.md`, `.py`, `.txt`,
+  `.yaml`, `.yml` under 100 KB, at any depth, as many as fit
+  `context_budget_tokens`) and that `AGENTS.md`, `CLAUDE.md`
+  and `ract.md` get no extra weight, where it said README
+  first; the `ract run --mode` help and docs/FLAGS.md name
+  `git_mode: true`; the troubleshooting guide quotes each
+  connection failure wording and says what it means; and the
+  web_fetch note says headless runs and `--yolo` never fetch.
+  When a `ract doctor` provider check gets no answer, its next
+  step now says the check waits 15 s whatever `timeout` is set
+  to, where it said to raise `timeout` in ract.yaml.
 - The help and the documents name what this release added:
   `ract --help` and the README index name the `trace`
   subcommands `inspect`, `anchor` and `export`, the `mcp`
