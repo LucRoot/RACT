@@ -22,6 +22,9 @@ DOC_FILES = (
     "docs/PROVIDER_SETUP.md",
     "docs/UPGRADING.md",
     "docs/SESSION_GUIDE.md",
+    "docs/TRACE.md",
+    "docs/SHIP.md",
+    "docs/ux/v07/J12_TRACE_INSPECT_AND_COMPARE.md",
 )
 FENCE_TAGS = {"bash", "sh", "console", "powershell"}
 # Commands the scratch-project run may execute: an allowlist, not a denylist.
@@ -31,7 +34,15 @@ RUN_ALLOWLIST = (
     ("trust", "--list"),
     ("setup", "--print-defaults"),
 )
-TOP_LEVEL_FLAGS = {"--version", "--help", "-h", "--plain", "--no-color"}
+TOP_LEVEL_FLAGS = {
+    "--version",
+    "--help",
+    "-h",
+    "--plain",
+    "--no-color",
+    # The offline switch: stripped before any verb's parser, like --no-color.
+    "--no-network",
+}
 # Anything matching these is never run, and its flags are not read.
 NEVER_WORDS = re.compile(r"\b(pip|rm|sudo|curl|wget|chmod|dd|mkfs)\b|git\s+push")
 NON_LOOPBACK_URL = re.compile(r"https?://(?!127\.0\.0\.1|localhost|\[::1\])")

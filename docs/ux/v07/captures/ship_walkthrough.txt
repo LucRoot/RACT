@@ -1,0 +1,300 @@
+# Captured: the ship commands on one project; fake server, no real model; COLUMNS=60, piped.
+# Driver: python tests/docs/walkthrough_captures.py --write
+# Generic: the temporary folder is <tmp>, and a path of it the screen
+# wrapped is joined on one line first; commit hashes, report and
+# manifest digests are x....
+# ract.ship.yaml
+gates:
+  - id: hidden-text
+    phase: static
+    kind: builtin
+    blocking: true
+  - id: lockfile
+    phase: dependencies
+    kind: builtin
+    blocking: false
+  - id: secrets
+    phase: secrets
+    kind: builtin
+    blocking: true
+  - id: tests
+    phase: test
+    kind: command
+    blocking: true
+    command: ["python", "-c", "print('ok')"]
+
+$ ract ship check
+ract.ship.yaml is not trusted here (or changed since);
+review it, then run `ract trust`, or pass --trust-project
+for this run
+manifest: untrusted (exit 2)
+[exit 2]
+
+$ ract ship check --trust-project
+ship check: project, manifest ract.ship.yaml
+
+phase static
+  hidden-text  pass
+phase dependencies
+  lockfile     pass
+    checks that a lockfile exists, not that
+    it matches
+phase secrets
+  secrets      pass
+phase test
+  tests        not_run
+    the gate 'tests' runs the project's own
+    command; pass --allow-commands to run it
+
+result: fail (exit 1)
+[exit 1]
+
+$ ract ship check --trust-project --allow-commands
+ship check: project, manifest ract.ship.yaml
+
+phase static
+  hidden-text  pass
+phase dependencies
+  lockfile     pass
+    checks that a lockfile exists, not that
+    it matches
+phase secrets
+  secrets      pass
+phase test
+  tests        pass
+    the command exited 0: ok
+
+result: pass (exit 0)
+[exit 0]
+
+$ ract --no-network ship check --trust-project --allow-commands
+ship check: project, manifest ract.ship.yaml
+
+phase static
+  hidden-text  pass
+phase dependencies
+  lockfile     pass
+    checks that a lockfile exists, not that
+    it matches
+phase secrets
+  secrets      pass
+phase test
+  tests        not_run
+    the network is off (--no-network), so
+    this gate's command does not run
+
+result: fail (exit 1)
+[exit 1]
+
+# src/settings.py now holds a secret-shaped line
+
+$ ract ship check --trust-project --allow-commands
+ship check: project, manifest ract.ship.yaml
+
+phase static
+  hidden-text  pass
+phase dependencies
+  lockfile     pass
+    checks that a lockfile exists, not that
+    it matches
+phase secrets
+  secrets      fail
+    1 secret-shaped matches:
+    src/settings.py:1
+phase test
+  tests        pass
+    the command exited 0: ok
+
+result: fail (exit 1)
+[exit 1]
+
+$ ract ship report --trust-project --allow-commands
+ship report: project
+
+commit: xxxxxxxxxxxx (HEAD)
+tree: clean
+RACT version: 0.6.0
+manifest hash: xxxxxxxxxxxx
+gates: 3 pass, 1 fail
+findings: 1 high
+signature: unsigned
+report digest:
+  xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+  xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+
+These checks did not all pass. This is a record of the
+checks listed, not a security audit.
+[exit 1]
+
+$ ract ship approve --reason "read the report"
+ship approve: report xxxxxxxxxxxx
+summary: 3 pass, 1 fail
+blocking: secrets (fail)
+
+the report has a blocking failure, so approval is refused.
+nothing was recorded.
+[stderr]
+not run: the report has a blocking failure
+[exit 2]
+
+$ ract ship verify
+the report shows a blocking gate that did not pass: secrets;
+the checks must pass before the report can hold
+[exit 1]
+
+# src/settings.py removed and the change committed
+
+$ ract ship report --trust-project --allow-commands
+ship report: project
+
+commit: xxxxxxxxxxxx (HEAD)
+tree: clean
+RACT version: 0.6.0
+manifest hash: xxxxxxxxxxxx
+gates: 4 pass
+findings: none
+signature: unsigned
+report digest:
+  xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+  xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+
+These checks passed. This is a record of the checks listed,
+not a security audit.
+[exit 0]
+
+$ ract ship approve --reason "read the report"
+[stderr]
+not run: approving needs a person at a terminal; it is never done headless
+[exit 2]
+
+$ ract ship verify
+ship verify: report xxxxxxxxxxxx
+
+report digest: present
+commit: HEAD (xxxxxxxxxxxx)
+approval: not required
+
+result: the report holds (exit 0)
+[exit 0]
+
+$ ract ship verify --require-approval
+ship verify: report xxxxxxxxxxxx
+
+report digest: present
+commit: HEAD (xxxxxxxxxxxx)
+approval: missing
+
+result: approval is missing (exit 3)
+CI cannot approve. A person runs ship approve.
+[exit 3]
+
+# ract.yaml gains a coverage_gate; ract.ship.yaml gains:
+  - id: coverage
+    phase: test
+    kind: builtin
+    blocking: true
+
+$ ract --no-network ship check --trust-project --allow-commands
+ship check: project, manifest ract.ship.yaml
+
+phase static
+  hidden-text  pass
+phase dependencies
+  lockfile     pass
+    checks that a lockfile exists, not that
+    it matches
+phase secrets
+  secrets      pass
+phase test
+  tests        not_run
+    the network is off (--no-network), so
+    this gate's command does not run
+  coverage     not_run
+    the network is off (--no-network), so
+    this gate's command does not run
+
+result: fail (exit 1)
+[exit 1]
+
+$ ract ship check --trust-project
+ship check: project, manifest ract.ship.yaml
+
+phase static
+  hidden-text  pass
+phase dependencies
+  lockfile     pass
+    checks that a lockfile exists, not that
+    it matches
+phase secrets
+  secrets      pass
+phase test
+  tests        not_run
+    the gate 'tests' runs the project's own
+    command; pass --allow-commands to run it
+  coverage     not_run
+    the gate 'coverage' runs the project's
+    own command; pass --allow-commands to
+    run it
+
+result: fail (exit 1)
+[exit 1]
+
+# the user configuration sets sandbox.strict: true
+
+$ ract ship check --trust-project --allow-commands
+ship check: project, manifest ract.ship.yaml
+
+phase static
+  hidden-text  pass
+phase dependencies
+  lockfile     pass
+    checks that a lockfile exists, not that
+    it matches
+phase secrets
+  secrets      pass
+phase test
+  tests        not_run
+    sandbox.strict is on in your user
+    configuration and a ship command gate
+    runs outside any sandbox; nothing ran
+  coverage     not_run
+    sandbox.strict is on in your user
+    configuration and a command the ship
+    check starts runs outside any sandbox;
+    nothing ran
+
+result: fail (exit 1)
+[exit 1]
+
+# the user configuration now says strict: maybe
+
+$ ract ship check --trust-project --allow-commands
+ship check: project, manifest ract.ship.yaml
+
+phase static
+  hidden-text  pass
+phase dependencies
+  lockfile     pass
+    checks that a lockfile exists, not that
+    it matches
+phase secrets
+  secrets      pass
+phase test
+  tests        not_run
+    your user configuration
+    <tmp>\config\ract\
+    config.yaml has a sandbox entry other
+    than strict: true or false; strict is
+    taken as on, so a ship command gate did
+    not run
+  coverage     not_run
+    your user configuration
+    <tmp>\config\ract\
+    config.yaml has a sandbox entry other
+    than strict: true or false; strict is
+    taken as on, so a command the ship check
+    starts did not run
+
+result: fail (exit 1)
+[exit 1]
+

@@ -19,7 +19,11 @@ word: `pass`, `fail`, `not_run` or `warn`.
 - **fail:** the gate ran and found a problem. The line names the file and the line.
 - **not_run:** the gate could not run, for example because a tool is missing. A required gate that did not run
   makes the whole check fail. Nothing is assumed to pass.
-- **warn:** the gate ran and something needs a look. It does not fail the check by itself.
+- **warn:** the gate ran and something needs a look, or it could not read every file. On a required
+  (blocking) gate, `warn` fails the check; on any other gate it does not.
+
+The full guide, with what each gate checks and every reason a gate says `not_run`, is
+[Ship checks](../../SHIP.md).
 
 ## What a pass does not cover
 

@@ -40,6 +40,8 @@ ract init --template python-package --provider local
 - [What leaves the machine](EGRESS.md)
 - [Provenance](PROVENANCE.md)
 - [Events schema](EVENTS.md)
+- [Run traces](TRACE.md)
+- [Ship checks](SHIP.md)
 - [Philosophy](PHILOSOPHY.md)
 - [Hugging Face Demo](https://huggingface.co/spaces/LucRoot/RACT)
 
