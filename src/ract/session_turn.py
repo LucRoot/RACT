@@ -306,6 +306,28 @@ _HINTS: tuple[tuple[re.Pattern[str], str], ...] = (
         "the model returned no steps for this intent; rephrase it with the file and "
         "the change you want, or pick another model with /model",
     ),
+    (
+        # A run asked for git mode the project cannot use; nothing was run.
+        re.compile(r"Git mode is not enabled", re.I),
+        "add `git_mode: true` (unquoted) to ract.yaml, or drop --mode git "
+        "(in a session, /set task default)",
+    ),
+    (
+        re.compile(r"Git mode needs this project folder", re.I),
+        "run `git init` in the project folder, or drop --mode git "
+        "(in a session, /set task default)",
+    ),
+    (
+        re.compile(r"Git mode could not check the repository", re.I),
+        "check that git is installed and answers, or drop --mode git "
+        "(in a session, /set task default)",
+    ),
+    (
+        # The late check: the run wrote its files, then the commit failed.
+        re.compile(r"Git commit failed", re.I),
+        "the files are written but not committed; read git's message and "
+        "commit them by hand",
+    ),
 )
 _DEFAULT_HINT = "run `ract doctor --check-providers` to check the setup, then try again"
 

@@ -886,6 +886,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- `ract run --mode git` (and a session's `/set task git`)
+  is refused before the run starts, with exit 2 and
+  nothing written or sent to the model, when ract.yaml
+  lacks `git_mode: true` or the project folder is not the
+  top of a git repository; a quoted or numeric `git_mode`
+  value no longer turns git mode on. `--dry-run`, `--ask`
+  and `--rollback` commit nothing and are not refused;
+  `--loop` with `--mode git` is refused. The commit at the
+  end of a run keeps its own check, runs git in the
+  project folder with a time limit, and a failed commit
+  gets a hint.
 - The help and the documents say what the code does for four
   first-run questions: the QUICKSTART says which files the
   request context takes (`.json`, `.md`, `.py`, `.txt`,

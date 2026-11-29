@@ -6135,6 +6135,10 @@ def main(argv: list[str] | None = None) -> int:
             # V7-40: a loop run builds its own harness for planning and for each iteration and
             # does not carry a profile yet, so --profile would be ignored; it is refused instead.
             parser.error("--loop and --profile cannot be used together yet")
+        if args.mode == "git":
+            # The loop builds its own harness and commits nothing, so git
+            # mode would be ignored silently; it is refused instead.
+            parser.error("--loop and --mode git cannot be used together yet")
         if not args.yolo:
             # B-104 (D-104): the loop has no question before a change yet.
             console.error(LOOP_NEEDS_YOLO)
@@ -6354,7 +6358,8 @@ def _single_run_outcome(
         # One hint table for the session, headless and one-shot runs (B-073).
         from ract.session_turn import hint_for
 
-        print(f"hint: {hint_for(result.error or '')}", file=sys.stderr, flush=True)
+        for line in _fold(f"hint: {hint_for(result.error or '')}"):
+            print(line, file=sys.stderr, flush=True)
         try:
             stopped_early = run_checkpoint.checkpoint_path(
                 args.config.resolve().parent, run_id
