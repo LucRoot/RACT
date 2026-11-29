@@ -259,14 +259,16 @@ def ship_command(
         )
         if outcome.returncode not in (0, 1):
             _refusal(outcome)
-        if args.json_output:
-            return outcome.returncode
         if args.out is not None and outcome.report_path is not None:
             import shutil
 
             args.out.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(outcome.report_path, args.out)
-            print(f"report copied to: {args.out}", file=stream)
+            # With --json, stdout is the one JSON document; the note goes to stderr.
+            print(
+                f"report copied to: {args.out}",
+                file=sys.stderr if args.json_output else stream,
+            )
         return outcome.returncode
     if args.verb == "approve":
         outcome = report_module.approve(

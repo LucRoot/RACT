@@ -703,6 +703,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- `ract ship report --json --out <path>` writes the copy, as
+  the screen form does; the "report copied to" note goes to
+  stderr, so stdout stays one JSON document.
 - `ract trace inspect` finds a run from a subfolder of its
   repository: the repository is the nearest folder with a
   `ract.yaml`, as for `ract trace verify`, `ract trace
