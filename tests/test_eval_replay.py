@@ -904,6 +904,24 @@ def test_a_reply_read_differently_is_a_divergence(
     assert divergence["request"] == 1
 
 
+def test_a_recorded_run_and_its_replay_each_have_one_start_and_one_end(
+    tmp_path: Path, fake_model_server: Any
+) -> None:
+    """run_ract writes the recorded run's start and end; the replay writes its
+    own, and nothing writes a second of either."""
+    from ract.trace.writer import EventReader
+
+    _server, ws, trace = _recorded_harness_run(tmp_path, fake_model_server)
+    code, out, err = _replay(ws, trace.parent.name)
+    assert code == 0, err
+    replayed = run_trace.trace_path(ws, _doc(out)["replay_run"])
+    for path in (trace, replayed):
+        kinds = [e.kind for e in EventReader.read_all_events(path)]
+        assert kinds.count("run.started") == 1, (path, kinds)
+        ends = [k for k in kinds if k in ("run.completed", "run.aborted")]
+        assert ends == ["run.completed"], (path, kinds)
+
+
 def test_the_replay_trace_starts_and_ends_like_a_run(
     tmp_path: Path, fake_model_server: Any
 ) -> None:
