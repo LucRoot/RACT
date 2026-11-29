@@ -703,6 +703,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- `ract verify` folds every line, its trace line and closing
+  statement included, `ract trace verify` folds its kept
+  bodies lines, and `ract ship verify` folds its blocking
+  gate message, so each fits 80, 60 and 40 columns; nothing
+  is cut. The gate ids in that message are shown cleaned.
 - `ract run` ends, finished or not, with two plain lines on
   stderr naming its run id and the `ract trace inspect`
   command that reads it, folded to 80, 60 or 40 columns.

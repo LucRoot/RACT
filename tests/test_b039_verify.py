@@ -30,6 +30,11 @@ from tests.test_session_turn import _repo
 from tests.ux import run_baseline as rb
 
 
+def _flat(out: str) -> str:
+    """The screen with its folded lines joined (the closing statement wraps)."""
+    return " ".join(line.strip() for line in out.splitlines() if line.strip())
+
+
 def _git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         ["git", *args], cwd=repo, capture_output=True, text=True, check=False
@@ -89,9 +94,9 @@ def test_a_signed_file_verifies_in_a_range(signed_repo, capsys) -> None:
     code = verify_command(["--repo", str(ws), f"{before}..{after}"])
     out = capsys.readouterr().out
     assert code == 0, out
-    assert "attributed and verified" in out
-    assert "src/calc.py" in out
-    assert out.rstrip().endswith(CLOSE_STATEMENT)
+    assert "attributed and verified" in _flat(out)
+    assert "src/calc.py" in _flat(out)
+    assert _flat(out).endswith(CLOSE_STATEMENT)
 
 
 def test_a_tampered_file_fails(signed_repo, capsys) -> None:
@@ -105,8 +110,8 @@ def test_a_tampered_file_fails(signed_repo, capsys) -> None:
     code = verify_command(["--repo", str(ws), f"{before}..{new_after}"])
     out = capsys.readouterr().out
     assert code == 1, out
-    assert "changed since it was signed" in out
-    assert out.rstrip().endswith(CLOSE_STATEMENT)
+    assert "changed since it was signed" in _flat(out)
+    assert _flat(out).endswith(CLOSE_STATEMENT)
 
 
 def _commit_all_amend(ws: Path) -> str:
@@ -134,14 +139,14 @@ def test_a_line_no_step_wrote_is_not_written_by_ract(signed_repo, capsys) -> Non
     code = verify_command(["--repo", str(ws), f"{before}..{new_after}"])
     out = capsys.readouterr().out
     assert code == 0, out
-    assert "not written by RACT" in out
-    assert "NOTES.md" in out
-    assert out.rstrip().endswith(CLOSE_STATEMENT)
+    assert "not written by RACT" in _flat(out)
+    assert "NOTES.md" in _flat(out)
+    assert _flat(out).endswith(CLOSE_STATEMENT)
     # With --strict the unattributed line fails the run.
     code = verify_command(["--repo", str(ws), f"{before}..{new_after}", "--strict"])
     out = capsys.readouterr().out
     assert code == 1, out
-    assert out.rstrip().endswith(CLOSE_STATEMENT)
+    assert _flat(out).endswith(CLOSE_STATEMENT)
 
 
 def test_a_run_without_a_trace_prints_the_fact(signed_repo, capsys) -> None:
@@ -149,8 +154,8 @@ def test_a_run_without_a_trace_prints_the_fact(signed_repo, capsys) -> None:
     # Since V7-11 a real run keeps a trace; a run id with none still prints the fact.
     code = verify_command(["--repo", str(ws), "--run", "0" * 32])
     out = capsys.readouterr().out
-    assert TRACE_NONE in out
-    assert out.rstrip().endswith(CLOSE_STATEMENT)
+    assert TRACE_NONE in _flat(out)
+    assert _flat(out).endswith(CLOSE_STATEMENT)
     # Nothing was checkable: the nothing-to-check exit code.
     assert code == 2
 
@@ -160,11 +165,11 @@ def test_the_report_shows_range_and_run(signed_repo, capsys) -> None:
     code = verify_command(["--repo", str(ws), f"{before}..{after}", "--run", run_id])
     out = capsys.readouterr().out
     assert code == 0, out
-    assert before[:12] in out and after[:12] in out
-    assert run_id in out
+    assert before[:12] in out and after[:12] in _flat(out)
+    assert run_id in _flat(out)
     # V7-11 (ADR-0051 D1): the run's trace is found by its id and verifies.
-    assert "trace: valid" in out
-    assert out.rstrip().endswith(CLOSE_STATEMENT)
+    assert "trace: valid" in _flat(out)
+    assert _flat(out).endswith(CLOSE_STATEMENT)
 
 
 def test_a_range_and_a_run_are_required() -> None:
@@ -263,9 +268,9 @@ def test_the_line_ending_fallback_never_fires_before_head(
     code = verify_command(["--repo", str(ws), f"{before}..{after}"])
     out = capsys.readouterr().out
     assert code == 1, out
-    assert "changed since it was signed" in out
-    assert "attributed and verified" not in out
-    assert out.rstrip().endswith(CLOSE_STATEMENT)
+    assert "changed since it was signed" in _flat(out)
+    assert "attributed and verified" not in _flat(out)
+    assert _flat(out).endswith(CLOSE_STATEMENT)
 
 
 def test_the_line_ending_fallback_still_fires_at_head(filtered_repo, capsys) -> None:
@@ -275,9 +280,9 @@ def test_the_line_ending_fallback_still_fires_at_head(filtered_repo, capsys) -> 
     code = verify_command(["--repo", str(ws), f"{before}..{after}"])
     out = capsys.readouterr().out
     assert code == 0, out
-    assert "attributed and verified" in out
-    assert "line endings" in out
-    assert out.rstrip().endswith(CLOSE_STATEMENT)
+    assert "attributed and verified" in _flat(out)
+    assert "line endings" in _flat(out)
+    assert _flat(out).endswith(CLOSE_STATEMENT)
 
 
 def test_a_path_under_dot_ract_is_not_racts_own_record(signed_repo, capsys) -> None:
@@ -291,15 +296,15 @@ def test_a_path_under_dot_ract_is_not_racts_own_record(signed_repo, capsys) -> N
     code = verify_command(["--repo", str(ws), f"{before}..{new_after}"])
     out = capsys.readouterr().out
     assert code == 0, out
-    assert ".ract/notes.txt" in out
-    assert NOT_WRITTEN in out
+    assert ".ract/notes.txt" in _flat(out)
+    assert NOT_WRITTEN in _flat(out)
     # Only the sidecar-looking name keeps the exemption.
-    assert ".ract/.meta.rootknot.json: RACT's own sidecar record" in out
-    assert out.rstrip().endswith(CLOSE_STATEMENT)
+    assert ".ract/.meta.rootknot.json: RACT's own sidecar record" in _flat(out)
+    assert _flat(out).endswith(CLOSE_STATEMENT)
     code = verify_command(["--repo", str(ws), f"{before}..{new_after}", "--strict"])
     out = capsys.readouterr().out
     assert code == 1, out
-    assert out.rstrip().endswith(CLOSE_STATEMENT)
+    assert _flat(out).endswith(CLOSE_STATEMENT)
 
 
 def _crlf_premise_or_skip(ws: Path, after: str) -> None:
@@ -330,9 +335,9 @@ def test_the_sidecar_is_read_from_the_later_commit(signed_repo, capsys) -> None:
     code = verify_command(["--repo", str(ws), f"{before}..{after}"])
     out = capsys.readouterr().out
     assert code == 1, out
-    assert "changed since it was signed" in out
-    assert "unparseable" not in out
-    assert out.rstrip().endswith(CLOSE_STATEMENT)
+    assert "changed since it was signed" in _flat(out)
+    assert "unparseable" not in _flat(out)
+    assert _flat(out).endswith(CLOSE_STATEMENT)
 
 
 def test_a_deleted_signed_file_is_attributed_at_the_earlier_commit(
@@ -364,11 +369,11 @@ def test_a_deleted_signed_file_is_attributed_at_the_earlier_commit(
     code = verify_command(["--repo", str(ws), f"{after}..{deleted_at}"])
     out = capsys.readouterr().out
     assert code == 0, out
-    assert "D src/calc.py" in out
-    assert f"deleted at {deleted_at[:12]}" in out
-    assert f"content at {after[:12]}" in out
-    assert "attributed and verified" in out
-    assert out.rstrip().endswith(CLOSE_STATEMENT)
+    assert "D src/calc.py" in _flat(out)
+    assert f"deleted at {deleted_at[:12]}" in _flat(out)
+    assert f"content at {after[:12]}" in _flat(out)
+    assert "attributed and verified" in _flat(out)
+    assert _flat(out).endswith(CLOSE_STATEMENT)
 
 
 def test_a_deleted_signed_file_verifies_under_crlf_normalization(
@@ -397,9 +402,9 @@ def test_a_deleted_signed_file_verifies_under_crlf_normalization(
     code = verify_command(["--repo", str(ws), f"{after}..{deleted_at}"])
     out = capsys.readouterr().out
     assert code == 0, out
-    assert "D src/calc.py" in out
-    assert "attributed and verified" in out
-    assert out.rstrip().endswith(CLOSE_STATEMENT)
+    assert "D src/calc.py" in _flat(out)
+    assert "attributed and verified" in _flat(out)
+    assert _flat(out).endswith(CLOSE_STATEMENT)
 
 
 def test_a_working_tree_record_is_named_when_not_at_head(
@@ -423,7 +428,7 @@ def test_a_working_tree_record_is_named_when_not_at_head(
     code = verify_command(["--repo", str(ws), f"{before}..{after}"])
     out = capsys.readouterr().out
     assert code == 1, out
-    assert "changed since it was signed" in out
-    assert "the knot record was read from the working tree" in out
-    assert "not HEAD" in out
-    assert out.rstrip().endswith(CLOSE_STATEMENT)
+    assert "changed since it was signed" in _flat(out)
+    assert "the knot record was read from the working tree" in _flat(out)
+    assert "not HEAD" in _flat(out)
+    assert _flat(out).endswith(CLOSE_STATEMENT)

@@ -238,6 +238,24 @@ def cmd_replay(args: argparse.Namespace) -> int:
 _CHECK_INDENT = " " * 14  # "  " plus the result word padded to 11, plus a space
 
 
+def _print_kept_bodies(
+    problems: list[str], not_checked: list[str], columns: int | None = None
+) -> None:
+    """The kept-body lines of ``ract trace verify``, folded to the screen."""
+    from ract.trace.inspect import _wrap, screen_width  # noqa: PLC0415
+
+    width = screen_width(columns)
+    texts = []
+    if problems:
+        texts.append(f"kept bodies: not verified ({'; '.join(problems[:2])})")
+    if not_checked:
+        texts.append(f"kept bodies not checked: {'; '.join(not_checked[:2])}")
+    for text in texts:
+        # Shown once, then folded; the folded lines are printed as they are.
+        for out in _wrap(shown_line(text), width, first="  ", rest="    "):
+            builtins.print(out)
+
+
 def _print_checklist(lines: list[Any], columns: int | None = None) -> None:
     """One entry per check: the result word, the check name, then the detail.
 
@@ -690,10 +708,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
             if result.tamper_details:
                 print(f"  tamper offset: {result.tamper_details.get('offset')}")
         print(f"  reason: {result.reason}")
-        if body_problems:
-            print(f"  kept bodies: not verified ({'; '.join(body_problems[:2])})")
-        if body_not_checked:
-            print(f"  kept bodies not checked: {'; '.join(body_not_checked[:2])}")
+        _print_kept_bodies(body_problems, body_not_checked)
         _print_checklist(checklist)
         if anchor_data is not None:
             for line in anchor_data["lines"]:
