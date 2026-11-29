@@ -9,7 +9,14 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any, cast
 
-from ract import approval_notice, run_checkpoint, trust, turn_context, undo_backup
+from ract import (
+    approval_notice,
+    external_content,
+    run_checkpoint,
+    trust,
+    turn_context,
+    undo_backup,
+)
 from ract.executor import ExecutionReport
 from ract.harness import Harness
 from ract.harness_report_enricher import enrich_harness_run
@@ -137,6 +144,15 @@ def _resume_intent(
     state = store.load(session_id)
     prior_intent = state.get("intent", intent)
     outcomes = state.get("outcomes", [])
+    # V7-R09: the outcomes can carry an MCP server's answer, so a session
+    # saved while it held external content holds it again here. A record
+    # from before the field fails closed when any outcome is an answer.
+    held = state.get("external_content")
+    if held is True or (
+        "external_content" not in state
+        and any(" -> answered: " in str(o) for o in outcomes or [])
+    ):
+        external_content.note("resumed session", session_id)
     artifacts = list(state.get("artifacts", {}).keys())
     prior_plan = state.get("plan")
 
@@ -420,6 +436,7 @@ def _save_session(
         plan=plan or Plan(assumption="", confidence=0.0, steps=[]),
         artifacts=artifacts,
         outcomes=outcomes,
+        external_content=external_content.held(),
     )
     store.save(session_id, asdict(state))
 

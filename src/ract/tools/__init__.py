@@ -162,11 +162,13 @@ class ToolSpec:
                     f"{', '.join(sorted(LABELS))}"
                 )
             if (
-                self.tier is CapabilityTier.TIER_0_READ
+                self.tier is not CapabilityTier.TIER_3_EXTERNAL
                 and WRITE_EXTERNAL in self.labels
             ):
+                # Only the tier-3 paths ask on the external-content flag.
                 raise ValueError(
-                    f"tool {self.name!r} is tier 0 and cannot write outside the workspace"
+                    f"tool {self.name!r} writes outside the workspace and must "
+                    "be tier 3"
                 )
         if self.tier is CapabilityTier.TIER_0_READ and self.mutates:
             raise ValueError(f"tool {self.name!r} is tier 0 and cannot mutate")
@@ -293,6 +295,9 @@ def read_only_tools() -> dict[str, ToolSpec]:
 
 
 def register(spec: ToolSpec) -> ToolSpec:
+    if spec.labels is None:
+        # V7-R09: a registered tool says what it reads and writes.
+        raise ValueError(f"tool {spec.name!r} declares no labels")
     if spec.name in REGISTRY:
         raise ValueError(f"tool {spec.name!r} is registered twice")
     REGISTRY[spec.name] = spec

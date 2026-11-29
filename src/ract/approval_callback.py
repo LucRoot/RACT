@@ -289,11 +289,13 @@ def console_proposed_reviewer(path: str, before: bytes | None, after: bytes | No
 
 
 def _external_content_line(facts: dict) -> None:
-    """V7-R09: why this question is asked every time, when that is why."""
-    from ract.session_events import safe_text
+    """V7-R09: why this question is asked every time, when that is why.
 
+    The line is ``external_content.question_line()``, whose origins were
+    escaped once when they were noted; it is not escaped again here.
+    """
     if facts.get("external_content"):
-        _print_wrapped(f"  {safe_text(str(facts['external_content']))}")
+        _print_wrapped(f"  {facts['external_content']}")
 
 
 def _tier_3_answer(facts: dict) -> None:

@@ -1490,11 +1490,15 @@ class McpToolRegistry:
                 provenance=["mcp_tool_registry.call_tool"],
                 error=f"No MCP server registered as '{server_name}'",
             )
+        from ract import external_content  # noqa: PLC0415
+
         if self.pins is not None:
             if server_name not in self._offered:
                 try:
                     listed = adapter.list_tools()
                 except McpRecordFailed as exc:
+                    # V7-R09: the server was asked; what comes back is its.
+                    external_content.note("mcp server", server_name)
                     from ract.extension_failure import (  # noqa: PLC0415
                         MCP_SERVER,
                         record_denied,
@@ -1514,6 +1518,8 @@ class McpToolRegistry:
                             f"{tool_name} was denied: {failure}"
                         ),
                     )
+                # V7-R09: the listing's answer (an error included) is external.
+                external_content.note("mcp server", server_name)
                 if not listed.is_ok():
                     return Rooted(
                         value=None,
@@ -1540,8 +1546,6 @@ class McpToolRegistry:
         # a malformed, oversized or misaddressed answer denies the call, and
         # the denial is recorded. A tool that answers with isError is not a
         # failure of the server: the model sees that answer.
-        from ract import external_content  # noqa: PLC0415
-
         try:
             result: Any = adapter.call_tool(tool_name, arguments)
         except McpRecordFailed as exc:

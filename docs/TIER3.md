@@ -146,10 +146,23 @@ The session's flag is set the first time external content enters: a tool
 labelled `read_external` returns a result, an MCP server answers a call
 (a result, an error or a failure message), a configured web retrieval gets
 a reply, or a command whose rule turns the network on returns. An MCP
-server's tool definitions do not set it: a run offers only definitions a
-person approved (see "Pinned definitions" in SECURITY.md). A refused or
-declined fetch does not set it; a refusal passes on at most a short,
-scanned piece of what a server sent (its content type or coding).
+server's answer to the tool listing a call needs first sets it too, an
+error included. An MCP server's tool definitions do not set it: a run
+offers only definitions a person approved (see "Pinned definitions" in
+SECURITY.md). A refused or declined fetch does not set it; a refusal
+passes on at most a short, scanned piece of what a server sent (its
+content type or coding).
+
+What does not set it: a command whose grant rule says `network: false`,
+on a machine where that is not enforced (the question's network line says
+`off (not enforced on this machine)`), can still reach the network and
+print what it fetched. That output does not set the flag. Only a sandbox
+that enforces the network setting closes this.
+
+A configured web retrieval (`retrieval.adapter: web` in `ract.yaml`) sends
+the request's intent to the search service on every run, and in loop mode
+the iteration's memory and feedback too. It is not asked about; its reply
+sets the flag.
 
 Once the flag is set, every action labelled `write_external` asks you,
 every time, when the session can also reach private data. That leg is read
@@ -165,9 +178,14 @@ question is a recorded denial, as every unanswered question is.
 
 The flag is held in the RACT process's memory. No tool, model text, hook or
 `/permissions` command clears it, and `/session new` and `/resume` keep it;
-only a new RACT process starts clear. It is not written to the session
-record, so a later process that resumes the session starts with it clear
-(a resume restores the intent and the plan, not a tool's result). The flag
+only a new RACT process starts clear. The session record keeps it
+(`external_content: true`), because a resume puts the earlier steps'
+outcomes, an MCP server's answer among them, back in front of the model:
+a later process that resumes such a session holds external content from
+the start. A record written before the field existed is treated the same
+way when any of its outcomes is an answer. The loop asks no question
+before its own test run or its lint and type check, so once the flag is
+set they do not run and the iteration is not verified. The flag
 only adds a question: it never approves anything and never lowers a tier.
 A claim check RACT runs itself takes the same command path and asks too.
 The `/test` command you type is your own answer to that question.

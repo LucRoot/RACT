@@ -17,15 +17,23 @@ A tool with no labels, an MCP tool and a name no tool registers carry all
 three (fail closed).
 
 The flag is coarse and one-way. It is set the first time a
-``read_external`` tool returns content, an MCP server answers a call, a
-configured web retrieval gets a reply, or a command whose rule turns the
-network on returns. From then on, every ``write_external`` action asks
+``read_external`` tool returns content, an MCP server answers a call or
+the listing a call needs, a configured web retrieval gets a reply, a
+command whose rule turns the network on returns, or a session is resumed
+whose record says it held external content (or, for an older record, has
+an answered outcome). From then on, every ``write_external`` action asks
 the person, every time: no allow rule, "for this session" answer, step
-approval or ``--yolo`` covers it. Where nobody can answer, the question
-is a recorded denial. The flag lives in this process's memory: there is no
-call that clears it, no tool reaches it, and ``/session new`` and
-``/resume`` keep it; only a new RACT process starts clear. It only ever
-adds a question: it never approves anything and never lowers a tier.
+approval or ``--yolo`` covers it, and the loop's own test run and lint
+and type check do not run. Where nobody can answer, the question is a
+recorded denial. The flag lives in this process's memory and is saved
+with the session record: there is no call that clears it, no tool reaches
+it, and ``/session new`` and ``/resume`` keep it; only a new RACT process
+that resumes no such session starts clear. It only ever adds a question:
+it never approves anything and never lowers a tier.
+
+Not covered: a command whose rule says the network is off, on a machine
+that does not enforce it, can still fetch and print outside text; that
+output does not set the flag.
 
 The private leg is read from the labels too: it holds when any registered
 tool is labelled ``read_private``. The command tools and ``git_diff`` are,
@@ -53,6 +61,13 @@ UNKNOWN: frozenset[str] = LABELS
 
 # The rule value in ``policy.decided`` and the question kind.
 RULE = "external_content"
+
+# Why a command the loop runs without a question (its test run, its lint and
+# type check) did not run once the session holds external content.
+LOOP_NOT_RUN = (
+    "not run: the session holds external content and the loop asks no "
+    "question before a command"
+)
 
 # How many origins the question names before it counts the rest.
 _SHOWN_ORIGINS = 3

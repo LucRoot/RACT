@@ -28,6 +28,8 @@ class SessionState:
     plan: Plan
     artifacts: Dict[str, Any] = field(default_factory=dict)
     outcomes: List[str] = field(default_factory=list)
+    # V7-R09: the session held external content when it was saved.
+    external_content: bool = False
 
 
 class _RACTJSONEncoder(json.JSONEncoder):

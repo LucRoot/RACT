@@ -2472,10 +2472,16 @@ class LoopController:
         command (no provider key, no ``RACT_*`` name), and their output is
         redacted before it reaches the loop state and ``loop_report.json``.
         """
+        from ract import external_content
         from ract.redaction import redact
         from ract.security.command_sandbox import strict_refusal
         from ract.tools.command import command_env
 
+        # V7-R09: the loop asks no question before this command, so once the
+        # session holds external content it does not run (as the strict refusal).
+        if external_content.asks(external_content.COMMAND):
+            self._tests_refused = external_content.LOOP_NOT_RUN
+            return None, external_content.LOOP_NOT_RUN, ""
         # V7-R08: this run has no sandboxed path; under strict it never runs.
         strict_why, _hint = strict_refusal(unconfined="the loop's test run")
         self._tests_refused = strict_why
