@@ -428,17 +428,17 @@ def _read_verify_sidecar(
         raw = sidecar_path.read_text(encoding="utf-8")
         payload = json.loads(raw)
     except Exception as exc:  # noqa: BLE001 -- any unreadable sidecar (a hostile
-        # number, a deep nest, an over-cap size) is a cold-verify fallback,
-        # never a crash of verify.
+        # number, a deep nest, an over-cap size) is not used, never a crash
+        # of verify; the whole chain is verified either way.
         _LOG.warning(
-            "trace verify sidecar %s body unreadable (%s); cold-verify fallback",
+            "trace verify sidecar %s body unreadable (%s); the checkpoint is not used (the whole chain is verified either way)",
             sidecar_path,
             exc,
         )
         return None
     if not isinstance(payload, dict):
         _LOG.warning(
-            "trace verify sidecar %s body is not a dict; cold-verify fallback",
+            "trace verify sidecar %s body is not a dict; the checkpoint is not used (the whole chain is verified either way)",
             sidecar_path,
         )
         return None
@@ -454,7 +454,7 @@ def _read_verify_sidecar(
     for k in body_keys:
         if k not in payload:
             _LOG.warning(
-                "trace verify sidecar %s missing body field %r; cold-verify fallback",
+                "trace verify sidecar %s missing body field %r; the checkpoint is not used (the whole chain is verified either way)",
                 sidecar_path,
                 k,
             )
@@ -471,12 +471,12 @@ def _read_verify_sidecar(
     # fp.seek(-1), and raised OSError -- breaking the module's
     # "Never raises for cache-miss reasons" contract in
     # ``_read_verify_sidecar``. Reject in the reader so a bad
-    # sidecar cleanly cold-fallbacks.
+    # sidecar is cleanly not used.
     off = body["last_verified_offset"]
     if isinstance(off, bool) or not isinstance(off, int) or off < 0:
         _LOG.warning(
             "trace verify sidecar %s last_verified_offset must be non-negative int "
-            "(not bool); got %r; cold-verify fallback",
+            "(not bool); got %r; the checkpoint is not used (the whole chain is verified either way)",
             sidecar_path,
             off,
         )
@@ -485,7 +485,7 @@ def _read_verify_sidecar(
     if isinstance(ev_count, bool) or not isinstance(ev_count, int) or ev_count < 0:
         _LOG.warning(
             "trace verify sidecar %s last_verified_events must be non-negative int "
-            "(not bool); got %r; cold-verify fallback",
+            "(not bool); got %r; the checkpoint is not used (the whole chain is verified either way)",
             sidecar_path,
             ev_count,
         )
@@ -495,7 +495,7 @@ def _read_verify_sidecar(
         if not isinstance(head_val, str):
             _LOG.warning(
                 "trace verify sidecar %s last_verified_head must be str or None; "
-                "cold-verify fallback",
+                "the checkpoint is not used (the whole chain is verified either way)",
                 sidecar_path,
             )
             return None
@@ -507,7 +507,7 @@ def _read_verify_sidecar(
         ):
             _LOG.warning(
                 "trace verify sidecar %s last_verified_head must be 64-char hex; "
-                "got len=%d; cold-verify fallback",
+                "got len=%d; the checkpoint is not used (the whole chain is verified either way)",
                 sidecar_path,
                 len(head_val),
             )
@@ -526,12 +526,10 @@ _TORN_TAIL_KEY = "__torn_tail__"
 
 
 # Ox Alpha co-build Fork 1 (b): warm-mode near-tail spot-check.
-# Before trusting the sidecar's verified_head, cold-verify the LAST
-# N events. Catches the dominant tamper shape (edit near-tail + bump
-# offset) at ~64 hash ops per warm verify -- noise against the O(n^2)
-# we are fixing. Mid-file tamper is still uncatchable without an
-# external anchor -- that gap is documented + belongs to
-# manifest_ledger / receipt_chain (v0.6 backlog).
+# A checkpoint is cross-checked against the LAST N events before its
+# head is accepted as a cross-check. It is never a reason to skip
+# events: verify_trace walks the whole chain from GENESIS every time,
+# so a mid-file edit is caught by that walk.
 WARM_SPOT_CHECK_EVENTS: int = 64
 
 
@@ -1212,7 +1210,7 @@ def verify_trace(
         if not spot_ok:
             _LOG.warning(
                 "trace verify sidecar %s failed tail spot-check "
-                "(%s); cold-verify fallback",
+                "(%s); the checkpoint is not used (the whole chain is verified either way)",
                 resolved_sidecar,
                 spot_reason,
             )
