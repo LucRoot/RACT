@@ -91,25 +91,8 @@ class KeywordRetrievalAdapter(RetrievalAdapter):
 
     def _py_files(self) -> list[Path]:
         """Return ``*.py`` files under the project directory, excluding skips."""
-        from ract import held_out
-
-        try:
-            held = held_out.resolved(
-                held_out.paths_for(self.project_dir), self.project_dir
-            )
-        except held_out.HeldOutConfigError as exc:
-            # Unsure which files are held out: no file is offered.
-            print(f"[retrieval] no files: {exc}", flush=True)
-            return []
-        files: list[Path] = []
-        for path in self.project_dir.rglob("*.py"):
-            if any(part in self.exclude_dirs for part in path.parts):
-                continue
-            rel = path.relative_to(self.project_dir).as_posix()
-            if held_out.is_held_out(rel, held):
-                continue  # verify.held_out: never given to a model
-            files.append(path)
-        return files
+        # verify.held_out: a held-out check is never given to a model.
+        return self._listed((".py",), set(self.exclude_dirs))
 
     def index(self) -> None:
         """Build an in-memory inverted index over ``*.py`` files.
@@ -150,15 +133,17 @@ class KeywordRetrievalAdapter(RetrievalAdapter):
         ranked = sorted(scores.items(), key=lambda item: item[1], reverse=True)
         return [{"path": rel, "score": score} for rel, score in ranked[:k]]
 
-    def _files(self) -> list[Path]:
-        """Return candidate files under the project directory."""
-        files: list[Path] = []
-        for ext in self.extensions:
-            files.extend(self.project_dir.rglob(f"*{ext}"))
-        # Exclude caches, and everything the S-018 rule keeps out of model
-        # requests: .git/ and .ract/ in any letter case, secret-shaped names
-        # and ract.yaml (snippets of these files go into the plan prompt).
-        from ract import held_out
+    def _listed(self, suffixes: tuple[str, ...], skip_dirs: set[str]) -> list[Path]:
+        """Project files with one of *suffixes* that may be shown to a model.
+
+        Listed by ``tree_snapshot.readable_files``, as the request context is:
+        git lists them in a repository (a git-ignored file is never offered),
+        links are not followed and nothing ``SECRET_RULE`` names is listed.
+        Then everything the S-018 rule keeps out of model requests (.git/ and
+        .ract/ in any letter case, secret-shaped names, ract.yaml), held-out
+        checks and folders named in *skip_dirs* (any letter case) are dropped.
+        """
+        from ract import held_out, tree_snapshot
 
         try:
             held = held_out.resolved(
@@ -168,15 +153,24 @@ class KeywordRetrievalAdapter(RetrievalAdapter):
             # Unsure which files are held out: no file is offered.
             print(f"[retrieval] no files: {exc}", flush=True)
             return []
+        listed, note = tree_snapshot.readable_files(self.project_dir, skip_dirs)
+        if note is not None:
+            print(f"[retrieval] {note}", flush=True)
+        skip = {name.casefold() for name in skip_dirs}
+        wanted = tuple(suffix.lower() for suffix in suffixes)
         return [
-            f
-            for f in files
-            if "__pycache__" not in f.parts
-            and not is_never_sent(f.relative_to(self.project_dir).as_posix())
-            and not held_out.is_held_out(
-                f.relative_to(self.project_dir).as_posix(), held
-            )
+            self.project_dir / rel
+            for rel, _info in listed
+            if rel.lower().endswith(wanted)
+            and not any(part.casefold() in skip for part in rel.split("/"))
+            and not is_never_sent(rel)
+            and not held_out.is_held_out(rel, held)
         ]
+
+    def _files(self) -> list[Path]:
+        """Return candidate files under the project directory."""
+        # Snippets of these files go into the plan prompt.
+        return self._listed(tuple(self.extensions), {"__pycache__"})
 
     def _score(self, query: str, content: str) -> float:
         """Return a simple keyword-density score."""

@@ -101,6 +101,16 @@ SSH_KEY_NAMES = frozenset(
 )
 _KEY_STORES = ("*.p12", "*.pfx", "*.jks", "*.keystore", "*.ppk", "*.kdbx")
 _TOKEN_FILES = (".netrc", "_netrc", ".pypirc", ".git-credentials")
+# A key or token kept as a plain data file (api_key.txt, github_access_token.env).
+# Only data suffixes: api_key.py or access_token.md is source or prose.
+_KEY_TEXT_STEMS = (
+    "*api_key",
+    "*apikey",
+    "*secret_key",
+    "*private_key",
+    "*access_token",
+)
+_KEY_TEXT_SUFFIXES = (".txt", ".json", ".yaml", ".yml", ".toml", ".ini", ".env")
 SECRET_NAME_GLOBS = (
     ".env",
     ".env.*",
@@ -109,6 +119,7 @@ SECRET_NAME_GLOBS = (
     *_KEY_STORES,
     *_TOKEN_FILES,
     *sorted(SSH_KEY_NAMES),
+    *(stem + suffix for stem in _KEY_TEXT_STEMS for suffix in _KEY_TEXT_SUFFIXES),
 )
 
 # Committed placeholder files (D-014): an env file named ``.env.`` and ending
