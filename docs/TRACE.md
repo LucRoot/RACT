@@ -36,7 +36,8 @@ Inside the state folder these files belong to traces:
 | `runs/<repository digest>/<run id>/events.jsonl` | The trace of one run. The run id is 32 hexadecimal characters. |
 | `runs/<repository digest>/<run id>/<run id>.verify.json` | A checkpoint that `ract verify --run` and `ract trace verify` write when the chain verifies, named by the run id you gave. See [the checkpoint](#the-verify-checkpoint). |
 | `runs/<repository digest>/run-<time>-<suffix>.json` | The checkpoint of a `ract run` that has not finished. Its name is the session name: `ract run --session run-<time>-<suffix> --resume` reads it. It is removed when the run completes; the trace stays. |
-| `prompts/<run id>/<digest>.json` | A kept request body, one file per request, only when the run keeps prompts (see below). |
+| `prompts/<run id>/<digest>.json` | A kept request body, one file per request, named by its digest, only when the run keeps prompts (see below). |
+| `prompts/<run id>/<event id>.reply.json` | The reply to that request, kept beside it and named by the id of the request event it answers, when the run keeps prompts. `ract eval replay` reads the bodies and replies. |
 | `keys/<repository digest>/trace/items.key` | The key the trace's digests are made with (HMAC-SHA256), made on first use. A short message cannot be guessed and confirmed from the trace without it (test: `tests/test_trace_keyed_items.py::test_an_offline_guess_at_the_plan_message_does_not_match`). |
 
 Other files in the state folder belong to other parts of RACT: `keys/<id>.pem`
@@ -54,7 +55,8 @@ until you remove them by hand (test:
 
 A trace keeps digests. To keep each request body as well, run with
 `--keep-prompts` (`ract run`, `ract -p`), or set `keep_prompts: true` under
-`trace:` in `ract.yaml`. A run that does not ask keeps no body (test:
+`trace:` in `ract.yaml`. Such a run keeps each reply too, masked the same way.
+A run that does not ask keeps no body and no reply (test:
 `tests/test_trace_docs_claims.py::test_a_run_without_keep_prompts_keeps_no_body`).
 
 A kept body is the whole request as it was sent: the system text, the task, and
@@ -99,23 +101,37 @@ of the tree as it is now, then writes files back into the project. What
 
 ## Finding a run
 
-Each run's folder name is its run id. The folder made last under your
-repository's `runs/<repository digest>/` folder (by creation time) is your
-latest run. A `ract run` that stops early prints a resume hint with its session
-name (`run-<time>-<suffix>`); that name finds the same trace.
+When a `ract run` has opened its trace, it ends by naming the run on stderr,
+whether it finished or failed, with two lines from the capture:
+
+```text
+run id: run-20260101T000000Z-aaaaaa
+inspect it: ract trace inspect run-20260101T000000Z-aaaaaa
+```
+
+The name it prints (`run-<time>-<suffix>`, the session name) finds the trace,
+and so does the 32-character folder name the trace is kept under (tests:
+`tests/test_trace_docs_claims.py::test_ract_run_prints_its_run_id_and_the_inspect_command`,
+`tests/test_run_prints_run_id.py::test_a_failed_run_also_ends_with_its_run_id`).
+With `--json` stdout stays one JSON document and these lines still go to
+stderr (test:
+`tests/test_run_prints_run_id.py::test_ract_run_json_keeps_stdout_one_document_and_names_the_run_on_stderr`).
+After a hard stop (a second Ctrl-C) it also prints
+`hint: ract trace repair <run id> --apply closes this run's trace`, because the
+run may have no end event yet (test:
+`tests/test_run_prints_run_id.py::test_the_hard_stop_names_the_repair_command`).
+Otherwise the folder made last under your repository's
+`runs/<repository digest>/` folder (by creation time) is your latest run.
 
 Every command below takes a run id, and looks for it in the state folder first,
 then under `evals/runs/<run id>/events.jsonl` (`--runs-root` changes that
-folder). Which repository's runs it reads depends on the command:
-
-- `ract trace inspect` uses the current folder as the repository, so run it
-  from the folder that holds `ract.yaml`. From a subfolder it finds no trace in
-  the state folder at this version (exit 2; test:
-  `tests/test_trace_docs_claims.py::test_trace_inspect_reads_the_current_folder_as_the_repository`).
-- The other `ract trace` verbs and `ract eval compare` use the current folder,
-  or the nearest folder above it that holds a `ract.yaml`.
-- `ract verify --run` uses the current folder, or the folder you give with
-  `--repo`.
+folder). `ract trace` and its verbs (`inspect` among them) and `ract eval`
+(`compare` and `replay`) find the repository from the current folder, or the
+nearest folder above it that holds a `ract.yaml`, so they work from a
+subfolder of the project (test:
+`tests/test_trace_docs_claims.py::test_the_trace_verbs_find_the_repository_from_a_subfolder`).
+`ract verify --run` uses the current folder, or the folder you give with
+`--repo`.
 
 The `ract trace` verbs and `ract eval compare` also take a path to an events
 file or to a run folder. A trace reached through a link or a junction, or one
@@ -129,7 +145,8 @@ and `ract verify --run` reports it and exits 1.
 | `ract trace inspect <run_id>` | the trace; with `--model-view`, the kept body and the item key; with `--against-workspace`, the project files the request named | no file (test: `tests/test_trace_docs_claims.py::test_inspect_compare_and_doctor_change_no_file_in_the_state_folder`) |
 | `ract eval compare <run_a> <run_b>` | both traces, their kept bodies and the item key | no file (test: `tests/test_trace_docs_claims.py::test_inspect_compare_and_doctor_change_no_file_in_the_state_folder`) |
 | `ract verify --run <run_id>` | the whole trace, its kept bodies and the item key | the `.verify.json` checkpoint (test: `tests/test_trace_docs_claims.py::test_verify_adds_only_the_verify_checkpoint_beside_the_trace`) |
-| `ract trace verify <run_id>` | the trace from its checkpoint, the kept bodies and the item key, and with `--anchor` the anchor file | the `.verify.json` checkpoint (test: `tests/test_trace_docs_claims.py::test_verify_adds_only_the_verify_checkpoint_beside_the_trace`) |
+| `ract trace verify <run_id>` | the whole trace (and its checkpoint, as a cross-check), the kept bodies and the item key, and with `--anchor` the anchor file | the `.verify.json` checkpoint (test: `tests/test_trace_docs_claims.py::test_verify_adds_only_the_verify_checkpoint_beside_the_trace`) |
+| `ract eval replay <run_id>` | the trace, its kept bodies and replies, the item key and the current `ract.yaml`; it sends nothing to a model (test: `tests/test_eval_replay.py::test_the_replay_reaches_no_socket_and_makes_no_http_client`) | a run trace of its own, then prints the `ract eval compare` command for the pair |
 | `ract trace anchor <run_id> <file>` | the trace | the new file you name; an existing file is refused |
 | `ract trace export <run_id> --otel <file>` | the trace | the file you name |
 | `ract trace repair <run_id>` | the trace | with `--apply`, close events appended to the trace and a torn last line trimmed |
@@ -141,23 +158,26 @@ The same tests also check that the project folder and its `.git` folder, the
 user configuration folder and the home folder are left as they were. Plain
 `ract doctor` here means with no option: `--check-providers` contacts each
 provider, `--prune-step-branches` deletes branches, and `--adapters
---allow-commands` starts the repository's tools. Inspect, compare, the two
+--allow-commands` starts the repository's tools to read their versions, and
+never while the network is off (test:
+`tests/test_v7_26_verifier_adapters_round3.py::test_doctor_does_not_start_a_repository_tool_with_the_network_off`).
+Inspect, compare, the two
 verify commands and plain `ract doctor` open no network connection (test:
 `tests/test_trace_docs_claims.py::test_the_read_verbs_open_no_socket`).
 
 ### The verify checkpoint
 
 The `.verify.json` checkpoint records how far the chain was last verified.
-`ract trace verify` then starts from it: it checks the 64 events before the
-checkpoint again, and every event after it (tests:
-`tests/unit/test_module_05_trace_verify.py::test_warm_verify_only_replays_delta`,
-`tests/unit/test_module_05_trace_verify.py::test_spot_check_catches_near_tail_tamper`).
-The checkpoint sits beside the trace, so anyone who can change the trace can
-change the checkpoint too: it saves time and protects nothing. An edit further
-back than those 64 events is found by reading the whole trace:
-`ract trace verify --cold` does that (test:
-`tests/unit/test_module_05_trace_verify.py::test_force_cold_bypasses_sidecar`),
-and so does `ract verify --run`, every time. To tell later whether a trace was
+Every `ract trace verify` and `ract verify --run` walks the whole chain from
+the first event; when a checkpoint is there, `ract trace verify` also checks
+the events just before it against it, as a cross-check, and never skips an
+event because of it (tests:
+`tests/test_trace_verify_never_trusts_the_checkpoint.py::test_an_edit_100_events_before_the_checkpoint_is_caught`,
+`tests/test_trace_verify_never_trusts_the_checkpoint.py::test_a_checkpoint_rewritten_to_match_does_not_hide_the_edit`,
+`tests/test_trace_docs_claims.py::test_trace_verify_with_a_checkpoint_still_finds_an_early_edit`).
+`ract trace verify --cold` leaves the checkpoint out of the check. The
+checkpoint sits beside the trace, so anyone who can change the trace can change
+it too: it is no protection. To tell later whether a trace was
 cut short or rewritten, record it with `ract trace anchor` and keep the anchor
 on another disk.
 
@@ -174,20 +194,20 @@ against its digest:
 $ ract verify --run aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 ract verify
 run: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-trace: valid (10 events; status VALID)
+trace: valid (11 events; status VALID)
 ```
 
 A last line follows, the same for every run: it says that command records are
-kept in the user state folder and are not signed. At this version that line,
-and a trace line that names a changed body, are printed whole, wider than 60
-columns.
+kept in the user state folder and are not signed. Every line is folded to the
+terminal's width, held between 40 and 80 columns (test:
+`tests/test_long_lines_fit_the_screen.py::test_ract_verify_report_lines_fit`).
 
 - Exit 0: the chain is valid and every kept body that could be checked matches.
 - Exit 1: the chain is broken, the trace holds events of another run, the trace
   is empty, or a kept body does not match (test:
   `tests/test_v7_11_model_record.py::test_ract_verify_fails_on_a_tampered_kept_body`).
   A changed body is named by its request number, as in
-  `trace: valid (10 events; status VALID); kept bodies: request 2 does not match its record`.
+  `kept bodies: request 2 does not match its record`.
 - Exit 2: no trace was found for the run (`trace: none recorded for this run`)
   and no commit range was given (test:
   `tests/test_trace_docs_claims.py::test_verify_run_with_no_trace_and_no_range_exits_2`).
@@ -208,10 +228,16 @@ The test that holds RACT to that last sentence is
 
 ## What this version records
 
-- A single `ract run` (as in the capture) writes no end event, so `ract trace
-  inspect` shows the halt cause as not recorded and the replay checklist shows
-  the termination check as `unavailable` (test:
-  `tests/test_trace_docs_claims.py::test_a_single_run_writes_no_end_event_at_this_version`).
+- A single `ract run` writes one `run.started` event and one end event
+  (`run.completed`, or `run.aborted` for a run that did not finish), so
+  `ract trace inspect` and `ract eval compare` show its halt cause and the
+  replay checklist checks it (tests:
+  `tests/test_trace_docs_claims.py::test_a_single_run_writes_one_start_and_one_end_event`,
+  `tests/test_single_run_end_event.py::test_a_run_that_did_not_finish_ends_with_run_aborted_and_its_word`).
+  A trace written by an earlier version, with no end event, still verifies
+  (test:
+  `tests/test_single_run_end_event.py::test_an_old_trace_with_no_end_event_still_verifies`);
+  its halt cause reads not recorded.
 - `--model-view` takes a step number. The plan request comes before step 1 and
   has no step number, so the model view does not show it; `ract verify --run`
   and the replay checklist check its kept body (test:

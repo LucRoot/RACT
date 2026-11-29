@@ -56,8 +56,11 @@ ract run "fix add" --yolo --keep-prompts
 
 ## Step 4: find the two run ids
 
-Open `runs/` in the state folder, then the one folder in it (your repository's
-digest). It holds two folders, one per run; the older one is the first run.
+Each run ended by naming itself on stderr, as `run id:` and an `inspect it:`
+line with the command; that name works in every command below. The 32-character
+folder names work as well: open `runs/` in the state folder, then the one
+folder in it (your repository's digest). It holds two folders, one per run; the
+older one is the first run.
 
 ## Step 5: inspect the second run
 
@@ -68,7 +71,7 @@ ract trace inspect <run_b>
 ```text
 $ ract trace inspect bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 run bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: 1 step, 2 requests
-halt: not recorded (the run has no end event)
+halt: done
 
 steps
   1  completion  done
@@ -79,9 +82,9 @@ requests by purpose
 ```
 
 Check: the run has two requests, the plan request (shown as `run` under
-`prompt prefix`) and step 1's request. A single `ract run` writes no end event
-in this version, so the halt cause reads not recorded (test:
-`tests/test_trace_docs_claims.py::test_a_single_run_writes_no_end_event_at_this_version`).
+`prompt prefix`) and step 1's request, and the halt cause is the run's end
+event, `done` (test:
+`tests/test_trace_docs_claims.py::test_a_single_run_writes_one_start_and_one_end_event`).
 
 ## Step 6: what the model was sent for step 1
 
@@ -128,9 +131,9 @@ After the table of metrics, the screen ends:
 
 ```text
 replay checklist
-  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: pass (0 fail, 5
+  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: pass (0 fail, 4
     unavailable)
-  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: pass (0 fail, 4
+  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: pass (0 fail, 3
     unavailable)
 
 result: both runs pass the checklist (exit 0)
@@ -142,9 +145,12 @@ digests check is unavailable. An unavailable line is never printed as `pass`
 
 ## Step 9: make the second run fail, on purpose
 
-In the temporary state folder only, open `prompts/<run_b>/`. It holds two
-files, one per request. The plan request's file holds the task as you typed it
-(`fix add`); step 1's file is the other one, the one where `fix add` is absent.
+In the temporary state folder only, open `prompts/<run_b>/`. It holds one
+body file per request, named by a 64-character digest, and one
+`<event id>.reply.json` file per reply; leave the replies as they are. The
+plan request's body file holds the task as you typed it
+(`fix add`); step 1's body file is the other one, the one where `fix add` is
+absent.
 It holds the step's own task line (test:
 `tests/test_trace_docs_claims.py::test_the_kept_body_is_the_whole_request_with_the_projects_file`):
 
@@ -180,7 +186,7 @@ ract eval compare <run_a> <run_b>
 ```
 
 ```text
-  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: fail (1 fail, 4
+  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: fail (1 fail, 3
     unavailable)
     request digests: fail (request 2
     does not match its record)
@@ -202,12 +208,14 @@ RACT keeps every trace until you remove it (test:
   not kept, and `MODEL_VIEW_MISMATCH` (exit 1) for a body that was changed.
 - The comparison gives one checklist line per run and a result line: exit 0
   while both pass, and exit 1 naming the run after the change.
-- Every line of `ract trace inspect` and `ract eval compare` fits the
-  terminal: these two screens are drawn at the terminal's width, held between
-  40 and 80 columns. At this version `ract trace verify` and `ract verify --run`
-  can print a line wider than that (tests:
+- Every line fits the terminal: `ract trace inspect`, `ract eval compare`,
+  `ract trace verify` (its header included) and `ract verify --run` are drawn
+  at the terminal's width, held between 40 and 80 columns (tests:
   `tests/test_v7_12_trace_inspect.py::test_any_terminal_width_is_drawn_inside_40_to_80`,
-  `tests/test_v7_15_eval_compare.py::test_any_terminal_width_is_drawn_inside_40_to_80`).
+  `tests/test_v7_15_eval_compare.py::test_any_terminal_width_is_drawn_inside_40_to_80`,
+  `tests/test_long_lines_fit_the_screen.py::test_trace_verify_kept_bodies_line_fits`,
+  `tests/test_long_lines_fit_the_screen.py::test_trace_verify_header_folds_a_long_name`,
+  `tests/test_long_lines_fit_the_screen.py::test_ract_verify_report_lines_fit`).
 - With `NO_COLOR` set, or in a pipe, the output is plain text (tests:
   `tests/test_v7_12_trace_inspect.py::test_no_color_gives_the_same_bytes`,
   `tests/test_v7_15_eval_compare.py::test_a_pipe_has_no_escape_codes`).

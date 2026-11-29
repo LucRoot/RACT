@@ -137,7 +137,16 @@ def test_a_run_writes_its_trace_in_the_state_folder_and_none_in_the_project(
 def test_a_run_without_keep_prompts_keeps_no_body(runs: Runs) -> None:
     kept = {p.name for p in (runs.state / "prompts").iterdir()}
     assert kept == {runs.b}
-    assert len(list((runs.state / "prompts" / runs.b).glob("*.json"))) == 2
+    files = [p.name for p in (runs.state / "prompts" / runs.b).glob("*.json")]
+    # One body per request, named by its digest, and one reply per request,
+    # named by the request event it answers.
+    assert len([n for n in files if n.endswith(".reply.json")]) == 2
+    assert len([n for n in files if not n.endswith(".reply.json")]) == 2
+
+
+def _bodies(runs: Runs) -> list[Path]:
+    folder = runs.state / "prompts" / runs.b
+    return [p for p in folder.glob("*.json") if not p.name.endswith(".reply.json")]
 
 
 def test_the_item_key_is_kept_in_the_state_folder_beside_the_runs(runs: Runs) -> None:
@@ -205,13 +214,38 @@ def test_the_read_verbs_open_no_socket(
     assert len(in_state.server.requests) == sent
 
 
-def test_a_single_run_writes_no_end_event_at_this_version(runs: Runs) -> None:
+def test_a_single_run_writes_one_start_and_one_end_event(runs: Runs) -> None:
     from ract.trace.writer import EventReader
 
     for run in (runs.a, runs.b):
         [trace] = list((runs.state / "runs").glob(f"*/{run}/events.jsonl"))
-        kinds = {str(e.kind) for e in EventReader.read_all_events(trace)}
-        assert not kinds & {"run.completed", "run.aborted"}, kinds
+        kinds = [str(e.kind) for e in EventReader.read_all_events(trace)]
+        assert kinds.count("run.started") == 1, kinds
+        ends = [k for k in kinds if k in ("run.completed", "run.aborted")]
+        assert len(ends) == 1, kinds
+        assert kinds[-1] in ("run.completed", "run.aborted"), kinds
+
+
+def test_trace_verify_with_a_checkpoint_still_finds_an_early_edit(
+    tmp_path: Path,
+) -> None:
+    """The checkpoint is a cross-check: every verify walks the whole chain."""
+    from ract.trace import run_trace, sink
+    from ract.trace.verify import verify_trace
+
+    run = "1" * 32
+    with run_trace.run_trace(tmp_path, run) as writer:
+        for n in range(100):
+            sink.emit("prompt.sent", {"n": n})
+    first = verify_trace(writer.path, run_id_hex=run)
+    assert first.status == "VALID" and first.events_verified == 100
+    assert (writer.path.parent / f"{run}.verify.json").is_file()
+    lines = writer.path.read_text(encoding="utf-8").splitlines(keepends=True)
+    assert '"n":5' in lines[5]
+    lines[5] = lines[5].replace('"n":5', '"n":7')
+    writer.path.write_text("".join(lines), encoding="utf-8", newline="")
+    again = verify_trace(writer.path, run_id_hex=run)
+    assert again.status != "VALID", again
 
 
 def test_verify_run_with_no_trace_and_no_range_exits_2(
@@ -221,18 +255,26 @@ def test_verify_run_with_no_trace_and_no_range_exits_2(
     assert "trace: none recorded for this run" in capsys.readouterr().out
 
 
-def test_trace_inspect_reads_the_current_folder_as_the_repository(
+def test_the_trace_verbs_find_the_repository_from_a_subfolder(
     in_state: Runs, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """At this version inspect takes the current folder as the repository.
-
-    The other trace verbs look up to the nearest ract.yaml; inspect does not,
-    so from a subfolder of the project it finds no trace in the state folder.
-    """
-    assert _main("trace", "inspect", in_state.b) == 0
+    """Inspect, replay and compare look up to the nearest ract.yaml."""
     monkeypatch.chdir(in_state.session.ws / "src")
-    assert _main("trace", "inspect", in_state.b) == 2
+    assert _main("trace", "inspect", in_state.b) == 0
     assert _main("trace", "replay", in_state.b) == 0
+    assert _main("eval", "compare", in_state.a, in_state.b) == 0
+
+
+def test_ract_run_prints_its_run_id_and_the_inspect_command(in_state: Runs) -> None:
+    """Each run's stderr names it and how to inspect it; that id finds its trace."""
+    import re
+
+    text = "\n".join(in_state.session.lines)
+    ids = re.findall(r"^run id: (\S+)$", text, re.M)
+    assert len(ids) == 2, text[-2000:]
+    for shown in ids:
+        assert f"inspect it: ract trace inspect {shown}" in text
+        assert _main("trace", "inspect", shown) == 0
 
 
 def test_the_kept_body_is_the_whole_request_with_the_projects_file(
@@ -241,7 +283,7 @@ def test_the_kept_body_is_the_whole_request_with_the_projects_file(
     import json
 
     texts = []
-    for body in (runs.state / "prompts" / runs.b).glob("*.json"):
+    for body in _bodies(runs):
         record = json.loads(body.read_text(encoding="utf-8"))
         texts.append(record["body"])
     joined = "\n".join(texts)
@@ -377,29 +419,34 @@ _COVERAGE_CONFIG = (
 )
 
 
-def test_the_coverage_gate_runs_its_command_without_allow_commands_and_offline(
+def test_the_coverage_gate_runs_only_with_allow_commands_and_the_network_on(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """At this version: --allow-commands and the network switch leave it running.
-
-    Only sandbox.strict stops it (tests/test_v7_r08_sandbox_strict.py).
-    """
+    """Like a command gate: --allow-commands, and the network switch off."""
     from ract.ship_check import run_check
     from ract.ship_gates import GATES
     from ract.ship_manifest import load_manifest
 
     root = _ship_project(tmp_path, _COVERAGE_MANIFEST, _COVERAGE_CONFIG)
-    monkeypatch.setenv("RACT_NO_NETWORK", "1")
     manifest = load_manifest(root, frozenset(GATES))
     result = run_check(root, manifest, allow_commands=False)
+    assert [r.word for r in result.results] == ["not_run"]
+    assert not (root / "ran.txt").exists()
+    monkeypatch.setenv("RACT_NO_NETWORK", "1")
+    result = run_check(root, manifest, allow_commands=True)
+    assert [r.word for r in result.results] == ["not_run"]
+    assert not (root / "ran.txt").exists()
+    monkeypatch.delenv("RACT_NO_NETWORK")
+    result = run_check(root, manifest, allow_commands=True)
     assert [r.word for r in result.results] == ["pass"]
     assert (root / "ran.txt").is_file()
 
 
-def test_ship_report_json_with_out_writes_no_copy_at_this_version(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_ship_report_json_with_out_writes_the_copy_and_says_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     import io
+    import json
 
     from ract.ship_cli import ship_command
 
@@ -410,15 +457,15 @@ def test_ship_report_json_with_out_writes_no_copy_at_this_version(
     )
     monkeypatch.chdir(root)
     copy = tmp_path / "copy.json"
+    printed = io.StringIO()
     code = ship_command(
-        ["report", "--trust-project", "--json", "--out", str(copy)], out=io.StringIO()
+        ["report", "--trust-project", "--json", "--out", str(copy)], out=printed
     )
     assert code == 0
-    assert not copy.exists()
-    code = ship_command(
-        ["report", "--trust-project", "--out", str(copy)], out=io.StringIO()
-    )
-    assert code == 0 and copy.is_file()
+    assert copy.is_file()
+    # The document printed is the report alone; the note goes to stderr.
+    assert json.loads(printed.getvalue())["schema"] == "ract.ship/1"
+    assert str(copy) in capsys.readouterr().err
 
 
 def test_the_ship_capture_never_holds_the_planted_value() -> None:

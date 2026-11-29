@@ -1,8 +1,10 @@
 # Captured: the ship commands on one project; fake server, no real model; COLUMNS=60, piped.
 # Driver: python tests/docs/walkthrough_captures.py --write
 # Generic: the temporary folder is <tmp>, and a path of it the screen
-# wrapped is joined on one line first. Run ids are a... and b..., the
-# repository digest c..., kept body names d... and e...; commit hashes,
+# wrapped is joined on one line first. Run ids are a... and b... (their
+# session names run-20260101T000000Z-aaaaaa and -bbbbbb), the
+# repository digest c..., kept body names d... and e..., kept reply
+# names p... and q...; commit hashes,
 # report, manifest, request and prefix digests are x...; token counts
 # and byte counts that vary by run are n.
 # ract.ship.yaml
@@ -83,7 +85,7 @@ phase secrets
 phase test
   tests        not_run
     the network is off (--no-network), so
-    the command gate does not run
+    this gate's command does not run
 
 result: fail (exit 1)
 [exit 1]
@@ -140,7 +142,8 @@ not run: the report has a blocking failure
 [exit 2]
 
 $ ract ship verify
-the report shows a blocking gate that did not pass: secrets; the checks must pass before the report can hold
+the report shows a blocking gate that did not pass: secrets;
+the checks must pass before the report can hold
 [exit 1]
 
 # src/settings.py removed and the change committed
@@ -209,9 +212,10 @@ phase secrets
 phase test
   tests        not_run
     the network is off (--no-network), so
-    the command gate does not run
-  coverage     pass
-    coverage command passed
+    this gate's command does not run
+  coverage     not_run
+    the network is off (--no-network), so
+    this gate's command does not run
 
 result: fail (exit 1)
 [exit 1]
@@ -231,8 +235,10 @@ phase test
   tests        not_run
     the gate 'tests' runs the project's own
     command; pass --allow-commands to run it
-  coverage     pass
-    coverage command passed
+  coverage     not_run
+    the gate 'coverage' runs the project's
+    own command; pass --allow-commands to
+    run it
 
 result: fail (exit 1)
 [exit 1]

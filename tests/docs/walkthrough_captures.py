@@ -36,8 +36,10 @@ TWO_RUNS = "walkthrough_two_runs"
 # What is made generic, in the words of each capture's header.
 GENERIC = (
     "# Generic: the temporary folder is <tmp>, and a path of it the screen",
-    "# wrapped is joined on one line first. Run ids are a... and b..., the",
-    "# repository digest c..., kept body names d... and e...; commit hashes,",
+    "# wrapped is joined on one line first. Run ids are a... and b... (their",
+    "# session names run-20260101T000000Z-aaaaaa and -bbbbbb), the",
+    "# repository digest c..., kept body names d... and e..., kept reply",
+    "# names p... and q...; commit hashes,",
     "# report, manifest, request and prefix digests are x...; token counts",
     "# and byte counts that vary by run are n.",
 )
@@ -194,7 +196,15 @@ def normalise(text: str) -> str:
     # Token and byte counts move with the prompt's length (the temporary path).
     text = re.sub(r"\b\d[\d,]* (in|out)\b", r"n \1", text)
     text = re.sub(r"(body: kept, )[\d,]+( bytes)", r"\1n\2", text)
-    return text
+    # The compare table's token and wall-time rows.
+    out, heading = [], ""
+    for line in text.split("\n"):
+        if not line.startswith(" "):
+            heading = line
+        elif heading in ("tokens in", "tokens out", "wall time"):
+            line = re.sub(r"^(  \S+: )[\d,.]+( s)?$", r"\1n\2", line)
+        out.append(line)
+    return "\n".join(out)
 
 
 def _join_wrapped_path(lines: list[str], tmp: str) -> list[str]:
@@ -233,10 +243,19 @@ def _names(session: Session, runs: list[str]) -> dict[str, str]:
     for folder in (session.state / "runs").glob("*"):
         if folder.is_dir():
             names[folder.name] = "c" * 16
-    bodies = sorted((session.state / "prompts").glob("*/*.json"))
-    plan = [b for b in bodies if b"fix add" in b.read_bytes()]
+    kept = sorted((session.state / "prompts").glob("*/*.json"))
+    bodies = [p for p in kept if not p.name.endswith(".reply.json")]
+    replies = [p for p in kept if p.name.endswith(".reply.json")]
     for body in bodies:
-        names[body.stem] = ("d" if body in plan else "e") * 64
+        names[body.stem] = ("d" if b"fix add" in body.read_bytes() else "e") * 64
+    for reply in replies:
+        # The plan's reply holds the plan's steps; the other is step 1's reply.
+        event_id = reply.name[: -len(".reply.json")]
+        names[event_id] = ("p" if b"steps" in reply.read_bytes() else "q") * 32
+    # The session names a run prints (run-<time>-<suffix>), in run order.
+    shown = re.findall(r"^run id: (run-\S+)$", "\n".join(session.lines), re.M)
+    for real, letter in zip(dict.fromkeys(shown), "ab"):
+        names[real] = f"run-20260101T000000Z-{letter * 6}"
     return names
 
 
@@ -299,7 +318,11 @@ def trace_walkthrough(tmp: Path) -> str:
             "the runs folder after ract verify --run and ract trace verify",
         )
         names = _names(s, [a, b])
-        bodies = sorted((s.state / "prompts" / b).glob("*.json"))
+        bodies = sorted(
+            p
+            for p in (s.state / "prompts" / b).glob("*.json")
+            if not p.name.endswith(".reply.json")
+        )
         step_body = _step_request_body(b, bodies)
         s.lines.append(
             "# the kept body of run b...'s step 1 request is the one without"

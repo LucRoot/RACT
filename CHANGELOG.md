@@ -44,8 +44,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 
 - Three documents written from real runs: `docs/TRACE.md`
-  (where a run's trace, kept bodies, verify checkpoint and
-  item key are kept, what each command reads and writes,
+  (where a run's trace, kept bodies and replies, verify
+  checkpoint and item key are kept, how a run names itself
+  when it ends, what each command reads and writes,
   `ract verify --run` and `ract doctor`'s runs report),
   `docs/SHIP.md` (the manifest, what each built-in gate
   checks, the four words, every reason a gate says

@@ -1,8 +1,10 @@
 # Captured: two runs, then inspect, compare and verify; fake server, no real model; COLUMNS=60, piped.
 # Driver: python tests/docs/walkthrough_captures.py --write
 # Generic: the temporary folder is <tmp>, and a path of it the screen
-# wrapped is joined on one line first. Run ids are a... and b..., the
-# repository digest c..., kept body names d... and e...; commit hashes,
+# wrapped is joined on one line first. Run ids are a... and b... (their
+# session names run-20260101T000000Z-aaaaaa and -bbbbbb), the
+# repository digest c..., kept body names d... and e..., kept reply
+# names p... and q...; commit hashes,
 # report, manifest, request and prefix digests are x...; token counts
 # and byte counts that vary by run are n.
 $ ract run "fix add" --yolo
@@ -23,6 +25,9 @@ def sub(a, b):
     return a - b
 
 ▸ quality score: 0.425
+[stderr]
+run id: run-20260101T000000Z-aaaaaa
+inspect it: ract trace inspect run-20260101T000000Z-aaaaaa
 [exit 0]
 
 $ ract run "fix add" --yolo --keep-prompts
@@ -43,6 +48,9 @@ def sub(a, b):
     return a - b
 
 ▸ quality score: 0.425
+[stderr]
+run id: run-20260101T000000Z-bbbbbb
+inspect it: ract trace inspect run-20260101T000000Z-bbbbbb
 [exit 0]
 
 # the trace files under the state folder <tmp>/state/ract
@@ -54,6 +62,8 @@ prompts/
 prompts/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/
 prompts/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd.json
 prompts/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.json
+prompts/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/pppppppppppppppppppppppppppppppp.reply.json
+prompts/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq.reply.json
 runs/
 runs/cccccccccccccccc/
 runs/cccccccccccccccc/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/
@@ -64,13 +74,15 @@ runs/cccccccccccccccc/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/events.jsonl
 $ ract verify --run aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 ract verify
 run: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-trace: valid (10 events; status VALID)
-command records are not part of the signed Rootknot; in this version they are in the user state dir under keys/<repo-digest>/commands.jsonl, which is not signed
+trace: valid (11 events; status VALID)
+command records are not part of the signed Rootknot; in this
+version they are in the user state dir under
+keys/<repo-digest>/commands.jsonl, which is not signed
 [exit 0]
 
 $ ract trace inspect bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 run bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: 1 step, 2 requests
-halt: not recorded (the run has no end event)
+halt: done
 
 steps
   1  completion  done
@@ -94,12 +106,12 @@ gate decisions
   (none recorded)
 
 halt cause
-  not recorded (the run has no end event)
+  done
 [exit 0]
 
 $ ract trace inspect bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb --model-view 1
 run bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: 1 step, 2 requests
-halt: not recorded (the run has no end event)
+halt: done
 
 steps
   1  completion  done
@@ -123,7 +135,7 @@ gate decisions
   (none recorded)
 
 halt cause
-  not recorded (the run has no end event)
+  done
 
 model view: run bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb, step 1,
   request 1 of 1 (completion)
@@ -136,7 +148,7 @@ manifest: 2 message items; check against the kept body: pass
 
 $ ract trace inspect aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --model-view 1
 run aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: 1 step, 2 requests
-halt: not recorded (the run has no end event)
+halt: done
 
 steps
   1  completion  done
@@ -160,7 +172,7 @@ gate decisions
   (none recorded)
 
 halt cause
-  not recorded (the run has no end event)
+  done
 
 model view: run aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, step 1,
   request 1 of 1 (completion)
@@ -185,17 +197,17 @@ requests: completion
   aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: 2
   bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: 2
 tokens in
-  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: 1,267
-  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: 2,148
+  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: n
+  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: n
 tokens out
-  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: 68
-  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: 68
+  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: n
+  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: n
 gate denials
   aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: 0
   bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: 0
 halt cause
-  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: not finished
-  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: not finished
+  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: done
+  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: done
 step verdicts
   aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: done
   bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: done
@@ -203,23 +215,13 @@ verification
   aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: verified
   bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: verified
 wall time
-  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: not recorded
-  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: not recorded
-
-notes
-  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: not finished (no end
-    event). A trace cut short by whole lines reads the same
-    way; ract trace anchor, then ract trace verify --anchor,
-    catch a cut.
-  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: not finished (no end
-    event). A trace cut short by whole lines reads the same
-    way; ract trace anchor, then ract trace verify --anchor,
-    catch a cut.
+  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: n s
+  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: n s
 
 replay checklist
-  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: pass (0 fail, 5
+  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: pass (0 fail, 4
     unavailable)
-  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: pass (0 fail, 4
+  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: pass (0 fail, 3
     unavailable)
 
 result: both runs pass the checklist (exit 0)
@@ -228,7 +230,7 @@ result: both runs pass the checklist (exit 0)
 $ ract trace verify bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 [ract trace verify] bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
   status: VALID
-  events verified: 10
+  events verified: 11
   reason: chain intact
   pass        hash chain
   unavailable Rootknot receipts: 1 receipt is recorded as
@@ -238,8 +240,7 @@ $ ract trace verify bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
               run
   unavailable gate decision before every tool execution: no
               tool was run in this run
-  unavailable termination cause: older log or run not
-              finished: no end event
+  pass        termination cause: done
 [exit 0]
 
 # the runs folder after ract verify --run and ract trace verify
@@ -258,7 +259,7 @@ Task: Fix add() in src/calc.py so it adds
 
 $ ract trace inspect bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb --model-view 1
 run bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: 1 step, 2 requests
-halt: not recorded (the run has no end event)
+halt: done
 
 steps
   1  completion  done
@@ -282,7 +283,7 @@ gate decisions
   (none recorded)
 
 halt cause
-  not recorded (the run has no end event)
+  done
 
 model view: run bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb, step 1,
   request 1 of 1 (completion)
@@ -301,9 +302,10 @@ manifest: 2 message items; check against the kept body: fail
 $ ract trace verify bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 [ract trace verify] bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
   status: VALID
-  events verified: 10
+  events verified: 11
   reason: chain intact
-  kept bodies: not verified (request 2 does not match its record)
+  kept bodies: not verified (request 2 does not match its
+    record)
   pass        hash chain
   unavailable Rootknot receipts: 1 receipt is recorded as
               created and none as verified
@@ -313,15 +315,17 @@ $ ract trace verify bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
               run
   unavailable gate decision before every tool execution: no
               tool was run in this run
-  unavailable termination cause: older log or run not
-              finished: no end event
+  pass        termination cause: done
 [exit 1]
 
 $ ract verify --run bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ract verify
 run: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
-trace: valid (10 events; status VALID); kept bodies: request 2 does not match its record
-command records are not part of the signed Rootknot; in this version they are in the user state dir under keys/<repo-digest>/commands.jsonl, which is not signed
+trace: valid (11 events; status VALID); kept bodies: request
+  2 does not match its record
+command records are not part of the signed Rootknot; in this
+version they are in the user state dir under
+keys/<repo-digest>/commands.jsonl, which is not signed
 [exit 1]
 
 $ ract eval compare aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
@@ -335,17 +339,17 @@ requests: completion
   aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: 2
   bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: 2
 tokens in
-  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: 1,267
-  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: 2,148
+  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: n
+  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: n
 tokens out
-  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: 68
-  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: 68
+  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: n
+  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: n
 gate denials
   aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: 0
   bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: 0
 halt cause
-  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: not finished
-  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: not finished
+  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: done
+  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: done
 step verdicts
   aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: done
   bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: done
@@ -353,23 +357,13 @@ verification
   aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: verified
   bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: not verified
 wall time
-  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: not recorded
-  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: not recorded
-
-notes
-  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: not finished (no end
-    event). A trace cut short by whole lines reads the same
-    way; ract trace anchor, then ract trace verify --anchor,
-    catch a cut.
-  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: not finished (no end
-    event). A trace cut short by whole lines reads the same
-    way; ract trace anchor, then ract trace verify --anchor,
-    catch a cut.
+  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: n s
+  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: n s
 
 replay checklist
-  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: pass (0 fail, 5
+  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: pass (0 fail, 4
     unavailable)
-  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: fail (1 fail, 4
+  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: fail (1 fail, 3
     unavailable)
     request digests: fail (request 2
     does not match its record)
