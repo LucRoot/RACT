@@ -10,7 +10,10 @@ name, the arguments, plan mode (``ract.plan_mode.allowed``, V7-R20), the
 tier, the tool's prepare, the tier-2 approval;
 then it records its decision (``policy.decided``), runs the tool, passes
 the text through the outbound scan (S-022), caps it, and labels it as
-untrusted repository content before anything could reach a model.
+untrusted repository content before anything could reach a model. A tool
+labelled ``read_external`` that returns sets the session's external-content
+flag (``ract.external_content``, V7-R09); the tools that act outward ask
+on it themselves.
 
 The read-only slice (B-010a): ``read_file``, ``list_dir``, ``glob``,
 ``grep`` and ``repo_map``, all tier 0. The write tools (B-110 D1,
@@ -143,10 +146,28 @@ class ToolSpec:
     run: Callable[[Path, Any], ToolResult]
     # LR:: G-239 D8: read what a tier-2 question shows (or refuse) before asking.
     prepare: Callable[[Path, Any], None] | None = None
+    # V7-R09: read_private, read_external, write_external
+    # (``ract.external_content``); None means not known, so all three.
+    labels: frozenset[str] | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.tier, CapabilityTier):
             raise ValueError(f"tool {self.name!r} declares no capability tier")
+        if self.labels is not None:
+            from ract.external_content import LABELS, WRITE_EXTERNAL
+
+            if not isinstance(self.labels, frozenset) or not self.labels <= LABELS:
+                raise ValueError(
+                    f"tool {self.name!r} declares a label that is not one of "
+                    f"{', '.join(sorted(LABELS))}"
+                )
+            if (
+                self.tier is CapabilityTier.TIER_0_READ
+                and WRITE_EXTERNAL in self.labels
+            ):
+                raise ValueError(
+                    f"tool {self.name!r} is tier 0 and cannot write outside the workspace"
+                )
         if self.tier is CapabilityTier.TIER_0_READ and self.mutates:
             raise ValueError(f"tool {self.name!r} is tier 0 and cannot mutate")
         if self.result_cap_bytes <= 0:
@@ -415,6 +436,12 @@ def run_tool(
                 ) from None
         _record_decision(name, args, tier, "allow", layer, rule, reason)
         result = spec.run(Path(root), args)
+        from ract import external_content  # V7-R09
+
+        if external_content.READ_EXTERNAL in external_content.spec_labels(spec):
+            # What it returned can carry text from another host: the session
+            # holds external content from now on.
+            external_content.note(name, str(result.facts.get("host") or ""))
         if spec.mutates:
             result = ToolResult(
                 text=result.text,

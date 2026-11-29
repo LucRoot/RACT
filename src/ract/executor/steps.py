@@ -2804,7 +2804,9 @@ class Executor:
             self._open_step = None
         return result
 
-    def _ask_for_tool_call(self, step: Step, index: int) -> Rooted[Any] | None:
+    def _ask_for_tool_call(
+        self, step: Step, index: int, *, every_time: bool = False
+    ) -> Rooted[Any] | None:
         """A refusal unless a person approves this MCP tool call now; None to run it.
 
         LR:: The MCP specification asks for a person in the loop on every
@@ -2817,12 +2819,16 @@ class Executor:
         trace with the tool's name and the length of its arguments
         (``hook_system.record_operator_answer``). Nothing the server says about the tool (its
         annotations) is read here or anywhere else; ``--yolo`` is the
-        operator's own approval of every step.
+        operator's own approval of every step, except that with
+        *every_time* (V7-R09: the session holds external content) the call
+        is asked about even after a step approval or ``--yolo``, under the
+        question kind ``external_content``, with the reason shown.
         """
         import shutil  # noqa: PLC0415
 
-        from ract import hook_system  # noqa: PLC0415
+        from ract import external_content, hook_system  # noqa: PLC0415
         from ract.approval_callback import tool_call_lines  # noqa: PLC0415
+        from ract.cell_wrap import wrap_cells  # noqa: PLC0415
         from ract.session_events import screen_text  # noqa: PLC0415
 
         call = step.tool_call or {}
@@ -2830,12 +2836,19 @@ class Executor:
         width = max(shutil.get_terminal_size((80, 24)).columns - 1, 20)
         # The whole call is in the question, wrapped and never cut.
         shown = "\n".join(tool_call_lines(call, width))
+        if every_time:
+            why = external_content.question_line()
+            shown = "\n".join(wrap_cells(why, width)) + "\n" + shown
         arguments = call.get("arguments", {})
-        ask = self.policy_question or hook_system.operator_ask(
-            "mcp_tool_call",
-            tool=name,
-            arguments=arguments if isinstance(arguments, dict) else None,
-        )
+        shown_args = arguments if isinstance(arguments, dict) else None
+        if every_time:
+            ask = self.policy_question or hook_system.operator_ask(
+                "external_content", tool=name, arguments=shown_args
+            )
+        else:
+            ask = self.policy_question or hook_system.operator_ask(
+                "mcp_tool_call", tool=name, arguments=shown_args
+            )
         answer = ask(f"{shown}\nRun this MCP tool call? [y/N] ")
         if answer is True:
             return None
@@ -2847,8 +2860,14 @@ class Executor:
             error=(
                 f"MCP tool call {name} not approved"
                 + (
-                    ": nobody could be asked in this run (run it at a terminal, "
-                    "or pass --yolo to approve every step yourself)"
+                    (
+                        ": nobody could be asked in this run, and the session "
+                        "holds external content, so each call asks a person "
+                        "(a step approval or --yolo does not cover it)"
+                    )
+                    if answer is None and every_time
+                    else ": nobody could be asked in this run (run it at a "
+                    "terminal, or pass --yolo to approve every step yourself)"
                     if answer is None
                     else ""
                 )
@@ -3142,9 +3161,17 @@ class Executor:
                         error="Tool-call step is missing 'name'.",
                         hint="mcp",
                     )
-                if approval_callback is None:
+                from ract import external_content  # noqa: PLC0415
+
+                # V7-R09: an MCP tool carries every label; once the session
+                # holds external content, each call asks, whatever the step
+                # approval (or --yolo) said.
+                every_time = external_content.asks(external_content.UNKNOWN)
+                if approval_callback is None or every_time:
                     # No step approval ran: a person approves this call now.
-                    refused_call = self._ask_for_tool_call(step, index)
+                    refused_call = self._ask_for_tool_call(
+                        step, index, every_time=every_time
+                    )
                     if refused_call is not None:
                         return refused_call
                 # v0.5.1 wiring module_03 (Lens C C-01) migration:

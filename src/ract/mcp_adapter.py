@@ -1540,6 +1540,8 @@ class McpToolRegistry:
         # a malformed, oversized or misaddressed answer denies the call, and
         # the denial is recorded. A tool that answers with isError is not a
         # failure of the server: the model sees that answer.
+        from ract import external_content  # noqa: PLC0415
+
         try:
             result: Any = adapter.call_tool(tool_name, arguments)
         except McpRecordFailed as exc:
@@ -1556,6 +1558,9 @@ class McpToolRegistry:
                 f"MCP server '{server_name}' answers the call.",
                 "mcp_tool_registry.call_tool",
             )
+        # V7-R09: whatever the server answered (a result, an error, a failure
+        # message) is external content; the session holds it from now on.
+        external_content.note("mcp server", server_name)
         if not isinstance(result, Rooted):
             result = _failed(
                 "the MCP server's client gave no result",

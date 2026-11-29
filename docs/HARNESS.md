@@ -180,8 +180,10 @@ Every harness operation returns a `Rooted` result. Common failure modes:
   names the question: `plan`, `step`, `tier2`, `tier3`, `git_init`,
   `review` (once per run, at the first hunk asked), `mcp_tools` (new or
   changed MCP tool definitions), `mcp_tool_call`, `policy_ask`,
-  `model_request_ask`, `allow_once` (after an extension failed) or
-  `resume` (the provider or model changed since the run started).
+  `model_request_ask`, `allow_once` (after an extension failed),
+  `resume` (the provider or model changed since the run started) or
+  `external_content` (an MCP tool call asked because the session holds
+  external content).
   `RACT_STEP` is the step number, 0 before the first step, and
   `RACT_SESSION_ID` is the session id, empty when the run has no session.
   Notify hooks run only in a run that loaded its hooks: not in a headless

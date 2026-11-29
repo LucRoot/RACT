@@ -288,6 +288,14 @@ def console_proposed_reviewer(path: str, before: bytes | None, after: bytes | No
     return review_proposed_file(path, before, after, ask, print, width)
 
 
+def _external_content_line(facts: dict) -> None:
+    """V7-R09: why this question is asked every time, when that is why."""
+    from ract.session_events import safe_text
+
+    if facts.get("external_content"):
+        _print_wrapped(f"  {safe_text(str(facts['external_content']))}")
+
+
 def _tier_3_answer(facts: dict) -> None:
     """The rule, the follows line and the notes, shared by both screens."""
     from ract.session_events import safe_text
@@ -299,6 +307,7 @@ def _tier_3_answer(facts: dict) -> None:
     if facts.get("follows"):
         # B-149: one line, before the notes.
         _print_wrapped(f"  {safe_text(str(facts['follows']))}")
+    _external_content_line(facts)
     for note in facts.get("notes") or []:
         _print_wrapped(f"  note: {safe_text(str(note))}")
 
@@ -336,6 +345,7 @@ def console_tier_3_prompt(facts: dict) -> bool | str:
             fetch, width, session_choice=bool(facts.get("session_choice"))
         ):
             print(line)
+        _external_content_line(facts)
     else:
         return _console_command_tier_3_prompt(facts)
     return _tier_3_read_answer(bool(facts.get("session_choice")))

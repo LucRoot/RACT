@@ -37,6 +37,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ract import turn_context
 from ract.core.threat_model import CapabilityTier
+from ract.external_content import NONE
 from ract.tools import ToolRefused, ToolResult, ToolSpec
 from ract.workspace_path import (
     AGENT_CONFIG_DIRS,
@@ -677,6 +678,9 @@ def repo_map(root: Path, args: RepoMapArgs) -> ToolResult:
     )
 
 
+# V7-R09 labels: none. Every write goes through the one path jail (inside the
+# project, never .git, .ract, secret-shaped files or the state folder), and
+# repo_map reads through the read tools' resolver.
 WRITE_TOOLS: tuple[ToolSpec, ...] = (
     ToolSpec(
         "write_file",
@@ -685,6 +689,7 @@ WRITE_TOOLS: tuple[ToolSpec, ...] = (
         True,
         WRITE_CAP_BYTES,
         write_file,
+        labels=NONE,
     ),
     ToolSpec(
         "edit_file",
@@ -693,6 +698,7 @@ WRITE_TOOLS: tuple[ToolSpec, ...] = (
         True,
         WRITE_CAP_BYTES,
         edit_file,
+        labels=NONE,
     ),
     ToolSpec(
         "delete_file",
@@ -701,6 +707,7 @@ WRITE_TOOLS: tuple[ToolSpec, ...] = (
         True,
         WRITE_CAP_BYTES,
         delete_file,
+        labels=NONE,
     ),
     ToolSpec(
         "move_file",
@@ -709,6 +716,7 @@ WRITE_TOOLS: tuple[ToolSpec, ...] = (
         True,
         WRITE_CAP_BYTES,
         move_file,
+        labels=NONE,
     ),
     ToolSpec(
         "apply_patch",
@@ -717,6 +725,7 @@ WRITE_TOOLS: tuple[ToolSpec, ...] = (
         True,
         WRITE_CAP_BYTES,
         apply_patch,
+        labels=NONE,
     ),
     ToolSpec(
         "repo_map",
@@ -725,5 +734,6 @@ WRITE_TOOLS: tuple[ToolSpec, ...] = (
         False,
         MAP_CAP_BYTES,
         repo_map,
+        labels=NONE,
     ),
 )

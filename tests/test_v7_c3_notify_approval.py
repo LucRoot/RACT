@@ -728,7 +728,10 @@ SITES: dict[str, set[str]] = {
     "approval_callback.py:console_plan_approval": {"plan"},
     "mcp_tool_pins.py:ToolPins._ask_page": {"mcp_tools"},
     "ract_runner.py:_terminal_yes": {"resume"},
-    "executor/steps.py:Executor._ask_for_tool_call": {"mcp_tool_call"},
+    "executor/steps.py:Executor._ask_for_tool_call": {
+        "mcp_tool_call",
+        "external_content",
+    },
     "executor/steps.py:Executor._execute_steps": {"allow_once", "policy_ask"},
     "model_hooks.py:before_request": {"allow_once", "model_request_ask"},
 }
@@ -990,6 +993,7 @@ HEADLESS_DENIAL: dict[str, list[str]] = {
     "model_request_ask": ["hook_system.py:ask_operator"],
     "allow_once": ["hook_system.py:ask_operator"],
     "mcp_tool_call": ["hook_system.py:ask_operator"],
+    "external_content": ["hook_system.py:ask_operator"],
     "mcp_tools": ["mcp_tool_pins.py:ToolPins._ask_page"],
     "resume": ["ract_runner.py:_terminal_yes"],
     "step": ["approval_callback.py:refuse_changes_callback"],

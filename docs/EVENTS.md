@@ -1372,6 +1372,16 @@ rule that decided, or empty), `reason` (string, at most 300 characters),
 `argv_digest` (string, SHA-256 of the command's canonical JSON; the command
 itself is in the command record, not here).
 
+The rule value `external_content` marks a decision on an action
+labelled `write_external` that asked because the session holds external
+content (`src/ract/external_content.py`; see TIER3.md). The tier-3 run
+path writes it on the command's decision, in place of the grant rule's id
+(the reason names that id): `allow` with layer `operator` after a yes,
+`deny` with layer `operator` after a no, `deny` with layer `none` when
+nobody can answer. `web_fetch` writes one more through the tool gate's
+helper (`tool` `web_fetch`, `tier` `T3`, `args_bytes` 0) with the same
+verdicts and layers. No new event kind is added.
+
 The tool gate (`run_tool` in `src/ract/tools/__init__.py`) also writes one
 for each call it decides on, before the tool runs: an allow just before the
 run, or a deny when plan mode refuses the call (V7-R20), a tier-3 call
@@ -1400,11 +1410,12 @@ session, writes one too, through the same helper
 (`hook_system.record_operator_answer`): a policy hook's ask, a
 before-request hook's ask, the allow-once question after an extension
 failed, an MCP tool call asked before it runs (when no step approval
-covered it), and a resume after a provider or model change. Its
+covered it, or, as `external_content`, when the session holds external
+content), and a resume after a provider or model change. Its
 `verdict` is `allow` for `y` or `yes` and `deny` for anything else, a
 closed console or Ctrl-C; `layer` is `operator`; `rule` is the question
-kind (`policy_ask`, `model_request_ask`, `allow_once`, `mcp_tool_call`
-or `resume`); `reason` says which way the person answered; `tier` is
+kind (`policy_ask`, `model_request_ask`, `allow_once`, `mcp_tool_call`,
+`external_content` or `resume`); `reason` says which way the person answered; `tier` is
 `T2`; `tool` is the MCP tool's qualified name, escaped, or empty;
 `args_bytes` is the byte length of the call's arguments' canonical JSON,
 or 0 for a question with no arguments. When the trace cannot take it,
