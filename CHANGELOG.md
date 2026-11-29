@@ -798,10 +798,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   shows a finished run as `not finished`. Each invocation
   has exactly one `run.started`: the compile's, with the
   suite's fields, when the run executes; one with no fields
-  for a plan, a question or a run that stopped before its
-  compile. A resumed run pairs each end with its start, and
+  for a plan or a question (written first), and for a run
+  whose intent compile did not run (written just before its
+  end). A resumed run pairs each end with its start, and
   `ract trace repair` finds a finished run already coherent.
-  Traces written before this still verify.
+  One exception: a session turn started while a turn stopped
+  by a second Ctrl-C is still finishing writes no start or
+  end of its own, and its events go into the stopped turn's
+  trace. Traces written before this still verify.
 - `OtlpExporter` sends only the attributes the file export
   writes, where it used to pass every payload field on as
   recorded, keyed digests and tool arguments included. Its

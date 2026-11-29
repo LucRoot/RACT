@@ -117,9 +117,14 @@ through `run_ract`), so a resumed run, which appends to the same trace,
 pairs each end with its own start. A run that executes compiles its
 intent, and that compile writes the start with the fields below. A plan
 (`--dry-run`) or a question (`--ask`) compiles nothing and writes a start
-with no fields first. A run that stops before its compile writes a start
-with no fields just before its end event. A run inside a `--loop` run
-writes neither its own start nor its own end.
+with no fields first. When the intent compile does not run (signing is
+off, there is no executor, or the run stopped before the compile), the
+start with no fields is written just before the end event. A run inside
+a `--loop` run writes neither its own start nor its own end.
+
+One exception: a session turn started while a turn stopped by a second
+Ctrl-C is still finishing writes no start and no end of its own; its
+events are written into the stopped turn's trace.
 
 Fields:
 
