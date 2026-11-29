@@ -56,3 +56,24 @@ def test_the_instruction_files_paragraph_matches_the_context_the_model_gets(
     ]
     assert "--- docs/AGENTS.md ---" in shown
     assert shown[0] == "--- src/a.py ---"
+
+
+def test_the_git_mode_toggle_is_named_in_the_help_the_flags_table_and_the_error(
+    monkeypatch,
+) -> None:
+    from ract.git_mode import _NOT_ENABLED
+    from tests.docs.flags_table import _help_text
+
+    toggle = "git_mode: true"
+    assert toggle in _NOT_ENABLED
+    for columns in ("80", "60", "40"):
+        monkeypatch.setenv("COLUMNS", columns)
+        text = _help_text(["run"])
+        options = text.split("options:", 1)[1]
+        block = options.split("  --mode {default,documentation,git}", 1)[1]
+        block = block.split("  --session", 1)[0]
+        assert all(len(line) <= int(columns) for line in block.splitlines()), columns
+        assert toggle in _wrapped(block), columns
+    flags = (ROOT / "docs" / "FLAGS.md").read_text(encoding="utf-8")
+    row = next(line for line in flags.splitlines() if line.startswith("| `--mode` |"))
+    assert toggle in row
