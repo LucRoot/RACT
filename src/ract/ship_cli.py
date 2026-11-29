@@ -96,7 +96,8 @@ def ship_command(
         "--allow-commands",
         dest="allow_commands",
         action="store_true",
-        help="run the manifest's command gates (they run the project's own program)",
+        help="run commands the repository chose: command gates, the coverage and "
+        "mutation commands, repository adapters",
     )
     check.add_argument(
         "--allow-network",
@@ -132,7 +133,8 @@ def ship_command(
         "--allow-commands",
         dest="allow_commands",
         action="store_true",
-        help="run the manifest's command gates (they run the project's own program)",
+        help="run commands the repository chose: command gates, the coverage and "
+        "mutation commands, repository adapters",
     )
     report_verb.add_argument(
         "--allow-network",
