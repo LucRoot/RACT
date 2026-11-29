@@ -1,17 +1,17 @@
 # CLI expectations: status of each row
 
-Rows were first checked 2026-11-04 on the tip `06ba7af2` (CI round 7 of 0.6.0). Rows 1, 2 and 14 were re-checked 2026-11-22 on `release/0.7.0`. Rows 1, 2, 11, 12, 14, 16, 17, 18 and 20a to 20e were re-checked 2026-11-29 on `release/0.7.0`; rows 12, 16, 17 and 20a were also run, as each row says. Each row of the 2026-11-03 audit
+Rows were first checked 2026-11-04 on the 0.6.0 tip at its seventh CI round. Rows 1, 2 and 14 were re-checked 2026-11-22 on `release/0.7.0`. Rows 1, 2, 11, 12, 14, 16, 17, 18 and 20a to 20e were re-checked 2026-11-29 on this branch, based on `release/0.7.0`; rows 12, 16, 17 and 20a were also run, as each row says. Each row of the 2026-11-03 audit
 (the CLI expectations audit, which is not in this repository) is given a verdict from the code and the docs on this tip, not from
 memory. A row marked landed names the commit by its message, because the 0.6.0 history was rewritten and
 hashes from before 2026-11-04 are stale.
 
 Verdicts: **landed** (the audit's gap is closed on the tip and the claim was read in the code or docs),
-**open** (the gap remains and a card will fix it), **design** (the operator decides; see V7-X1).
+**open** (the gap remains and a card will fix it), **design** (the operator decides; see the design questions list).
 
 | Row | Expectation (short) | Verdict on the tip | Evidence on the tip | Commit that landed it |
 |---|---|---|---|---|
 | 1 | Approve, allow for this session, deny for a model step | landed | the tier-2 prompt reads `y allows it once, s for this session (this exact path only), N refuses`; the tier-3 prompt reads `y runs it once, s for this session (this exact command only), N refuses` (`src/ract/approval_callback.py`; the session allowance is an exact match, `src/ract/policy/allowlist.py`) | "Session allowance: the prompt says this exact path or command only; /permissions and the session screens checked by four tests" |
-| 2 | Running your own shell command from the prompt | landed for the command and its record; the output question open | `!<command>` is handled before a turn starts (`src/ract/repl.py`); each escape leaves one record through `record_shell_escape` (`src/ract/repl.py`); `/help` lists it; QUICKSTART names it. Whether the output reaches the model is not checked in this pass and stays a design question (V7-X1) | "Shell escape hardening: each shell escape leaves one shell_escape record in the command file" |
+| 2 | Running your own shell command from the prompt | landed for the command and its record; the output question open | `!<command>` is handled before a turn starts (`src/ract/repl.py`); each escape leaves one record through `record_shell_escape` (`src/ract/repl.py`); `/help` lists it; QUICKSTART names it. Whether the output reaches the model is not checked in this pass and stays a design question (the design questions list) | "Shell escape hardening: each shell escape leaves one shell_escape record in the command file" |
 | 3 | Running the tests and feeding a failure back | meets (unchanged) | not re-run in this card | none needed |
 | 4 | Asking a question about the code | meets (unchanged) | not re-run in this card | none needed |
 | 5 | Editing and seeing a diff | meets (unchanged) | not re-run in this card | none needed |
@@ -38,7 +38,7 @@ Verdicts: **landed** (the audit's gap is closed on the tip and the claim was rea
 ## What is still open under this card
 
 1. **Row 16, colour seen by eye.** The pseudo-console probe is recorded (`docs/ux/v07/colour_probe.md`), and a new console host reported colour on and `NO_COLOR` obeyed (row 16); nobody has looked at the colour in a window, and a console with virtual terminal processing off was not tried. The one-shot `-p` answer is plain: confirm that is intended.
-2. **Row 2, the output of `!`.** The command and its record are landed (row 2). Whether the output reaches the model is a design question (V7-X1); the operator decides.
+2. **Row 2, the output of `!`.** The command and its record are landed (row 2). Whether the output reaches the model is a design question (the design questions list); the operator decides.
 3. **Row 12, when the git mode error appears.** The error names the toggle, but a `ract run --mode git` without `git_mode: true` reaches it only after the run has written its files (`src/ract/harness.py`). Refusing before the run starts is a behaviour change, not a string, and is left to a code change.
 4. **Row 14 is landed** (see the table); the physical-console check is not run here.
 
@@ -46,5 +46,5 @@ Verdicts: **landed** (the audit's gap is closed on the tip and the claim was rea
 
 - A "landed" verdict means the claim was read in the code or the docs on the tip. It does not mean a test of the
   behaviour was run for this table, unless the row says it was run.
-- B-179's named colour styles were deliberately removed on the tip (the commit that drops the colour stub says the
+- The named colour styles were deliberately removed on the tip (the commit that drops the colour stub says the
   styles were never adopted); colour on screens therefore rests on NO_COLOR and the plain words only.
