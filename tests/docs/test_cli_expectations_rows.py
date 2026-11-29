@@ -112,6 +112,15 @@ def test_the_troubleshooting_guide_tells_a_timeout_from_a_refusal() -> None:
         )
         assert f"`{shown}`" in section, (name, shown)
 
+    # The doctor probe has its own wait, whatever the provider's timeout is.
+    from ract.providers import capability_probe, openai_provider
+
+    wait = f"{capability_probe.PROBE_TIMEOUT_S:g} s"
+    assert f"`did not answer within {wait}`" in section
+    assert f"`no answer in {wait}`" in section
+    half = openai_provider._LOOPBACK_CONNECT_TIMEOUT
+    assert half == 0.5 and "within half a second" in section
+
 
 def test_the_web_fetch_note_says_what_the_tool_refuses() -> None:
     paragraph = _paragraph(_quickstart(), "Fetching web pages is a tier-3 tool")
@@ -126,6 +135,8 @@ def test_the_web_fetch_note_says_what_the_tool_refuses() -> None:
     code = _wrapped(
         (ROOT / "src" / "ract" / "tools" / "web_tools.py").read_text(encoding="utf-8")
     )
-    # The same refusal, in the tool's own words.
+    # The same refusal, in the tool's own words. The behaviour itself is tested
+    # where the tool runs: test_nobody_to_answer_fetches_nothing in
+    # tests/security/redteam/test_web_fetch.py.
     assert "headless runs and --yolo never fetch" in code
     assert 'parts.scheme != "https"' in code

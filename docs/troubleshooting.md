@@ -29,13 +29,19 @@ The failed request says which of these happened:
 - `nothing is answering at <url> (connection refused)`: a server on this machine
   refused the connection; nothing is listening on that port.
 - `nothing is answering at <url>`: a server on this machine did not take the
-  connection in time. On Windows a refusal is often reported this way, so this
+  connection within half a second. On Windows a refusal is often reported this way, so this
   can be a stopped server or one that is stuck.
 - `<url> did not answer within N s`: no answer came within the provider's
   `timeout` (60 s by default). For a server on this machine it took the
-  connection, so it is running but busy or stuck.
+  connection, so it is running but busy or stuck. A server on another machine
+  may not have taken the connection at all: a firewall that drops packets
+  looks like this.
 - `could not connect to <url>`: a server on another machine could not be reached
   (wrong host name, no route, or refused).
+
+`ract doctor` checks a provider with its own wait of 15 s, whatever `timeout` is
+set to: it says `did not answer within 15 s`, or `no answer in 15 s` for the
+tool calling check.
 
 ## Thermal throttling during long runs
 
