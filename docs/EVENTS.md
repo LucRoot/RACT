@@ -108,9 +108,18 @@ Every kind's payload is a JSON dict; keys with no value are omitted.
 #### `run.started`
 
 Emitted by `IntentCompiler.compile` after the frozen `AcceptanceSuite`
-is built. A single `ract run` (no `--loop`) also emits one with no
-fields at the start of each invocation, so a resumed run, which appends
-to the same trace, pairs each end event with its own start.
+is built.
+
+Every run that is not inside another run writes exactly one
+`run.started` and one end event per invocation: `ract run`, `ract -p`,
+`ract run --json` and each turn of an interactive session (all go
+through `run_ract`), so a resumed run, which appends to the same trace,
+pairs each end with its own start. A run that executes compiles its
+intent, and that compile writes the start with the fields below. A plan
+(`--dry-run`) or a question (`--ask`) compiles nothing and writes a start
+with no fields first. A run that stops before its compile writes a start
+with no fields just before its end event. A run inside a `--loop` run
+writes neither its own start nor its own end.
 
 Fields:
 
@@ -141,8 +150,8 @@ Emitted at run close when the acceptance gate is satisfied.
 Fields: `final_decision` (string), `duration_ns` (int), `event_count`
 (int).
 
-A single `ract run` (no `--loop`) that finished emits it at the end of
-the run with `final_decision` and `reason` both `done`, `duration_ns`
+A run that is not inside another run (see `run.started`) emits it at
+the end when it finished, with `final_decision` and `reason` both `done`, `duration_ns`
 and `event_count` (the events before it). The loop's T8 and T9 halts
 emit it with their `reason`.
 
@@ -153,12 +162,14 @@ Emitted at run close when the loop halts before the gate is satisfied.
 Fields: `termination_cause` (string; one of `TerminationCause` names),
 `reason` (string), `duration_ns` (int).
 
-A single `ract run` that did not finish emits it at the end of the run
-with `termination_cause` and `reason` both the outcome word a session
+A run that is not inside another run and did not finish emits it at the
+end with `termination_cause` and `reason` both the outcome word a session
 turn gives: `refused`, `budget`, `interrupted` or `failed`. The error
 text is not recorded. A run stopped at once by a second Ctrl-C may end
-before this is written; `ract trace repair --apply` then closes its
-`run.started`. A run inside a `--loop` run writes neither.
+before this is written; `ract run` then prints the `ract trace repair
+<run_id> --apply` command, which closes the run's open `run.started`
+(a plan or a question has one from its first event; a run that executes
+has one once its intent is compiled).
 
 ### Step transactions (module_02)
 

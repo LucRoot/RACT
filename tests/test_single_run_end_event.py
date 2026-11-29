@@ -160,6 +160,98 @@ def test_a_resumed_run_keeps_one_end_per_invocation_and_passes_the_checklist(
     assert load_run(trace).halt_cause == last.get("termination_cause", last["reason"])
 
 
+def _repair_says_coherent(ws: Path, trace: Path) -> None:
+    import os
+    import subprocess
+    import sys
+
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1] / "src")
+    done = subprocess.run(
+        [sys.executable, "-m", "ract.cli", "trace", "repair", str(trace)],
+        cwd=ws,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=120,
+    )
+    assert "already coherent: True" in done.stdout, done.stdout + done.stderr
+
+
+def _starts(trace: Path) -> list:
+    return [e for e in EventReader.read_all_events(trace) if e.kind == "run.started"]
+
+
+def test_a_run_that_executes_has_one_start_with_the_suite_and_one_end(
+    tmp_path: Path, fake_model_server
+) -> None:  # noqa: ANN001
+    from tests.test_session_turn import _repo
+
+    server = fake_model_server("baseline_j4_today")
+    ws = _repo(tmp_path, server.base_url)
+    ract_runner.run_ract(ws / "ract.yaml", "fix add", yolo=True)
+    trace = _trace(ws)
+    [start] = _starts(trace)
+    assert "suite_digest" in start.payload  # the compile's start, with its fields
+    assert len(_ends(trace)) == 1
+    _repair_says_coherent(ws, trace)
+
+
+def test_a_resumed_executing_run_has_one_start_and_one_end_per_invocation(
+    tmp_path: Path, fake_model_server
+) -> None:  # noqa: ANN001
+    from tests.test_session_turn import _repo
+
+    server = fake_model_server("baseline_j4_today")
+    ws = _repo(tmp_path, server.base_url)
+    name = "run-20261107T100000Z-def456"
+    ract_runner.run_ract(ws / "ract.yaml", "fix add", yolo=True, run_id=name)
+    ract_runner.run_ract(
+        ws / "ract.yaml", "fix add", yolo=True, run_id=name, resume=True
+    )
+    trace = _trace(ws)
+    assert len(_starts(trace)) == 2 and len(_ends(trace)) == 2
+    _repair_says_coherent(ws, trace)
+
+
+def test_a_session_turn_writes_one_start_and_one_end(
+    tmp_path: Path, fake_model_server
+) -> None:  # noqa: ANN001
+    """Session turns (the interactive session and ract -p) go through run_ract."""
+    import threading
+
+    from ract.session_events import EventStream
+    from ract.session_turn import TurnRequest, run_turn
+    from tests.test_session_turn import _repo
+
+    server = fake_model_server("baseline_j4_today")
+    ws = _repo(tmp_path, server.base_url)
+    request = TurnRequest(
+        config=ws / "ract.yaml",
+        intent="fix add in src/calc.py",
+        session_id="s-ends",
+        resume=False,
+        auto=False,
+    )
+    run_turn(EventStream(session="s-ends"), request, turn=1, cancel=threading.Event())
+    trace = _trace(ws)
+    assert len(_starts(trace)) == 1 and len(_ends(trace)) == 1
+    _repair_says_coherent(ws, trace)
+
+
+def test_a_dry_run_has_its_start_first(tmp_path: Path, fake_model_server) -> None:  # noqa: ANN001
+    from tests.test_session_turn import _repo
+
+    server = fake_model_server("baseline_j4_today")
+    ws = _repo(tmp_path, server.base_url)
+    ract_runner.run_ract(ws / "ract.yaml", "fix add", dry_run=True)
+    events = EventReader.read_all_events(_trace(ws))
+    assert events[0].kind == "run.started" and events[0].payload == {}
+    assert [e.kind for e in events].count("run.started") == 1
+
+
 def test_an_old_trace_with_no_end_event_still_verifies(tmp_path: Path) -> None:
     from ract.trace.inspect import load_run
 

@@ -733,20 +733,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   bodies lines, and `ract ship verify` folds its blocking
   gate message, so each fits 80, 60 and 40 columns; nothing
   is cut. The gate ids in that message are shown cleaned.
-- `ract run` ends, finished or not, with two plain lines on
-  stderr naming its run id and the `ract trace inspect`
-  command that reads it, folded to 80, 60 or 40 columns.
+- `ract run` ends, finished, failed or raised, with two
+  plain lines on stderr naming its run id and the `ract
+  trace inspect` command that reads it, folded to 80, 60 or
+  40 columns, when the run opened its trace; after a second
+  Ctrl-C a third line names `ract trace repair <id> --apply`.
   `ract run --json` keeps stdout for its one JSON document
   (it has no field for the trace) and prints the same lines
   on stderr with the trace's id.
-- A single `ract run` (no `--loop`) now ends its trace with
-  one end event: `run.completed` with `reason: done` when it
-  finished, or `run.aborted` with the outcome word
-  (`refused`, `budget`, `interrupted`, `failed`) as its
-  cause, so `ract trace inspect` shows the halt and `ract
-  eval compare` no longer shows a finished run as `not
-  finished`. Each invocation also opens a `run.started` with
-  no fields, so a resumed run pairs each end with its start.
+- Every run that is not inside another run (`ract run`,
+  `ract -p`, `ract run --json` and each interactive session
+  turn) now ends its trace with one end event:
+  `run.completed` with `reason: done` when it finished, or
+  `run.aborted` with the outcome word (`refused`, `budget`,
+  `interrupted`, `failed`) as its cause, so `ract trace
+  inspect` shows the halt and `ract eval compare` no longer
+  shows a finished run as `not finished`. Each invocation
+  has exactly one `run.started`: the compile's, with the
+  suite's fields, when the run executes; one with no fields
+  for a plan, a question or a run that stopped before its
+  compile. A resumed run pairs each end with its start, and
+  `ract trace repair` finds a finished run already coherent.
   Traces written before this still verify.
 - `OtlpExporter` sends only the attributes the file export
   writes, where it used to pass every payload field on as
