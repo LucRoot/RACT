@@ -1730,7 +1730,43 @@ def sandbox_report(system: str | None = None) -> dict[str, Any]:
     status = sandbox_status(system)
     backend, why = enforcing_backend(system=status.platform)
     confined = backend is not None
+    from ract.policy.layers import load_user_rules
+
+    # V7-R08: the strict setting and what it does on this machine.
+    user = load_user_rules()
+    if user.refusal:
+        strict = "unreadable"
+        strict_effect = "your user configuration cannot be used; tier 3 is refused"
+    elif not user.sandbox_strict:
+        strict = "off"
+        strict_effect = "a command that cannot run confined runs unconfined"
+    elif confined:
+        strict = "on"
+        strict_effect = (
+            f"tier-3 commands run only inside {status.backend}; a command it "
+            "refuses is never run outside it"
+        )
+    else:
+        strict = "on"
+        strict_effect = "no enforcing backend here, so every tier-3 command is refused"
+    if strict == "on":
+        strict_effect += (
+            "; the loop's tests and lint, mutation and coverage runs, ship "
+            "command, coverage, mutation and adapter gates and the self-test "
+            "do not run; hooks, MCP servers, the provider command and "
+            "language servers are trust items and still run unconfined"
+        )
     return {
+        "strict": strict,
+        "strict_effect": strict_effect,
+        "route": _platform_route(status.platform, confined),
+        "commands_network": (
+            f"network off for tier-3 commands is enforced by {status.backend} "
+            "unless the rule allows it"
+            if confined
+            else "network off for tier-3 commands is asked of the command "
+            "through its proxy settings, not enforced"
+        ),
         "platform": status.platform,
         "backend": status.backend,
         "backend_binary_found": status.backend_binary is not None,
@@ -1758,6 +1794,41 @@ def sandbox_report(system: str | None = None) -> dict[str, Any]:
     }
 
 
+def _platform_route(system: str, confined: bool) -> str:
+    """What this platform enforces, in one sentence, and the real route (V7-R08)."""
+    if confined:
+        return (
+            "this machine confines tier-3 commands: bubblewrap passed its "
+            "self-test; hooks, MCP servers and process limits are not confined"
+        )
+    if system == "Windows":
+        return (
+            "native Windows is the weakest platform: nothing confines a "
+            "command RACT starts; the real route is RACT inside WSL2 with "
+            "bubblewrap, or inside a container that bounds everything it starts"
+        )
+    if system == "Darwin":
+        return (
+            "macOS: the sandbox profile is rendered, not run, so nothing "
+            "confines a command; the real route is a Linux machine, WSL2 or a "
+            "container"
+        )
+    return (
+        "nothing confines a command on this machine: the bubblewrap self-test "
+        "did not pass; install bubblewrap and run ract doctor --sandbox"
+    )
+
+
+def _sandbox_lines(report: dict[str, Any]) -> list[str]:
+    """The per-platform lines ``--extensions`` and ``--egress`` end with."""
+    return [
+        f"sandbox on {report['platform']}: tier-3 commands: {report['tier3_commands']}",
+        report["route"],
+        report["commands_network"],
+        f"strict: {report['strict']}: {report['strict_effect']}",
+    ]
+
+
 def _doctor_sandbox(*, json_output: bool) -> int:
     """`ract doctor --sandbox`: per machine, what confines a command (B-025)."""
     report = sandbox_report()
@@ -1777,6 +1848,17 @@ def _doctor_sandbox(*, json_output: bool) -> int:
     for item in report["not_enforced"]:
         print(f"  not enforced: {item}")
     print(f"grant: {report['grant']}")
+    import shutil
+
+    width = max(40, min(80, shutil.get_terminal_size((80, 24)).columns))
+    lines = _wrapped(
+        safe_text(f"strict: {report['strict']}: {report['strict_effect']}"),
+        width - 2,
+        indent="",
+    )
+    print(lines[0])
+    for line in lines[1:]:
+        print("  " + line)
     print("Windows: see docs/SECURITY.md, 'Commands on Windows'.")
     return 0
 
@@ -1796,10 +1878,20 @@ def _doctor_extensions(config: Path, *, json_output: bool) -> int:
 
     root = Path(config).resolve().parent
     states = extension_states(root, config_path=Path(config).resolve())
+    # V7-R08: per platform, what this machine enforces.
+    sandbox = sandbox_report()
     if json_output:
-        print(json.dumps({"extensions": states}, indent=2))
+        print(json.dumps({"extensions": states, "sandbox": sandbox}, indent=2))
         return 0
     width = max(40, min(80, shutil.get_terminal_size((80, 24)).columns))
+
+    def platform_lines() -> None:
+        for text in _sandbox_lines(sandbox):
+            lines = _wrapped(safe_text(text), width - 2, indent="")
+            print(lines[0])
+            for line in lines[1:]:
+                print("  " + line)
+
     if not states:
         for line in _wrapped(
             "no repository extensions found (no hooks, no MCP servers)",
@@ -1807,6 +1899,7 @@ def _doctor_extensions(config: Path, *, json_output: bool) -> int:
             indent="  ",
         ):
             print(line)
+        platform_lines()
         return 0
     for item in states:
         name = safe_text(item["name"])
@@ -1832,6 +1925,7 @@ def _doctor_extensions(config: Path, *, json_output: bool) -> int:
         indent="",
     ):
         print(line)
+    platform_lines()
     return 0
 
 
@@ -1916,12 +2010,15 @@ def _doctor_egress(*, json_output: bool) -> int:
         # G-198: which value turned it on (the variable is not secret).
         value = os.environ.get(egress_ledger.NO_NETWORK_ENV, "").strip()
         network = f"loopback only ({source}={safe_text(value)[:40]})"
+    # V7-R08: per platform, what keeps a command's traffic in.
+    sandbox = sandbox_report()
     if json_output:
         print(
             json.dumps(
                 {
                     "ledger": str(path),
                     "network": network,
+                    "sandbox": sandbox,
                     "since": start,
                     "summary": egress_ledger.summary(records),
                     "exempt": [
@@ -1941,6 +2038,17 @@ def _doctor_egress(*, json_output: bool) -> int:
     console.print("Sent without a secret scan because they carry no content:")
     for site, why in egress_ledger.EXEMPT:
         console.print(f"  {site}: {why}")
+    # Folded here so no line ends in a space (the console's own wrap pads).
+    width = max(40, min(80, console.console.width))
+    for text in _sandbox_lines(sandbox):
+        lines = _wrapped(safe_text(text), width - 2, indent="")
+        for i, line in enumerate(lines):
+            console.print(
+                ("  " if i else "") + line,
+                markup=False,
+                highlight=False,
+                soft_wrap=True,
+            )
     console.print("Every site and its checks: docs/EGRESS.md")
     return 0
 
@@ -5898,9 +6006,15 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.self_test:
+        from ract.security.command_sandbox import StrictRefused
+
         print("[ract] running self-test suite")
         benchmark = SelfTestBenchmarkMode()
-        test_result = benchmark.run_tests(python_executable=sys.executable)
+        try:
+            test_result = benchmark.run_tests(python_executable=sys.executable)
+        except StrictRefused as exc:
+            print(f"[ract] refused: {safe_text(str(exc))}", file=sys.stderr)
+            return 1
         test_report = benchmark.report()
         print(test_report.summary)
         return 0 if test_result.returncode == 0 else 1

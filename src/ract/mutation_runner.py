@@ -216,6 +216,19 @@ def run_mutation_tests(
     per-file mutation floors in the harness.
     """
     project_dir = Path(project_dir)
+    # V7-R08: this run has no sandboxed path; under strict it never runs.
+    from ract.security.command_sandbox import strict_refusal
+
+    strict_why, strict_hint = strict_refusal(unconfined="the mutation test run")
+    if strict_why:
+        return Rooted(
+            value=None,
+            assumption="The mutation runner may run here.",
+            confidence=0.0,
+            provenance=["mutation_runner.run_mutation_tests", "sandbox.strict"],
+            error=strict_why,
+            hint=strict_hint,
+        )
     script = Path(script_path) if script_path else _default_script_path(project_dir)
     if not script.is_file():
         return Rooted(

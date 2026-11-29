@@ -38,7 +38,12 @@ from pydantic import BaseModel, ConfigDict, Field
 from ract import turn_context
 from ract.core.threat_model import CapabilityTier
 from ract.tools import ToolRefused, ToolResult, ToolSpec
-from ract.workspace_path import require_workspace_path, WorkspacePathRefused
+from ract.workspace_path import (
+    AGENT_CONFIG_DIRS,
+    INSTRUCTION_FILES,
+    require_workspace_path,
+    WorkspacePathRefused,
+)
 
 WRITE_CAP_BYTES = 16 * 1024
 MAP_CAP_BYTES = 64 * 1024
@@ -46,12 +51,11 @@ MAX_FILE_BYTES = 2 * 1024 * 1024
 MAP_MAX_FILES = 2000
 _BOM = b"\xef\xbb\xbf"
 
-# D3: refused for every tool, at any depth. A fixed list, never narrowed.
-AGENT_CONFIG_DIRS = frozenset(
-    {".agents", ".claude", ".cursor", ".codex", ".continue", ".windsurf", ".aider"}
-)
-# D3: RACT control files (ract.yaml itself stays refused by the path resolver).
-GUIDANCE_FILES = frozenset({"ract.md", "agents.md", "claude.md"})
+# D3: AGENT_CONFIG_DIRS (refused for every tool, at any depth) and the
+# instruction files live in the path jail (``workspace_path``), so every
+# write route has them. RACT control files (ract.yaml itself stays refused
+# by the path resolver):
+GUIDANCE_FILES = INSTRUCTION_FILES
 # D3: files some program acts on by itself.
 EXECUTABLE_CONFIG_GLOBS = (
     ".github/*",
@@ -154,17 +158,40 @@ class RepoMapArgs(_Args):
 # ------------------------------------------------------------------ tiers
 
 
-def _prompts_dir(root: Path) -> str:
-    """The configured ``prompts_dir`` (relative, posix), or "prompts"."""
-    import yaml
+_prompts_seen: dict[str, tuple[str, str]] = {}
 
+
+def _prompts_dir(root: Path) -> str:
+    """The configured ``prompts_dir`` (relative, posix), or "prompts".
+
+    ``ract.yaml`` is read capped (``untrusted_file``) and parsed in a bounded
+    child process; the answer is kept by the SHA-256 of its bytes, so an
+    unchanged file is parsed once. A missing, refused or broken file gives
+    "prompts"; it is reported where the config is loaded.
+    """
+    from ract import untrusted_file
+    from ract.bounded_parse import Unparsed, parse
+    from ract.trust import MAX_CONFIG_BYTES
+
+    path = Path(root) / "ract.yaml"
     try:
-        data = yaml.safe_load((root / "ract.yaml").read_text(encoding="utf-8")) or {}
-        value = data.get("prompts_dir") if isinstance(data, dict) else None
-    except (OSError, UnicodeDecodeError, yaml.YAMLError):
-        value = None  # a missing or broken ract.yaml is reported where it is loaded
-    text = str(value or "prompts").replace("\\", "/").strip("/")
-    return text or "prompts"
+        raw = untrusted_file.read_untrusted(path, max_bytes=MAX_CONFIG_BYTES)
+    except untrusted_file.UntrustedFileRefused:
+        raw = None  # refused here as where the config is loaded
+    if raw is None:
+        return "prompts"
+    digest = hashlib.sha256(raw).hexdigest()
+    seen = _prompts_seen.get(str(path))
+    if seen is not None and seen[0] == digest:
+        return seen[1]
+    try:
+        data = parse("yaml-config", raw.decode("utf-8", "replace")) or {}
+    except Unparsed:
+        data = {}  # a broken ract.yaml is reported where it is loaded
+    value = data.get("prompts_dir") if isinstance(data, dict) else None
+    text = str(value or "prompts").replace("\\", "/").strip("/") or "prompts"
+    _prompts_seen[str(path)] = (digest, text)
+    return text
 
 
 def _in_venv(root: Path, rel: str) -> bool:

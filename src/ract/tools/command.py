@@ -730,6 +730,19 @@ def run_command(
     the rule are ceilings; *timeout_s* and *max_output_bytes* only lower them.
     With *count_tests* the record keeps the test counts from the output.
     """
+    # V7-R08: with sandbox.strict on, nothing runs unless it runs confined.
+    from ract.security.command_sandbox import strict_refusal
+
+    strict_why, strict_hint = strict_refusal(runner)
+    if strict_why:
+        return Rooted(
+            value=None,
+            assumption="the command runs inside an enforcing sandbox",
+            confidence=0.0,
+            provenance=["tools.command", "sandbox.strict"],
+            error=strict_why,
+            hint=strict_hint,
+        )
     runner = runner or default_runner(rule)
     worktree = Path(worktree)
     cwd = worktree

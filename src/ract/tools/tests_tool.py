@@ -363,6 +363,20 @@ def run_under_rule(
 
         backend, _why = enforcing_backend()
         confined = getattr(backend, "name", None)
+    # V7-R08: under sandbox.strict a command that cannot run confined is
+    # refused before anyone is asked about it.
+    from ract.security.command_sandbox import strict_refusal
+
+    strict_why, strict_hint = strict_refusal(ctx.runner)
+    if strict_why:
+        _record_decision(
+            "deny",
+            "user",
+            "sandbox.strict",
+            "the sandbox cannot start here",
+            match.argv,
+        )
+        raise ToolDenied(strict_why, strict_hint)
     facts = {
         "argv": list(match.argv),
         "executable": match.executable,

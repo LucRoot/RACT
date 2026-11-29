@@ -80,6 +80,8 @@ class MilestoneContext:
     project_dir: Path
     verifier: MilestoneVerifier | None = None
     workspace: WorkspaceSnapshot | None = None
+    # V7-R08: why the tests did not run (the strict sandbox setting), or "".
+    tests_refused: str = ""
 
 
 class MilestoneOracle(ProgressOracle):
@@ -228,6 +230,20 @@ class MilestoneOracle(ProgressOracle):
         """Test-based verifier: pytest selector must pass."""
         selector = verifier.config.get("selector", "")
         tr = context.test_returncode
+        if context.tests_refused:
+            return Rooted(
+                value=ProgressVerdict(
+                    verdict="retry",
+                    reason=(
+                        f"Test selector '{selector}' did not run under the strict "
+                        "sandbox setting; the milestone is unverified."
+                    ),
+                    confidence=1.0,
+                ),
+                assumption="Test-based milestones require passing tests.",
+                confidence=1.0,
+                provenance=["milestone_oracle.verify_test", "sandbox.strict"],
+            )
         if tr is not None and tr != 0:
             return Rooted(
                 value=ProgressVerdict(

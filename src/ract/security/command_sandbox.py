@@ -17,6 +17,11 @@ system folders and the executable's own prefix are read-only, ``/tmp`` is
 empty, the network is unshared unless the rule says ``network: true``, and
 the environment is the command's (the same allowlist ``run_command``
 builds) with HOME pointed at ``/tmp``.
+
+With ``sandbox.strict`` on in the user configuration (V7-R08,
+``strict_refusal``) there is no unconfined fallback: a command that cannot
+run inside the enforcing backend is refused and nothing runs, and where no
+enforcing backend exists every tier-3 command is refused.
 """
 
 from __future__ import annotations
@@ -259,14 +264,100 @@ def runner_for(rule: Any, *, run_id: str = "") -> SandboxedRunner | None:
     )
 
 
+STRICT_HINT = (
+    "run RACT inside WSL2 or a Linux machine where the bubblewrap self-test "
+    "passes (ract doctor --sandbox), or set sandbox.strict: false in your "
+    "user configuration"
+)
+
+
+def strict_refusal(
+    runner: Any = None,
+    *,
+    user: Any = None,
+    system: str | None = None,
+    unconfined: str = "",
+) -> tuple[str, str]:
+    """``("", "")`` when a command may run under the strict setting; else (why, hint).
+
+    V7-R08: with ``sandbox.strict`` on in the user configuration a tier-3
+    command runs only inside an enforcing backend whose self-test passed.
+    *runner* is the runner the caller was given; None means the default
+    one (``tools.command.default_runner``). Only the sandboxed runner and
+    the scripted runner (it runs nothing) are taken; any other runner is
+    refused, whatever it says about itself. *unconfined* names a route
+    that has no sandboxed path at all (the loop's test run, mutation and
+    coverage runs, ship command gates): under strict it never runs. A user
+    file that cannot be used is refused here as it is at the tier-3 entry:
+    the setting is never read as off.
+    """
+    if user is None:
+        from ract.policy.layers import load_user_rules
+
+        user = load_user_rules()
+    if user.refusal and unconfined:
+        cause = user.refusal.removesuffix("; tier 3 is refused until it is fixed")
+        return (
+            f"{cause}; strict is taken as on, so {unconfined} did not run",
+            "fix your user configuration",
+        )
+    if user.refusal:
+        return user.refusal, "fix your user configuration to run tier 3"
+    if not user.sandbox_strict:
+        return "", ""
+    if unconfined:
+        return (
+            "sandbox.strict is on in your user configuration and "
+            f"{unconfined} runs outside any sandbox; nothing ran",
+            "set sandbox.strict: false in your user configuration to run it unconfined",
+        )
+    if runner is not None:
+        from ract.tools.command import ScriptedRunner
+
+        if isinstance(runner, (SandboxedRunner, ScriptedRunner)):
+            return "", ""
+        why = "the runner given here does not run commands inside a sandbox"
+    else:
+        if os.environ.get("RACT_FAKE_RUNNER"):
+            return "", ""
+        backend, why = enforcing_backend(system=system)
+        if backend is not None:
+            return "", ""
+    return (
+        "sandbox.strict is on in your user configuration and the sandbox "
+        f"cannot start here ({why}); nothing ran, and nothing runs outside it",
+        STRICT_HINT,
+    )
+
+
+class StrictRefused(RuntimeError):
+    """A route with no sandboxed path was asked to start a process under strict."""
+
+
+def refuse_unconfined(route: str) -> None:
+    """Raise :class:`StrictRefused` when strict stops *route* (V7-R08).
+
+    For the routes that converge on one process starter (the bounded ship
+    runner): the starter calls this first, so no caller can reach the
+    process without the check.
+    """
+    why, _hint = strict_refusal(unconfined=route)
+    if why:
+        raise StrictRefused(why)
+
+
 def _reset_for_tests() -> None:
     _checked.clear()
 
 
 __all__ = [
+    "STRICT_HINT",
     "SYSTEM_READ",
     "SandboxedRunner",
+    "StrictRefused",
     "enforcing_backend",
+    "refuse_unconfined",
     "manifest_for",
     "runner_for",
+    "strict_refusal",
 ]

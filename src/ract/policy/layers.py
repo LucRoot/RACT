@@ -3,8 +3,9 @@
 Rules come from layers in a fixed order, highest first:
 
 1. **user**: ``config.yaml`` in the user config folder (:func:`ract.policy.config_dir`).
-   It holds deny rules for every project, a switch that turns tier 3 off, and a
-   ceiling on the session mode. It can only narrow.
+   It holds deny rules for every project, a switch that turns tier 3 off, a
+   ceiling on the session mode and the strict sandbox setting. It can only
+   narrow.
 2. **project**: the project's signed policy (``.ract/policy.yaml``), the only
    layer that can allow a tier-3 command.
 3. **session**: approvals given in this session, which can only add within
@@ -51,8 +52,24 @@ _USER_KEYS = frozenset(
         "tier3",
         "max_mode",
         "release",
+        "sandbox",
     }
 )
+
+
+def sandbox_setting(entry: Any) -> bool | None:
+    """``sandbox.strict`` from a ``sandbox`` entry (V7-R08).
+
+    True or False; False when the entry or the key is absent; None when the
+    entry is not a mapping of known keys or the value is not a boolean (the
+    caller refuses: a strict value that cannot be read never reads as off).
+    """
+    if entry is None:
+        return False
+    if not isinstance(entry, dict) or set(entry) - {"strict"}:
+        return None
+    value = entry.get("strict", False)
+    return value if isinstance(value, bool) else None
 
 
 def release_setting(entry: Any) -> bool | None:
@@ -91,7 +108,8 @@ def release_requires_approval(config: Path | None = None) -> tuple[bool, str]:
     if raw is None:
         return False, ""
     try:
-        data = parse("yaml", raw.decode("utf-8", "replace"))
+        # A key given twice is refused, as the user layer reads the file.
+        data = parse("yaml-definition", raw.decode("utf-8", "replace"))
     except Unparsed as exc:
         return False, f"{where} could not be parsed ({exc.reason})"
     if data is not None and not isinstance(data, dict):
@@ -119,6 +137,8 @@ class UserRules:
     max_mode: str = "allowlist"
     refusal: str = ""
     source: str = ""
+    # V7-R08: tier-3 commands run only inside an enforcing sandbox.
+    sandbox_strict: bool = False
 
     def allows_tier3(self) -> str:
         """Empty when tier 3 may run under this layer, else the reason it may not."""
@@ -187,6 +207,9 @@ def parse_user_rules(data: Any, source: str = "") -> UserRules:
             deny.append(argv)
     if release_setting(data.get("release")) is None:
         return refused("has a release entry that is not true or false")
+    strict = sandbox_setting(data.get("sandbox"))
+    if strict is None:
+        return refused("has a sandbox entry other than strict: true or false")
     tier3 = data.get("tier3", "enabled")
     if tier3 not in ("enabled", "disabled"):
         return refused("has tier3 set to something other than enabled or disabled")
@@ -198,12 +221,12 @@ def parse_user_rules(data: Any, source: str = "") -> UserRules:
         tier3_off=tier3 == "disabled",
         max_mode=str(max_mode),
         source=source,
+        sandbox_strict=strict,
     )
 
 
 def load_user_rules(config: Path | None = None) -> UserRules:
     """Read the user layer as hostile input; a missing file is an empty layer."""
-    from ract.bounded_parse import Unparsed, parse  # noqa: PLC0415
     from ract.untrusted_file import UntrustedFileRefused, read_untrusted  # noqa: PLC0415
 
     path = user_config_file(config)
@@ -217,8 +240,20 @@ def load_user_rules(config: Path | None = None) -> UserRules:
         )
     if raw is None:
         return UserRules(source=str(path))
+    return _rules_from_bytes(raw, path)
+
+
+def _rules_from_bytes(raw: bytes, path: Path) -> UserRules:
+    """The user layer from the file's bytes, parsed in a bounded child process.
+
+    A key given twice in one mapping is refused (``yaml-definition``): a
+    reader could see one value while the loader used another.
+    """
+    from ract.bounded_parse import Unparsed, parse_with_scalars  # noqa: PLC0415
+
+    text = raw.decode("utf-8", "replace")
     try:
-        data = parse("yaml", raw.decode("utf-8", "replace"))
+        data, scalars = parse_with_scalars("yaml-definition", text)
     except Unparsed as exc:
         print(f"[policy] {path} could not be parsed: {exc.reason}", file=sys.stderr)
         return UserRules(
@@ -226,7 +261,78 @@ def load_user_rules(config: Path | None = None) -> UserRules:
             f"({exc.reason}); tier 3 is refused until it is fixed",
             source=str(path),
         )
-    return parse_user_rules(data, str(path))
+    rules = parse_user_rules(data, str(path))
+    if rules.refusal:
+        return rules
+    problem = strict_node_problem(data, scalars)
+    if problem:
+        return UserRules(
+            refusal=f"your user configuration {path}: {problem}; tier 3 is "
+            "refused until it is fixed",
+            source=str(path),
+        )
+    return rules
+
+
+def strict_node_problem(data: Any, scalars: list[dict[str, Any]]) -> str:
+    """Why the written ``sandbox.strict`` is refused, or "" (V7-R08).
+
+    Read from the composed YAML node, not the converted value: the loader
+    also reads ``yes``, ``on``, ``True`` and ``!!bool true`` as booleans.
+    Only a plain (unquoted, untagged) ``true`` or ``false`` is taken; the
+    key's own quoting does not matter.
+    """
+    sandbox = data.get("sandbox") if isinstance(data, dict) else None
+    if not isinstance(sandbox, dict) or "strict" not in sandbox:
+        return ""
+    for entry in scalars:
+        if entry.get("path") == ["sandbox", "strict"]:
+            if entry.get("style") == "" and entry.get("raw") in ("true", "false"):
+                return ""
+            return f"line {entry.get('line')}: sandbox.strict must be written true or false"
+    return "sandbox.strict must be written true or false"
+
+
+_strict_seen: dict[str, tuple[Any, str]] = {}
+
+
+def strict_writes(config: Path | None = None) -> str:
+    """Why the jail treats this machine as strict, or "" when it does not (V7-R08).
+
+    "on" when ``sandbox.strict`` is true. When the user file exists but
+    cannot be used it is read as strict (never looser), and the answer is
+    why the file cannot be used. The file (at most 64 KiB) is read on each
+    call and the answer is kept by the SHA-256 of its bytes, its size and
+    its modification time, so an unchanged file is not parsed again and any
+    rewrite is seen.
+    """
+    import hashlib  # noqa: PLC0415
+    import os  # noqa: PLC0415
+
+    from ract.untrusted_file import UntrustedFileRefused, read_untrusted  # noqa: PLC0415
+
+    path = user_config_file(config)
+    try:
+        raw = read_untrusted(path, max_bytes=MAX_USER_CONFIG_BYTES)
+        info = os.lstat(path) if raw is not None else None
+    except UntrustedFileRefused as exc:
+        return f"your user configuration {path} is not read ({exc.reason})"
+    except OSError as exc:
+        print(f"[policy] {path} could not be read: {exc}", file=sys.stderr)
+        return f"your user configuration {path} could not be read"
+    if raw is None or info is None:
+        return ""
+    stamp: Any = (hashlib.sha256(raw).hexdigest(), len(raw), info.st_mtime_ns)
+    seen = _strict_seen.get(str(path))
+    if seen is not None and seen[0] == stamp:
+        return seen[1]
+    user = _rules_from_bytes(raw, path)
+    if user.refusal:
+        answer = user.refusal.removesuffix("; tier 3 is refused until it is fixed")
+    else:
+        answer = "on" if user.sandbox_strict else ""
+    _strict_seen[str(path)] = (stamp, answer)
+    return answer
 
 
 def user_deny(user: UserRules, inner: list[str]) -> tuple[str, ...] | None:
@@ -255,6 +361,8 @@ __all__ = [
     "cap_mode",
     "load_user_rules",
     "parse_user_rules",
+    "sandbox_setting",
+    "strict_writes",
     "user_config_file",
     "user_deny",
 ]

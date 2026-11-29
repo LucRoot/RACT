@@ -325,7 +325,13 @@ def run_bounded_bytes(
     import threading
 
     from ract.executor import process_group
+    from ract.security.command_sandbox import refuse_unconfined
     from ract.security.sandbox_env import build_sandbox_env, strip_ract_internal_keys
+
+    # V7-R08: every ship route that starts a process (command gates, the
+    # coverage and mutation gates, adapter gates and their version probes)
+    # comes through here, and none is sandboxed: under strict nothing starts.
+    refuse_unconfined("a command the ship check starts")
 
     scrubbed = build_sandbox_env(process_env=dict(os.environ), allowlist_file=None)
     env, _stripped = strip_ract_internal_keys(dict(scrubbed.env))
@@ -397,7 +403,12 @@ def _command_gate(key: str, label: str):
             return _outcome(
                 "not_run", (), f"no {label} command is configured (set {key}.command)"
             )
-        code, out, err = _run_bounded_command(root, argv)
+        from ract.security.command_sandbox import StrictRefused
+
+        try:
+            code, out, err = _run_bounded_command(root, argv)
+        except StrictRefused as exc:
+            return _outcome("not_run", (), str(exc))
         if code == 0:
             return _outcome("pass", (), f"{label} command passed")
         note = f"{label} command exited {code}: {_clean((err or out).strip()[:200])}"
