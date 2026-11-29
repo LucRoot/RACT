@@ -809,7 +809,8 @@ def test_strict_refuses_the_self_test(
     from ract import cli
 
     assert cli.main(["--self-test"]) == 1
-    err = capsys.readouterr().err
+    # The refusal is folded to the screen; the words are read across lines.
+    err = " ".join(capsys.readouterr().err.split())
     assert "sandbox.strict" in err and "the self-test" in err
     assert strict_no_backend.calls == []
 

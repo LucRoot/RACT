@@ -12,7 +12,7 @@ holds what can be built and tested on this machine now:
   image is already present. Nothing is pulled.
 
 Neither runs a command for a rule yet: the WSL backend needs bubblewrap
-inside WSL (row D4 on the operator's page) and its self-test, and the
+inside WSL and its self-test, and the
 container backend needs an image. Until then such rules are refused at run
 (``tests_tool.run_under_rule``). Every process this module starts goes
 through *run*, so tests use a fake and start no WSL and no Docker.
@@ -32,7 +32,7 @@ Run = Callable[..., Any]
 
 # Why a rule naming each backend does not run in this release (B-028, D-142).
 NOT_WIRED = {
-    "wsl2": "it needs bubblewrap inside WSL and its self-test (the operator's row D4)",
+    "wsl2": "it needs bubblewrap inside WSL and its self-test",
     "container": "it needs the pinned image on this machine and its self-test",
 }
 

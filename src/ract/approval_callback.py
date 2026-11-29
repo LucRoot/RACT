@@ -336,7 +336,7 @@ def _external_content_line(facts: dict) -> None:
     escaped once when they were noted; it is not escaped again here.
     """
     if facts.get("external_content"):
-        _print_wrapped(f"  {facts['external_content']}")
+        _print_wrapped(f"  {facts['external_content']}", "    ")
 
 
 def _tier_3_answer(facts: dict) -> None:
@@ -345,14 +345,15 @@ def _tier_3_answer(facts: dict) -> None:
 
     _print_wrapped(
         f"  rule: {safe_text(str(facts.get('rule') or 'none'))} "
-        f"({safe_text(str(facts.get('why', '')))})"
+        f"({safe_text(str(facts.get('why', '')))})",
+        "    ",
     )
     if facts.get("follows"):
         # B-149: one line, before the notes.
-        _print_wrapped(f"  {safe_text(str(facts['follows']))}")
+        _print_wrapped(f"  {safe_text(str(facts['follows']))}", "    ")
     _external_content_line(facts)
     for note in facts.get("notes") or []:
-        _print_wrapped(f"  note: {safe_text(str(note))}")
+        _print_wrapped(f"  note: {safe_text(str(note))}", "    ")
 
 
 def console_tier_3_prompt(facts: dict) -> bool | str:
@@ -528,9 +529,14 @@ def _plan_steps(plan: Plan) -> list:
     ]
 
 
-def _print_wrapped(text: str) -> None:
-    """Print a console message wrapped to the terminal width (package 2: no line runs past it)."""
-    for line in wrap_cells(text, max(_terminal_width() - 3, 20)):
+def _print_wrapped(text: str, more: str = "") -> None:
+    """Print a console message wrapped to the terminal width (package 2: no line runs past it).
+
+    *more* starts every line after the first, so a wrapped value stays under its label.
+    """
+    for line in wrap_cells(
+        text, max(_terminal_width() - 3, 20), subsequent_indent=more
+    ):
         print(line)
 
 
@@ -591,7 +597,15 @@ def console_plan_approval(plan: Plan, *, profile: str | None = None):
         plan_gate.approval_requested_payload(steps, profile=profile),
     )
 
-    def screen(current: list) -> list[str]:
+    from ract.ui.plan_approval_view import QUESTION
+
+    def screen(current: list) -> tuple[list[str], int]:
+        """The screen's lines and how many of them are the question.
+
+        On a narrow screen the question wraps, and every line of it is shown
+        before the answer is read, not only the last one; both counts come
+        from the one width.
+        """
         shown = [
             replace(
                 step,
@@ -600,9 +614,10 @@ def console_plan_approval(plan: Plan, *, profile: str | None = None):
             )
             for step in current
         ]
-        return screen_lines(shown, max(_terminal_width() - 3, 20))
+        width = max(_terminal_width() - 3, 20)
+        return screen_lines(shown, width), len(wrap_cells(QUESTION, width))
 
-    lines = screen(steps)
+    lines, asked = screen(steps)
     advisory_reviewer.show(
         "plan",
         "\n".join(
@@ -612,7 +627,11 @@ def console_plan_approval(plan: Plan, *, profile: str | None = None):
     )
     edited_n: int | None = None
     while True:
+        # The gate holds heartbeat lines and type-ahead from the first line
+        # of the question on.
         question_gate.open_question()
+        for shown_line in lines[-asked:-1]:
+            print(shown_line)
         try:
             line = _read(f"{lines[-1]} ")
         except EOFError:
@@ -645,8 +664,8 @@ def console_plan_approval(plan: Plan, *, profile: str | None = None):
                     "plan.approval_requested",
                     plan_gate.approval_requested_payload(steps, profile=profile),
                 )
-                lines = screen(steps)
-                for shown_line in lines[:-1]:
+                lines, asked = screen(steps)
+                for shown_line in lines[:-asked]:
                     print(shown_line)
             else:
                 _print_wrapped(error)

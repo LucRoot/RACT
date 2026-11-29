@@ -25,6 +25,7 @@ from pathlib import Path
 
 from ract import diff_render, undo_backup
 from ract.atomic_write import write_atomic
+from ract.cell_wrap import wrap_cells
 from ract.session_events import safe_text
 from ract.workspace_path import WorkspacePathRefused, require_workspace_path
 
@@ -226,7 +227,13 @@ def _answer_hunks(
         if rest is not None:
             answers[hunk.n] = rest
             continue
-        show(f"Hunk {hunk.n} of {len(found)} in {safe_text(path)}:")
+        # A long path wraps under the heading instead of running past the screen.
+        for line in wrap_cells(
+            f"Hunk {hunk.n} of {len(found)} in {safe_text(path)}:",
+            max(width, 20),
+            subsequent_indent="  ",
+        ):
+            show(line)
         for line in diff_render.draw_hunk(
             path, old_lines, new_lines, list(hunk.group), width=width
         ):
@@ -255,7 +262,12 @@ def _answer_hunks(
             if choice == "e":
                 answers[hunk.n] = _typed_lines(ask, show)
                 break
-            show(f"Not understood: {safe_text(answer)!r}. Answer with one of:")
+            for line in wrap_cells(
+                f"Not understood: {safe_text(answer)!r}. Answer with one of:",
+                max(width, 20),
+                subsequent_indent="  ",
+            ):
+                show(line)
             for line in choice_lines(max(width - 3, 20), applied):
                 show(line)
     return answers

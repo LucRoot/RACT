@@ -1845,31 +1845,32 @@ def _doctor_sandbox(*, json_output: bool) -> int:
     if json_output:
         print(json.dumps({"sandbox": report}, indent=2))
         return 0
-    print(f"platform: {report['platform']}")
-    print(
-        f"backend: {report['backend']}"
-        + ("" if report["backend_binary_found"] else " (not found on this machine)")
-    )
-    print(f"tier-3 commands: {report['tier3_commands']}")
-    if report["why_not"]:
-        print(f"  why: {safe_text(report['why_not'])[:300]}")
-    for what, how in report["confines"].items():
-        print(f"  confines {what}: {how}")
-    for item in report["not_enforced"]:
-        print(f"  not enforced: {item}")
-    print(f"grant: {report['grant']}")
     import shutil
 
     width = max(40, min(80, shutil.get_terminal_size((80, 24)).columns))
-    lines = _wrapped(
-        safe_text(f"strict: {report['strict']}: {report['strict_effect']}"),
-        width - 2,
-        indent="",
+
+    def say(text: str, lead: str = "") -> None:
+        # Folded to the screen; a wrapped value goes on two spaces further in.
+        lines = _wrapped(text, width - len(lead) - 2, indent="")
+        print(lead + lines[0])
+        for line in lines[1:]:
+            print(lead + "  " + line)
+
+    say(f"platform: {report['platform']}")
+    say(
+        f"backend: {report['backend']}"
+        + ("" if report["backend_binary_found"] else " (not found on this machine)")
     )
-    print(lines[0])
-    for line in lines[1:]:
-        print("  " + line)
-    print("Windows: see docs/SECURITY.md, 'Commands on Windows'.")
+    say(f"tier-3 commands: {report['tier3_commands']}")
+    if report["why_not"]:
+        say(f"why: {safe_text(report['why_not'])[:300]}", "  ")
+    for what, how in report["confines"].items():
+        say(f"confines {what}: {how}", "  ")
+    for item in report["not_enforced"]:
+        say(f"not enforced: {item}", "  ")
+    say(f"grant: {report['grant']}")
+    say(safe_text(f"strict: {report['strict']}: {report['strict_effect']}"))
+    say("Windows: see docs/SECURITY.md, 'Commands on Windows'.")
     return 0
 
 
@@ -2040,26 +2041,32 @@ def _doctor_egress(*, json_output: bool) -> int:
             )
         )
         return 0
-    console.rule("Egress: the last 7 days")
-    console.print(f"network: {network}")
-    for line in egress_ledger.describe(records):
-        console.print(line)
-    console.print(f"ledger: {path}")
-    console.print("Sent without a secret scan because they carry no content:")
-    for site, why in egress_ledger.EXEMPT:
-        console.print(f"  {site}: {why}")
-    # Folded here so no line ends in a space (the console's own wrap pads).
+    from ract.cell_wrap import wrap_cells
+
+    # Folded here so no line ends in a space (the console's own wrap pads)
+    # and a wrapped value goes on two spaces further in than its label.
     width = max(40, min(80, console.console.width))
+
+    def say(text: str, lead: str = "") -> None:
+        # A line's own leading spaces (a host or purpose under its total) are
+        # kept as its indent; its wrapped lines go on two spaces further in.
+        lead += text[: len(text) - len(text.lstrip(" "))]
+        for line in wrap_cells(
+            text.lstrip(" "), width, initial_indent=lead, subsequent_indent=lead + "  "
+        ):
+            console.print(line.rstrip(), markup=False, highlight=False, soft_wrap=True)
+
+    console.rule("Egress: the last 7 days")
+    say(f"network: {network}")
+    for line in egress_ledger.describe(records):
+        say(line)
+    say(f"ledger: {path}")
+    say("Sent without a secret scan because they carry no content:")
+    for site, why in egress_ledger.EXEMPT:
+        say(f"{site}: {why}", "  ")
     for text in _sandbox_lines(sandbox):
-        lines = _wrapped(safe_text(text), width - 2, indent="")
-        for i, line in enumerate(lines):
-            console.print(
-                ("  " if i else "") + line,
-                markup=False,
-                highlight=False,
-                soft_wrap=True,
-            )
-    console.print("Every site and its checks: docs/EGRESS.md")
+        say(safe_text(text))
+    say("Every site and its checks: docs/EGRESS.md")
     return 0
 
 
@@ -2966,9 +2973,8 @@ def _mutation_command(args: list[str]) -> int:
         wsl_distro=parsed.wsl_distro,
     )
     if not report_rooted.is_ok():
-        print(
-            f"[ract] mutation testing failed: {report_rooted.error}",
-            file=sys.stderr,
+        _print_error_lines(
+            "[ract] mutation testing failed: ", report_rooted.error or ""
         )
         return 1
     report = report_rooted.unwrap()
@@ -6026,7 +6032,8 @@ def main(argv: list[str] | None = None) -> int:
         try:
             test_result = benchmark.run_tests(python_executable=sys.executable)
         except StrictRefused as exc:
-            print(f"[ract] refused: {safe_text(str(exc))}", file=sys.stderr)
+            for line in _fold(f"[ract] refused: {safe_text(str(exc))}"):
+                print(line, file=sys.stderr)
             return 1
         test_report = benchmark.report()
         print(test_report.summary)
@@ -6308,6 +6315,27 @@ def _fold(text: str, width: int | None = None) -> list[str]:
     return wrap_cells(text, max(40, min(80, width)), subsequent_indent="  ")
 
 
+def _print_error_lines(prefix: str, text: str) -> None:
+    """A multi-line error on stderr: each of its lines folded on its own (40 to
+    80 columns), its leading spaces kept, the prefix on the first line only.
+
+    The lines may carry a command's output tails, so each is escaped first.
+    """
+    import shutil
+
+    from ract.cell_wrap import wrap_cells
+
+    width = max(40, min(80, shutil.get_terminal_size((80, 24)).columns))
+    for n, part in enumerate(text.split("\n") or [""]):
+        shown = safe_text(part)
+        lead = shown[: len(shown) - len(shown.lstrip(" "))]
+        body = (prefix if n == 0 else "") + shown.lstrip(" ")
+        for line in wrap_cells(
+            body, width, initial_indent=lead, subsequent_indent=lead + "  "
+        ) or [lead.rstrip()]:
+            print(line.rstrip(), file=sys.stderr)
+
+
 def run_id_lines(run_id: str, width: int | None = None) -> list[str]:
     """The closing lines of a single `ract run`: its run id and the command
     that inspects it, folded to the screen (40 to 80 columns), plain text."""
@@ -6354,7 +6382,7 @@ def _single_run_outcome(
         console.error(NO_TERMINAL_REFUSAL)
         return 3
     if not result.is_ok():
-        console.error(f"failed: {result.error}")
+        console.error_folded(f"failed: {result.error}")
         # One hint table for the session, headless and one-shot runs (B-073).
         from ract.session_turn import hint_for
 
@@ -6367,12 +6395,11 @@ def _single_run_outcome(
         except ValueError:
             stopped_early = False  # a --session id that is not a name
         if stopped_early:
-            print(
+            for line in _fold(
                 f"hint: ract run --session {run_id} --resume continues this run; "
-                "finished steps are not run again",
-                file=sys.stderr,
-                flush=True,
-            )
+                "finished steps are not run again"
+            ):
+                print(line, file=sys.stderr, flush=True)
         from ract import egress_ledger
 
         # V7-06 (G-198): the offline switch's refusal is a policy refusal, exit 3.

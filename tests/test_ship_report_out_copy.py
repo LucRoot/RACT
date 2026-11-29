@@ -45,6 +45,16 @@ def test_out_writes_the_copy(
     if json_mode:
         document = json.loads(out.getvalue())  # stdout is one document
         assert document.get("report_digest") == copied["report_digest"]
-        assert "report copied to" in err
+        # Under --json the note is one line on stderr, the path whole.
+        assert f"report copied to: {target}" in err.splitlines()
     else:
-        assert f"report copied to: {target}" in out.getvalue()
+        # The note is folded to the screen exactly as the screen folds a value,
+        # and it comes before the closing sentence, which stays the last text.
+        from ract import ship_report
+
+        folded = io.StringIO()
+        ship_report._say(folded, f"report copied to: {target}")
+        shown = out.getvalue()
+        assert folded.getvalue() in shown
+        assert shown.index(folded.getvalue()) < shown.index("These checks")
+        assert " ".join(shown.split()).endswith("not a security audit.")

@@ -267,7 +267,8 @@ def test_an_unsigned_anchor_is_refused_while_an_operator_key_is_pinned(
     anchor_mod.write_record(forged, record)
     capsys.readouterr()
     assert _verify(forged, "--cold") == 1
-    shown = capsys.readouterr().out
+    # The anchor lines are folded to the screen; the words are read across lines.
+    shown = " ".join(capsys.readouterr().out.split())
     assert "a signed anchor is required because an operator key is pinned" in shown
 
 
@@ -334,7 +335,7 @@ def test_an_unsigned_anchor_with_a_pin_still_catches_a_cut_trace(
     log.write_bytes(b"".join(lines[:2]))
     capsys.readouterr()
     assert _verify(out, "--cold") == 2
-    shown = capsys.readouterr().out
+    shown = " ".join(capsys.readouterr().out.split())
     assert "cut short" in shown
     assert "a signed anchor is required because an operator key is pinned" in shown
 
@@ -446,7 +447,7 @@ def test_an_operator_key_that_cannot_be_unlocked_writes_nothing(
     out = tmp_path / "a.json"
     assert _anchor(out) == 1
     assert not out.exists()
-    assert "nothing was written" in capsys.readouterr().err
+    assert "nothing was written" in " ".join(capsys.readouterr().err.split())
 
 
 def test_without_an_operator_key_the_signer_says_unsigned(

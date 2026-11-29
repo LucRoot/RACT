@@ -126,12 +126,15 @@ def report(
     allow_commands: bool = False,
     json_output: bool = False,
     allow_network: tuple[str, ...] = (),
+    copy_to: Path | None = None,
 ) -> ReportOutcome:
     """Run the gates and write the report. The exit code is the check's.
 
     With ``json_output`` the screen is not printed at all: the output is
     exactly one JSON document (the report file's own), and anything a gate
-    prints on its own behalf goes to the error stream.
+    prints on its own behalf goes to the error stream. *copy_to* (``--out``)
+    is a copy of the report written there as well; the screen names it in
+    place of the report file under the state folder (SCREEN_SPEC_SHIP).
     """
     import contextlib
     import io
@@ -212,18 +215,50 @@ def report(
     stamp = body["time"].replace(":", "").replace("-", "")
     path = folder / f"report-{stamp}-{body['report_digest'][:8]}.json"
     path.write_text(json.dumps(body, indent=2) + "\n", encoding="utf-8")
+    from ract.session_events import safe_text
+    from ract.ship_cli import _shown
+
+    copy_failed = ""
+    if copy_to is not None:
+        import shutil
+
+        copy_to = Path(copy_to)
+        try:
+            copy_to.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(path, copy_to)
+        except OSError as exc:
+            # The report itself was written; the screen names it, and the
+            # copy that was not written is said on stderr, never a traceback.
+            copy_failed = (
+                f"the copy was not written to {safe_text(str(copy_to))}: "
+                f"{safe_text(exc.strerror or type(exc).__name__)}"
+            )
+    if copy_to is not None and not copy_failed:
+        where = f"report copied to: {_shown(str(copy_to))}"
+    else:
+        where = f"report file: {_shown(str(path))}"
     if json_output:
         import sys
 
         if captured.getvalue().strip():
             sys.stderr.write(captured.getvalue())
         print(json.dumps(body, indent=2), file=stream)
+        if copy_to is not None and not copy_failed:
+            # stdout stays the one document; the note is one line on stderr,
+            # the path whole (escaped, not cut) so a script can read it.
+            print(f"report copied to: {safe_text(str(copy_to))}", file=sys.stderr)
+        if copy_failed:
+            print(copy_failed, file=sys.stderr)
     else:
-        _print_report_screen(stream, root, body, result, width)
+        _print_report_screen(stream, root, body, result, width, where)
         if captured.getvalue().strip():
             sys.stderr.write(captured.getvalue())
+        if copy_failed:
+            _say(sys.stderr, copy_failed)
         if out is None:
             _echo(stream)
+    if copy_failed:
+        return ReportOutcome(EXIT_INVALID, report_path=path)
     return ReportOutcome(result.exit_code, report_path=path)
 
 
@@ -249,11 +284,16 @@ def _print_report_screen(
     body: dict[str, Any],
     result: CheckResult,
     width: int,
+    where: str = "",
 ) -> None:
-    """The report screen: the summary shape of docs/ux/v07/golden/ship_report_60.txt."""
+    """The report screen: the summary shape of docs/ux/v07/golden/ship_report_60.txt.
+
+    *where* names the file the report is in; it comes before the closing
+    sentence, which is always the last text.
+    """
     from ract.ship_cli import _shown
 
-    print(f"ship report: {_shown(root.name)}", file=stream)
+    _say(stream, f"ship report: {_shown(root.name)}")
     print("", file=stream)
     commit = str(body.get("commit", ""))
     print(f"commit: {commit[:12] or '(none)'} (HEAD)", file=stream)
@@ -271,6 +311,8 @@ def _print_report_screen(
     print("report digest:", file=stream)
     for n in range(0, len(digest), 32):
         print(f"  {digest[n : n + 32]}", file=stream)
+    if where:
+        _say(stream, where)
     print("", file=stream)
     import shutil  # noqa: PLC0415
     import textwrap  # noqa: PLC0415
@@ -283,6 +325,17 @@ def _print_report_screen(
         "listed, not a security audit."
     )
     for line in textwrap.wrap(closing, width):
+        print(line, file=stream)
+
+
+def _say(stream: TextIO, text: str) -> None:
+    """One screen line folded to the terminal (40 to 80 columns); a value that
+    wraps goes on under its label, indented by two spaces (SCREEN_SPEC_SHIP).
+    A path longer than the room breaks after a separator; a single name
+    longer than the line is cut at the width."""
+    from ract.ship_cli import _screen_width, _wrap  # noqa: PLC0415
+
+    for line in _wrap(text, _screen_width(), indent="  ") or [""]:
         print(line, file=stream)
 
 
@@ -464,7 +517,9 @@ def approve(
     def _screen_header(stream: TextIO) -> None:
         from ract.ship_cli import _shown
 
-        print(f"ship approve: report {digest[:12]}", file=stream)
+        # The shape of docs/ux/v07/golden/ship_approve_60.txt.
+        print(f"ship approve: report {digest[:12]}...", file=stream)
+        print("", file=stream)
         gates = body.get("gates") or []
         words = [str(g.get("word", "")) for g in gates if isinstance(g, dict)]
         print(f"summary: {_counts(words)}", file=stream)
@@ -475,15 +530,13 @@ def approve(
         ]
         if blocking:
             names = ", ".join(f"{g.get('id')} ({g.get('word')})" for g in blocking[:3])
-            print(f"blocking: {_shown(names)}", file=stream)
+            _say(stream, f"blocking: {_shown(names)}")
         print("", file=stream)
 
     if _blocking_failure(body):
         if out is not None:
             _screen_header(out)
-            print(
-                "the report has a blocking failure, so approval is refused.", file=out
-            )
+            _say(out, "the report has a blocking failure, so approval is refused.")
             print("nothing was recorded.", file=out)
         return ReportOutcome(EXIT_REFUSED, message="the report has a blocking failure")
     head = _head_commit(root)
@@ -535,15 +588,18 @@ def approve(
         if json_output:
             print(json.dumps(record, indent=2), file=out)
         else:
-            print(f"ship approve: report {digest[:12]}", file=out)
+            # The words of docs/ux/v07/SCREEN_SPEC_SHIP.md, `ract ship approve`.
+            print(f"ship approve: report {digest[:12]}...", file=out)
             print("", file=out)
-            print(f"approval: {_shown(str(path))}", file=out)
             if record["signature"] == "unsigned":
-                print(
-                    "the approval is a note (no operator key here); "
-                    "--require-approval does not accept it",
-                    file=out,
+                _say(
+                    out,
+                    f"approval recorded as a note for report {digest[:12]}...; "
+                    "unsigned; verify --require-approval will not accept it",
                 )
+            else:
+                _say(out, f"approval signed for report {digest[:12]}...")
+            _say(out, f"approval: {_shown(str(path))}")
     return ReportOutcome(EXIT_PASSED, report_path=path)
 
 
@@ -651,7 +707,7 @@ def verify(
     def say(message: str) -> None:
         if json_output:
             return
-        print(message, file=stream)
+        _say(stream, message)
 
     def finish(code: int, hold: bool = False) -> ReportOutcome:
         if json_output:
@@ -677,7 +733,7 @@ def verify(
     ) -> None:
         from ract.ship_cli import _shown
 
-        say(f"ship verify: report {_shown(str(body.get('report_digest', ''))[:12])}")
+        say(f"ship verify: report {_shown(str(body.get('report_digest', ''))[:12])}...")
         say("")
         say(digest_line)
         say(commit_line)

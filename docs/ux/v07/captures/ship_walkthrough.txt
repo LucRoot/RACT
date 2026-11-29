@@ -2,7 +2,8 @@
 # Driver: python tests/docs/walkthrough_captures.py --write
 # Generic: the temporary folder is <tmp>, and a path of it the screen
 # wrapped is joined on one line first; commit hashes, report and
-# manifest digests are x....
+# manifest digests, and the repository key, time and digest in a
+# report file's name are x....
 # ract.ship.yaml
 gates:
   - id: hidden-text
@@ -121,13 +122,18 @@ signature: unsigned
 report digest:
   xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
   xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+report file:
+  <tmp>\
+  state\ract\ship\xxxxxxxxxxxxxxxx\
+  report-xxxxxxxxxxxxxxxxxxxx-xxxxxxxx.json
 
 These checks did not all pass. This is a record of the
 checks listed, not a security audit.
 [exit 1]
 
 $ ract ship approve --reason "read the report"
-ship approve: report xxxxxxxxxxxx
+ship approve: report xxxxxxxxxxxx...
+
 summary: 3 pass, 1 fail
 blocking: secrets (fail)
 
@@ -157,6 +163,10 @@ signature: unsigned
 report digest:
   xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
   xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+report file:
+  <tmp>\
+  state\ract\ship\xxxxxxxxxxxxxxxx\
+  report-xxxxxxxxxxxxxxxxxxxx-xxxxxxxx.json
 
 These checks passed. This is a record of the checks listed,
 not a security audit.
@@ -164,11 +174,12 @@ not a security audit.
 
 $ ract ship approve --reason "read the report"
 [stderr]
-not run: approving needs a person at a terminal; it is never done headless
+not run: approving needs a person at a terminal; it is never
+  done headless
 [exit 2]
 
 $ ract ship verify
-ship verify: report xxxxxxxxxxxx
+ship verify: report xxxxxxxxxxxx...
 
 report digest: present
 commit: HEAD (xxxxxxxxxxxx)
@@ -178,7 +189,7 @@ result: the report holds (exit 0)
 [exit 0]
 
 $ ract ship verify --require-approval
-ship verify: report xxxxxxxxxxxx
+ship verify: report xxxxxxxxxxxx...
 
 report digest: present
 commit: HEAD (xxxxxxxxxxxx)

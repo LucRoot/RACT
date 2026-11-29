@@ -153,10 +153,47 @@ class RactConsole:
             f"[bold {self.BRAND_AMBER}]⚠[/] [bold {self.BRAND_BLUE}][ract][/] {escape(message)}"
         )
 
+    def _error_mark(self) -> str:
+        # "[ract]" is escaped, or the markup reads it as a style and drops it.
+        return f"[bold {self.BRAND_RED}]✗[/] [bold {self.BRAND_BLUE}]\\[ract][/] "
+
     def error(self, message: str) -> None:
-        self._stderr_console.print(
-            f"[bold {self.BRAND_RED}]✗[/] [bold {self.BRAND_BLUE}][ract][/] {escape(message)}"
-        )
+        self._stderr_console.print(f"{self._error_mark()}{escape(message)}")
+
+    def error_folded(self, message: str) -> None:
+        """``error`` folded to the screen (40 to 80 columns), every line plain.
+
+        The message is escaped first (control, escape and direction
+        characters; a carriage return is dropped). Each of its own lines is
+        folded on its own; every line after the first starts further in, and
+        no line ends in a space.
+        """
+        import shutil
+
+        from ract.cell_wrap import wrap_cells
+        from ract.session_events import safe_text
+
+        width = max(40, min(80, shutil.get_terminal_size((80, 24)).columns))
+        mark = "✗ [ract] "  # what the marked prefix shows: nine columns
+        for n, part in enumerate(message.split("\n")):
+            shown = safe_text(part).strip()
+            lines = wrap_cells(
+                shown,
+                width,
+                initial_indent=" " * len(mark) if n == 0 else "   ",
+                subsequent_indent="    " if n == 0 else "     ",
+            ) or [""]
+            for i, line in enumerate(lines):
+                line = line.rstrip()
+                if n == 0 and i == 0:
+                    self._stderr_console.print(
+                        f"{self._error_mark()}{escape(line[len(mark) :])}",
+                        soft_wrap=True,
+                    )
+                else:
+                    self._stderr_console.print(
+                        line, markup=False, highlight=False, soft_wrap=True
+                    )
 
     def user_input(self, label: str, value: str) -> None:
         """Highlight text that originated from the user."""
@@ -198,7 +235,9 @@ class RactConsole:
         return None if self._color else box.ASCII
 
     def _rule_chars(self) -> str:
-        return "─" if self._color else "-"
+        # Box drawing only on a terminal with colour; piped output and NO_COLOR
+        # get the same plain dashes.
+        return "─" if self._color and self._console.is_terminal else "-"
 
     def table(self, title: str, columns: list[str], rows: list[list[Any]]) -> None:
         table = Table(
