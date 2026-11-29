@@ -90,7 +90,7 @@ SYSTEM_PROMPT = (
     'sentence"}.'
 )
 
-# The run's config, provider router, user message, and its hook manager (or
+# The run's config, provider router, user message, and its loaded hooks (or
 # _UNSET when the caller gave none: the hooks of the asking context are used).
 _UNSET: Any = object()
 _Binding = tuple[dict[str, Any], Any, str, Any]
@@ -157,7 +157,7 @@ def bound(
 ) -> Iterator[None]:
     """Bind the run's configuration, provider router and user message for this block.
 
-    *hooks* is the run's hook manager (None when it loaded none). It is kept
+    *hooks* is the run's loaded hooks (None when it loaded none). It is kept
     with the binding, so a question asked after the run returned (a session's
     named test or claimed check) still meets the run's before-request hooks.
     """
