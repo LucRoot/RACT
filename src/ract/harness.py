@@ -1587,13 +1587,30 @@ def _loop_context_window(config: dict[str, Any], project: Path | None) -> int | 
 def _loop_context_windows(
     config: dict[str, Any], project: Path | None
 ) -> dict[str, int | None]:
-    """V7-R17: each provider slot's window, by slot name; empty without a project."""
+    """V7-R17: each provider slot's window, by slot name; empty without a project.
+
+    The probe measures the planning provider's model, so its measured window
+    is used only for the slot ``resolve_manager_provider`` names; every
+    other slot has the ``context_window`` its entry declares, else None.
+    """
     providers = config.get("providers")
     if project is None or not isinstance(providers, dict):
         return {}
-    return {
-        str(name): _slot_window(project, entry) for name, entry in providers.items()
-    }
+    planning, _error = resolve_manager_provider(config)
+    windows: dict[str, int | None] = {}
+    for name, entry in providers.items():
+        if name == planning:
+            windows[str(name)] = _slot_window(project, entry)
+            continue
+        declared = entry.get("context_window") if isinstance(entry, dict) else None
+        windows[str(name)] = (
+            declared
+            if isinstance(declared, int)
+            and not isinstance(declared, bool)
+            and declared > 0
+            else None
+        )
+    return windows
 
 
 def _step_tools_budgets(config: dict[str, Any]) -> Any:

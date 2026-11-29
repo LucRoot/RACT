@@ -268,6 +268,8 @@ def _context_note(kind: str, payload: dict[str, Any], step: StepRow | None) -> s
     )
     if kind == "context.masked":
         return f"{where}tool output masked, kept by handle; {prefix}"
+    if kind == "loop.stopped":
+        return f"{where}stopped, the model's window is full after a compaction"
     outcome = _text(payload.get("outcome"))
     if outcome == "compacted":
         return f"{where}context compacted, summary is model output; {prefix}"
@@ -414,7 +416,9 @@ def view_from_events(events: list[Any], run_id: str = "") -> RunView:
                     kind=kind,
                 )
             )
-        elif kind in ("context.masked", "context.compacted"):
+        elif kind in ("context.masked", "context.compacted") or (
+            kind == "loop.stopped" and payload.get("reason") == "context_filled"
+        ):
             note = _context_note(kind, payload, open_step)
             # One masking pass writes one event per output: a note is said
             # once, with its count, so a long run does not flood the screen.

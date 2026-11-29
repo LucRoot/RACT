@@ -1491,6 +1491,12 @@ that tripped it), `text` (string, what the operator was told), `action`
 `tools_withdrawn` when the read-only answer loop was given one turn without
 tools). The harness writes it; nothing a model says can.
 
+It is also emitted (V7-R17) when a loop stops because the first report after
+a compaction is at the hard edge of the model's window: `reason`
+`context_filled`, `tool_id` empty, `text` the stop the operator was shown,
+`action` `step_stopped` for the step agent loop or `answer_stopped` for the
+read-only answer loop. `ract trace inspect` notes it.
+
 ### `context.masked`
 
 Added in schema_version 12 (V7-R17). Emitted by the agent loops

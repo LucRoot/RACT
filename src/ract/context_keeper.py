@@ -34,18 +34,23 @@ prefix changes as little as possible:
    is recorded as ``context.compacted`` with keyed digests of the replaced
    conversation and of the summary.
 
-Compaction is bounded: one attempt per crossing of the threshold; when the
-first report after a compaction is still at the threshold, the loop stops
-(the task and the plan alone fill the window); after two compactions that
-were vetoed or refused, the loop tries no more.
+Compaction is bounded: one attempt per crossing of the threshold (a
+compaction with nothing to replace is no attempt); when the first report
+after a compaction is at the hard edge (``hard_edge``: the window less the
+summary's reply room, and at least nine tenths of the window), the loop
+stops, since the task, the plan and the latest tool results fill the
+window; under it, masking acts on the kept results once they are no longer
+among the newest. After two compactions that were vetoed or refused, the
+loop tries no more.
 
 The threshold is the share of the window at which the edit function's
 input passes its target on the way to its maximum: ``input_target /
 input_max`` of the ``edit`` budget (``ract.memory.budget_registry``), two
-thirds with the shipped defaults. The input count is the one the server
-reports in the reply's usage; nothing is estimated from bytes. With no
-known window (``ract.context_window``), or no run trace, nothing is masked
-or compacted.
+thirds with the shipped defaults, in whole-number arithmetic. The input
+count is the one the server reports in the reply's usage; nothing is
+estimated from bytes. With no known window (``ract.context_window``), a
+window outside ``MIN_WINDOW`` to ``MAX_WINDOW`` tokens, or no run trace,
+nothing is masked or compacted.
 
 Neither move changes the system text or the tool schemas, so the prefix
 digest ``ract trace inspect`` compares stays the same; both events carry
@@ -89,8 +94,6 @@ TRANSCRIPT_BYTES_PER_TOKEN = 2
 MAX_INDEX_FILES = 50
 # Compactions that were vetoed or refused before the loop tries no more.
 MAX_FAILED_COMPACTIONS = 2
-# The edit budget's share when the registry cannot be read (its shipped value).
-_DEFAULT_SHARE = 8000 / 12000
 
 DATA_START = "ract-data-start-"
 DATA_END = "ract-data-end-"
@@ -98,9 +101,12 @@ DATA_END = "ract-data-end-"
 DATA_MARK = "| "
 
 FILLED = (
-    "RACT stopped: the task and plan alone fill the model's window, even "
-    "after the conversation was compacted"
+    "RACT stopped: the task, the plan and the latest tool results fill the "
+    "model's window, even after the conversation was compacted"
 )
+# A window outside this range (tokens) is treated as unknown.
+MIN_WINDOW = 1024
+MAX_WINDOW = 10**8
 
 COMPACT_SYSTEM_TEXT = (
     "You summarise an agent's work so far for RACT. The user message names a "
@@ -184,22 +190,38 @@ class Relief:
     stop: str = ""
 
 
-def near_share() -> float:
-    """The share of the window at which the conversation is near the budget."""
+def _share() -> tuple[int, int]:
+    """(input_target, input_max) of the edit budget, or (2, 3) when it cannot be read."""
     from ract.memory import budget_registry  # noqa: PLC0415
 
     try:
         edit = budget_registry.get("edit")
         if edit.input_max > 0 and 0 < edit.input_target <= edit.input_max:
-            return edit.input_target / edit.input_max
+            return int(edit.input_target), int(edit.input_max)
     except Exception as exc:  # noqa: BLE001 -- fallback: the shipped share
         print(f"[context] the edit budget was not read: {exc}", file=sys.stderr)
-    return _DEFAULT_SHARE
+    return 2, 3
+
+
+def near_share() -> float:
+    """The share of the window at which the conversation is near the budget."""
+    target, most = _share()
+    return target / most
 
 
 def threshold(window: int) -> int:
-    """The reported input tokens at which RACT masks, then compacts."""
-    return int(window * near_share())
+    """The reported input tokens at which RACT masks, then compacts (whole numbers)."""
+    target, most = _share()
+    return window * target // most
+
+
+def hard_edge(window: int) -> int:
+    """The reported input tokens past which a compacted loop stops.
+
+    The window less the summary's reply room, and never under nine tenths
+    of the window.
+    """
+    return max(window * 9 // 10, window - SUMMARY_MAX_TOKENS)
 
 
 def _keyed(key: bytes, data: bytes) -> dict[str, str]:
@@ -495,20 +517,27 @@ class ContextKeeper:
             return Relief()
         if self._just_compacted:
             self._just_compacted = False
-            return Relief(stop=FILLED)
-        if not self._masked_at_report:
+            if reported >= hard_edge(self.window):
+                return Relief(stop=FILLED)
+            # Under the hard edge: the kept results are masked once they are
+            # no longer among the newest, as any other output.
+        blocked = (
+            pending
+            or self._attempted_this_crossing
+            or self._failed_compactions >= MAX_FAILED_COMPACTIONS
+        )
+        if not self._masked_at_report or blocked:
             masked = self.mask(messages, reported)
             if masked:
                 self._masked_at_report = True
                 return Relief(masked=masked)
-        if (
-            pending
-            or self._attempted_this_crossing
-            or self._failed_compactions >= MAX_FAILED_COMPACTIONS
-        ):
+        if blocked:
             return Relief()
-        self._attempted_this_crossing = True
         relief = self.compact(messages, complete, reported)
+        if relief.compaction:
+            # Only a compaction that ran uses the crossing's attempt; one
+            # with nothing to replace does not.
+            self._attempted_this_crossing = True
         if relief.compaction == "compacted":
             self._just_compacted = True
             self._masked_at_report = False
@@ -852,6 +881,15 @@ def for_loop(
     from ract.trace.model_record import _item_key_for_record  # noqa: PLC0415
 
     if isinstance(window, bool) or not isinstance(window, int) or window <= 0:
+        return None
+    if not MIN_WINDOW <= window <= MAX_WINDOW:
+        side = "under" if window < MIN_WINDOW else "over"
+        print(
+            f"[context] the model's window is {side} the {MIN_WINDOW} to "
+            f"{MAX_WINDOW} tokens RACT accepts, so it is treated as unknown: "
+            "nothing is masked or compacted",
+            flush=True,
+        )
         return None
     if len(messages) < 2:
         return None

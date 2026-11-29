@@ -60,7 +60,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the tool calls touched and the denied actions; the last reply
   and its tool results are kept as they were. It is tried once
   per crossing, never while RACT's own request waits, and a
-  loop still full after it stops. A new `pre-compact` hook
+  loop at the hard edge of the window after it stops, recorded
+  as `loop.stopped` with reason `context_filled`. A new
+  `pre-compact` hook
   phase can veto it; a failing hook vetoes. New events
   `context.masked` and `context.compacted` carry keyed digests
   (the output, the replaced conversation and the summary),

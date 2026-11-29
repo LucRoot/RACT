@@ -235,9 +235,10 @@ Every harness operation returns a `Rooted` result. Common failure modes:
 The read-only answer loop and the step agent loop relieve a conversation
 that nears the model's window (`src/ract/context_keeper.py`). They do so
 only when the window is known and the run keeps a trace; otherwise nothing
-is masked or compacted. The window is the probe's measured window, else
-the `context_window` in `ract.yaml` of the provider slot the step's model
-came from (the planning provider's, for a model of no known slot). The
+is masked or compacted. The window is the `context_window` in `ract.yaml`
+of the provider slot the step's model came from; for the planning
+provider's slot (and a model of no known slot) the probe's measured window
+comes first, since the probe measures that model. The
 threshold is the edit budget's `input_target / input_max` share of the
 window (two thirds with the shipped defaults), compared with the input
 tokens the server reported for the last request; nothing is estimated
@@ -253,8 +254,10 @@ from bytes, and a server that reports no usage never reaches it.
    `{"tool": "read_masked", "arguments": {"handle": "..."}}`; the handle must
    be one this loop issued, is never a path, and a read returns at most 200
    lines and 16 KiB after the outbound secret scan. Each `read_masked` call
-   counts against `max_tool_calls` and is judged by the loop detector like
-   any other call. `read_masked` is read from replies but not listed in the
+   counts against `max_tool_calls` with the other tool calls, so their sum
+   never passes it (a call past it is refused with "the step's tool-call
+   budget is spent"), and is judged by the loop detector like any other
+   call. `read_masked` is read from replies but not listed in the
    system text, so the system text and the tool list stay the same.
    Recorded as `context.masked`. Masking runs again only after a report
    under the threshold.
@@ -282,11 +285,21 @@ from bytes, and a server that reports no usage never reaches it.
    Recorded as `context.compacted`, with keyed digests of the replaced
    conversation and of the summary.
 
-Compaction is bounded. It is tried once per crossing of the threshold:
-after a vetoed or refused attempt it is tried again only after a report
-under the threshold, and never after two such attempts in one loop. When
-the first report after a compaction is still at the threshold, the loop
-stops and says "the task and plan alone fill the model's window".
+Compaction is bounded. It is tried once per crossing of the threshold (a
+compaction with nothing between the task and the last reply to replace is
+not an attempt): after a vetoed or refused attempt it is tried again only
+after a report under the threshold, and never after two such attempts in
+one loop. When the first report after a compaction is at the hard edge
+(the window less the summary's 4,096 tokens of reply room, and at least
+nine tenths of the window), the loop stops and says "the task, the plan
+and the latest tool results fill the model's window, even after the
+conversation was compacted"; the stop is recorded as `loop.stopped` with
+reason `context_filled`. Under the hard edge the loop goes on, and the
+kept results are masked once they are no longer among the newest. The
+step loop's opening turn (the planning reply) is not taken as a report,
+since its usage is the planning request's. The threshold is worked out in
+whole numbers, and a window outside 1,024 to 100,000,000 tokens is
+treated as unknown, with a line that says so.
 
 The summary request is one more model request, outside the turn count; its
 tokens count toward the step's token budget. `ract trace inspect` shows a

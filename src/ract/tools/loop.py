@@ -585,6 +585,21 @@ def _record_loop_stop(call: ToolCall, verdict: Any, *, stopped_step: bool) -> No
     )
 
 
+def _record_context_filled(text: str, *, stopped_step: bool) -> None:
+    """V7-R17: record a loop stopped because its window is full (``loop.stopped``)."""
+    from ract.trace.sink import emit  # noqa: PLC0415
+
+    emit(
+        "loop.stopped",
+        {
+            "reason": "context_filled",
+            "tool_id": "",
+            "text": text,
+            "action": "step_stopped" if stopped_step else "answer_stopped",
+        },
+    )
+
+
 def _text_digest(text: str) -> str:
     return hashlib.sha256(str(text).encode("utf-8", "surrogatepass")).hexdigest()
 
@@ -907,6 +922,7 @@ def _drive(
                 turn_context.report(
                     "notice", {"text": relief.stop, "reason": "context_filled"}
                 )
+                _record_context_filled(relief.stop, stopped_step=work is not None)
                 return _stopped(
                     relief.stop + ".",
                     "use a model with a larger window, or split the step",
@@ -939,7 +955,9 @@ def _drive(
                 response.hint or "provider",
             )
         raw = response.unwrap()
-        if keeper is not None:
+        if keeper is not None and "agent_plan" not in (response.provenance or []):
+            # The step loop's opening turn is the planning reply, whose usage
+            # is the planning request's, not this conversation's.
             keeper.note_reply(raw)
         tokens += _used_tokens(raw)
         if work is not None:
@@ -1053,6 +1071,16 @@ def _drive(
                             ended[0].upper() + ended[1:] + ".",
                             "ask again, or use a model that calls tools reliably",
                         )
+                    continue
+                if keeper is not None and calls_made >= budgets.max_tool_calls:
+                    # V7-R17: read_masked calls count too, so the sum of both
+                    # kinds never passes max_tool_calls.
+                    spent = "the step's tool-call budget is spent"
+                    _report_malformed(call, ids, spent)
+                    blocks.append(_result_block(call, False, spent))
+                    failed = work is not None
+                    if guard.record_failure(call, spent):
+                        summarize = True
                     continue
                 before = len(facts_out) if facts_out is not None else 0
                 call_ids: list[str] = []

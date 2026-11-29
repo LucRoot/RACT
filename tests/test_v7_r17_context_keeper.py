@@ -326,6 +326,9 @@ def test_the_threshold_is_the_edit_budget_share_of_the_window() -> None:
     edit = budget_registry.get("edit")
     assert context_keeper.near_share() == edit.input_target / edit.input_max
     assert context_keeper.threshold(12000) == 8000
+    # Whole-number arithmetic: no float overflow on a huge window.
+    huge = 10**400
+    assert context_keeper.threshold(huge) == huge * 8000 // 12000
 
 
 def test_no_window_or_no_trace_means_no_keeper(tmp_path: Path) -> None:
@@ -670,7 +673,8 @@ def test_one_compaction_per_crossing_and_a_stop_when_still_full(
     _near(keeper)
     stopped = keeper.relieve(messages, complete)
     assert stopped.stop == context_keeper.FILLED
-    assert "task and plan alone fill" in stopped.stop
+    assert "the plan and the latest tool results fill" in stopped.stop
+    assert WINDOW - 10 >= context_keeper.hard_edge(WINDOW)
     assert len(calls) == 1
 
 
@@ -882,3 +886,245 @@ def test_a_step_uses_its_own_provider_slots_window() -> None:
         plan=False, adapter=executor.router._adapters["small"]
     )
     assert options["context_window"] == 8000 and "summary_complete" in options
+
+
+# ------------------------------------------------------------- round 3 review
+
+
+@pytest.fixture
+def fake_trace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> list[tuple[str, dict[str, Any]]]:
+    """A run writer with a path, the item key and captured events, without a real trace."""
+    seen: list[tuple[str, dict[str, Any]]] = []
+    run = tmp_path / "state" / "run"
+    run.mkdir(parents=True)
+
+    class _Writer:
+        path = run / "events.jsonl"
+
+    monkeypatch.setattr("ract.trace.sink.current_writer", lambda: _Writer())
+    monkeypatch.setattr(
+        "ract.trace.sink.emit", lambda kind, payload, **kw: seen.append((kind, payload))
+    )
+    monkeypatch.setattr("ract.trace.model_record._item_key_for_record", lambda: KEY)
+    return seen
+
+
+def _reading_loop(
+    project: Path, lines: int, reads: int, window: int, **budgets: Any
+) -> tuple[Any, list[int]]:
+    """An answer loop that reads one large file a turn; each report is the request's size."""
+    from ract.tools.loop import LoopBudgets, answer_with_tools
+
+    for i in range(reads + 2):
+        (project / f"f{i}.txt").write_text(f"line {i}\n" * lines, encoding="utf-8")
+    sizes: list[int] = []
+
+    def complete(messages: list[dict[str, Any]]) -> Any:
+        tokens = sum(len(m["content"]) for m in messages) // 4
+        sizes.append(tokens)
+        n = len(sizes) - 1
+        if n >= reads:
+            return _reply(json.dumps({"final": "done"}), tokens)
+        call = {"tool": "read_file", "arguments": {"path": f"f{n}.txt"}}
+        return _reply(json.dumps(call), tokens)
+
+    result = answer_with_tools(
+        complete,
+        "question?",
+        project,
+        context_window=window,
+        summary_complete=lambda _r: _reply(_good(), 100),
+        budgets=LoopBudgets(**budgets),
+    )
+    return result, sizes
+
+
+def test_a_large_kept_result_under_the_hard_edge_does_not_stop_the_loop(
+    tmp_path: Path, fake_trace: list[tuple[str, dict[str, Any]]]
+) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    result, _sizes = _reading_loop(project, 1500, 12, 8000)
+    assert result.is_ok(), result.error
+    kinds = [k for k, _ in fake_trace]
+    assert "context.compacted" in kinds and "context.masked" in kinds
+    assert not [p for k, p in fake_trace if k == "loop.stopped"], (
+        "no stop under the hard edge"
+    )
+
+
+def test_a_compacted_loop_at_the_hard_edge_stops_and_records_it(
+    tmp_path: Path, fake_trace: list[tuple[str, dict[str, Any]]]
+) -> None:
+    from ract.trace.inspect import view_from_events
+
+    keeper = _keeper(tmp_path)
+    messages = _conversation(keeper)
+    keeper.mask(messages)
+    _near(keeper)
+    assert keeper.relieve(messages, lambda _r: _reply(_good())).compaction
+    keeper.note_reply(
+        {"usage": {"prompt_tokens": context_keeper.hard_edge(WINDOW) - 1}}
+    )
+    assert keeper.relieve(messages, _no_request).stop == "", "under the edge: no stop"
+
+    project = tmp_path / "project"
+    project.mkdir()
+    # Each turn reads a file almost the size of the window.
+    result, _sizes = _reading_loop(project, 2400, 12, 8000)
+    assert not result.is_ok() and "latest tool results fill" in (result.error or "")
+    stops = [p for k, p in fake_trace if k == "loop.stopped"]
+    assert stops and stops[-1]["reason"] == "context_filled"
+    assert stops[-1]["action"] == "answer_stopped"
+
+    class _E:
+        def __init__(self, kind: str, payload: dict[str, Any]) -> None:
+            self.kind, self.payload = kind, payload
+            self.timestamp_ns, self.run_id, self.step_id = 1, b"\x01" * 16, None
+
+    view = view_from_events([_E("loop.stopped", stops[-1])])
+    assert view.notes == ["stopped, the model's window is full after a compaction"]
+
+
+def test_a_compaction_with_nothing_to_replace_keeps_the_crossings_attempt(
+    tmp_path: Path, events: list[tuple[str, dict[str, Any]]]
+) -> None:
+    keeper = _keeper(tmp_path)
+    messages = [{"role": "system", "content": RULES}, {"role": "user", "content": TASK}]
+
+    def add(n: int) -> None:
+        messages.append({"role": "assistant", "content": f"call {n}"})
+        block = _block("read_file", f"{n}" * 3000)
+        messages.append({"role": "user", "content": block})
+        keeper.observe(
+            len(messages) - 1,
+            call_id=f"t{n}",
+            tool="read_file",
+            action="r",
+            block=block,
+            output=f"{n}" * 3000,
+        )
+
+    calls: list[Any] = []
+    add(1)
+    _near(keeper)
+    assert (
+        keeper.relieve(messages, lambda _r: calls.append(1)) == context_keeper.Relief()
+    )
+    for n in (2, 3, 4):
+        add(n)
+        _near(keeper)
+        keeper.relieve(messages, lambda _r: calls.append(1) or _reply(_good()))
+    assert calls, "the crossing's attempt was kept for a compaction that can run"
+
+
+def test_the_opening_planning_reply_is_not_a_report(
+    tmp_path: Path, fake_trace: list[tuple[str, dict[str, Any]]]
+) -> None:
+    from ract.tools.loop import answer_with_tools
+
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "a.txt").write_text("a\n", encoding="utf-8")
+    replies = [
+        Rooted(
+            value={
+                "choices": [
+                    {
+                        "message": {
+                            "content": '{"tool": "read_file", '
+                            '"arguments": {"path": "a.txt"}}'
+                        }
+                    }
+                ],
+                "usage": {"prompt_tokens": 999999, "total_tokens": 999999},
+            },
+            assumption="the planning reply",
+            confidence=1.0,
+            provenance=["manager.plan", "agent_plan"],
+        ),
+        _reply(json.dumps({"final": "done"}), 10),
+    ]
+    noted: list[Any] = []
+    original = ContextKeeper.note_reply
+
+    def spy(self: ContextKeeper, raw: Any) -> None:
+        noted.append(raw["usage"]["prompt_tokens"])
+        original(self, raw)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(ContextKeeper, "note_reply", spy)
+        result = answer_with_tools(
+            lambda _m: replies.pop(0), "q?", project, context_window=WINDOW
+        )
+    assert result.is_ok(), result.error
+    assert noted == [10], "the planning reply's usage is not this loop's report"
+
+
+def test_a_gated_call_past_the_shared_budget_is_refused(
+    tmp_path: Path, fake_trace: list[tuple[str, dict[str, Any]]]
+) -> None:
+    from ract.tools.loop import LoopBudgets, answer_with_tools
+
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "a.txt").write_text("a\n", encoding="utf-8")
+    seen: list[list[dict[str, Any]]] = []
+    script = [
+        {"tool": "read_masked", "arguments": {"handle": "artifact:x/1/t1"}},
+        {"tool": "read_file", "arguments": {"path": "a.txt"}},
+        {"final": "done"},
+    ]
+
+    def complete(messages: list[dict[str, Any]]) -> Any:
+        seen.append([dict(m) for m in messages])
+        return _reply(json.dumps(script.pop(0)), 10)
+
+    result = answer_with_tools(
+        complete,
+        "q?",
+        project,
+        context_window=WINDOW,
+        budgets=LoopBudgets(max_tool_calls=1),
+    )
+    assert result.is_ok(), result.error
+    last = seen[-1][-1]["content"]
+    assert 'tool="read_file" status="refused"' in last
+    assert "the step's tool-call budget is spent" in last
+
+
+def test_a_window_outside_the_accepted_range_is_unknown(
+    tmp_path: Path,
+    fake_trace: list[tuple[str, dict[str, Any]]],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    messages = [{"role": "system", "content": RULES}, {"role": "user", "content": TASK}]
+    assert context_keeper.for_loop(messages, window=8000) is not None
+    for window in (1, 1023, 10**8 + 1, 10**5000):
+        assert context_keeper.for_loop(messages, window=window) is None
+    assert "treated as unknown" in capsys.readouterr().out
+
+
+def test_other_slots_use_only_their_declared_window(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ract import harness
+
+    monkeypatch.setattr(
+        "ract.context_window.context_limit", lambda _p, _e: 50000
+    )  # what the probe measured for the planning model
+    config = {
+        "manager_provider": "plan",
+        "providers": {
+            "plan": {"context_window": 8000},
+            "other": {"context_window": 16000},
+            "bare": {},
+        },
+    }
+    assert harness._loop_context_windows(config, tmp_path) == {
+        "plan": 50000,
+        "other": 16000,
+        "bare": None,
+    }

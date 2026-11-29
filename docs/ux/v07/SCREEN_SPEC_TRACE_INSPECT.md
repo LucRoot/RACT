@@ -46,7 +46,9 @@ meaning.
   (`step 2: 3 tool outputs masked, kept by handle; system and tools unchanged`) and for each
   `context.compacted` (`context compacted, summary is model output`, `compaction vetoed, context
   unchanged` or `compaction refused, context unchanged`). The prefix words read the event's
-  `prefix_changed`; only `true` gives `system and tools changed`. At most 32 such notes are shown.
+  `prefix_changed`; only `true` gives `system and tools changed`. A `loop.stopped` with reason
+  `context_filled` gives `stopped, the model's window is full after a compaction`. At most 32 such
+  notes are shown.
   A request recorded with the purpose `compaction` (the summary request) shows `summary request, not
   compared` in `prompt prefix` (`--json`: `summary_request`) and is left out of the comparison, so the
   next request is compared with the one before it.
