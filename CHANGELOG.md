@@ -10,6 +10,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `sandbox.strict: true` in the user configuration runs a
+  tier-3 command only inside an enforcing backend whose
+  self-test passed. When the sandbox cannot start the command
+  is refused before you are asked and nothing runs; a command
+  that fails inside the sandbox is never run again outside
+  it. Where no enforcing backend exists (Windows, macOS)
+  every tier-3 command is refused and the reports say so.
+  With strict on the path jail also refuses tool writes to
+  RACT's instruction files and the prompts folder. Absent or
+  false, nothing changes; any other value refuses tier 3
+  with a plain message. The path jail now refuses the
+  configuration folders of coding agents (`.claude`,
+  `.cursor` and the rest) for every write route, not only the
+  write tools. `ract doctor --extensions` and `ract doctor
+  --egress` end with what this platform enforces (native
+  Windows the weakest; WSL2 or a container the real route)
+  and the strict setting; `ract doctor --sandbox` shows the
+  setting too.
+
 - `ract trace anchor <run_id> <file>` checks a run's whole
   hash chain and writes its head to a new file you name: the
   run id, the hash of the last event, the event count, the

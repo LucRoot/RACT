@@ -38,7 +38,12 @@ from pydantic import BaseModel, ConfigDict, Field
 from ract import turn_context
 from ract.core.threat_model import CapabilityTier
 from ract.tools import ToolRefused, ToolResult, ToolSpec
-from ract.workspace_path import require_workspace_path, WorkspacePathRefused
+from ract.workspace_path import (
+    AGENT_CONFIG_DIRS,
+    INSTRUCTION_FILES,
+    require_workspace_path,
+    WorkspacePathRefused,
+)
 
 WRITE_CAP_BYTES = 16 * 1024
 MAP_CAP_BYTES = 64 * 1024
@@ -46,12 +51,11 @@ MAX_FILE_BYTES = 2 * 1024 * 1024
 MAP_MAX_FILES = 2000
 _BOM = b"\xef\xbb\xbf"
 
-# D3: refused for every tool, at any depth. A fixed list, never narrowed.
-AGENT_CONFIG_DIRS = frozenset(
-    {".agents", ".claude", ".cursor", ".codex", ".continue", ".windsurf", ".aider"}
-)
-# D3: RACT control files (ract.yaml itself stays refused by the path resolver).
-GUIDANCE_FILES = frozenset({"ract.md", "agents.md", "claude.md"})
+# D3: AGENT_CONFIG_DIRS (refused for every tool, at any depth) and the
+# instruction files live in the path jail (``workspace_path``), so every
+# write route has them. RACT control files (ract.yaml itself stays refused
+# by the path resolver):
+GUIDANCE_FILES = INSTRUCTION_FILES
 # D3: files some program acts on by itself.
 EXECUTABLE_CONFIG_GLOBS = (
     ".github/*",

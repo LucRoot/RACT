@@ -59,6 +59,15 @@ Purpose = Literal["read", "write", "send"]
 # Directories no RACT write may touch, at any depth (``sub/.git`` is a
 # submodule's git directory). Compared case-insensitively.
 PROTECTED_WRITE_DIRS = frozenset({".git", ".ract"})
+# The configuration folders of coding agents: refused for every write, at any
+# depth (ADR-0047 D3; V7-R08 moved the refusal from the write tools into the
+# jail, so every write route has it). A fixed list, never narrowed.
+AGENT_CONFIG_DIRS = frozenset(
+    {".agents", ".claude", ".cursor", ".codex", ".continue", ".windsurf", ".aider"}
+)
+# RACT's instruction files, at any depth. A write tool asks before changing
+# one (tier 2); with sandbox.strict on the jail refuses them (V7-R08).
+INSTRUCTION_FILES = frozenset({"ract.md", "agents.md", "claude.md"})
 
 # B-205: the one decision for file names that usually hold secrets. Every
 # consumer derives from ``is_secret_shaped``: the never-sent rule (the read
@@ -329,6 +338,40 @@ def _ract_folder(
     return None
 
 
+def _strict_instruction_file(
+    root_real: Path, rel_parts: tuple[str, ...]
+) -> Refusal | None:
+    """A refusal for an instruction file or the prompts folder under strict (V7-R08).
+
+    The user file's answer is kept while the file is unchanged, and
+    ``ract.yaml`` (for the prompts folder) is read only when strict is on.
+    A user file that cannot be used counts as strict.
+    """
+    from ract.policy.layers import strict_writes  # noqa: PLC0415
+
+    why = strict_writes()
+    if not why:
+        return None
+    folded = "/".join(p.casefold() for p in rel_parts)
+    if rel_parts[-1].casefold() not in INSTRUCTION_FILES:
+        from ract.tools.write import _prompts_dir  # noqa: PLC0415
+
+        prompts = _prompts_dir(root_real).casefold()
+        if folded != prompts and not folded.startswith(prompts + "/"):
+            return None
+    setting = (
+        "sandbox.strict is on in your user configuration"
+        if why == "on"
+        else "your user configuration cannot be used, so sandbox.strict is taken as on"
+    )
+    return _refuse(
+        "instruction_file",
+        f"{'/'.join(rel_parts)!r} is one of RACT's instruction files and "
+        f"{setting}; no tool writes it",
+        "Edit instruction files yourself. Name a project file.",
+    )
+
+
 def _same_or_inside(child: str, parent: str, *, fold: bool) -> bool:
     if fold:
         child, parent = child.casefold(), parent.casefold()
@@ -432,6 +475,16 @@ def _location_checks(
                     f"writes under {part!r} are not allowed",
                     f"RACT never writes into {part}/. Choose a path outside it.",
                 )
+            if part.casefold() in AGENT_CONFIG_DIRS:
+                return _refuse(
+                    "agent_config",
+                    f"{part!r} is an agent configuration directory and no tool "
+                    "writes there",
+                    "Edit agent configuration yourself. Name a project file.",
+                )
+        strict = _strict_instruction_file(root_real, rel_parts)
+        if strict is not None:
+            return strict
         if is_secret_shaped(rel_parts[-1]):
             # The model is never shown these files, so it cannot have a
             # valid replacement for one; the step snapshot leaves them out
