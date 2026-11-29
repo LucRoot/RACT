@@ -14,6 +14,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from ract.core.threat_model import CapabilityTier
+from ract.external_content import NONE
 from ract.tools import ToolRefused, ToolResult, ToolSpec
 
 TODO_CAP_BYTES = 4096
@@ -55,4 +56,5 @@ TODO_TOOL = ToolSpec(
     False,
     TODO_CAP_BYTES,
     run_todo,
+    labels=NONE,  # V7-R09: it reads and writes nothing
 )

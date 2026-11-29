@@ -231,18 +231,31 @@ class MilestoneOracle(ProgressOracle):
         selector = verifier.config.get("selector", "")
         tr = context.test_returncode
         if context.tests_refused:
+            # The reason is the refusal's own: the strict sandbox setting, or
+            # (V7-R09) external content in the session.
+            from ract import external_content  # noqa: PLC0415
+
+            external = context.tests_refused == external_content.LOOP_NOT_RUN
+            cause = (
+                "while the session holds external content"
+                if external
+                else "under the strict sandbox setting"
+            )
             return Rooted(
                 value=ProgressVerdict(
                     verdict="retry",
                     reason=(
-                        f"Test selector '{selector}' did not run under the strict "
-                        "sandbox setting; the milestone is unverified."
+                        f"Test selector '{selector}' did not run {cause}; "
+                        "the milestone is unverified."
                     ),
                     confidence=1.0,
                 ),
                 assumption="Test-based milestones require passing tests.",
                 confidence=1.0,
-                provenance=["milestone_oracle.verify_test", "sandbox.strict"],
+                provenance=[
+                    "milestone_oracle.verify_test",
+                    external_content.RULE if external else "sandbox.strict",
+                ],
             )
         if tr is not None and tr != 0:
             return Rooted(

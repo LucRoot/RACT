@@ -21,6 +21,10 @@ from typing import Any, Dict, List
 from ract.atomic_write import write_atomic
 from ract.manager import Plan, Step
 
+# The largest session record ``SessionStore.load`` reads; a larger one is
+# refused as corrupted. Records hold an intent, a plan and short outcomes.
+MAX_RECORD_BYTES = 8 * 1024 * 1024
+
 
 @dataclass
 class SessionState:
@@ -28,6 +32,8 @@ class SessionState:
     plan: Plan
     artifacts: Dict[str, Any] = field(default_factory=dict)
     outcomes: List[str] = field(default_factory=list)
+    # V7-R09: the session held external content when it was saved.
+    external_content: bool = False
 
 
 class _RACTJSONEncoder(json.JSONEncoder):
@@ -175,16 +181,31 @@ class SessionStore:
         write_atomic(file_path, payload.encode("utf-8"))
 
     def load(self, session_id: str) -> dict:
+        """The record of *session_id*: at most ``MAX_RECORD_BYTES``, parsed bounded.
+
+        A record over the cap, one that is not UTF-8 JSON, or one nested so
+        deep that parsing it recurses too far is ``SessionCorruptedError``.
+        """
         file_path = self._path(session_id)
         try:
-            with file_path.open("r", encoding="utf-8") as f:
-                return _decode_state(json.load(f))
+            with file_path.open("rb") as f:
+                raw = f.read(MAX_RECORD_BYTES + 1)
         except FileNotFoundError as exc:
             raise KeyError(session_id) from exc
-        except json.JSONDecodeError as exc:
+        if len(raw) > MAX_RECORD_BYTES:
+            raise SessionCorruptedError(
+                f"Session '{session_id}' is larger than {MAX_RECORD_BYTES} bytes"
+            )
+        try:
+            return _decode_state(json.loads(raw.decode("utf-8")))
+        except (UnicodeDecodeError, ValueError) as exc:
             raise SessionCorruptedError(
                 f"Session '{session_id}' is corrupted: {exc}"
             ) from exc
+        except RecursionError:
+            raise SessionCorruptedError(
+                f"Session '{session_id}' is nested too deeply to read"
+            ) from None
 
     def list_sessions(self) -> List[str]:
         return [p.stem for p in self.base_dir.glob("*.json") if p.is_file()]

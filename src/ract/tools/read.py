@@ -27,6 +27,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ract import held_out
 from ract.core.threat_model import CapabilityTier
+from ract.external_content import NONE
 from ract.tools import ToolRefused, ToolResult, ToolSpec
 from ract.workspace_path import is_never_sent, resolve_workspace_path
 from ract.git_run import run_git
@@ -548,6 +549,8 @@ def grep(root: Path, args: GrepArgs) -> ToolResult:
 # ------------------------------------------------------------------ the specs
 
 # Registered by ``ract.tools`` (the package owns the registry).
+# V7-R09 labels: none. Each path stays inside the project and the never-sent
+# rule (secret-shaped names, .git, .ract) holds, so nothing private is read.
 READ_TOOLS: tuple[ToolSpec, ...] = (
     ToolSpec(
         "read_file",
@@ -556,6 +559,7 @@ READ_TOOLS: tuple[ToolSpec, ...] = (
         False,
         READ_CAP_BYTES,
         read_file,
+        labels=NONE,
     ),
     ToolSpec(
         "list_dir",
@@ -564,7 +568,24 @@ READ_TOOLS: tuple[ToolSpec, ...] = (
         False,
         READ_CAP_BYTES,
         list_dir,
+        labels=NONE,
     ),
-    ToolSpec("glob", CapabilityTier.TIER_0_READ, GlobArgs, False, READ_CAP_BYTES, glob),
-    ToolSpec("grep", CapabilityTier.TIER_0_READ, GrepArgs, False, READ_CAP_BYTES, grep),
+    ToolSpec(
+        "glob",
+        CapabilityTier.TIER_0_READ,
+        GlobArgs,
+        False,
+        READ_CAP_BYTES,
+        glob,
+        labels=NONE,
+    ),
+    ToolSpec(
+        "grep",
+        CapabilityTier.TIER_0_READ,
+        GrepArgs,
+        False,
+        READ_CAP_BYTES,
+        grep,
+        labels=NONE,
+    ),
 )

@@ -147,7 +147,11 @@ def test_after_a_yes_the_next_proposal_is_not_tagged(world, monkeypatch) -> None
     first, asked, _r = call(world, "run_tests", {}, answer=True, mode="allowlist")
     assert first.is_ok() and asked[0]["follows"]
     second, asked2, _r = call(world, "run_tests", {}, mode="allowlist")
-    assert second.is_ok() and asked2 == []  # the allow rule answers again
+    # The origin line is gone after the yes, but the session still holds
+    # external content (V7-R09), so the allow rule does not answer: it asks.
+    assert second.is_ok() and len(asked2) == 1
+    assert asked2[0]["follows"] == ""
+    assert "external content" in asked2[0]["external_content"]
 
 
 def test_headless_runs_nothing_after_fetched_text(world, monkeypatch) -> None:

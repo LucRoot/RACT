@@ -22,8 +22,11 @@ egress ledger's client, so it is recorded, and ``--no-network`` /
 ``RACT_NO_NETWORK`` refuse it before any request.
 
 D-144: the operator is asked before each fetch with the URL shown, in every
-mode; the answer "for this session" covers that exact URL only. Nobody to
-ask (headless, ``--yolo``) means nothing is fetched.
+mode. V7-R09: both tools are labelled ``read_external`` and
+``write_external``; a fetch's result sets the session's external-content
+flag, after which every fetch asks, so the answer "for this session" is not
+offered for a fetch. Nobody to ask (headless, ``--yolo``) means nothing is
+fetched.
 
 ``web_search`` is an adapter interface with no default provider; without
 one it refuses with a hint.
@@ -41,6 +44,7 @@ from urllib.parse import urljoin, urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from ract import external_content
 from ract.core.threat_model import CapabilityTier
 from ract.tools import ToolDenied, ToolRefused, ToolResult, ToolSpec
 
@@ -473,6 +477,21 @@ def _fetch_or_refuse(
         ) from exc
 
 
+def _decided(verdict: str, layer: str, reason: str) -> None:
+    """Record a fetch question asked because the session holds external content."""
+    from ract.tools import _record_decision
+
+    _record_decision(
+        "web_fetch",
+        None,
+        CapabilityTier.TIER_3_EXTERNAL,
+        verdict,
+        layer,
+        external_content.RULE,
+        reason,
+    )
+
+
 def web_fetch(root: Any, args: FetchArgs) -> ToolResult:
     from ract import egress_ledger, turn_context
     from ract.tools.tests_tool import tier3_context
@@ -495,9 +514,14 @@ def web_fetch(root: Any, args: FetchArgs) -> ToolResult:
     # not even in a DNS question for its host.
 
     _no_secret(args.url)
+    # V7-R09: once the session holds external content, every fetch asks.
+    labels = external_content.labels_of("web_fetch")
+    every_time = external_content.asks(labels)
     if ctx.approve is None:
         from ract import turn_context
 
+        if every_time:
+            _decided("deny", "none", "nobody can answer here")
         # B-193: the approval nobody can answer is recorded as denied.
         turn_context.record_denial(
             "T3",
@@ -510,7 +534,13 @@ def web_fetch(root: Any, args: FetchArgs) -> ToolResult:
             "run it in a session at a terminal; headless runs and --yolo never fetch",
         )
     # D-144: asked in every mode; a session answer covers this exact URL.
-    sessions = ctx.session_approvals
+    # V7-R09: a fetch's own result sets the session's external-content flag,
+    # after which every fetch asks, so a session answer is not offered.
+    sessions = (
+        ctx.session_approvals
+        if external_content.session_answer_usable(labels)
+        else None
+    )
     # The NUL marks a fetch's key: no command argv can hold one, so a session
     # answer for a command never covers a fetch, nor the other way round.
     asked_for = ("\x00web_fetch", args.url)
@@ -540,12 +570,22 @@ def web_fetch(root: Any, args: FetchArgs) -> ToolResult:
         }
         if sessions is not None:
             facts["notes"].append("for this session covers this exact URL only")
+        if every_time:
+            facts["external_content"] = external_content.question_line()
         answer = ctx.approve(facts)
         # Only a yes or a session answer fetches; text or any other value
         # an answer relays is not consent.
         if not (answer is True or answer == "session"):
+            if every_time:
+                _decided("deny", "operator", "declined at the terminal")
             raise ToolDenied(
                 "you declined the fetch; nothing was sent", "the model can stop"
+            )
+        if every_time:
+            _decided(
+                "allow",
+                "operator",
+                "the person answered yes; the session holds external content",
             )
         if facts["follows"]:
             turn_context.approved_after_external()
@@ -593,6 +633,7 @@ WEB_TOOLS = (
         mutates=True,
         result_cap_bytes=_RESULT_CAP,
         run=web_fetch,
+        labels=external_content.NETWORK,  # V7-R09
     ),
     ToolSpec(
         name="web_search",
@@ -601,6 +642,7 @@ WEB_TOOLS = (
         mutates=True,
         result_cap_bytes=_RESULT_CAP,
         run=web_search,
+        labels=external_content.NETWORK,  # V7-R09
     ),
 )
 

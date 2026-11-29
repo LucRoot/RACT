@@ -224,8 +224,12 @@ def test_allowlist_mode_still_asks_before_a_fetch(world, monkeypatch) -> None:
     assert not rooted.is_ok() and len(asked) == 1 and len(seen) == 1
 
 
-def test_a_session_answer_covers_that_exact_url_only(world, monkeypatch) -> None:
-    """D-144: "for this session" covers the exact URL; any other URL asks."""
+def test_a_fetch_offers_no_session_answer_and_asks_every_time(
+    world, monkeypatch
+) -> None:
+    """D-144 under V7-R09: a fetch's result sets the session's external-content
+    flag, so a "for this session" answer could never be used; it is not
+    offered, and the same URL asks again."""
     from ract.policy.allowlist import SessionApprovals
 
     sessions = SessionApprovals()
@@ -234,19 +238,13 @@ def test_a_session_answer_covers_that_exact_url_only(world, monkeypatch) -> None
     rooted, asked, _r = call(
         world, "web_fetch", {"url": url}, answer="session", sessions=sessions
     )
-    assert rooted.is_ok() and len(asked) == 1 and asked[0]["session_choice"]
+    assert rooted.is_ok() and len(asked) == 1
+    assert asked[0]["session_choice"] is False
+    assert sessions.listed() == []
     rooted, asked, _r = call(
         world, "web_fetch", {"url": url}, answer=False, sessions=sessions
     )
-    assert rooted.is_ok() and asked == []
-    rooted, asked, _r = call(
-        world,
-        "web_fetch",
-        {"url": url + "?q=other"},
-        answer=False,
-        sessions=sessions,
-    )
-    assert not rooted.is_ok() and len(asked) == 1 and len(seen) == 2
+    assert not rooted.is_ok() and len(asked) == 1 and len(seen) == 1
 
 
 def test_nobody_to_answer_fetches_nothing(world, monkeypatch) -> None:

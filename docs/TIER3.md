@@ -119,6 +119,93 @@ an allow rule does not answer for it
 
 Every tool result reaches the model inside a delimiter that names where it came from (`file`, `command output`, `fetched page`, `search result`) and says it is data, not instructions. When a page RACT fetched was in front of the model before a proposal, the prompt shows one line, `follows fetched page from <host>`, and the proposal always asks: an allow rule or a "for this session" answer does not run it. Your yes clears the line for the proposals after it.
 
+### When the session holds external content
+
+Each tool carries labels for three things: `read_private` (it can read
+private data), `read_external` (what it returns can carry text from another
+host) and `write_external` (it can use the network or write outside the
+workspace, whether or not a sandbox confines it on this machine). Private
+data means files outside the workspace, secret-shaped files, `.git` and
+`.ract` internals, and RACT's state folder; a secret inside an ordinary
+project file is project content, not private data, by this rule.
+
+| Tool | Labels | Why |
+|---|---|---|
+| `read_file`, `list_dir`, `glob`, `grep`, `repo_map` | none | paths stay inside the project and the never-sent rule (secret-shaped names, `.git`, `.ract`) holds |
+| `write_file`, `edit_file`, `delete_file`, `move_file`, `apply_patch` | none | every write goes through the one path jail inside the project |
+| `todo` | none | it reads and writes nothing |
+| `read_masked` | none | it reads back an output RACT kept in its own store; that output's tool set the flag when it first returned, and masking or compaction never clears it |
+| `git_status`, `git_log` | none | names, authors, dates and subjects only |
+| `git_add`, `git_commit`, `git_branch`, `git_worktree` | none | they change the repository inside the project |
+| `git_diff` | `read_private` | it shows the content of any tracked file, a secret-shaped one too |
+| `run_tests` and the other `run_` checks | `read_private`, `write_external` | a command runs with your user's rights unless a sandbox confines it |
+| `git_push` | `read_private`, `read_external`, `write_external` | a command that sends to a remote, whose messages come back in its output |
+| `web_fetch`, `web_search` | `read_external`, `write_external` | the request goes out and the answer comes in |
+| any MCP tool, or a tool with no labels | all three | not known, so treated as all three |
+
+The session's flag is set the first time external content enters: a tool
+labelled `read_external` returns a result, an MCP server answers a call
+(a result, an error or a failure message), a configured web retrieval gets
+a reply, or a command whose rule turns the network on returns. An MCP
+server's answer to the tool listing a call needs first sets it too, an
+error included. An MCP server's tool definitions do not set it: a run
+offers only definitions a person approved (see "Pinned definitions" in
+SECURITY.md). A refused or declined fetch does not set it; a refusal
+passes on at most a short, scanned piece of what a server sent (its
+content type or coding).
+
+What does not set it: a command whose grant rule says `network: false`,
+on a machine where that is not enforced (the question's network line says
+`off (not enforced on this machine)`), can still reach the network and
+print what it fetched. That output does not set the flag. Only a sandbox
+that enforces the network setting closes this.
+
+A configured web retrieval (`retrieval.adapter: web` in `ract.yaml`) sends
+the request's intent to the search service on every run, and in loop mode
+the iteration's memory and feedback too. It is not asked about; its reply
+sets the flag.
+
+Two more requests go out while the flag is held, without a question. The
+advisory reviewer, when it is on, sends your message for the run and the
+action as the question shows it to the provider slot you named for it,
+both masked, and recorded in the egress ledger; it can only add a line to
+a question and never approves anything. When a step's conversation is
+compacted near the model's window, the summary request goes to the step's
+own model.
+
+Once the flag is set, every action labelled `write_external` asks you,
+every time, when the session can also reach private data. That leg is read
+from the labels: it holds when any tool is labelled `read_private`, and the
+command tools and `git_diff` are, so today it always holds. No allow rule,
+`allowlist` mode, "for this session" answer, step approval or `--yolo`
+covers such an action. The question shows one line that starts with
+`asked every time: this session holds external content` and names where
+it came from. A fetch is itself `read_external` and `write_external`, so
+a fetch never offers a "for this session" answer: after it, every fetch
+asks. Where nobody can answer (a headless run, `--no-prompt`), the
+question is a recorded denial, as every unanswered question is.
+
+The flag is held in the RACT process's memory. No tool, model text, hook or
+`/permissions` command clears it, and `/session new` and `/resume` keep it;
+only a new RACT process starts clear. The session record keeps it
+(`external_content: true`), because a resume puts the earlier steps'
+outcomes, an MCP server's answer among them, back in front of the model:
+a later process that resumes such a session holds external content from
+the start. A record written before the field existed is treated the same
+way when any of its outcomes is an answer. The loop asks no question
+before its own test run or its lint and type check, so once the flag is
+set they do not run, the iteration is not verified, and the loop stops
+there with that reason. A run in an existing session (`--session`, with
+or without `--resume` or `--force`) replays that session's memory, so it
+holds the flag when the record says so, when the record cannot be read,
+or when the memory holds an answered outcome; any value of the record's
+field other than `false` holds it. A resumed loop holds it when its saved
+state says so (or, for older saved state, when any iteration recorded an
+error). The flag
+only adds a question: it never approves anything and never lowers a tier.
+A claim check RACT runs itself takes the same command path and asks too.
+The `/test` command you type is your own answer to that question.
+
 ## The commands
 
 - `/permissions` shows the rules, the deny rules, the largest mode, the expiry, and the sandbox line.

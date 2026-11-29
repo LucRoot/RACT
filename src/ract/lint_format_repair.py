@@ -95,6 +95,14 @@ class LintFormatRepair:
             return LintReport(
                 issues=[], raw_output=strict_why, passed=False, not_run=strict_why
             )
+        # V7-R09: mypy loads the plugins the project's config names, so this
+        # runs project code with no question; not once the session holds
+        # external content.
+        from ract import external_content
+
+        if external_content.asks(external_content.COMMAND):
+            why = external_content.LOOP_NOT_RUN
+            return LintReport(issues=[], raw_output=why, passed=False, not_run=why)
 
         # -I: the interpreter does not put the project folder on its path, so
         # a project file named ruff.py or mypy.py is not what runs.

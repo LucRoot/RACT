@@ -164,6 +164,23 @@ def _forget_ledger_run() -> object:
 
 
 @pytest.fixture(autouse=True)
+def _new_session_per_test(monkeypatch) -> object:
+    """Each test is a new session: the external-content flag starts clear.
+
+    The product has no call that clears it; a test gets a fresh one the way
+    a new process does.
+    """
+    from ract import external_content, turn_context  # noqa: PLC0415
+
+    monkeypatch.setattr(external_content, "_latch", external_content._Latch())
+    # The per-turn record of external text (B-149) starts empty too: a test
+    # that fetched and did not rebind the turn must not tag the next test's
+    # proposals.
+    turn_context.approved_after_external()
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _reset_ambient_run_id_and_env() -> object:
     """Clear the ambient ``RACT_RUN_ID`` ContextVar and env keys.
 

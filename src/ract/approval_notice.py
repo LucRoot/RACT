@@ -70,6 +70,7 @@ KINDS = (
     "model_request_ask",
     "allow_once",
     "resume",
+    "external_content",
 )
 
 # The run's hooks folder, session id and the kinds announced once in it,
@@ -107,6 +108,8 @@ UNANSWERED_RULES = {
     "allow_once": "extension allow-once",
     "mcp_tool_call": "mcp tool call",
     "mcp_tools": "mcp tool definitions",
+    # V7-R09: an MCP call asked because the session holds external content.
+    "external_content": "external content held",
     "resume": "resume after a change",
     "step": "default-mode change",
     "plan": "default-mode plan",
