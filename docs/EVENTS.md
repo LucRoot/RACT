@@ -2075,13 +2075,13 @@ Each stage of a turn emits the kinds in its row. The session kinds are the close
 | Session | `session.started`, `session.resumed`, `session.ended`, `session.rewound`, `mode.changed`, `turn.started`, `turn.interrupting` | `run.started`, `run.completed`, `run.aborted` |
 | Input | `input.queued`, `input.withdrawn` | none |
 | Plan | `plan.proposed` | `predicate.evaluated` |
-| Approval | `plan.approval_requested`, `plan.approval_answered`, `approval.requested`, `approval.resolved` | `handshake.requested`, `handshake.resolved` |
-| Model | `agent.text.delta`, `agent.reasoning.delta`, `agent.heartbeat`, `agent.retry` | `prompt.sent`, `response.received`, `response.validated`, `response.rejected` |
-| Tool | `tool.call.started`, `tool.call.finished` | `tool.called`, `tool.result`, `tool.refused` |
+| Approval | `plan.approval_requested`, `plan.approval_answered`, `approval.requested`, `approval.resolved` | `handshake.requested`, `handshake.resolved`, `approval.reviewed` |
+| Model | `agent.text.delta`, `agent.reasoning.delta`, `agent.heartbeat`, `agent.retry` | `prompt.sent`, `response.received`, `response.validated`, `response.rejected`, `model.hook`, `context.masked`, `context.compacted` |
+| Tool | `tool.call.started`, `tool.call.finished` | `tool.called`, `tool.result`, `tool.refused`, `policy.decided`, `extension.denied`, `extension.allowed_once`, `mcp.tool_definitions.decided`, `mcp.server.started`, `mcp.server.call`, `mcp.server.failed` |
 | Sandbox | none | `sandbox.granted`, `sandbox.denied`, `sandbox.unenforced`, `sandbox.env_scrubbed`, `process.reaped` |
-| Step | `step.started`, `step.finished` | `step.started`, `step.committed`, `step.rolled_back` |
+| Step | `step.started`, `step.finished` | `step.started`, `step.committed`, `step.rolled_back`, `loop.stopped` |
 | Write | `checkpoint.created`, `diff.proposed`, `diff.reviewed`, `change.applied` | `rootknot.created`, `rootknot.verified` |
-| Verify | `review.started`, `review.finished` | review.disagreed (section under v0.7); `verification.started` and `verification.finished` are reserved, not emitted |
+| Verify | `review.started`, `review.finished`, `claim.unverified`, `check.not_run` | `review.disagreed`, `check.copied`; `verification.started` and `verification.finished` are reserved, not emitted |
 | Assumptions | none | `assumption.proposed`, `assumption.discharged`, `assumption.violated` |
 | Summary | `turn.finished`, `cost.updated`, `error.surfaced`, `notice` | `auction.proposal` |
 | Trace | none | the trace file itself; `ract trace replay` reads it |
@@ -2091,7 +2091,7 @@ Notes:
 
 - The session envelope is frozen. New kinds carry `actor` and `stage` in their payload; kinds that already exist do not change.
 - `RESERVED_KINDS` (session) and the reserved names in `docs/EVENTS_SESSION.md` are not emitted and `emit` refuses them.
-- A kind that appears in this table is checked against the code by `tests/docs/test_v7_03_tables.py`.
+- A kind that appears in this table is checked against the code by `tests/docs/test_v7_03_tables.py`, which also checks that every session kind is in it.
 
 ## Halt causes and exit codes
 

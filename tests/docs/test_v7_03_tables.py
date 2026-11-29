@@ -38,12 +38,24 @@ def _stage_map_kinds() -> set[str]:
 
 
 def test_every_kind_in_the_stage_map_is_registered():
+    from ract.trace.events import LEGAL_EVENT_KINDS
+
+    # A trace kind is known by its #### heading or by the closed vocabulary
+    # itself (later kinds have ### sections; test_every_legal_kind_is_documented
+    # holds that each one is documented).
     trace = set(TRACE_HEADING.findall(EVENTS.read_text(encoding="utf-8")))
-    known = set(KINDS) | trace
+    known = set(KINDS) | trace | set(LEGAL_EVENT_KINDS)
     named = {k for k in _stage_map_kinds() if "." in k}
     assert named, "the stage map names no kinds"
     # Reserved names may appear in the map as "not emitted"; every other name must exist.
     assert (named - RESERVED_KINDS) <= known, sorted((named - RESERVED_KINDS) - known)
+
+
+def test_every_session_kind_is_in_the_stage_map():
+    """The section says the session kinds are the closed set: each has a row."""
+    named = _stage_map_kinds()
+    missing = sorted(set(KINDS) - named)
+    assert missing == [], f"session kinds missing from the stage map: {missing}"
 
 
 def test_every_t_cause_in_the_halt_table_exists():
