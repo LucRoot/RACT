@@ -22,6 +22,7 @@ from pathlib import Path, PurePosixPath
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ract.core.threat_model import CapabilityTier
+from ract.external_content import COMMAND
 from ract.tools import ToolDenied, ToolRefused, ToolResult, ToolSpec
 
 _RESULT_CAP = 64 * 1024
@@ -345,8 +346,19 @@ def run_under_rule(
                 "nothing ran",
                 "use a rule without a backend, or wait for the backend (B-028)",
             )
+    # V7-R09: every tier-3 command is labelled write_external; once the
+    # session holds external content, each one asks, every time.
+    from ract import external_content
+
+    every_time = external_content.asks(COMMAND)
     if ctx.approve is None:
-        _record_decision("deny", "none", "", "nobody can answer here", match.argv)
+        _record_decision(
+            "deny",
+            "none",
+            external_content.RULE if every_time else "",
+            "nobody can answer here",
+            match.argv,
+        )
         # B-193: the approval nobody can answer is recorded as denied.
         turn_context.record_denial(
             "T3", " ".join(match.argv), rule=match.rule_id or "", reason=reason
@@ -401,6 +413,8 @@ def run_under_rule(
         # B-149: a proposal that came after fetched text says so on its card.
         "follows": turn_context.follows_external(),
     }
+    if every_time:
+        facts["external_content"] = external_content.question_line()
     # B-113 (D4, D6, G-214): what may run without the question.
     from ract.policy import allowlist
 
@@ -418,7 +432,8 @@ def run_under_rule(
     # Only the rule this tool runs under may answer for it.
     # B-149: a proposal that follows fetched text always asks: an allow rule
     # or a session answer never runs what a web page may have steered.
-    steered = bool(facts["follows"])
+    # V7-R09: nor anything once the session holds external content.
+    steered = bool(facts["follows"]) or every_time
     if (
         match.outcome == "matches"
         and match.rule_id == rule.id
@@ -444,13 +459,17 @@ def run_under_rule(
         # an answer relays is not consent.
         if not (answer is True or answer == "session"):
             _record_decision(
-                "deny", "operator", "", "declined at the terminal", match.argv
+                "deny",
+                "operator",
+                external_content.RULE if every_time else "",
+                "declined at the terminal",
+                match.argv,
             )
             raise ToolDenied(
                 "you declined the command; nothing ran",
                 "the model can ask again or stop",
             )
-        if steered:
+        if facts["follows"]:
             turn_context.approved_after_external()
         if answer == "session" and facts["session_choice"]:
             sessions.add(match.argv)
@@ -468,8 +487,13 @@ def run_under_rule(
         {"allow-rule": PROJECT_LAYER, "session": SESSION_LAYER}.get(
             approved_by, "operator"
         ),
-        match.rule_id or "",
-        approved_by,
+        external_content.RULE if every_time else match.rule_id or "",
+        (
+            f"{approved_by}; the session holds external content "
+            f"(grant rule {match.rule_id or 'none'})"
+            if every_time
+            else approved_by
+        ),
         match.argv,
     )
     command_id = f"a-{uuid.uuid4().hex[:12]}"
@@ -489,6 +513,9 @@ def run_under_rule(
     if not rooted.is_ok():
         raise ToolRefused(rooted.error or "the command did not run", rooted.hint or "")
     result = rooted.unwrap()
+    if rule.network:
+        # V7-R09: a command with the network on can bring back what it fetched.
+        external_content.note("networked command", str(rule.id))
     ctx.runs.append(result)
     turn_context.record_run(kind, result)
     # V7-R11: files the command itself changed (a conftest hook, `--fix`)
@@ -543,6 +570,7 @@ RUN_TESTS = ToolSpec(
     mutates=True,
     result_cap_bytes=_RESULT_CAP,
     run=run_tests,
+    labels=COMMAND,  # V7-R09: a command runs with the user's rights
 )
 
 __all__ = ["RUN_TESTS", "RunTestsArgs", "run_tests", "run_under_rule", "tier3_context"]

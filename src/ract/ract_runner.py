@@ -12,6 +12,7 @@ from typing import Any, cast
 from ract import (
     advisory_reviewer,
     approval_notice,
+    external_content,
     run_checkpoint,
     trust,
     turn_context,
@@ -134,6 +135,50 @@ def _load_project_doc(
     return doc, "\n\n".join(parts)
 
 
+# An outcome line that carries a step's answer (``StepResult.outcome``),
+# which can be an MCP server's text.
+_ANSWERED = " -> answered: "
+
+
+def _restore_external_content(state: Any, session_id: str) -> None:
+    """V7-R09: hold the flag again when the saved session held external content.
+
+    The record's ``external_content`` holds it unless it is exactly False
+    (a string, a number or null all hold it). A record from before the
+    field holds it when any outcome is an answer, since an answer can be an
+    MCP server's text.
+    """
+    state = state if isinstance(state, dict) else {}
+    if "external_content" in state:
+        if state["external_content"] is not False:
+            external_content.note("resumed session", session_id)
+        return
+    outcomes = state.get("outcomes")
+    if isinstance(outcomes, list) and any(_ANSWERED in str(o) for o in outcomes):
+        external_content.note("resumed session", session_id)
+
+
+def _restore_from_session_files(
+    store: SessionStore, session_id: str, arena: MemoryArena | None
+) -> None:
+    """V7-R09: a run in an existing session replays its memory, so it holds
+    the flag when the record says so, when the record cannot be read (fail
+    closed), or when the memory holds an answered outcome."""
+    if store.exists(session_id):
+        try:
+            _restore_external_content(store.load(session_id), session_id)
+        except (KeyError, OSError, SessionCorruptedError) as exc:
+            print(f"[ract] the session record was not read: {exc}", flush=True)
+            external_content.note("session memory", session_id)
+    if arena is not None and any(
+        _ANSWERED in str(getattr(item, "content", None) or "")
+        or (isinstance(item, dict) and _ANSWERED in str(item.get("content", "")))
+        for items in arena._records.values()
+        for item in items
+    ):
+        external_content.note("session memory", session_id)
+
+
 def _resume_intent(
     session_id: str, store: SessionStore, intent: str
 ) -> tuple[str, Plan | None]:
@@ -144,6 +189,7 @@ def _resume_intent(
     state = store.load(session_id)
     prior_intent = state.get("intent", intent)
     outcomes = state.get("outcomes", [])
+    _restore_external_content(state, session_id)
     artifacts = list(state.get("artifacts", {}).keys())
     prior_plan = state.get("plan")
 
@@ -427,6 +473,7 @@ def _save_session(
         plan=plan or Plan(assumption="", confidence=0.0, steps=[]),
         artifacts=artifacts,
         outcomes=outcomes,
+        external_content=external_content.held(),
     )
     store.save(session_id, asdict(state))
 
@@ -1076,6 +1123,9 @@ def _run_ract(
         intent = f"{project_doc_prefix}\n\n{intent}"
 
     memory_arena = _memory_arena_for(config_path, session_id)
+    if session_id is not None:
+        # V7-R09: before the memory is replayed into any prompt.
+        _restore_from_session_files(store, session_id, memory_arena)
 
     if dry_run:
         planning_intent = intent

@@ -20,6 +20,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ract.core.threat_model import CapabilityTier
+from ract.external_content import COMMAND
 from ract.tools import ToolRefused, ToolResult, ToolSpec
 
 _RESULT_CAP = 64 * 1024
@@ -151,6 +152,7 @@ def _spec(kind: str) -> ToolSpec:
         mutates=True,
         result_cap_bytes=_RESULT_CAP,
         run=_runner(kind),
+        labels=COMMAND,  # V7-R09: a command runs with the user's rights
     )
 
 

@@ -10,6 +10,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Security
 
+- Each tool now carries labels: `read_private`,
+  `read_external`, `write_external` (an MCP tool or a tool
+  with no labels carries all three). Once external content
+  enters a session (a fetched page, a search reply, an MCP
+  server's answer, a networked command's output), every
+  action labelled `write_external` (commands, `git_push`,
+  `web_fetch`, MCP tools) asks the person every time, with a
+  line saying why; no allow rule, session answer, step
+  approval or `--yolo` covers it, and nobody to answer is a
+  recorded denial. The flag lasts for the RACT process,
+  nothing clears it, and the session record keeps it, so a
+  resume holds it again. Once it is set, the loop's own test
+  run and lint and type check do not run. A fetch no longer
+  offers a "for this session" answer. A command whose rule
+  says network off, where that is not enforced, does not set
+  it. Decisions are recorded as
+  `policy.decided` with rule `external_content`. See
+  TIER3.md.
+
 - `ract trace verify` walks the whole hash chain from
   GENESIS on every verify. The `<run>.verify.json` checkpoint
   is only an extra tail cross-check; it no longer lets a

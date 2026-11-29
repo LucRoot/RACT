@@ -366,6 +366,14 @@ class WebSearchAdapter(RetrievalAdapter):
                     response = client.post(
                         self.endpoint, json=payload, headers=self.headers
                     )
+            # V7-R09: the reply (results or an error body) is external content.
+            from urllib.parse import urlsplit
+
+            from ract import external_content
+
+            external_content.note(
+                "search result", urlsplit(self.endpoint).hostname or "the search API"
+            )
             response.raise_for_status()
             data = response.json()
         except httpx.HTTPStatusError as exc:

@@ -53,6 +53,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator
 
 from ract import programs
+from ract import external_content
 from ract.core.threat_model import CapabilityTier
 from ract.tools import ToolDenied, ToolRefused, ToolResult, ToolSpec
 
@@ -1196,6 +1197,8 @@ def _spec(
     run,
     mutates: bool,
     prepare=None,
+    *,
+    labels: frozenset[str],
 ) -> ToolSpec:
     return ToolSpec(
         name=name,
@@ -1205,14 +1208,47 @@ def _spec(
         result_cap_bytes=_CAP,
         run=run,
         prepare=prepare,
+        labels=labels,
     )
 
 
+# V7-R09 labels. git_diff shows the content of any tracked file, a
+# secret-shaped one too, so it can read private data; git_push runs a
+# command that talks to a remote, whose messages come back in its output.
 GIT_TOOLS = (
-    _spec("git_status", CapabilityTier.TIER_0_READ, PathsArgs, git_status, False),
-    _spec("git_diff", CapabilityTier.TIER_0_READ, DiffArgs, git_diff, False),
-    _spec("git_log", CapabilityTier.TIER_0_READ, LogArgs, git_log, False),
-    _spec("git_add", CapabilityTier.TIER_2_ENV, AddArgs, git_add, True, _prepare_add),
+    _spec(
+        "git_status",
+        CapabilityTier.TIER_0_READ,
+        PathsArgs,
+        git_status,
+        False,
+        labels=external_content.NONE,
+    ),
+    _spec(
+        "git_diff",
+        CapabilityTier.TIER_0_READ,
+        DiffArgs,
+        git_diff,
+        False,
+        labels=external_content.PRIVATE,
+    ),
+    _spec(
+        "git_log",
+        CapabilityTier.TIER_0_READ,
+        LogArgs,
+        git_log,
+        False,
+        labels=external_content.NONE,
+    ),
+    _spec(
+        "git_add",
+        CapabilityTier.TIER_2_ENV,
+        AddArgs,
+        git_add,
+        True,
+        _prepare_add,
+        labels=external_content.NONE,
+    ),
     _spec(
         "git_commit",
         CapabilityTier.TIER_2_ENV,
@@ -1220,6 +1256,7 @@ GIT_TOOLS = (
         git_commit,
         True,
         _prepare_commit,
+        labels=external_content.NONE,
     ),
     _spec(
         "git_branch",
@@ -1228,6 +1265,7 @@ GIT_TOOLS = (
         git_branch,
         True,
         _prepare_checked,
+        labels=external_content.NONE,
     ),
     _spec(
         "git_worktree",
@@ -1236,8 +1274,16 @@ GIT_TOOLS = (
         git_worktree,
         True,
         _prepare_checked,
+        labels=external_content.NONE,
     ),
-    _spec("git_push", CapabilityTier.TIER_3_EXTERNAL, PushArgs, git_push, True),
+    _spec(
+        "git_push",
+        CapabilityTier.TIER_3_EXTERNAL,
+        PushArgs,
+        git_push,
+        True,
+        labels=external_content.COMMAND | {external_content.READ_EXTERNAL},
+    ),
 )
 
 __all__ = [

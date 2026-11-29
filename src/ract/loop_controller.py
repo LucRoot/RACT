@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ract import redaction
+from ract import external_content, redaction
 from ract.core.loop import (
     LoopState,
     TerminationCause,
@@ -1397,6 +1397,9 @@ class LoopController:
             "repair_intent": self._repair_intent,
             "last_known_good_workspace": last_known,
             "handshake_milestones": list(self.handshake_milestones),
+            # V7-R09: the iterations' intents and feedback can carry
+            # external content; a resume holds the flag again.
+            "external_content": external_content.held(),
         }
 
     def _persist_iteration_state(
@@ -1606,6 +1609,18 @@ class LoopController:
             ]
         except (KeyError, TypeError, ValueError):
             return False
+        # V7-R09: the resumed iterations are replayed into the next intent.
+        # The flag holds again unless the sidecar says exactly False; an older
+        # sidecar without the field holds it when any iteration has an error
+        # (an error can quote what a server said).
+        if "external_content" in payload:
+            held = payload["external_content"] is not False
+        else:
+            held = any(it.error for it in iterations)
+        if held:
+            external_content.note(
+                "resumed loop", self.run_dir.name if self.run_dir else str(path)
+            )
         self._resume_snapshot = {  # type: ignore[assignment]
             "iterations": iterations,
             "iterations_count": int(payload.get("iterations_count", len(iterations))),
@@ -2476,6 +2491,11 @@ class LoopController:
         from ract.security.command_sandbox import strict_refusal
         from ract.tools.command import command_env
 
+        # V7-R09: the loop asks no question before this command, so once the
+        # session holds external content it does not run (as the strict refusal).
+        if external_content.asks(external_content.COMMAND):
+            self._tests_refused = external_content.LOOP_NOT_RUN
+            return None, external_content.LOOP_NOT_RUN, ""
         # V7-R08: this run has no sandboxed path; under strict it never runs.
         strict_why, _hint = strict_refusal(unconfined="the loop's test run")
         self._tests_refused = strict_why
@@ -2592,6 +2612,11 @@ class LoopController:
         """Return the next decision: continue, done, stop, regression, or stagnant."""
         if iteration.report is None:
             return "regression"
+        if iteration.tests_refused:
+            # The refusal (the strict sandbox setting, or external content in
+            # the session) holds for every later iteration too, so none of
+            # them could be verified: stop here; the summary says why.
+            return "stop"
         if iteration.test_returncode is not None and iteration.test_returncode != 0:
             if self._attempt_repair(iteration):
                 return "continue"
@@ -2683,11 +2708,15 @@ class LoopController:
         ledger_message = self._ledger_breach_message()
         if ledger_message and last.decision == "stop":
             base += f" {ledger_message}"
-        if any(it.tests_refused for it in iterations):
-            base += (
-                " The tests did not run under the strict sandbox setting, so "
-                "nothing was verified."
+        refused = next((it.tests_refused for it in iterations if it.tests_refused), "")
+        if refused:
+            cause = (
+                "while the session holds external content (the loop asks no "
+                "question before a command)"
+                if refused == external_content.LOOP_NOT_RUN
+                else "under the strict sandbox setting"
             )
+            base += f" The tests did not run {cause}, so nothing was verified."
         return base
 
     def write_report(self, result: LoopResult, path: Path | str | None = None) -> Path:
