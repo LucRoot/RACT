@@ -1747,6 +1747,12 @@ def sandbox_report(system: str | None = None) -> dict[str, Any]:
     else:
         strict = "on"
         strict_effect = "no enforcing backend here, so every tier-3 command is refused"
+    if strict == "on":
+        strict_effect += (
+            "; the loop, mutation and coverage test runs and ship command "
+            "gates do not run; hooks, MCP servers, the provider command and "
+            "language servers are trust items and still run unconfined"
+        )
     return {
         "strict": strict,
         "strict_effect": strict_effect,
@@ -1839,7 +1845,17 @@ def _doctor_sandbox(*, json_output: bool) -> int:
     for item in report["not_enforced"]:
         print(f"  not enforced: {item}")
     print(f"grant: {report['grant']}")
-    print(f"strict: {report['strict']}: {report['strict_effect']}")
+    import shutil
+
+    width = max(40, min(80, shutil.get_terminal_size((80, 24)).columns))
+    lines = _wrapped(
+        safe_text(f"strict: {report['strict']}: {report['strict_effect']}"),
+        width - 2,
+        indent="",
+    )
+    print(lines[0])
+    for line in lines[1:]:
+        print("  " + line)
     print("Windows: see docs/SECURITY.md, 'Commands on Windows'.")
     return 0
 
@@ -2019,8 +2035,17 @@ def _doctor_egress(*, json_output: bool) -> int:
     console.print("Sent without a secret scan because they carry no content:")
     for site, why in egress_ledger.EXEMPT:
         console.print(f"  {site}: {why}")
-    for line in _sandbox_lines(sandbox):
-        console.print(safe_text(line), markup=False)
+    # Folded here so no line ends in a space (the console's own wrap pads).
+    width = max(40, min(80, console.console.width))
+    for text in _sandbox_lines(sandbox):
+        lines = _wrapped(safe_text(text), width - 2, indent="")
+        for i, line in enumerate(lines):
+            console.print(
+                ("  " if i else "") + line,
+                markup=False,
+                highlight=False,
+                soft_wrap=True,
+            )
     console.print("Every site and its checks: docs/EGRESS.md")
     return 0
 

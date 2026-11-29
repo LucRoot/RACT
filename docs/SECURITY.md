@@ -371,13 +371,27 @@ no enforcing backend exists (Windows, macOS) strict does not pretend: every
 tier-3 command is refused and `ract doctor` says so. Process, memory and CPU
 limits are not enforced with strict on either.
 
-With strict on, the path jail also refuses every tool write to RACT's
-instruction files (`ract.md`, `AGENTS.md`, `CLAUDE.md` at any depth) and the
-prompts folder; without it a write tool asks first (tier 2). A user file
-that cannot be used is read as strict for this, never as off. Absent, or
-`false`, nothing changes. A `sandbox` entry other than `strict: true` or
-`strict: false` refuses tier 3 for every project until it is fixed, as any
-user file that does not fit its schema does.
+Strict covers tier-3 commands, the loop's test run, mutation and coverage
+test runs, and ship command gates. The last four have no sandboxed path, so
+with strict on they never run, whatever the platform: the loop's test run
+reports that it did not run, a mutation or coverage gate reports that it is
+unavailable (a hard-fail gate fails the run), and a ship command gate is
+`not_run`, each with the reason. Hooks, MCP servers, the provider command
+and language servers are trust items, approved by you, and still run
+unconfined with strict on; an unconfined hook could change the user
+configuration itself, strict setting included.
+
+With strict on, the path jail also refuses every tool write to the agent
+instruction files (`ract.md`, `AGENTS.md`, `CLAUDE.md`), which RACT and
+other agents read, and to `.cursorrules`, `.windsurfrules`, `GEMINI.md`,
+`AGENTS.override.md` and `CLAUDE.local.md`, at any depth and in any case,
+and to the prompts folder; without it a write tool asks first for the first
+three and the prompts folder (tier 2). A user file that cannot be used is
+read as strict for this, never as off. Absent, or `false`, nothing changes.
+Only `strict: true` or `strict: false`, written once, is taken: `yes`, `no`,
+`on`, `off`, `True`, a key given twice or any other value refuses tier 3 for
+every project until it is fixed, as any user file that does not fit its
+schema does. A key given twice anywhere in the user file refuses it too.
 
 ## The trace and the agent's own tools
 

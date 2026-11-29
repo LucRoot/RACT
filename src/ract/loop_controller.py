@@ -2466,8 +2466,13 @@ class LoopController:
         redacted before it reaches the loop state and ``loop_report.json``.
         """
         from ract.redaction import redact
+        from ract.security.command_sandbox import strict_refusal
         from ract.tools.command import command_env
 
+        # V7-R08: this run has no sandboxed path; under strict it never runs.
+        strict_why, _hint = strict_refusal(unconfined="the loop's test run")
+        if strict_why:
+            return None, strict_why, ""
         env, _digest = command_env([], "real", None)
         try:
             proc = subprocess.run(

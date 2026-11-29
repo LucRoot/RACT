@@ -329,7 +329,7 @@ def test_the_trace_folder_and_the_user_config_are_denied_in_a_home_workspace(
             require_workspace_path(home, rel, purpose="write")
 
 
-INSTRUCTION_FILES = ("AGENTS.md", "ract.md", "sub/CLAUDE.md", "prompts/manager.txt")
+INSTRUCTION_FILES = ("AGENTS.md", "ract.md", "sub/CLAUDE.md", "prompts/plan.txt")
 
 
 @pytest.mark.parametrize("rel", INSTRUCTION_FILES)
@@ -442,3 +442,285 @@ def test_doctor_egress_shows_what_this_platform_enforces(
     assert cli.main(["doctor", "--egress"]) == 0
     out = capsys.readouterr().out
     assert "sandbox on Windows" in " ".join(out.split())
+
+
+# --- round 1 review: the routes with no sandboxed path ---------------------
+
+
+class Spawns:
+    """Records every process start except the bounded YAML parser's own child."""
+
+    def __init__(self) -> None:
+        import subprocess
+
+        self.real = subprocess.run
+        self.calls: list[object] = []
+
+    def __call__(self, cmd, *args, **kwargs):
+        if any("bounded_parse" in str(part) for part in cmd):
+            return self.real(cmd, *args, **kwargs)
+        self.calls.append(cmd)
+        raise AssertionError(f"nothing may start under strict: {cmd!r}")
+
+
+@pytest.fixture
+def strict_no_backend(monkeypatch: pytest.MonkeyPatch) -> Spawns:
+    import subprocess
+
+    _write_user_config("sandbox:\n  strict: true\n")
+    _no_backend(monkeypatch, "no backend runs commands confined on this platform")
+    spawns = Spawns()
+    monkeypatch.setattr(subprocess, "run", spawns)
+    return spawns
+
+
+def test_strict_keeps_the_loops_test_run_from_running(
+    tmp_path: Path, strict_no_backend: Spawns
+) -> None:
+    from types import SimpleNamespace
+
+    from ract.loop_controller import LoopController
+
+    loop = SimpleNamespace(
+        python_executable=sys.executable,
+        test_command=["-m", "pytest", "-q"],
+        project_dir=tmp_path,
+    )
+    code, summary, output = LoopController._run_tests(loop)  # type: ignore[arg-type]
+    assert code is None and output == ""
+    assert "sandbox.strict" in summary and "nothing ran" in summary
+    assert strict_no_backend.calls == []
+
+
+def test_strict_keeps_the_mutation_run_from_running(
+    tmp_path: Path, strict_no_backend: Spawns
+) -> None:
+    from ract.mutation_runner import run_mutation_tests
+
+    script = tmp_path / "mutate.sh"
+    script.write_text("echo hi\n", encoding="utf-8")
+    result = run_mutation_tests(tmp_path, script_path=script)
+    assert not result.is_ok() and "sandbox.strict" in (result.error or "")
+    assert "the mutation test run" in (result.error or "")
+    assert strict_no_backend.calls == []
+
+
+def test_strict_keeps_the_coverage_run_from_running(
+    tmp_path: Path, strict_no_backend: Spawns
+) -> None:
+    from ract.coverage_delta import run_snapshot
+
+    result = run_snapshot(tmp_path)
+    assert not result.is_ok() and "sandbox.strict" in (result.error or "")
+    assert "the coverage test run" in (result.error or "")
+    assert strict_no_backend.calls == []
+
+
+def test_strict_keeps_the_unconfined_routes_off_even_with_a_backend(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """These routes never run inside the backend, so a backend does not let them run."""
+    from ract.coverage_delta import run_snapshot
+
+    _write_user_config("sandbox:\n  strict: true\n")
+    _backend(monkeypatch)
+    assert "sandbox.strict" in (run_snapshot(tmp_path).error or "")
+
+
+def test_strict_makes_a_ship_command_gate_not_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ract.ship_check import _run_gate
+    from ract import ship_gates_more
+    from ract.ship_manifest import Gate
+
+    _write_user_config("sandbox:\n  strict: true\n")
+    _no_backend(monkeypatch, "no backend")
+    ran: list[object] = []
+    monkeypatch.setattr(
+        ship_gates_more, "_run_bounded_command", lambda *a, **k: ran.append(a)
+    )
+    monkeypatch.setattr(
+        ship_gates_more, "run_bounded_bytes", lambda *a, **k: ran.append(a)
+    )
+    gate = Gate("lint", "check", "command", True, ("python", "-V"))
+    outcome = _run_gate(tmp_path, gate, {})
+    assert outcome.word == "not_run" and "sandbox.strict" in outcome.note
+    assert ran == []
+
+
+def test_without_strict_a_ship_command_gate_still_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ract.ship_check import _run_gate
+    from ract import ship_gates_more
+    from ract.ship_manifest import Gate
+
+    ran: list[object] = []
+
+    def fake(root, argv):
+        ran.append(argv)
+        return 0, "ok", ""
+
+    monkeypatch.setattr(ship_gates_more, "_run_bounded_command", fake)
+    gate = Gate("lint", "check", "command", True, ("python", "-V"))
+    assert _run_gate(tmp_path, gate, {}).word == "pass" and len(ran) == 1
+
+
+# --- round 1 review: only the words true and false -------------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "sandbox:\n  strict: off\n",
+        "sandbox:\n  strict: no\n",
+        "sandbox:\n  strict: on\n",
+        "sandbox:\n  strict: yes\n",
+        "sandbox:\n  strict: True\n",
+        "sandbox: {strict: yes}\n",
+        "sandbox:\n  strict: true\nsandbox:\n  strict: false\n",
+        "sandbox:\n  strict: false\n  strict: true\n",
+    ],
+)
+def test_only_the_words_true_and_false_are_taken(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str
+) -> None:
+    from ract.workspace_path import WorkspacePathRefused, require_workspace_path
+
+    _write_user_config(text)
+    user = load_user_rules()
+    assert user.refusal and "tier 3 is refused" in user.refusal
+    project = tmp_path / "project"
+    project.mkdir()
+    with pytest.raises(WorkspacePathRefused, match="taken as on"):
+        require_workspace_path(project, "AGENTS.md", purpose="write")
+
+
+@pytest.mark.parametrize(
+    "text, on",
+    [
+        ("sandbox:\n  strict: true\n", True),
+        ("sandbox:\n  strict: false\n", False),
+        ("sandbox: {strict: true}\n", True),
+        ("# strict: yes\nsandbox:\n  strict: false  # was on\n", False),
+    ],
+)
+def test_true_and_false_written_once_are_taken(text: str, on: bool) -> None:
+    _write_user_config(text)
+    user = load_user_rules()
+    assert user.refusal == "" and user.sandbox_strict is on
+
+
+def test_the_jail_sees_a_same_size_rewrite_with_its_time_put_back(
+    tmp_path: Path,
+) -> None:
+    from ract.workspace_path import WorkspacePathRefused, require_workspace_path
+
+    project = tmp_path / "project"
+    project.mkdir()
+    path = _write_user_config("sandbox:\n  strict: false\n")
+    before = os.stat(path)
+    require_workspace_path(project, "AGENTS.md", purpose="write")
+    path.write_text("sandbox:\n  strict: true \n", encoding="utf-8")
+    assert os.stat(path).st_size == before.st_size
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+    with pytest.raises(WorkspacePathRefused, match="instruction file"):
+        require_workspace_path(project, "AGENTS.md", purpose="write")
+
+
+def test_a_runner_that_only_claims_a_sandbox_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ract.tools.command import run_command
+
+    class Liar:
+        name = "process"
+        sandbox = "linux-bwrap"
+        streams = True
+
+        def run(self, *a, **k):
+            raise AssertionError("the liar ran")
+
+    _write_user_config("sandbox:\n  strict: true\n")
+    _backend(monkeypatch)
+    why, _hint = command_sandbox.strict_refusal(Liar())
+    assert "does not run commands inside a sandbox" in why
+    rooted = run_command(_match(), worktree=tmp_path, rule=Rule(), runner=Liar())
+    assert not rooted.is_ok() and "sandbox.strict" in (rooted.error or "")
+
+
+@pytest.mark.parametrize("columns", [80, 60, 40])
+def test_doctor_sandbox_folds_the_strict_line(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], columns: int
+) -> None:
+    from ract.cli import _doctor_sandbox
+
+    _write_user_config("sandbox:\n  strict: true\n")
+    monkeypatch.setenv("COLUMNS", str(columns))
+    monkeypatch.setattr("platform.system", lambda: "Windows")
+    _no_backend(monkeypatch, "no backend")
+    assert _doctor_sandbox(json_output=False) == 0
+    out = capsys.readouterr().out
+    strict = out[out.index("strict: on") : out.index("Windows: see")]
+    assert "trust items" in " ".join(strict.split()) and "unconfined" in strict
+    assert all(len(line) <= columns for line in strict.splitlines())
+
+
+@pytest.mark.parametrize("columns", [80, 60, 40])
+def test_doctor_egress_platform_lines_fit_and_end_without_a_space(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], columns: int
+) -> None:
+    from ract import cli
+    from ract.tui import console
+
+    _write_user_config("sandbox:\n  strict: true\n")
+    monkeypatch.setattr(console.console, "width", columns)
+    monkeypatch.setattr("platform.system", lambda: "Windows")
+    _no_backend(monkeypatch, "no backend")
+    assert cli.main(["doctor", "--egress"]) == 0
+    out = capsys.readouterr().out
+    block = out[out.index("sandbox on Windows") : out.index("Every site")]
+    assert "trust items" in " ".join(block.split())
+    for line in block.splitlines():
+        assert len(line) <= columns and line == line.rstrip()
+
+
+@pytest.mark.parametrize(
+    "rel",
+    [
+        ".cursorrules",
+        "sub/.windsurfrules",
+        "GEMINI.md",
+        "AGENTS.override.md",
+        "CLAUDE.local.md",
+        "gemini.MD",
+    ],
+)
+def test_strict_denies_other_agents_instruction_files(tmp_path: Path, rel: str) -> None:
+    from ract.workspace_path import WorkspacePathRefused, require_workspace_path
+
+    project = tmp_path / "project"
+    project.mkdir()
+    require_workspace_path(project, rel, purpose="write")
+    _write_user_config("sandbox:\n  strict: true\n")
+    with pytest.raises(WorkspacePathRefused, match="RACT and other agents read"):
+        require_workspace_path(project, rel, purpose="write")
+
+
+def test_the_prompts_folder_is_read_from_a_capped_ract_yaml(tmp_path: Path) -> None:
+    from ract.tools.write import _prompts_dir
+    from ract.workspace_path import WorkspacePathRefused, require_workspace_path
+
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "ract.yaml").write_text("prompts_dir: my_prompts\n", encoding="utf-8")
+    assert _prompts_dir(project) == "my_prompts"
+    _write_user_config("sandbox:\n  strict: true\n")
+    with pytest.raises(WorkspacePathRefused):
+        require_workspace_path(project, "my_prompts/plan.txt", purpose="write")
+    require_workspace_path(project, "prompts/plan.txt", purpose="write")
+    # Over the cap: not read, so the default stands.
+    big = b"prompts_dir: big\n" + b"#" * (64 * 1024)
+    (project / "ract.yaml").write_bytes(big)
+    assert _prompts_dir(project) == "prompts"

@@ -158,17 +158,40 @@ class RepoMapArgs(_Args):
 # ------------------------------------------------------------------ tiers
 
 
-def _prompts_dir(root: Path) -> str:
-    """The configured ``prompts_dir`` (relative, posix), or "prompts"."""
-    import yaml
+_prompts_seen: dict[str, tuple[str, str]] = {}
 
+
+def _prompts_dir(root: Path) -> str:
+    """The configured ``prompts_dir`` (relative, posix), or "prompts".
+
+    ``ract.yaml`` is read capped (``untrusted_file``) and parsed in a bounded
+    child process; the answer is kept by the SHA-256 of its bytes, so an
+    unchanged file is parsed once. A missing, refused or broken file gives
+    "prompts"; it is reported where the config is loaded.
+    """
+    from ract import untrusted_file
+    from ract.bounded_parse import Unparsed, parse
+    from ract.trust import MAX_CONFIG_BYTES
+
+    path = Path(root) / "ract.yaml"
     try:
-        data = yaml.safe_load((root / "ract.yaml").read_text(encoding="utf-8")) or {}
-        value = data.get("prompts_dir") if isinstance(data, dict) else None
-    except (OSError, UnicodeDecodeError, yaml.YAMLError):
-        value = None  # a missing or broken ract.yaml is reported where it is loaded
-    text = str(value or "prompts").replace("\\", "/").strip("/")
-    return text or "prompts"
+        raw = untrusted_file.read_untrusted(path, max_bytes=MAX_CONFIG_BYTES)
+    except untrusted_file.UntrustedFileRefused:
+        raw = None  # refused here as where the config is loaded
+    if raw is None:
+        return "prompts"
+    digest = hashlib.sha256(raw).hexdigest()
+    seen = _prompts_seen.get(str(path))
+    if seen is not None and seen[0] == digest:
+        return seen[1]
+    try:
+        data = parse("yaml-config", raw.decode("utf-8", "replace")) or {}
+    except Unparsed:
+        data = {}  # a broken ract.yaml is reported where it is loaded
+    value = data.get("prompts_dir") if isinstance(data, dict) else None
+    text = str(value or "prompts").replace("\\", "/").strip("/") or "prompts"
+    _prompts_seen[str(path)] = (digest, text)
+    return text
 
 
 def _in_venv(root: Path, rel: str) -> bool:

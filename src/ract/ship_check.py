@@ -216,6 +216,12 @@ def _run_gate(
                     f"the network is off ({off_because}), so the command gate does not run"
                 ),
             )
+        # V7-R08: a command gate has no sandboxed path; under strict it never runs.
+        from ract.security.command_sandbox import strict_refusal
+
+        strict_why, _hint = strict_refusal(unconfined="a ship command gate")
+        if strict_why:
+            return GateOutcome("not_run", note=strict_why)
         try:
             return _run_command_gate(root, gate)
         except KeyboardInterrupt:

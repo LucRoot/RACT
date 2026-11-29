@@ -27,6 +27,7 @@ exists in this release.
 
 from __future__ import annotations
 
+import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -226,7 +227,6 @@ def parse_user_rules(data: Any, source: str = "") -> UserRules:
 
 def load_user_rules(config: Path | None = None) -> UserRules:
     """Read the user layer as hostile input; a missing file is an empty layer."""
-    from ract.bounded_parse import Unparsed, parse  # noqa: PLC0415
     from ract.untrusted_file import UntrustedFileRefused, read_untrusted  # noqa: PLC0415
 
     path = user_config_file(config)
@@ -240,8 +240,20 @@ def load_user_rules(config: Path | None = None) -> UserRules:
         )
     if raw is None:
         return UserRules(source=str(path))
+    return _rules_from_bytes(raw, path)
+
+
+def _rules_from_bytes(raw: bytes, path: Path) -> UserRules:
+    """The user layer from the file's bytes, parsed in a bounded child process.
+
+    A key given twice in one mapping is refused (``yaml-definition``): a
+    reader could see one value while the loader used another.
+    """
+    from ract.bounded_parse import Unparsed, parse  # noqa: PLC0415
+
+    text = raw.decode("utf-8", "replace")
     try:
-        data = parse("yaml", raw.decode("utf-8", "replace"))
+        data = parse("yaml-definition", text)
     except Unparsed as exc:
         print(f"[policy] {path} could not be parsed: {exc.reason}", file=sys.stderr)
         return UserRules(
@@ -249,7 +261,46 @@ def load_user_rules(config: Path | None = None) -> UserRules:
             f"({exc.reason}); tier 3 is refused until it is fixed",
             source=str(path),
         )
-    return parse_user_rules(data, str(path))
+    rules = parse_user_rules(data, str(path))
+    if not rules.refusal and isinstance(data, dict) and data.get("sandbox"):
+        problem = strict_token_problem(text, rules.sandbox_strict)
+        if problem:
+            return UserRules(
+                refusal=f"your user configuration {path} {problem}; tier 3 is "
+                "refused until it is fixed",
+                source=str(path),
+            )
+    return rules
+
+
+# One ``strict:`` key and its value as written (a comment line is skipped).
+_STRICT_TOKEN = re.compile(r"(?<![\w.-])strict\s*:\s*([^\s,}#]*)")
+
+
+def strict_token_problem(text: str, value: bool) -> str:
+    """Why the written ``strict`` value is refused, or "" (V7-R08).
+
+    The YAML loader reads ``yes``, ``on`` and ``True`` as booleans too; only
+    the words ``true`` and ``false``, written once as ``strict: <word>``, are
+    taken. Anything else refuses (fail closed): a value the operator may have
+    meant otherwise never decides.
+    """
+    tokens = [
+        match.group(1)
+        for line in text.splitlines()
+        if not line.lstrip().startswith("#")
+        for match in _STRICT_TOKEN.finditer(line)
+    ]
+    if (
+        len(tokens) != 1
+        or tokens[0] not in ("true", "false")
+        or ((tokens[0] == "true") is not value)
+    ):
+        return (
+            "has sandbox.strict written other than once as strict: true "
+            "or strict: false"
+        )
+    return ""
 
 
 _strict_seen: dict[str, tuple[Any, str]] = {}
@@ -260,24 +311,29 @@ def strict_writes(config: Path | None = None) -> str:
 
     "on" when ``sandbox.strict`` is true; "unreadable" when the user file
     exists but cannot be used (never looser: it is read as strict). The
-    answer is kept while the file's size and modification time stay the
-    same, so a write does not parse the file each time.
+    file (at most 64 KiB) is read on each call and the answer is kept by
+    the SHA-256 of its bytes, its size and its modification time, so an
+    unchanged file is not parsed again and any rewrite is seen.
     """
+    import hashlib  # noqa: PLC0415
     import os  # noqa: PLC0415
+
+    from ract.untrusted_file import UntrustedFileRefused, read_untrusted  # noqa: PLC0415
 
     path = user_config_file(config)
     try:
-        info = os.lstat(path)
-        stamp: Any = (info.st_size, info.st_mtime_ns, info.st_ino)
-    except FileNotFoundError:
-        return ""
-    except OSError as exc:
-        print(f"[policy] {path} could not be examined: {exc}", file=sys.stderr)
+        raw = read_untrusted(path, max_bytes=MAX_USER_CONFIG_BYTES)
+        info = os.lstat(path) if raw is not None else None
+    except (UntrustedFileRefused, OSError) as exc:
+        print(f"[policy] {path} could not be read: {exc}", file=sys.stderr)
         return "unreadable"
+    if raw is None or info is None:
+        return ""
+    stamp: Any = (hashlib.sha256(raw).hexdigest(), len(raw), info.st_mtime_ns)
     seen = _strict_seen.get(str(path))
     if seen is not None and seen[0] == stamp:
         return seen[1]
-    user = load_user_rules(config)
+    user = _rules_from_bytes(raw, path)
     answer = "unreadable" if user.refusal else "on" if user.sandbox_strict else ""
     _strict_seen[str(path)] = (stamp, answer)
     return answer

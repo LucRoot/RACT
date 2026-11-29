@@ -65,9 +65,20 @@ PROTECTED_WRITE_DIRS = frozenset({".git", ".ract"})
 AGENT_CONFIG_DIRS = frozenset(
     {".agents", ".claude", ".cursor", ".codex", ".continue", ".windsurf", ".aider"}
 )
-# RACT's instruction files, at any depth. A write tool asks before changing
-# one (tier 2); with sandbox.strict on the jail refuses them (V7-R08).
+# Agent instruction files, which RACT and other agents read, at any depth. A
+# write tool asks before changing one (tier 2); with sandbox.strict on the
+# jail refuses them, and the other agents' instruction files below (V7-R08).
+# Compared case-insensitively.
 INSTRUCTION_FILES = frozenset({"ract.md", "agents.md", "claude.md"})
+STRICT_INSTRUCTION_FILES = INSTRUCTION_FILES | frozenset(
+    {
+        ".cursorrules",
+        ".windsurfrules",
+        "gemini.md",
+        "agents.override.md",
+        "claude.local.md",
+    }
+)
 
 # B-205: the one decision for file names that usually hold secrets. Every
 # consumer derives from ``is_secret_shaped``: the never-sent rule (the read
@@ -353,7 +364,7 @@ def _strict_instruction_file(
     if not why:
         return None
     folded = "/".join(p.casefold() for p in rel_parts)
-    if rel_parts[-1].casefold() not in INSTRUCTION_FILES:
+    if rel_parts[-1].casefold() not in STRICT_INSTRUCTION_FILES:
         from ract.tools.write import _prompts_dir  # noqa: PLC0415
 
         prompts = _prompts_dir(root_real).casefold()
@@ -366,8 +377,9 @@ def _strict_instruction_file(
     )
     return _refuse(
         "instruction_file",
-        f"{'/'.join(rel_parts)!r} is one of RACT's instruction files and "
-        f"{setting}; no tool writes it",
+        f"{'/'.join(rel_parts)!r} is one of the agent instruction files "
+        "(ract.md, AGENTS.md, CLAUDE.md and the like), which RACT and other "
+        f"agents read, or the prompts folder, and {setting}; no tool writes it",
         "Edit instruction files yourself. Name a project file.",
     )
 

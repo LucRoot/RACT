@@ -17,10 +17,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   that fails inside the sandbox is never run again outside
   it. Where no enforcing backend exists (Windows, macOS)
   every tier-3 command is refused and the reports say so.
-  With strict on the path jail also refuses tool writes to
-  RACT's instruction files and the prompts folder. Absent or
-  false, nothing changes; any other value refuses tier 3
-  with a plain message. The path jail now refuses the
+  Strict covers tier-3 commands, the loop's test run,
+  mutation and coverage test runs and ship command gates;
+  the last four have no sandboxed path and do not run with
+  strict on. Hooks, MCP servers, the provider command and
+  language servers are trust items and still run
+  unconfined; an unconfined hook could change the user
+  configuration. With strict on the path jail also refuses
+  tool writes to agent instruction files (ract.md,
+  AGENTS.md, CLAUDE.md), which RACT and other agents read,
+  to `.cursorrules`, `.windsurfrules`, `GEMINI.md`,
+  `AGENTS.override.md` and `CLAUDE.local.md`, and to the
+  prompts folder. Absent or false, nothing changes; only
+  `true` or `false` written once is taken, and any other
+  value or a key given twice in the user file refuses tier
+  3 with a plain message. The path jail now refuses the
   configuration folders of coding agents (`.claude`,
   `.cursor` and the rest) for every write route, not only the
   write tools. `ract doctor --extensions` and `ract doctor
