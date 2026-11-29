@@ -43,6 +43,8 @@ TOP_LEVEL_FLAGS = {
     # The offline switch: stripped before any verb's parser, like --no-color.
     "--no-network",
 }
+# The switches cli.main strips wherever they stand on the line.
+GLOBAL_SWITCHES = {"--plain", "--no-color", "--no-network"}
 # Anything matching these is never run, and its flags are not read.
 NEVER_WORDS = re.compile(r"\b(pip|rm|sudo|curl|wget|chmod|dd|mkfs)\b|git\s+push")
 NON_LOOPBACK_URL = re.compile(r"https?://(?!127\.0\.0\.1|localhost|\[::1\])")
@@ -50,6 +52,7 @@ SHELL_META = re.compile(r"[;&|`<>]|\$\(")
 COMMENT = re.compile(r"\s+#.*$")
 PLACEHOLDER = re.compile(r"<[\w.\-/]+>")
 QUOTED_INTENT = re.compile(r"^ract\s+[\"']")
+SWITCHED_INTENT = re.compile(r"^ract(\s+--(plain|no-color|no-network))+\s+[\"']")
 FLAG = re.compile(r"^--[a-zA-Z][\w-]*")
 MAIN = "import sys; from ract.cli import main; sys.exit(main(sys.argv[1:]))"
 
@@ -163,9 +166,27 @@ def _check_flags(args: list[str], help_text: str, label: str, where: str) -> Res
     for token in args:
         if FLAG.match(token):
             name = token.split("=", 1)[0]
-            if name not in help_text:
+            # A whole token: --anch is not --anchor, and --dro is not --drop.
+            if not re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", help_text):
                 return Result("fail", f"flag {name} is not in {label} --help", where)
     return Result("flag-ok", "verb and flags exist", where)
+
+
+def _subcommand_choices(help_text: str) -> set[str]:
+    """The ``{a,b,...}`` choice set under a verb's positional arguments, if any."""
+    choices: set[str] = set()
+    in_positional = False
+    for line in help_text.splitlines():
+        if line.strip() == "positional arguments:":
+            in_positional = True
+            continue
+        if line and not line.startswith(" "):
+            in_positional = False
+        if in_positional:
+            match = re.match(r"^\s+\{([a-z][\w,-]*)\}", line)
+            if match:
+                choices.update(part for part in match.group(1).split(",") if part)
+    return choices
 
 
 def check_block(block: Block) -> Result:
@@ -182,6 +203,11 @@ def check_block(block: Block) -> Result:
         return Result("flag-ok", "bare ract", where)
     if kind == "run":
         return Result("run", "run in a scratch project", where)
+    # The global switches, valid anywhere on the line: cli.main strips them
+    # before any parser reads the rest, so the rest is checked without them.
+    argv = [arg for arg in argv if arg not in GLOBAL_SWITCHES]
+    if not argv:
+        return Result("flag-ok", "top-level flag exists", where)
     if argv[0] == "-p":
         return _check_flags(argv[1:], _headless_help(), "ract -p", where)
     if argv[0].startswith("-"):
@@ -192,11 +218,18 @@ def check_block(block: Block) -> Result:
     from ract import cli
 
     if argv[0] not in cli.CLI_VERBS:
-        if QUOTED_INTENT.match(block.command):
+        if QUOTED_INTENT.match(block.command) or SWITCHED_INTENT.match(block.command):
             # A quoted intent runs as `ract run "..."` does.
             return _check_flags(argv[1:], _help("run") or "", "ract run", where)
         return Result("fail", f"unknown verb: {argv[0]}", where)
     help_text = _help(argv[0]) or ""
+    choices = _subcommand_choices(help_text)
+    # The word right after the verb; a word after a flag may be its value.
+    sub = argv[1] if len(argv) > 1 and not argv[1].startswith("-") else None
+    if choices and sub is not None and sub not in choices:
+        return Result(
+            "fail", f"subcommand {sub} is not offered by ract {argv[0]}", where
+        )
     if len(argv) > 1 and not argv[1].startswith("-"):
         # A subcommand, such as `conformance run`: its own help counts too.
         sub_help = _help(argv[0], argv[1])

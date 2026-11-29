@@ -26,7 +26,7 @@ Rationale for keeping argv[0] dispatch:
 The verb registry :data:`VERB_DESCRIPTIONS` is the single source of
 truth for the one-line help each verb gets in the discovery output;
 it is cross-checked against :data:`ract.cli.CLI_VERBS` by
-``tests/architecture/test_cli_verb_descriptions_cover_every_verb.py``.
+``tests/unit/test_cli_help_shows_all_subverbs.py``.
 
 The README verb index generator (Lens A M8 closure) reads the same
 dict, so the README table auto-updates on any change here.
@@ -78,7 +78,8 @@ VERB_DESCRIPTIONS: dict[str, str] = {
     # Discovery / status
     "doctor": (
         "Diagnose RACT installation, config, and workspace state; `--sandbox` "
-        "says what confines a command here."
+        "says what confines a command here, `--extensions` lists the "
+        "repository's hooks and MCP servers, `--adapters` the verifier adapters."
     ),
     "status": "Print a one-line summary of the current workspace state.",
     "self-audit": "Count the Python files under src and tests and print a summary.",
@@ -117,7 +118,12 @@ VERB_DESCRIPTIONS: dict[str, str] = {
     # Skills / marketplace
     "skills": "List and inspect builtin and installed skills.",
     "marketplace": "(alias) Same as skills marketplace; browse skill packages.",
-    "mcp": "Manage and invoke MCP tools registered with RACT.",
+    "mcp": (
+        "Manage and invoke MCP tools registered with RACT (`list`, `invoke`); "
+        "`serve` a read-only evidence server over stdio, print an editor's "
+        "block for it (`config`), `import` the editor servers a person confirms "
+        "into ract.yaml."
+    ),
     # Refactor / edit
     "refactor": "Run a scoped refactor over a named target.",
     "rename": "Rename a symbol project-wide through the symbol renamer.",
@@ -126,7 +132,7 @@ VERB_DESCRIPTIONS: dict[str, str] = {
     "consolidate": "Scan for consolidation candidates and propose merges.",
     # Reports
     "report": "Render run reports in markdown or HTML.",
-    "trace": "Inspect a run's events.jsonl trace. Every run writes one under runs/ in the user state folder.",
+    "trace": "Inspect a run's events.jsonl trace. Every run writes one under runs/ in the user state folder. `inspect` prints its timeline, `anchor` writes a record of its head, `export --otel` writes a local OTLP JSON file.",
     "eval": "Compare two recorded runs side by side with their replay checklists (`compare`); rebuild a run's model requests and answer them from the recording (`replay`).",
     # Quality / anti-lazy
     "quality": "Compute the plan quality scorecard.",

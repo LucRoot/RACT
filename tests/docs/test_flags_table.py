@@ -112,3 +112,63 @@ def test_the_allowlist_only_names_flags_the_docs_actually_mention():
             )
     stale = sorted(flag for flag in ALLOWLIST if flag not in mentioned)
     assert stale == [], f"allowlist entries no doc names any more: {stale}"
+
+
+def test_every_key_of_a_closed_block_has_words():
+    """A key the code accepts in a closed block, with no words in KEY_HELP, fails here."""
+    keys = set(flags_table.config_keys())
+    assert keys, "no configuration keys were read from the code"
+    missing = sorted(keys - set(flags_table.KEY_HELP))
+    stale = sorted(set(flags_table.KEY_HELP) - keys)
+    assert missing == [] and stale == [], (missing, stale)
+
+
+def test_the_user_sub_keys_are_read_from_the_parsers_key_sets(monkeypatch):
+    """A sub-key the user-file parser starts to accept shows up in config_keys."""
+    from ract.policy import layers
+
+    monkeypatch.setattr(layers, "_SANDBOX_KEYS", frozenset({"strict", "probe"}))
+    assert (flags_table.USER_FILE, "sandbox.probe") in flags_table.config_keys()
+    # The parser reads the same set: the new key is accepted, an unknown one is not.
+    assert layers.sandbox_setting({"strict": True, "probe": 1}) is True
+    assert layers.sandbox_setting({"strict": True, "other": 1}) is None
+
+
+def test_the_keys_section_names_its_four_blocks_and_points_elsewhere():
+    table = (ROOT / "docs" / "FLAGS.md").read_text(encoding="utf-8")
+    head = table.split("## Configuration keys", 1)[-1].split("| Key |", 1)[0]
+    for words in (
+        "four blocks",
+        "docs/SHIP.md",
+        "docs/VERIFIER_ADAPTERS.md",
+        "Other `ract.yaml` keys are not listed here",
+    ):
+        assert words in head, words
+
+
+def test_the_new_configuration_keys_are_in_the_table():
+    table = (ROOT / "docs" / "FLAGS.md").read_text(encoding="utf-8")
+    keys = (
+        table.split("## Configuration keys", 1)[-1]
+        if "## Configuration keys" in table
+        else ""
+    )
+    for key in (
+        "sandbox.strict",
+        "advisory_reviewer",
+        "advisory_reviewer.provider",
+        "verify.held_out",
+        "phase",
+        "on",
+    ):
+        assert f"| `{key}` |" in keys, key
+    from ract import hook_system
+
+    assert "`pre-compact`" in keys and set(hook_system.PHASES) == {
+        "pre",
+        "post",
+        "before-request",
+        "after-request",
+        "notify",
+        "pre-compact",
+    }

@@ -175,3 +175,32 @@ Each flag is listed once, with the first command that accepts it and the first l
 | `--workspace` | `ract provenance verify` | Workspace root (for SQLite index fallback). Inferred if omitted. |
 | `--wsl-distro` | `ract mutation` | WSL distro to use (defaults to a running Linux distro). |
 | `--yolo` | `ract promote` | apply without the per-hunk review; the gates still run |
+
+## Configuration keys
+
+The keys of four blocks whose key set the code closes, so a key outside them is refused or reported:
+the user `config.yaml`, `advisory_reviewer` in `ract.yaml`, `verify` in `ract.yaml`, and a hook file
+(`.ract/hooks/<phase>_<name>.json`). The names are read from the code by `tests/docs/flags_table.py`.
+`ract.ship.yaml` is described in docs/SHIP.md and adapter files in docs/VERIFIER_ADAPTERS.md.
+Other `ract.yaml` keys are not listed here.
+
+| Key | File | What it does |
+| --- | --- | --- |
+| `advisory_reviewer` | user config.yaml | `enabled` (the default) or `disabled`: disabled keeps the advisory reviewer off in every project |
+| `commands.deny` | user config.yaml | deny rules for every project: at most 256, each a list of plain words |
+| `max_mode` | user config.yaml | `allowlist` (the default) or `ask`: a ceiling on the session mode |
+| `operator_key` | user config.yaml | the operator key's public half, pinned by `ract policy keygen` |
+| `release.require_approval` | user config.yaml | `true` or `false` (the default): true makes `ract release` require an approval |
+| `sandbox.strict` | user config.yaml | `true` or `false` (the default), written plain: true runs a tier-3 command only inside an enforcing sandbox whose self-test passed; routes with no sandboxed path (the loop's test run and its lint and type check, the coverage and mutation gates, the command and adapter gates of `ract ship`, `ract --self-test`) do not run; and tool writes to the agent instruction files and the prompts folder are refused |
+| `tier3` | user config.yaml | `enabled` (the default) or `disabled`: disabled refuses tier 3 in every project |
+| `advisory_reviewer.enabled` | ract.yaml | `true` turns the advisory reviewer on; `false` or absent (the default): off |
+| `advisory_reviewer.local_model` | ract.yaml | `true` lets a slot on this machine review; `false` (the default) does not |
+| `advisory_reviewer.provider` | ract.yaml | the provider slot under `providers:` that reviews |
+| `advisory_reviewer.timeout_seconds` | ract.yaml | seconds for the review request: above 0, at most 120 (default 30) |
+| `verify.held_out` | ract.yaml | project paths (files or folders, at most 500) the model is never shown |
+| `can_block` | hook file | `true` makes it a policy hook in a blocking phase (pre, before-request, pre-compact); a notify hook may not |
+| `command` | hook file | the command the hook runs |
+| `name` | hook file | a plain name; the file is `.ract/hooks/<phase>_<name>.json` |
+| `on` | hook file | the one event a notify hook runs on; only a notify hook has it |
+| `permissions` | hook file | what the hook declares (`read`, `write`, `network`, `env`, `executes`, `model_body`); a hook without it is not run |
+| `phase` | hook file | when the hook runs: `pre`, `post`, `before-request`, `after-request`, `notify`, `pre-compact` |

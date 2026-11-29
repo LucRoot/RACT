@@ -1013,8 +1013,8 @@ def _trace_command(argv: list[str]) -> int:
             "trace to events.jsonl under runs/ in the user state folder; a run "
             "id finds it there, then under evals/runs/<run_id>/, and a path to "
             "an events file or a run folder is read as given. The verbs replay, "
-            "fork, diff, verify, repair, anchor and export it, and convert it to "
-            "regression tests."
+            "fork, diff, verify, repair, anchor, inspect and export it, and "
+            "convert it to regression tests."
         ),
     )
     parser.add_argument(
@@ -1081,8 +1081,8 @@ def _trace_command(argv: list[str]) -> int:
     verify_parser = subparsers.add_parser(
         "verify",
         help=(
-            "Verify a run's event-log hash chain (warm sidecar by "
-            "default; --cold for full-file replay)."
+            "Verify a run's event-log hash chain from GENESIS (--cold skips "
+            "the verify checkpoint's cross-check)."
         ),
     )
     verify_parser.add_argument("run_id")

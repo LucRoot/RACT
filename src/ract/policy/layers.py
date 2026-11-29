@@ -57,6 +57,10 @@ _USER_KEYS = frozenset(
         "advisory_reviewer",
     }
 )
+# The keys each closed entry of the user file may hold.
+_COMMANDS_KEYS = frozenset({"deny"})
+_RELEASE_KEYS = frozenset({"require_approval"})
+_SANDBOX_KEYS = frozenset({"strict"})
 
 
 def sandbox_setting(entry: Any) -> bool | None:
@@ -68,7 +72,7 @@ def sandbox_setting(entry: Any) -> bool | None:
     """
     if entry is None:
         return False
-    if not isinstance(entry, dict) or set(entry) - {"strict"}:
+    if not isinstance(entry, dict) or set(entry) - _SANDBOX_KEYS:
         return None
     value = entry.get("strict", False)
     return value if isinstance(value, bool) else None
@@ -83,7 +87,7 @@ def release_setting(entry: Any) -> bool | None:
     """
     if entry is None:
         return False
-    if not isinstance(entry, dict) or set(entry) - {"require_approval"}:
+    if not isinstance(entry, dict) or set(entry) - _RELEASE_KEYS:
         return None
     value = entry.get("require_approval", False)
     return value if isinstance(value, bool) else None
@@ -195,7 +199,7 @@ def parse_user_rules(data: Any, source: str = "") -> UserRules:
     deny: list[tuple[str, ...]] = []
     commands = data.get("commands")
     if commands is not None:
-        if not isinstance(commands, dict) or set(commands) - {"deny"}:
+        if not isinstance(commands, dict) or set(commands) - _COMMANDS_KEYS:
             return refused("has a commands entry other than a deny list")
         rules = commands.get("deny", [])
         if rules is None:

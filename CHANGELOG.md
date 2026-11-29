@@ -875,6 +875,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- The help and the documents name what this release added:
+  `ract --help` and the README index name the `trace`
+  subcommands `inspect`, `anchor` and `export`, the `mcp`
+  subcommands `serve`, `config` and `import`, and `doctor
+  --extensions` and `--adapters`; the `ract trace verify`
+  help says it checks the chain from the first event; the
+  user docs give a checked example of each new command;
+  docs/FLAGS.md lists the keys of the closed configuration
+  blocks (the user config.yaml, `advisory_reviewer` and
+  `verify` in ract.yaml, hook files); the stage map in
+  docs/EVENTS.md names the new event kinds; and SECURITY.md
+  says what its audit records do not cover.
 - `ract ship report --json --out <path>` writes the copy, as
   the screen form does; the "report copied to" note goes to
   stderr, so stdout stays one JSON document.

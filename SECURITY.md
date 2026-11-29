@@ -27,6 +27,13 @@ Please include:
 
 We will acknowledge receipt within 72 hours and share a timeline for a fix. We will publicly disclose the issue with appropriate credit once a patch is available, unless you request otherwise.
 
+## Audit status
+
+What has been checked, by whom and when, and what is still open, is in
+[docs/SECURITY.md](docs/SECURITY.md), "Audit status". The records listed there
+are dated 2026-10-22. They do not cover any change made after that date: the
+later part of 0.6.0 and everything listed under "Unreleased" in CHANGELOG.md.
+
 ## Security-related design notes
 
 - RACT classifies every action into a capability tier (T0–T3) and refuses T3 actions by default.
