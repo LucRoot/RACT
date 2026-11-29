@@ -180,7 +180,7 @@ module_10, Lens A M8 closure).
 - `ract run`: Execute an intent as a planned-and-verified RACT run.
 - `ract plan`: Load, save, replay, diff, or analyse a serialized plan.
 - `ract session`: List, export, import, backup, or restore saved sessions.
-- `ract doctor`: Diagnose RACT installation, config, and workspace state; `--sandbox` says what confines a command here.
+- `ract doctor`: Diagnose RACT installation, config, and workspace state; `--sandbox` says what confines a command here, `--extensions` lists the repository's hooks and MCP servers, `--adapters` the verifier adapters.
 - `ract status`: Print a one-line summary of the current workspace state.
 - `ract self-audit`: Count the Python files under src and tests and print a summary.
 - `ract audit`: Audit a workspace or run for anti-rot and provenance issues.
@@ -212,14 +212,14 @@ module_10, Lens A M8 closure).
 - `ract redo`: Reverse the last undo.
 - `ract skills`: List and inspect builtin and installed skills.
 - `ract marketplace`: (alias) Same as skills marketplace; browse skill packages.
-- `ract mcp`: Manage and invoke MCP tools registered with RACT.
+- `ract mcp`: Manage and invoke MCP tools registered with RACT (`list`, `invoke`); `serve` a read-only evidence server over stdio, print an editor's block for it (`config`), `import` the editor servers a person confirms into ract.yaml.
 - `ract refactor`: Run a scoped refactor over a named target.
 - `ract rename`: Rename a symbol project-wide through the symbol renamer.
 - `ract diff`: Show and apply RACT-authored diffs against the workspace.
 - `ract explain`: Explain a plan, step, or artifact with its provenance chain.
 - `ract consolidate`: Scan for consolidation candidates and propose merges.
 - `ract report`: Render run reports in markdown or HTML.
-- `ract trace`: Inspect a run's events.jsonl trace. Every run writes one under runs/ in the user state folder.
+- `ract trace`: Inspect a run's events.jsonl trace. Every run writes one under runs/ in the user state folder. `inspect` prints its timeline, `anchor` writes a record of its head, `export --otel` writes a local OTLP JSON file.
 - `ract eval`: Compare two recorded runs side by side with their replay checklists (`compare`); rebuild a run's model requests and answer them from the recording (`replay`).
 - `ract quality`: Compute the plan quality scorecard.
 - `ract load-bearing`: Inspect or manage load-bearing annotations across the workspace.
