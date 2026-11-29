@@ -26,7 +26,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `NO_COLOR` and in a pipe. `--json` prints one
   `ract.eval.compare/1` document. Tool calls include a call
   that ran without the tool gate; gate denials include the
-  sandbox refusing a step's command, and not a rejected
+  sandbox refusing to enter a step (`sandbox.denied`), and
+  not a rejected
   handshake. A run with no end event shows `not finished`,
   with a note that `ract trace anchor` and `ract trace
   verify --anchor` catch a trace cut short. The replay

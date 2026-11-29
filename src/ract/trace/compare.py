@@ -28,8 +28,8 @@ How the metrics are counted:
   ``tool.invocation.refused``, ``tool.invocation.bypassed``, or
   ``tool.called`` in an older log);
 - gate denials: each refused tool action (``tool.invocation.refused``,
-  ``tool.refused`` in an older log, and ``sandbox.denied``, the sandbox
-  refusing to start a step's command). A handshake a person rejects is an
+  ``tool.refused`` in an older log, and the sandbox refusing to enter a
+  step, ``sandbox.denied``). A handshake a person rejects is an
   answer about a milestone, not a refused tool action, and is not counted;
 - requests by purpose: each ``model.request``, retries included;
 - tokens in and out: the usage each reply recorded;

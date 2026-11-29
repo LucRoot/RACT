@@ -549,3 +549,65 @@ def test_eval_help_lists_compare(scratch: Path) -> None:
     )
     assert result.returncode == 0
     assert "compare" in result.stdout
+
+
+def _verify(cwd: Path, *args: str):
+    return subprocess.run(
+        [sys.executable, "-m", "ract.cli", "trace", "verify", *args],
+        cwd=cwd,
+        env=_env(80),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=120,
+    )
+
+
+def test_trace_verify_names_kept_bodies_by_request_never_by_file(
+    scratch: Path,
+) -> None:
+    # Request 1's body cannot be read, request 2's file is gone (not checked),
+    # request 3's does not match. The body files are named by a plain SHA-256
+    # of what was sent, so no output may carry those names.
+    from ract.trace.run_trace import prompts_root
+
+    events = build_compare_run(scratch, "r-0042", "digest_fail")
+    records = [json.loads(line) for line in events.read_text("utf-8").splitlines()]
+    requests = [r for r in records if r["kind"] == "model.request"]
+    digests = [r["payload"]["request_digest"] for r in requests]
+    folder = prompts_root() / requests[0]["run_id"]
+    (folder / f"{digests[0]}.json").write_text("not json{", encoding="utf-8")
+    (folder / f"{digests[1]}.json").unlink()
+    text = _verify(scratch, "r-0042")
+    machine = _verify(scratch, "r-0042", "--json")
+    assert text.returncode == 1 and machine.returncode == 1, text.stdout + text.stderr
+    document = json.loads(machine.stdout)
+    assert document["kept_body_problems"] == [
+        "request 1: its kept body could not be read",
+        "request 3 does not match its record",
+    ]
+    [unchecked] = document["kept_bodies_not_checked"]
+    assert unchecked.startswith("request 2: not checked")
+    flat = " ".join(text.stdout.split())
+    assert "request 1: its kept body could not be read" in flat
+    for output in (text.stdout, text.stderr, machine.stdout, machine.stderr):
+        assert not re.search(r"[0-9a-f]{64}\.json", output), output
+        for digest in digests:
+            assert digest not in output and digest[:12] not in output
+
+
+def test_load_body_refusals_name_no_file(scratch: Path) -> None:
+    from ract.trace.model_record import BodyMissing, load_body
+    from ract.trace.run_trace import prompts_root
+
+    name = "ab" * 32 + ".json"
+    with pytest.raises(BodyMissing) as missing:
+        load_body("cd" * 16, name)
+    folder = prompts_root() / ("cd" * 16)
+    folder.mkdir(parents=True)
+    (folder / name).write_text("[[[", encoding="utf-8")
+    with pytest.raises(ValueError) as unread:
+        load_body("cd" * 16, name)
+    for exc in (missing.value, unread.value):
+        assert "ab" * 8 not in str(exc)

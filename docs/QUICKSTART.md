@@ -395,7 +395,7 @@ The model view prints the request's digest, and whether a body was kept (a body 
 ract eval compare <run_a> <run_b>
 ```
 
-Tool calls count every call asked for, a refused one and one that ran without the tool gate (`tool.invocation.bypassed`) included. Gate denials count each refused tool call and each time the sandbox refused to start a step's command (`sandbox.denied`). A milestone a person rejects is not a refused tool action and is not counted. A run with no end event shows `not finished`; a trace cut short by whole lines reads the same way, so to catch a cut, record the run with `ract trace anchor` and check it with `ract trace verify --anchor`. When both arguments name the same trace, the screen says so.
+Tool calls count every call asked for, a refused one and one that ran without the tool gate (`tool.invocation.bypassed`) included. Gate denials count each refused tool call and each time the sandbox refused to enter a step (`sandbox.denied`). A milestone a person rejects is not a refused tool action and is not counted. A run with no end event shows `not finished`; a trace cut short by whole lines reads the same way, so to catch a cut, record the run with `ract trace anchor` and check it with `ract trace verify --anchor`. When both arguments name the same trace, the screen says so.
 
 It exits 1 when either run fails a check, and names that run. A tool that ran without the tool gate fails the replay checklist's gate check. An unavailable check (nothing to check, such as a run with no retrieval) is never counted as a pass and never makes it exit 1. A run that cannot be read is refused with exit 2. Add `--json` to print one JSON document instead.
 

@@ -580,9 +580,11 @@ def cmd_verify(args: argparse.Namespace) -> int:
 
     Prints one status line + a summary. Exit codes:
 
-    - 0 -- VALID or TORN_TAIL (chain is resumable)
-    - 1 -- INVALID (structural refusal recoverable as a dataclass), or an
-      anchor that cannot be read or whose signature does not hold
+    - 0 -- VALID or TORN_TAIL (chain is resumable) and no checklist line fails
+    - 1 -- INVALID (structural refusal recoverable as a dataclass), an
+      anchor that cannot be read or whose signature does not hold, or any
+      replay checklist line that fails (for example a kept body that does
+      not match, or a tool that ran without the tool gate)
     - 2 -- TAMPERED (hash mismatch OR mutated payload), or a trace cut
       short, rewritten or deleted since the ``--anchor`` record
     - 3 -- no event log at the resolved path (and no ``--anchor``)
@@ -647,13 +649,14 @@ def cmd_verify(args: argparse.Namespace) -> int:
     # V7-12: a kept body whose bytes no longer match the digest the trace
     # recorded makes the run not verified, whatever the chain says: the
     # record of what the model saw is part of the evidence.
-    from ract.trace.model_record import check_kept_bodies  # noqa: PLC0415
+    # Each finding names the request by its number, never the body's file
+    # name (the digest of what was sent).
+    from ract.trace.checklist import kept_body_findings  # noqa: PLC0415
 
     body_problems: list[str] = []
     body_not_checked: list[str] = []
     try:
-        kept = check_kept_bodies(log_path)
-        body_problems, body_not_checked = kept.mismatched, kept.not_checked
+        body_problems, body_not_checked = kept_body_findings(log_path)
     except Exception as exc:  # noqa: BLE001 -- a hostile body is a refusal, not a crash
         body_problems = [f"the kept bodies could not be checked ({type(exc).__name__})"]
     if body_not_checked:

@@ -568,12 +568,14 @@ def verify_run(repo: Path, run_id: str, runs_root: Path, report: VerifyReport) -
         # Every exception from a kept body is a refusal for that body (V7-11);
         # the wrapper refuses the whole check only if the walk itself fails.
         from ract import redaction  # noqa: PLC0415 -- used in the fallback below
-        from ract.trace.model_record import check_kept_bodies  # noqa: PLC0415
+
+        # Each finding names the request by its number, never the body's
+        # file name (the digest of what was sent).
+        from ract.trace.checklist import kept_body_findings  # noqa: PLC0415
 
         not_checked: list[str] = []
         try:
-            kept = check_kept_bodies(log_path)
-            problems, not_checked = kept.mismatched, kept.not_checked
+            problems, not_checked = kept_body_findings(log_path)
         except Exception as exc:  # noqa: BLE001 -- a refusal in words, never a traceback
             problems = [
                 f"the kept bodies could not be checked ({type(exc).__name__}: "
@@ -586,7 +588,9 @@ def verify_run(repo: Path, run_id: str, runs_root: Path, report: VerifyReport) -
         # the run's, or no body file is here, as for a copied trace) is
         # named under could not check; the chain's verdict stands alone.
         for item in not_checked:
-            report.could_not_check.append(f"kept body {item}")
+            report.could_not_check.append(
+                item if item.startswith("a kept") else f"kept body of {item}"
+            )
 
     else:
         report.trace_line = (
