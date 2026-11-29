@@ -309,7 +309,7 @@ def check_project(
     trust_project: bool,
     out: TextIO,
     width: int | None = None,
-    allow_commands: bool = True,
+    allow_commands: bool = False,
     allow_network: tuple[str, ...] = (),
 ) -> int:
     """``ract ship check`` for the project at *root*; the exit code (ADR-0052 D3)."""

@@ -315,7 +315,7 @@ def test_a_command_gate_runs_argv_and_passes(tmp_path: Path) -> None:
     subprocess.run(["git", "add", "-A"], cwd=root, check=True)
     manifest = load_manifest(root, builtin_ids())
     assert manifest is not None
-    result = run_check(root, manifest)
+    result = run_check(root, manifest, allow_commands=True)
     assert result.exit_code == 0
     assert result.results[0].word == "pass"
 
@@ -349,7 +349,7 @@ def test_the_command_gate_environment_is_scrubbed(tmp_path: Path) -> None:
     subprocess.run(["git", "add", "-A"], cwd=root, check=True)
     manifest = load_manifest(root, builtin_ids())
     assert manifest is not None
-    result = run_check(root, manifest)
+    result = run_check(root, manifest, allow_commands=True)
     gate = result.results[0]
     assert gate.word == "pass"
     assert "absent" in gate.note

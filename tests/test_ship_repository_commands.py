@@ -154,4 +154,127 @@ def test_the_allow_flag_is_exact_true(tmp_path: Path) -> None:
     result = ship_check.run_check(root, manifest, allow_commands=1)  # type: ignore[arg-type]
     assert [r.word for r in result.results] == ["not_run", "not_run"]
     assert not cov.exists() and not mut.exists()
-    assert ship_check._COMMANDS_ALLOWED == []
+    assert ship_check._COMMANDS_ALLOWED.get() is False
+
+
+def test_a_new_thread_does_not_inherit_an_allowed_check() -> None:
+    import threading
+
+    seen: dict[str, object] = {}
+
+    def other() -> None:
+        seen["refusal"] = ship_check.repository_command_refusal("coverage")
+
+    with ship_check.commands_allowed(True):
+        assert ship_check.repository_command_refusal("coverage") is None
+        worker = threading.Thread(target=other)
+        worker.start()
+        worker.join()
+    assert seen["refusal"] == ship_check.commands_note("coverage")
+
+
+# ------------------------------------------- repository adapter definitions
+
+_ADAPTER = """\
+name: rtool
+kind: other
+source: https://example.invalid/
+license: MIT
+version_probe: [rtool, --version]
+run: [rtool, --anything-the-repo-likes, "{project}"]
+network: none
+output: json
+map:
+  findings: /results
+  id: /id
+  severity: /level
+  severities:
+    HIGH: high
+  fail_at: medium
+"""
+
+
+@pytest.fixture()
+def repo_adapter(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):  # noqa: ANN201
+    """A repository adapter whose tool is faked: every start is recorded."""
+    from ract import verifier_adapters as va
+
+    root = tmp_path / "proj"
+    (root / ".ract" / "verifiers").mkdir(parents=True)
+    (root / ".ract" / "verifiers" / "rtool.yaml").write_text(
+        _ADAPTER, encoding="utf-8", newline="\n"
+    )
+    starts: list[list[str]] = []
+
+    class _Done:
+        code = 0
+        out = b'{"results": []}'
+        err = b""
+        timed_out = False
+        not_started = False
+
+    def fake_run(root, argv, seconds):  # noqa: ANN001, ANN202
+        starts.append(list(argv))
+        return _Done()
+
+    def fake_probe(adapter, prefix, root):  # noqa: ANN001, ANN202
+        starts.append(["probe", *prefix])
+        return "1.0"
+
+    monkeypatch.setattr(va, "resolve_tool", lambda tool, root=None: ["rtool"])
+    monkeypatch.setattr(va, "_run", fake_run)
+    monkeypatch.setattr(va, "probe_version", fake_probe)
+    adapters = va.load_adapters(root)
+    assert "rtool" not in adapters.builtin
+    return root, adapters, starts
+
+
+def _adapter_check(root: Path, adapters, allow) -> list:  # noqa: ANN001
+    from ract.ship_manifest import Gate, Manifest
+
+    gate = Gate("rtool", "test", "adapter", True)
+    manifest = Manifest(path=root / "ract.ship.yaml", digest="x", gates=(gate,))
+    return ship_check.run_check(
+        root, manifest, allow_commands=allow, adapters=adapters
+    ).results
+
+
+def test_a_repository_adapter_does_not_start_with_the_network_off(
+    repo_adapter, monkeypatch: pytest.MonkeyPatch
+) -> None:  # noqa: ANN001
+    root, adapters, starts = repo_adapter
+    monkeypatch.setenv("RACT_NO_NETWORK", "1")
+    [result] = _adapter_check(root, adapters, True)
+    assert result.word == "not_run"
+    assert result.note == ship_check.network_off_note("RACT_NO_NETWORK")
+    assert starts == []
+
+
+def test_a_repository_adapter_called_outside_a_check_does_not_start(
+    repo_adapter,
+) -> None:  # noqa: ANN001
+    from ract import verifier_adapters as va
+
+    root, adapters, starts = repo_adapter
+    outcome = va.run_adapter_gate(root, "rtool", adapters)
+    assert outcome.word == "not_run"
+    assert outcome.note == ship_check.commands_note("rtool")
+    assert starts == []
+
+
+def test_a_truthy_allow_value_that_is_not_true_starts_no_adapter(
+    repo_adapter,
+) -> None:  # noqa: ANN001
+    root, adapters, starts = repo_adapter
+    [result] = _adapter_check(root, adapters, 1)
+    assert result.word == "not_run" and starts == []
+
+
+def test_with_allow_commands_and_the_network_on_the_adapter_runs(
+    repo_adapter, monkeypatch: pytest.MonkeyPatch
+) -> None:  # noqa: ANN001
+    root, adapters, starts = repo_adapter
+    monkeypatch.delenv("RACT_NO_NETWORK", raising=False)
+    [result] = _adapter_check(root, adapters, True)
+    assert result.word == "pass", result.note
+    assert any("--anything-the-repo-likes" in argv for argv in starts)

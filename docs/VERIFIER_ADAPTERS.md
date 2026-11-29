@@ -27,8 +27,10 @@ as instructions.
   with `--allow-commands` on `ract ship check` or `ract ship report`, and
   `ract doctor --adapters` starts it to read its version only with
   `--allow-commands` too. Without the flag the gate is `not_run` and the
-  doctor's row says it was not probed. A built-in definition does not need
-  the flag.
+  doctor's row says it was not probed. With the network off (`--no-network`
+  or `RACT_NO_NETWORK`) a repository adapter gate is `not_run` even with the
+  flag, whatever its `network` field says. A built-in definition does not
+  need the flag.
 
 Adding an adapter is one definition file plus a recorded sample of the
 tool's output for its test.

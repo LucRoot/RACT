@@ -20,15 +20,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the whole chain. `trace.incremental_verify_resumed` is no
   longer emitted; it stays registered.
 
-- The `coverage` and `mutation` ship gates run the command a
-  repository's `ract.yaml` names (`coverage_gate.command`,
-  `mutation_gate.command`) only with `--allow-commands`, as
-  a command gate does. Without it they are `not_run` with
-  the same reason a command gate gives, and with the network
-  off they are `not_run` as a command gate is. The check sits
-  where every ship route that runs a configured command
-  meets, so a gate called outside `ract ship check` or
-  `ract ship report` starts nothing.
+- Three ship routes run a command a repository chose: a
+  command gate in `ract.ship.yaml`, the `coverage` and
+  `mutation` gates (`coverage_gate.command` and
+  `mutation_gate.command` in `ract.yaml`), and an adapter
+  gate whose definition is the repository's own
+  (`.ract/verifiers/*.yaml`). Each now starts only when
+  `--allow-commands` was given for that `ract ship check` or
+  `ract ship report`, and never while the network is off
+  (`--no-network` or `RACT_NO_NETWORK`), whatever network
+  claim a repository adapter makes. Otherwise the gate is
+  `not_run` with the reason. The coverage and mutation gates
+  used to run their command without `--allow-commands`, and
+  a repository adapter used to run with the network off.
+  Only the value True allows, the default of the ship
+  functions is no, and outside a check, or in a thread the
+  check did not start, nothing starts. Built-in adapters are
+  unchanged.
 
 ### Added
 

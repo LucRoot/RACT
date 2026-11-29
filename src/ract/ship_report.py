@@ -123,7 +123,7 @@ def report(
     trust_project: bool = False,
     out: TextIO | None = None,
     width: int = 60,
-    allow_commands: bool = True,
+    allow_commands: bool = False,
     json_output: bool = False,
     allow_network: tuple[str, ...] = (),
 ) -> ReportOutcome:

@@ -10,6 +10,7 @@ invalid or untrusted or the usage is wrong.
 
 from __future__ import annotations
 
+import contextvars
 import time
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
@@ -72,8 +73,11 @@ GATE_SECONDS = 300.0
 _DEADLINE: list[float] = []
 # Whether the running check may start a command the repository's configuration names
 # (a command gate, the coverage and mutation commands in ract.yaml): the operator's
-# --allow-commands for this invocation, pushed by run_check. Empty means no.
-_COMMANDS_ALLOWED: list[bool] = []
+# --allow-commands for this invocation, set by run_check for its own context. A new
+# thread or a call outside a check sees the default, no.
+_COMMANDS_ALLOWED: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "ract_ship_commands_allowed", default=False
+)
 
 
 class CommandNotAllowed(Exception):
@@ -100,7 +104,7 @@ def repository_command_refusal(gate_id: str) -> str | None:
     either names runs only with --allow-commands for this check, and never
     while the network is off by policy. Outside a check nothing is allowed.
     """
-    if not (_COMMANDS_ALLOWED and _COMMANDS_ALLOWED[-1] is True):
+    if _COMMANDS_ALLOWED.get() is not True:
         return commands_note(gate_id)
     from ract.egress_ledger import network_off
 
@@ -141,13 +145,14 @@ def run_check(
     manifest: Manifest,
     gates: Mapping[str, BuiltinGate] | None = None,
     *,
-    allow_commands: bool = True,
+    allow_commands: bool = False,
     adapters: Any = None,
     allow_network: Iterable[str] = (),
 ) -> CheckResult:
     """Run every gate of *manifest* in run order and record each one's word.
 
-    A command gate runs only when *allow_commands* is true: the operator typed
+    A command gate, the coverage and mutation commands and a repository
+    adapter run only when *allow_commands* is exactly True: the operator typed
     the ship command, and a command gate runs the project's own program, so it
     needs that second, explicit yes (ADR-0052 D6).
 
@@ -170,11 +175,11 @@ def run_check(
 def commands_allowed(allow: bool) -> Iterator[None]:
     """Inside the block, a command from the repository's configuration may start
     only when *allow* is exactly True (the operator's --allow-commands)."""
-    _COMMANDS_ALLOWED.append(allow is True)
+    token = _COMMANDS_ALLOWED.set(allow is True)
     try:
         yield
     finally:
-        _COMMANDS_ALLOWED.pop()
+        _COMMANDS_ALLOWED.reset(token)
 
 
 def _run_each(
@@ -188,11 +193,11 @@ def _run_each(
 ) -> None:
     for gate in manifest.ordered():
         started = time.monotonic()
-        if gate.kind == "command" and not allow_commands:
+        if gate.kind == "command" and allow_commands is not True:
             outcome = GateOutcome("not_run", note=commands_note(gate.id))
         elif (
             gate.kind == "adapter"
-            and not allow_commands
+            and allow_commands is not True
             and _from_repository(gate, adapters)
         ):
             outcome = GateOutcome(

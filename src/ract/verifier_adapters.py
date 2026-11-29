@@ -1258,6 +1258,14 @@ def run_adapter_gate(
     adapter, why = adapters.lookup(name)
     if adapter is None:
         return _outcome("not_run", note=why)
+    if name not in adapters.builtin:
+        # A repository's definition names the tool and its arguments, and its
+        # own network claim is outside input: it starts only as a command gate
+        # does, with --allow-commands for this check and never while the
+        # network is off, before the network decision and the version probe.
+        refused = ship_check.repository_command_refusal(name)
+        if refused:
+            return _outcome("not_run", note=refused)
     decision = network_decision(adapter, allow_network)
     if decision.refusal is not None:
         return _outcome("not_run", note=decision.refusal, network="refused")
