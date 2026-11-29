@@ -15,49 +15,59 @@ captures in docs/ux/v07/golden/compare_{80,60,40}.txt. It has three parts:
 A run is read only through the one bounded loader (:func:`load_run`, the
 reader of ``ract trace inspect``) and the replay checklist
 (:func:`ract.trace.checklist.cold_checklist`, the checks of ``ract trace
-replay`` and ``verify``). A run is found as the other trace verbs find it.
-Both runs are hostile input: every value taken from them is shown escaped,
-every count is read without trusting its type, and a run that cannot be read
-is refused in words (exit 2).
+replay`` and ``verify``). The two read the trace file separately. A run is
+found as the other trace verbs find it. Both runs are hostile input: every
+value taken from them is shown escaped, every count is read without
+trusting its type, a purpose is cut to one line, every wrapped line after
+the first is indented (so no text from a run can start a line of its own),
+and a run that cannot be read is refused in words (exit 2).
 
 How the metrics are counted:
 
 - tool calls: each tool call asked for (``tool.invocation.pre``,
-  ``tool.invocation.refused``, or ``tool.called`` in an older log);
-- gate denials: each refused call (``tool.invocation.refused``, or
-  ``tool.refused`` in an older log);
+  ``tool.invocation.refused``, ``tool.invocation.bypassed``, or
+  ``tool.called`` in an older log);
+- gate denials: each refused tool action (``tool.invocation.refused``,
+  ``tool.refused`` in an older log, and ``sandbox.denied``, the sandbox
+  refusing to start a step's command). A handshake a person rejects is an
+  answer about a milestone, not a refused tool action, and is not counted;
 - requests by purpose: each ``model.request``, retries included;
 - tokens in and out: the usage each reply recorded;
-- halt cause: the cause the end event gives, ``not recorded`` with none;
+- halt cause: the cause the end event gives, or ``not finished`` when the
+  run has no end event;
 - step verdicts: each step's word (``done``, ``failed``) in order;
 - verification: ``verified`` when no checklist line fails, as ``ract trace
   verify`` exits 0, else ``not verified``;
 - wall time: from the first event to the end event, by their recorded times.
 
 Layout: the terminal width is clamped to 40..80 and drawn as the 80, 60 or
-40 column layout at or below it. At 80 and 60 the table has a label column
-of 24 and two value columns of 13, right aligned; a metric name that does
-not fit the label column has its own line above its values. At 40, or when
-a run name or a value does not fit a value column, each metric is one line
-per run. Colour, only on a terminal and never under ``NO_COLOR``, marks the
-``pass`` and ``fail`` words of the checklist lines; the words stay.
+40 column layout at or below it, measured in terminal columns (a wide
+character is two). At 80 and 60 the table has a label column of 24 and two
+value columns of 13, right aligned; a metric name that does not fit the
+label column has its own line above its values. At 40, or when a run name
+or a value does not fit a value column, each metric is one line per run.
+Colour, only on a terminal and never when ``NO_COLOR`` is set to anything,
+marks the ``pass`` and ``fail`` words of the checklist lines; the words stay.
 """
 
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from rich.cells import cell_len
+
+from ract.cell_wrap import wrap_cells
 from ract.trace.checklist import CheckLine, any_failed, cold_checklist, rows
 from ract.trace.inspect import (
     MAX_JSON_ROWS,
     InspectRefused,
     RunView,
     _shown,
-    _wrap,
     load_run,
     screen_width,
 )
@@ -66,7 +76,7 @@ COMPARE_SCHEMA = "ract.eval.compare/1"
 
 _LABEL_COLUMN = 24
 _VALUE_COLUMN = 13
-# A value cell holds twelve characters; the thirteenth is the gap.
+# A value cell holds twelve columns; the thirteenth is the gap.
 _VALUE_ROOM = _VALUE_COLUMN - 1
 # At most this many purposes get a row each; the rest share one row.
 MAX_PURPOSE_ROWS = 20
@@ -74,15 +84,27 @@ MAX_PURPOSE_ROWS = 20
 _MAX_VERDICT_WORDS = 4
 # The measure a failing check's line is wrapped to, by layout.
 _NOTE_MEASURE = {80: 80, 60: 40, 40: 30}
-# Joins words that never break across lines; a space after wrapping.
-_KEEP = "\x00"
+_PURPOSE_PREFIX = "requests: "
+# The indent of every wrapped line after the first.
+_MORE = "  "
 
 _CALL_KINDS = frozenset(
-    {"tool.invocation.pre", "tool.invocation.refused", "tool.called"}
+    {
+        "tool.invocation.pre",
+        "tool.invocation.refused",
+        "tool.invocation.bypassed",
+        "tool.called",
+    }
 )
-_DENIAL_KINDS = frozenset({"tool.invocation.refused", "tool.refused"})
+_DENIAL_KINDS = frozenset({"tool.invocation.refused", "tool.refused", "sandbox.denied"})
 
 _GREEN, _RED, _RESET = "\x1b[32m", "\x1b[31m", "\x1b[0m"
+
+SAME_TRACE_NOTE = "both arguments are the same trace"
+NOT_FINISHED_NOTE = (
+    "not finished (no end event). A trace cut short by whole lines reads the "
+    "same way; ract trace anchor, then ract trace verify --anchor, catch a cut."
+)
 
 
 class CompareRefused(ValueError):
@@ -132,7 +154,7 @@ class Side:
 
     @property
     def halt_cause(self) -> str:
-        return self.view.halt_cause if self.view.ended else "not recorded"
+        return self.view.halt_cause if self.view.ended else "not finished"
 
     @property
     def verification(self) -> str:
@@ -145,11 +167,37 @@ class Side:
             return None
         return (end - first + 500_000_000) // 1_000_000_000
 
+    def notes(self) -> list[str]:
+        out = list(self.view.notes)
+        if not self.view.ended:
+            out.append(NOT_FINISHED_NOTE)
+        return out
+
 
 def compare_layout(columns: int | None = None) -> int:
     """The layout to draw at: 80, 60 or 40, the widest at or below the terminal's."""
     width = screen_width(columns)
     return 80 if width >= 80 else 60 if width >= 60 else 40
+
+
+def _fold(text: str, width: int, first: str = "", rest: str | None = None) -> list[str]:
+    """Words to lines of at most *width* terminal columns; nothing is dropped."""
+    rest = first if rest is None else rest
+    lines = wrap_cells(text, width, initial_indent=first, subsequent_indent=rest)
+    return [line.rstrip() for line in lines]
+
+
+def _cut(text: Any, room: int) -> str:
+    """Hostile text as one shown line of at most *room* columns, the cut counted."""
+    from ract.trace.shown import shown_line  # noqa: PLC0415
+
+    limit = room
+    while True:
+        shown = shown_line(str(text), limit=max(limit, 0))
+        over = cell_len(shown) - room
+        if over <= 0 or limit <= 0:
+            return shown
+        limit -= over
 
 
 def _number(value: int) -> str:
@@ -173,7 +221,7 @@ def _wall(side: Side) -> str:
     return "not recorded" if seconds is None else f"{seconds:,} s"
 
 
-def _rows(sides: list[Side]) -> list[tuple[str, list[str]]]:
+def _rows(sides: list[Side], width: int) -> list[tuple[str, list[str]]]:
     """(metric name, one shown value per run), in the screen's order."""
     purposes = [side.purposes() for side in sides]
     order: list[str] = []
@@ -187,10 +235,11 @@ def _rows(sides: list[Side]) -> list[tuple[str, list[str]]]:
     table: list[tuple[str, list[str]]] = [
         ("tool calls", [_number(side.tool_calls) for side in sides])
     ]
+    room = width - len(_PURPOSE_PREFIX)
     for purpose in listed:
         table.append(
             (
-                f"requests: {_shown(purpose)}",
+                _PURPOSE_PREFIX + _cut(purpose, room),
                 [_number(counts.get(purpose, 0)) for counts in purposes],
             )
         )
@@ -213,30 +262,38 @@ def _rows(sides: list[Side]) -> list[tuple[str, list[str]]]:
     return table
 
 
+def _right(text: str, columns: int) -> str:
+    return " " * max(0, columns - cell_len(text)) + text
+
+
 def _table_lines(
     sides: list[Side], table: list[tuple[str, list[str]]], width: int
 ) -> list[str]:
     labels = [side.label for side in sides]
-    fits = width >= 60 and all(len(text) <= _VALUE_ROOM for text in labels)
-    fits = fits and all(len(v) <= _VALUE_ROOM for _, values in table for v in values)
+    fits = width >= 60 and all(cell_len(text) <= _VALUE_ROOM for text in labels)
+    fits = fits and all(
+        cell_len(v) <= _VALUE_ROOM for _, values in table for v in values
+    )
     lines: list[str] = []
     if fits:
         lines.append(
-            "".ljust(_LABEL_COLUMN)
-            + "".join(label.rjust(_VALUE_COLUMN) for label in labels)
+            " " * _LABEL_COLUMN
+            + "".join(_right(label, _VALUE_COLUMN) for label in labels)
         )
         for name, values in table:
-            cells = "".join(value.rjust(_VALUE_COLUMN) for value in values)
-            if len(name) < _LABEL_COLUMN:
-                lines.append((name.ljust(_LABEL_COLUMN) + cells).rstrip())
+            cells = "".join(_right(value, _VALUE_COLUMN) for value in values)
+            size = cell_len(name)
+            if size < _LABEL_COLUMN:
+                lines.append((name + " " * (_LABEL_COLUMN - size) + cells).rstrip())
             else:
-                lines += _wrap(name, width)
-                lines.append(("".ljust(_LABEL_COLUMN) + cells).rstrip())
+                # The name is one line (a purpose is cut to fit), on its own.
+                lines.append(name)
+                lines.append((" " * _LABEL_COLUMN + cells).rstrip())
         return lines
     for name, values in table:
-        lines += _wrap(name, width)
+        lines.append(name)
         for label, value in zip(labels, values):
-            lines += _wrap(f"{label}: {value}", width, "  ", "    ")
+            lines += _fold(f"{label}: {value}", width, "  ", "    ")
     return lines
 
 
@@ -247,12 +304,12 @@ def _note_lines(line: CheckLine, width: int) -> list[str]:
     detail = _shown(line.detail) if line.detail else ""
     if width == 40:
         # At 40 columns what failed starts on its own line under the check.
-        out = _wrap(head, width, "    ", "    ")
+        out = _fold(head, width, "    ")
         if detail:
-            out += _wrap(f"({detail})", measure, "    ", "    ")
+            out += _fold(f"({detail})", measure, "    ")
         return out
     text = f"{head} ({detail})" if detail else head
-    return _wrap(text, measure, "    ", "    ")
+    return _fold(text, measure, "    ")
 
 
 def _paint(line: str, prefix: str, word: str, colour: bool) -> str:
@@ -265,43 +322,44 @@ def _paint(line: str, prefix: str, word: str, colour: bool) -> str:
 def _result_line(sides: list[Side], width: int) -> list[str]:
     failing = [side.label for side in sides if side.failed]
     if not failing:
-        text = f"result: both runs pass the checklist{_KEEP}(exit{_KEEP}0)"
+        head, tail = "result: both runs pass the checklist", "(exit 0)"
     elif len(failing) == 1:
-        text = f"result: {failing[0]} fails the checklist{_KEEP}(exit{_KEEP}1)"
+        head, tail = f"result: {failing[0]} fails the checklist", "(exit 1)"
     else:
-        text = (
-            f"result: {' and '.join(failing)} fail the checklist{_KEEP}(exit{_KEEP}1)"
-        )
-    # The exit code stays on one line with the words before it when it fits,
-    # and moves to the next line whole when it does not.
-    head, _, tail = text.partition(_KEEP)
-    tail = tail.replace(_KEEP, " ")
-    lines = _wrap(head, width)
-    if len(lines[-1]) + 1 + len(tail) <= width:
+        head = f"result: {' and '.join(failing)} fail the checklist"
+        tail = "(exit 1)"
+    # The exit code stays on the last line when it fits there, and moves to
+    # the next line whole when it does not.
+    lines = _fold(head, width, "", _MORE)
+    if cell_len(lines[-1]) + 1 + len(tail) <= width:
         lines[-1] = f"{lines[-1]} {tail}"
     else:
         lines.append(tail)
     return lines
 
 
-def render_compare(sides: list[Side], width: int, *, colour: bool = False) -> list[str]:
+def render_compare(
+    sides: list[Side], width: int, *, colour: bool = False, same_trace: bool = False
+) -> list[str]:
     """The compare screen at *width* (80, 60 or 40), as lines."""
     labels = [side.label for side in sides]
-    lines = _wrap(f"eval compare: {labels[0]} and {labels[1]}", width)
+    lines = _fold(f"eval compare: {labels[0]} and {labels[1]}", width, "", _MORE)
     lines.append("")
-    lines += _table_lines(sides, _rows(sides), width)
-    notes = [(side.label, note) for side in sides for note in side.view.notes]
+    lines += _table_lines(sides, _rows(sides, width), width)
+    notes = [f"{side.label}: {_shown(note)}" for side in sides for note in side.notes()]
+    if same_trace:
+        notes.insert(0, SAME_TRACE_NOTE)
     if notes:
         lines.append("")
         lines.append("notes")
-        for label, note in notes:
-            lines += _wrap(f"{label}: {_shown(note)}", width, "  ", "    ")
+        for note in notes:
+            lines += _fold(note, width, "  ", "    ")
     lines.append("")
     lines.append("replay checklist")
     for side in sides:
         counts = side.counts()
         word = "fail" if side.failed else "pass"
-        summary = _wrap(
+        summary = _fold(
             f"{side.label}: {word} ({counts['fail']:,} fail, "
             f"{counts['unavailable']:,} unavailable)",
             width,
@@ -337,19 +395,20 @@ def _side_document(side: Side) -> dict[str, Any]:
         "steps_not_listed": max(0, len(steps) - MAX_JSON_ROWS),
         "verification": side.verification,
         "wall_time_s": side.wall_time_s,
-        "notes": list(side.view.notes),
+        "notes": side.notes(),
         "checklist": rows(side.checklist),
         "checklist_result": "fail" if side.failed else "pass",
         "checklist_counts": side.counts(),
     }
 
 
-def compare_document(sides: list[Side]) -> dict[str, Any]:
+def compare_document(sides: list[Side], *, same_trace: bool = False) -> dict[str, Any]:
     """The ``--json`` document: both runs, the failing ones and the exit code."""
     failing = [side.label for side in sides if side.failed]
     return {
         "schema": COMPARE_SCHEMA,
         "runs": [_side_document(side) for side in sides],
+        "same_trace": same_trace,
         "failing": failing,
         "exit": 1 if failing else 0,
     }
@@ -365,14 +424,17 @@ def load_side(events_path: Path, label: str) -> Side:
     try:
         view = load_run(events_path, shown)
     except InspectRefused as exc:
-        raise CompareRefused(f"{shown}: {exc}") from exc
+        raise CompareRefused(f"{shown}: {_shown(str(exc))}") from exc
     if view.first_ns is None:
         raise CompareRefused(f"{shown}: the trace holds no event that could be read")
     return Side(label=shown, view=view, checklist=cold_checklist(events_path))
 
 
 def _colour_on(stream: Any) -> bool:
-    """Colour only on a terminal, and never under NO_COLOR, --no-color or --plain."""
+    """Colour only on a terminal; never when NO_COLOR is set to anything, or
+    under --no-color or --plain."""
+    if os.environ.get("NO_COLOR", "") != "":
+        return False
     try:
         if not stream.isatty():
             return False
@@ -392,7 +454,7 @@ def _locate(run_id: str, runs_root: Path) -> tuple[Path, str]:
     try:
         found = locate_trace(repo, run_id, runs_root, allow_path=True)
     except (TraceRefused, OSError) as exc:
-        raise CompareRefused(f"the trace is not read: {exc}") from exc
+        raise CompareRefused(f"the trace is not read: {_shown(str(exc))}") from exc
     if found is None:
         raise CompareRefused(
             f"no trace found for {_shown(run_id)}; a run id finds it in the user "
@@ -402,6 +464,13 @@ def _locate(run_id: str, runs_root: Path) -> tuple[Path, str]:
     if _plain_name(run_id) and not Path(run_id).exists():
         return found, run_id
     return found, found.parent.name if found.name == "events.jsonl" else found.stem
+
+
+def _same_file(first: Path, second: Path) -> bool:
+    try:
+        return first.resolve() == second.resolve() or os.path.samefile(first, second)
+    except OSError:
+        return False
 
 
 def run_compare(
@@ -419,16 +488,20 @@ def run_compare(
 
     stream = out if out is not None else sys.stdout
     errors = err if err is not None else sys.stderr
+    if not run_a.strip() or not run_b.strip():
+        print("[ract] a run id or path is needed", file=errors)
+        return 2
     try:
         found = [_locate(run_id, runs_root) for run_id in (run_a, run_b)]
         sides = [load_side(path, label) for path, label in found]
     except CompareRefused as exc:
         print(f"[ract] {exc}", file=errors)
         return 2
+    same_trace = _same_file(found[0][0], found[1][0])
     if sides[0].label == sides[1].label:
         sides[0].label += " (1)"
         sides[1].label += " (2)"
-    document = compare_document(sides)
+    document = compare_document(sides, same_trace=same_trace)
     if json_output:
         try:
             print(machine_json(document), file=stream)
@@ -437,7 +510,10 @@ def run_compare(
             return 2
         return int(document["exit"])
     width = compare_layout(columns)
-    for line in render_compare(sides, width, colour=_colour_on(stream)):
+    screen = render_compare(
+        sides, width, colour=_colour_on(stream), same_trace=same_trace
+    )
+    for line in screen:
         print(line, file=stream)
     return int(document["exit"])
 
@@ -448,7 +524,7 @@ def eval_command(argv: list[str]) -> int:
         prog="ract eval",
         description=(
             "Work with recorded runs. compare shows two runs side by side and "
-            "their replay checklists; it reads the runs and changes nothing."
+            "their replay checklists; it does not change the runs it reads."
         ),
     )
     subparsers = parser.add_subparsers(dest="verb", required=True)
@@ -486,6 +562,8 @@ def eval_command(argv: list[str]) -> int:
 __all__ = [
     "COMPARE_SCHEMA",
     "MAX_PURPOSE_ROWS",
+    "NOT_FINISHED_NOTE",
+    "SAME_TRACE_NOTE",
     "CompareRefused",
     "Side",
     "compare_document",

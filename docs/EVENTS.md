@@ -993,13 +993,15 @@ Payload: `call_id`, `declared_target`, `adjusted_target`,
 
 ### `tool.invocation.bypassed`
 
-Emitted by :func:`ract.executor.steps.run_step` when the step
-skipped a declared tool invocation (dry-run guard, allowlist
-refusal, or precondition failure). The event lets the trace
-distinguish "tool was never asked for" from "tool was requested
-but refused before dispatch".
+Emitted by the executor just before it calls an MCP tool without
+the tool-invocation gate (an executor built without the substrate
+loop). The tool then runs with no gate decision recorded for it.
+The replay checklist's "gate decision before every tool execution"
+check fails on a log that has one, and `ract eval compare` counts
+it as a tool call.
 
-Payload: `tool_id`, `reason`, `step_id`.
+Payload: `tool_id` (`mcp:`-prefixed), `reason`, `step_index`,
+`args_repr`.
 
 ### `laziness.skipped`
 

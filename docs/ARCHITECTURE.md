@@ -348,7 +348,11 @@ verification and wall time. Under the table it gives each run's
 replay checklist result (the checks of `ract trace replay`) with its
 count of `fail` and `unavailable` lines, and each failing check. It
 exits 1 when either run has a `fail` line, 2 when a run cannot be
-read, and 0 otherwise; `unavailable` never makes it exit 1.
+read, and 0 otherwise; `unavailable` never makes it exit 1. Gate
+denials count `tool.invocation.refused`, `tool.refused` and
+`sandbox.denied`; tool calls include `tool.invocation.bypassed`, and a
+bypassed call fails the checklist's gate check. A rejected handshake is
+not counted as a denial.
 
 See ADR-0015 for the design rationale and rejected alternatives, and
 `docs/RACT_v0.4.0_SUBSTRATE_SPEC.md` §6 (Substrate Layer 5) plus §11

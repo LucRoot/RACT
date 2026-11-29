@@ -242,6 +242,7 @@ class RunView:
 _GATE_KINDS = {
     "tool.invocation.pre": "ran",
     "tool.invocation.refused": "refused",
+    "tool.invocation.bypassed": "ran without the gate",
     "tool.called": "",
     "tool.refused": "refused",
     "sandbox.denied": "denied by the sandbox",
@@ -369,9 +370,11 @@ def view_from_events(events: list[Any], run_id: str = "") -> RunView:
                         payload, "target", "path", "argv", "description", "args_repr"
                     ),
                     tier=f"tier {tier}" if _count(tier) or tier == 0 else "",
-                    decision=_first(
-                        payload, "decision", "resolution", "status", "reason"
-                    )
+                    # A bypassed call had no gate decision, whatever its
+                    # payload says.
+                    decision=_GATE_KINDS[kind]
+                    if kind == "tool.invocation.bypassed"
+                    else _first(payload, "decision", "resolution", "status", "reason")
                     or _GATE_KINDS[kind]
                     or kind,
                     kind=kind,

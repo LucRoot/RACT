@@ -24,10 +24,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the same bounded loader as `ract trace inspect`. The
   screen fits 80, 60 and 40 columns and is plain under
   `NO_COLOR` and in a pipe. `--json` prints one
-  `ract.eval.compare/1` document. The replay checklist now
-  names a kept request body that does not match by the
-  request's number ("request 3 does not match its
-  record").
+  `ract.eval.compare/1` document. Tool calls include a call
+  that ran without the tool gate; gate denials include the
+  sandbox refusing a step's command, and not a rejected
+  handshake. A run with no end event shows `not finished`,
+  with a note that `ract trace anchor` and `ract trace
+  verify --anchor` catch a trace cut short. The replay
+  checklist now names a kept request body by the request's
+  number ("request 3 does not match its record", or "its
+  kept body could not be read") and never shows the body's
+  file name, and it fails the gate check when a tool ran
+  without the tool gate (`tool.invocation.bypassed`).
 - `ract trace anchor <run_id> <file>` checks a run's whole
   hash chain and writes its head to a new file you name: the
   run id, the hash of the last event, the event count, the

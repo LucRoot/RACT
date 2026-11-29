@@ -160,36 +160,54 @@ def _digest_line(path: Path, events: list[Event]) -> CheckLine:
             name, "unavailable", "no request body was kept, so no digest can be checked"
         )
     report = check_kept_bodies(path)
+
+    def position_of(ref: str) -> int | None:
+        # The request is named by its place among the run's requests (the
+        # numbering ``ract trace inspect`` shows), the first one that keeps
+        # this body. A body file is named by the digest of what was sent,
+        # so the name is never shown.
+        return next(
+            (
+                index
+                for index, ev in enumerate(requests, 1)
+                if str(ev.payload.get("body_ref")) == ref
+            ),
+            None,
+        )
+
     if report.mismatched:
         first = report.mismatched[0]
         ref, sep, rest = first.partition(": ")
         if sep and ref.endswith(".json"):
-            # The request is named by its place among the run's requests (the
-            # numbering ``ract trace inspect`` shows), the first one that keeps
-            # this body.
-            position = next(
-                (
-                    index
-                    for index, ev in enumerate(requests, 1)
-                    if str(ev.payload.get("body_ref")) == ref
-                ),
-                None,
-            )
+            position = position_of(ref)
             if position is not None and rest.startswith("does not match"):
                 return CheckLine(
                     name, "fail", f"request {position} does not match its record"
                 )
+            if position is not None and rest.startswith("refused"):
+                # Not a mismatch: the body could not be read, so the record
+                # of what was sent cannot be shown to hold.
+                return CheckLine(
+                    name, "fail", f"request {position}: its kept body could not be read"
+                )
             return CheckLine(
-                name, "fail", f"the kept request body {ref} does not match its digest"
+                name, "fail", "a kept request body does not match its digest"
             )
         return CheckLine(name, "fail", f"the request digests do not hold: {first}")
     if report.not_checked:
         # A body that could not be checked (its key is missing or not the
         # run's, or no body file is here) is neither a pass nor a failure.
+        ref, sep, rest = report.not_checked[0].partition(": ")
+        if sep and ref.endswith(".json"):
+            position = position_of(ref)
+            who = f"request {position}" if position is not None else "a kept body"
+            reason = f"{who}: {rest}"
+        else:
+            reason = report.not_checked[0]
         return CheckLine(
             name,
             "unavailable",
-            f"{report.matched} of {len(kept)} kept checked; {report.not_checked[0]}",
+            f"{report.matched} of {len(kept)} kept checked; {reason}",
         )
     return CheckLine(name, "pass", f"{len(kept)} kept")
 
@@ -274,6 +292,13 @@ def _gate_line(events: list[Event]) -> CheckLine:
     gated = [ev for ev in events if ev.kind.startswith("tool.invocation.")]
     if not gated:
         return CheckLine(name, "unavailable", "no tool was run in this run")
+    bypassed = sum(1 for ev in gated if ev.kind == "tool.invocation.bypassed")
+    if bypassed:
+        # A bypassed call ran with no gate decision at all.
+        ran = "tool ran" if bypassed == 1 else "tools ran"
+        return CheckLine(
+            name, "fail", f"{bypassed} {ran} without a gate decision (bypassed)"
+        )
     # Each tool execution (a post event) needs an earlier gate decision (the pre event)
     # for the same tool; a refused call never runs, so it needs none.
     # Both events must name the tool by a non-empty string, or they cannot
