@@ -58,6 +58,38 @@ def test_every_session_kind_is_in_the_stage_map():
     assert missing == [], f"session kinds missing from the stage map: {missing}"
 
 
+# The trace kinds added to LEGAL_EVENT_KINDS in this release. A kind added
+# later belongs here and in the map.
+V07_TRACE_KINDS = frozenset(
+    {
+        "policy.decided",
+        "review.disagreed",
+        "mcp.tool_definitions.decided",
+        "check.copied",
+        "mcp.server.started",
+        "mcp.server.call",
+        "mcp.server.failed",
+        "loop.stopped",
+        "context.masked",
+        "context.compacted",
+        "extension.denied",
+        "extension.allowed_once",
+        "model.hook",
+        "approval.reviewed",
+    }
+)
+
+
+def test_every_trace_kind_added_in_this_release_is_in_the_stage_map():
+    from ract.trace.events import LEGAL_EVENT_KINDS
+
+    assert V07_TRACE_KINDS <= set(LEGAL_EVENT_KINDS), sorted(
+        V07_TRACE_KINDS - set(LEGAL_EVENT_KINDS)
+    )
+    missing = sorted(V07_TRACE_KINDS - _stage_map_kinds())
+    assert missing == [], f"trace kinds missing from the stage map: {missing}"
+
+
 def test_every_t_cause_in_the_halt_table_exists():
     table = _section("Halt causes and exit codes")
     named = set(re.findall(r"Loop termination (T\d)", table))
