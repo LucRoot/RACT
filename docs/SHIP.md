@@ -204,6 +204,45 @@ phase test
   An adapter's other reasons (a time-out, output over its cap, output that
   cannot be parsed) are listed in [Verifier adapters](VERIFIER_ADAPTERS.md)
   (test: `tests/test_v7_26_verifier_adapters.py::test_unparsable_output_with_exit_zero_is_not_run`).
+- `sandbox.strict: true` in your user configuration (`config.yaml` in
+  `%APPDATA%\ract\`, or `$XDG_CONFIG_HOME/ract/`, or `~/.config/ract/`). No
+  process the ship check starts is sandboxed, so under strict a `command`,
+  `coverage`, `mutation` or `adapter` gate starts nothing, on every platform
+  (tests:
+  `tests/test_v7_r08_sandbox_strict.py::test_strict_makes_a_ship_command_gate_not_run`,
+  `tests/test_v7_r08_sandbox_strict.py::test_strict_makes_the_ship_coverage_and_mutation_gates_not_run`,
+  `tests/test_v7_r08_sandbox_strict.py::test_strict_makes_a_ship_adapter_gate_not_run`,
+  `tests/test_v7_r08_sandbox_strict.py::test_the_bounded_ship_runner_starts_nothing_under_strict`).
+  A `command` gate names itself; the others name the ship check's process
+  starter. With the network off, a `command` gate gives the network reason
+  first. From the capture, with a `coverage` gate added:
+
+```text
+  tests        not_run
+    sandbox.strict is on in your user
+    configuration and a ship command gate
+    runs outside any sandbox; nothing ran
+  coverage     not_run
+    sandbox.strict is on in your user
+    configuration and a command the ship
+    check starts runs outside any sandbox;
+    nothing ran
+```
+
+- A user configuration that cannot be used (here `strict: maybe`): strict is
+  then taken as on, never as off, and the note names the file (test:
+  `tests/test_v7_r08_sandbox_strict.py::test_an_unusable_user_file_stops_the_unconfined_routes_and_says_why`):
+
+```text
+  coverage     not_run
+    your user configuration
+    <tmp>\config\ract\
+    config.yaml has a sandbox entry other
+    than strict: true or false; strict is
+    taken as on, so a command the ship check
+    starts did not run
+```
+
 - `coverage` or `mutation` with no command configured, or with a command given
   as a string.
 - git could not list the tracked files.
@@ -211,7 +250,7 @@ phase test
 
 `--allow-commands` is asked for gates of kind `command` and for adapters the
 repository defines. The `coverage` and `mutation` gates run the command set in
-`ract.yaml` whenever their gate is in a trusted manifest.
+`ract.yaml` whenever their gate is in a trusted manifest and strict is off.
 
 ## `ract ship report`
 
@@ -225,7 +264,7 @@ findings and the network facts, the time, and the digest of all of that. It
 prints a summary, the report digest in two halves, and the closing sentence:
 
 ```text
-commit: 4a415ea38011 (HEAD)
+commit: 17e3f3b69534 (HEAD)
 tree: clean
 RACT version: 0.6.0
 manifest hash: 84e293ecdcd8
@@ -233,8 +272,8 @@ gates: 4 pass
 findings: none
 signature: unsigned
 report digest:
-  b985e71b852489ef2744fc8291009b34
-  71007056ba95f1464268ac2edb70e95b
+  91d66f9840cfa6262e482989539502c0
+  f0a5cedb62da447deb3e5c6ceea78fb6
 ```
 
 The report is written to the state folder, under
@@ -287,10 +326,10 @@ digest exists and verifies against the operator's public key.
 
 ```text
 $ ract ship verify --require-approval
-ship verify: report b985e71b8524
+ship verify: report 91d66f9840cf
 
 report digest: present
-commit: HEAD (4a415ea38011)
+commit: HEAD (17e3f3b69534)
 approval: missing
 
 result: approval is missing (exit 3)

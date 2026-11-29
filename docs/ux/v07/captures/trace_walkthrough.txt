@@ -2,6 +2,7 @@
 # Driver: python tests/docs/walkthrough_captures.py --write
 # Generic: the temporary folder is <tmp>; run ids are a... and b...;
 # the repository digest is c...; kept body names d... and e...; date 2026-11-28.
+# A temporary path the screen wrapped is joined on one line, then made generic.
 $ ract run "fix add" --yolo
  intent: fix add
 ▸ yolo mode: executing without approval
@@ -77,9 +78,9 @@ requests by purpose
   completion  2 requests  2,150 in / 68 out tokens
 
 prompt prefix
-  1  run     completion  digest 1fadcc53872f
+  1  run     completion  digest cd8e796e6236
      first for this model
-  2  step 1  completion  digest f1d63a81b77a
+  2  step 1  completion  digest e2a93c92e236
      system and tools changed
   The digest covers only the system text and the tool
   schemas, not the context, the files or the task; each
@@ -106,9 +107,9 @@ requests by purpose
   completion  2 requests  2,150 in / 68 out tokens
 
 prompt prefix
-  1  run     completion  digest 1fadcc53872f
+  1  run     completion  digest cd8e796e6236
      first for this model
-  2  step 1  completion  digest f1d63a81b77a
+  2  step 1  completion  digest e2a93c92e236
      system and tools changed
   The digest covers only the system text and the tool
   schemas, not the context, the files or the task; each
@@ -124,7 +125,7 @@ halt cause
 
 model view: run bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb, step 1,
   request 1 of 1 (completion)
-request digest: 6c433211ac1a (first 12 characters)
+request digest: 646fc0236384 (first 12 characters)
 body: kept, 2,940 bytes
 result: MODEL_VIEW_OK
 the body's digest matches the recorded digest.
@@ -143,9 +144,9 @@ requests by purpose
   completion  2 requests  1,269 in / 68 out tokens
 
 prompt prefix
-  1  run     completion  digest 1fadcc53872f
+  1  run     completion  digest cd8e796e6236
      first for this model
-  2  step 1  completion  digest f1d63a81b77a
+  2  step 1  completion  digest e2a93c92e236
      system and tools changed
   The digest covers only the system text and the tool
   schemas, not the context, the files or the task; each
@@ -161,7 +162,7 @@ halt cause
 
 model view: run aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, step 1,
   request 1 of 1 (completion)
-request digest: 4b3435ae530a (first 12 characters)
+request digest: cd59d3e2c9da (first 12 characters)
 body: not kept (the run did not keep prompts)
 result: MODEL_VIEW_UNAVAILABLE
 this is not a failure: only the manifest is shown.
@@ -262,9 +263,9 @@ requests by purpose
   completion  2 requests  2,150 in / 68 out tokens
 
 prompt prefix
-  1  run     completion  digest 1fadcc53872f
+  1  run     completion  digest cd8e796e6236
      first for this model
-  2  step 1  completion  digest f1d63a81b77a
+  2  step 1  completion  digest e2a93c92e236
      system and tools changed
   The digest covers only the system text and the tool
   schemas, not the context, the files or the task; each
@@ -280,7 +281,7 @@ halt cause
 
 model view: run bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb, step 1,
   request 1 of 1 (completion)
-request digest: 6c433211ac1a (first 12 characters)
+request digest: 646fc0236384 (first 12 characters)
 body: kept, 2,940 bytes
 result: MODEL_VIEW_MISMATCH
 the stored body does not match the recorded digest. The body

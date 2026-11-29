@@ -37,7 +37,26 @@ Inside the state folder these files belong to traces:
 | `keys/<repository digest>/trace/items.key` | The key the trace's digests are made with (HMAC-SHA256), made on first use. A short message cannot be guessed and confirmed from the trace without it (test: `tests/test_trace_keyed_items.py::test_an_offline_guess_at_the_plan_message_does_not_match`). |
 
 The other folders under the state folder (`undo/`, the other folders under
-`keys/`, `egress.jsonl`) belong to other parts of RACT.
+`keys/`, `egress.jsonl`) belong to other parts of RACT, and so does
+`snapshots/`, below.
+
+### Working-tree snapshots
+
+Before each turn that can write, RACT copies the project's tree into
+`snapshots/<repository digest>/` in the same state folder, for `/rewind`. That
+folder holds `snaps/<id>.json` (one record per snapshot: each path and the
+digest of its content, and what was left out and why) and `objects/` (one file
+per distinct content, named by its SHA-256). When a snapshot keeps the
+conversation, the session record and memory arena are stored there too. The
+newest 20 snapshots are kept, with the contents they name.
+
+A snapshot copies no file from a `.git` or `.ract` folder into the tree it
+records, and no secret-shaped file (test:
+`tests/test_trace_docs_claims.py::test_a_snapshot_lives_in_the_state_folder_and_copies_no_git_ract_or_secret_file`).
+`/rewind` reads a snapshot's record and contents, takes a new snapshot of the
+tree as it is now, then writes files back into the project. What `/rewind`
+does, and the full list of what a snapshot leaves out, is in the `/rewind` row
+of [the session commands in the quickstart](QUICKSTART.md#work-inside-a-session).
 
 A trace can grow to 64 MiB. When a run's trace would pass that size, the run
 stops with an error that names the limit. RACT does not delete traces or kept

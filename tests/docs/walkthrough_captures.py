@@ -110,7 +110,9 @@ class Session:
         self.lines.append("")
 
     def text(self, names: dict[str, str]) -> str:
-        body = "\n".join(line.rstrip() for line in self.lines)
+        body = "\n".join(
+            _join_wrapped_path([line.rstrip() for line in self.lines], str(self.tmp))
+        )
         for real, generic in names.items():
             body = body.replace(real, generic)
         # Paths under the temporary folder, as either separator writes them.
@@ -121,6 +123,31 @@ class Session:
         ):
             body = body.replace(form, "<tmp>")
         return body
+
+
+def _join_wrapped_path(lines: list[str], tmp: str) -> list[str]:
+    """A screen that wrapped the temporary folder's path over several lines gets it on one.
+
+    The path is then made generic like any other; the lines after it keep
+    their own breaks.
+    """
+    out: list[str] = []
+    i = 0
+    while i < len(lines):
+        stripped = lines[i].lstrip()
+        if stripped and tmp.startswith(stripped) and stripped != tmp:
+            indent = lines[i][: len(lines[i]) - len(stripped)]
+            joined, j = stripped, i + 1
+            while j < len(lines) and len(joined) < len(tmp):
+                joined += lines[j].lstrip()
+                j += 1
+            if joined.startswith(tmp):
+                out.append(indent + joined)
+                i = j
+                continue
+        out.append(lines[i])
+        i += 1
+    return out
 
 
 def _quote(word: str) -> str:
@@ -147,6 +174,7 @@ def _header(what: str) -> list[str]:
         "# Driver: python tests/docs/walkthrough_captures.py --write",
         "# Generic: the temporary folder is <tmp>; run ids are a... and b...;",
         f"# the repository digest is c...; kept body names d... and e...; date {today}.",
+        "# A temporary path the screen wrapped is joined on one line, then made generic.",
         "",
     ]
 
@@ -234,6 +262,18 @@ SHIP_MANIFEST = """gates:
 """
 
 
+COVERAGE_GATE = """  - id: coverage
+    phase: test
+    kind: builtin
+    blocking: true
+"""
+COVERAGE_CONFIG = """
+coverage_gate:
+  enabled: true
+  command: ["python", "-c", "print('covered')"]
+"""
+
+
 def ship_walkthrough(tmp: Path) -> str:
     from tests.fixtures.fake_model_server import FakeModelServer
 
@@ -276,6 +316,31 @@ def ship_walkthrough(tmp: Path) -> str:
         s.ract("ship", "approve", "--reason", "read the report")
         s.ract("ship", "verify")
         s.ract("ship", "verify", "--require-approval")
+        # The strict sandbox setting: a coverage gate joins, then the user
+        # configuration turns sandbox.strict on, then is written so it cannot be used.
+        with (s.ws / "ract.yaml").open("a", encoding="utf-8") as handle:
+            handle.write(COVERAGE_CONFIG)
+        (s.ws / "ract.ship.yaml").write_text(
+            SHIP_MANIFEST + COVERAGE_GATE, encoding="utf-8"
+        )
+        s.git("add", "-A")
+        s.git("commit", "-q", "-m", "add a coverage gate")
+        s.lines.extend(
+            [
+                "# ract.yaml gains a coverage_gate; ract.ship.yaml gains:",
+                *COVERAGE_GATE.rstrip("\n").split("\n"),
+                "",
+            ]
+        )
+        user_config = s.tmp / "config" / "ract" / "config.yaml"
+        user_config.parent.mkdir(parents=True, exist_ok=True)
+        user_config.write_text("sandbox:\n  strict: true\n", encoding="utf-8")
+        s.lines.extend(["# the user configuration sets sandbox.strict: true", ""])
+        s.ract("ship", "check", "--trust-project", "--allow-commands")
+        user_config.write_text("sandbox:\n  strict: maybe\n", encoding="utf-8")
+        s.lines.extend(["# the user configuration now says strict: maybe", ""])
+        s.ract("ship", "check", "--trust-project", "--allow-commands")
+        user_config.unlink()
         text = s.text({})
         if value in text:
             raise SystemExit("the secret-shaped value reached a capture")

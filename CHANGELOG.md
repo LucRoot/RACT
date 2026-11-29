@@ -17,7 +17,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `docs/SHIP.md` (the manifest, what each built-in gate
   checks, the four words, every reason a gate says
   `not_run`, the report, approval and verify, and what a
-  pass means), and
+  pass means, with the `not_run` notes `sandbox.strict`
+  and an unusable user configuration give), and
   `docs/ux/v07/J12_TRACE_INSPECT_AND_COMPARE.md` (a
   step-by-step walk-through of `ract trace inspect` and
   `ract eval compare` on two runs, with a body changed on
@@ -30,8 +31,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   diff, fork and doctor change no file in the state folder,
   that `ract verify --run` and `ract trace verify` add only
   the `.verify.json` checkpoint, that none of them opens a
-  socket, and that an approval with an empty reason records
-  nothing. The test server gains the `walkthrough_two_runs`
+  socket, that an approval with an empty reason records
+  nothing, and that a working-tree snapshot is kept in the
+  state folder and copies no `.git`, `.ract` or
+  secret-shaped file. `docs/TRACE.md` also says where the
+  snapshots `/rewind` reads are kept. The test server gains the `walkthrough_two_runs`
   scenario.
 - `ract eval compare <run_a> <run_b>` prints two runs side
   by side: tool calls, requests by purpose, tokens in and

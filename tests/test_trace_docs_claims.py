@@ -223,6 +223,45 @@ def test_an_approval_with_no_reason_records_nothing(tmp_path: Path) -> None:
     assert not ship_report.approval_path(report.report_path).exists()
 
 
+def test_a_snapshot_lives_in_the_state_folder_and_copies_no_git_ract_or_secret_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+
+    from ract import tree_snapshot
+
+    state = tmp_path / "state"
+    for key in ("LOCALAPPDATA", "XDG_STATE_HOME"):
+        monkeypatch.setenv(key, str(state))
+    ws = tmp_path / "ws"
+    (ws / "src").mkdir(parents=True)
+    (ws / "src" / "a.py").write_text("x = 1\n", encoding="utf-8")
+    marks = {
+        ".ract/state.json": b"ract-state-mark",
+        ".env": b"env-secret-mark",
+        "keys/deploy.pem": b"pem-secret-mark",
+        ".ssh/id_ed25519": b"ssh-secret-mark",
+    }
+    for rel, data in marks.items():
+        (ws / rel).parent.mkdir(parents=True, exist_ok=True)
+        (ws / rel).write_bytes(data)
+    subprocess.run(["git", "init", "-q"], cwd=ws, check=True, capture_output=True)
+    snap = tree_snapshot.take(ws)
+    assert snap.taken
+    store = tree_snapshot.store_dir(ws)
+    assert state in store.parents and store.parent.name == "snapshots"
+    assert not (ws / "snapshots").exists()
+    [manifest] = list((store / "snaps").glob("*.json"))
+    files = set(json.loads(manifest.read_text(encoding="utf-8"))["files"])
+    assert files == {"src/a.py"}, files
+    stored = b"".join(
+        p.read_bytes() for p in (store / "objects").rglob("*") if p.is_file()
+    )
+    for data in marks.values():
+        assert data not in stored
+    assert not any(".git" in p.parts for p in store.rglob("*"))
+
+
 def test_the_ship_capture_never_holds_the_planted_value() -> None:
     capture = ROOT / "docs" / "ux" / "v07" / "captures" / "ship_walkthrough.txt"
     text = capture.read_text(encoding="utf-8")
