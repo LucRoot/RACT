@@ -146,7 +146,37 @@ _SECRET_GLOBS = (
     "*ssh_key",
     *_KEY_FILES,
     *(f"{name}.*" for name in _KEY_FILES),
+    "client_secret*.json",
+    # Not *service?account*.json: service_account_schema.json is not a key.
+    "*service?account.json",
+    "token.json",
+    "token.txt",
+    "auth.json",
 )
+# Data files only: credentials.py, token.py or api_key.py is source and is
+# not named. A data file is one of these suffixes.
+_DATA_SUFFIXES = (".txt", ".json", ".yaml", ".yml", ".toml", ".ini", ".env")
+_DATA_STEMS = (
+    "credentials",
+    "*_credentials",
+    "*-credentials",
+    "*_key",
+    "*-key",
+    "keyfile",
+    "*_keys",
+    "*-keys",
+    "*apikey",
+    "*_token",
+    "*-token",
+    "secret",
+    ".secrets",
+    "*.secret",
+    "password",
+    "passwords",
+)
+_DATA_GLOBS = tuple(stem + suffix for stem in _DATA_STEMS for suffix in _DATA_SUFFIXES)
+# A data file in a folder named secrets, at any depth (secrets/prod.json).
+_SECRET_DATA_FOLDERS = frozenset({"secrets"})
 # Said in the docs and on a rewind, word for word with the code above.
 SECRET_RULE = (
     "secret-shaped files (as RACT names them everywhere, such as .env, "
@@ -158,7 +188,12 @@ SECRET_RULE = (
     "(and .yaml, .yml, .toml, .ini, .env, .txt), *service*account*key*.json, "
     "*service*account*cred*.json, deploy_key, *private_key, *secret_key, "
     "*api_key, *ssh_key, id_rsa, id_dsa, id_ecdsa and id_ed25519 (and "
-    "each with any extension), every one also with .bak"
+    "each with any extension), client_secret*.json, *service?account.json, "
+    "token.json, token.txt, auth.json, the data files (.txt, .json, .yaml, "
+    ".yml, .toml, .ini or .env) named credentials, *_credentials, "
+    "*-credentials, *_key, *-key, keyfile, *_keys, *-keys, *apikey, "
+    "*_token, *-token, secret, .secrets, *.secret, password or passwords, "
+    "and every data file in a folder named secrets, every one also with .bak"
 )
 
 # What no snapshot covers, said on every rewind.
@@ -432,11 +467,14 @@ def _secret_problem(rel: str) -> str | None:
         return "in a credentials folder, not copied"
     name = parts[-1]
     bare = name[: -len(".bak")] if name.endswith(".bak") else name
+    data_file = bare.endswith(_DATA_SUFFIXES)
     if (
         is_secret_shaped(rel)
         or is_secret_shaped(bare)
         or bare in _SECRET_NAMES
         or any(fnmatch.fnmatchcase(bare, glob) for glob in _SECRET_GLOBS)
+        or any(fnmatch.fnmatchcase(bare, glob) for glob in _DATA_GLOBS)
+        or (data_file and any(part in _SECRET_DATA_FOLDERS for part in folders))
     ):
         return "a secret-shaped file is not copied"
     return None
@@ -516,8 +554,12 @@ def _plain_stat(path: str) -> tuple[os.stat_result | None, str | None]:
 # ------------------------------------------------------------------ listing
 
 
-def _git_listing(root: Path) -> list[str] | None:
-    """Tracked and untracked files git does not ignore, or None outside git."""
+def _git_listing(root: Path, *, report: bool = True) -> list[str] | None:
+    """Tracked and untracked files git does not ignore, or None outside git.
+
+    With *report* false a git that cannot start is not printed here: the
+    caller says it once in its own words.
+    """
     from ract.git_run import run_git
 
     try:
@@ -532,9 +574,11 @@ def _git_listing(root: Path) -> list[str] | None:
             timeout=GIT_LIST_TIMEOUT_SECONDS,
         )
     except OSError as exc:
-        print(
-            f"[tree_snapshot] git could not list the files: {_masked(exc)}", flush=True
-        )
+        if report:
+            print(
+                f"[tree_snapshot] git could not list the files: {_masked(exc)}",
+                flush=True,
+            )
         return None
     if listed.returncode != 0:
         return None
@@ -547,16 +591,17 @@ def _walk_listing(
 ) -> list[str]:
     """Every file under *root*: no .git or .ract folder at any depth, links not followed.
 
-    A folder named in *skip_dirs* is not entered and not reported.
+    A folder named in *skip_dirs* (in any letter case) is not entered and not
+    reported.
     """
     found: list[str] = []
-    skip = frozenset(skip_dirs)
+    skip = frozenset(name.casefold() for name in skip_dirs)
     for current, dirs, files in os.walk(root, followlinks=False):
         here = Path(current)
         rel_dir = here.relative_to(root).as_posix()
         keep = []
         for name in sorted(dirs):
-            if name in skip:
+            if name.casefold() in skip:
                 continue
             rel = name if rel_dir == "." else f"{rel_dir}/{name}"
             problem = _part_problem(name)
@@ -585,33 +630,66 @@ def _in_repository(root: Path) -> bool:
     return any(os.path.lexists(folder / ".git") for folder in (here, *here.parents))
 
 
+def _ignored_by_repository(root: Path) -> bool:
+    """True when the enclosing git repository ignores the folder *root* itself."""
+    from ract.git_run import run_git
+
+    try:
+        checked = run_git(
+            "check-ignore", "-q", "--", ".", cwd=root, timeout=GIT_LIST_TIMEOUT_SECONDS
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        print(f"[tree_snapshot] git check-ignore failed: {_masked(exc)}", flush=True)
+        return False
+    return checked.returncode == 0
+
+
+# Projects whose git listing timed out once: walked at once after that.
+_GIT_TIMED_OUT: set[str] = set()
+
+GIT_UNLISTED_NOTE = (
+    "git could not list the project's files, so .gitignore is not applied; "
+    "secret-shaped files and ignored folders are still left out"
+)
+IGNORED_PROJECT_NOTE = (
+    "the project folder is ignored by the enclosing git repository; "
+    "no file is sent as context"
+)
+
+
 def readable_files(
     root: Path, skip_dirs: Iterable[str] = ()
-) -> tuple[list[tuple[str, int]], str | None]:
+) -> tuple[list[tuple[str, os.stat_result]], str | None]:
     """The plain files under *root* that may be shown to a model, and a note or None.
 
-    Each is ``(relative path, size in bytes)``. In a git work tree git lists
-    them (tracked and untracked, never a file git ignores). Outside git, or
-    when git cannot list in a repository, the tree is walked without entering
-    a folder named in *skip_dirs*; then the note says, in one plain line, that
-    .gitignore was not applied. Either way no name has a ``.git`` or ``.ract``
-    part, passes through a linked or junctioned folder, is itself a link or
+    Each is ``(relative path, lstat result)``. In a git work tree git lists
+    them (tracked and untracked, never a file git ignores; a nested
+    repository or submodule is a folder, not a file, and is not listed).
+    When the enclosing repository ignores *root* itself nothing is listed
+    and the note says so. Outside git, or when git cannot list in a
+    repository, the tree is walked without entering a folder whose
+    casefolded name is in *skip_dirs*; then the note says that .gitignore
+    was not applied. A git timeout is remembered for *root*, and later
+    calls walk at once. Either way no name has a ``.git`` or ``.ract`` part,
+    passes through a linked or junctioned folder, is itself a link or
     junction, or is named by ``SECRET_RULE``.
     """
     note: str | None = None
-    try:
-        names = _git_listing(root)
-    except subprocess.TimeoutExpired:
-        names = None
+    key = os.path.abspath(root)
+    names: list[str] | None = None
+    if key not in _GIT_TIMED_OUT:
+        try:
+            names = _git_listing(root, report=False)
+        except subprocess.TimeoutExpired:
+            _GIT_TIMED_OUT.add(key)
+            names = None
     if names is None:
         if _in_repository(root):
-            note = (
-                "git could not list the project's files, so .gitignore is not "
-                "applied; secret-shaped files and ignored folders are still "
-                "left out"
-            )
+            note = GIT_UNLISTED_NOTE
         names = _walk_listing(root, [], skip_dirs)
-    found: list[tuple[str, int]] = []
+    elif not names and _ignored_by_repository(root):
+        note = IGNORED_PROJECT_NOTE
+    found: list[tuple[str, os.stat_result]] = []
     cache: dict[str, Any] = {}
     prefix = os.fspath(root)
     for rel in names:
@@ -619,7 +697,7 @@ def readable_files(
             continue
         info, _why = _plain_stat(os.path.join(prefix, rel))
         if info is not None:
-            found.append((rel, info.st_size))
+            found.append((rel, info))
     return found, note
 
 

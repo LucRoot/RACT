@@ -54,6 +54,67 @@ def test_the_ignored_folders_are_all_named() -> None:
         assert f"`{folder}`" in paragraph, folder
 
 
+def test_every_suffix_and_left_out_name_is_named() -> None:
+    paragraph = _paragraph()
+    for suffix in harness._CONTEXT_SUFFIXES:
+        assert f"`{suffix}`" in paragraph, suffix
+    for name in ("`ract.yaml`", "`ract.yml`", "the planning prompt file"):
+        assert name in paragraph, name
+    assert "manager.txt" not in paragraph
+
+
+def test_each_named_secret_example_is_secret_and_secrets_py_is_not() -> None:
+    from ract.tree_snapshot import is_secret_path
+
+    paragraph = _paragraph()
+    examples = paragraph.split("(such as ", 1)[1].split(";", 1)[0]
+    names = re.findall(r"`([^`]+)`", examples)
+    assert len(names) >= 4
+    for name in names:
+        rel = f"{name}/x" if name.startswith(".") and "." not in name[1:] else name
+        assert is_secret_path(rel), name
+    assert "`secrets.py` is source and is sent" in paragraph
+    assert not is_secret_path("secrets.py")
+
+
+def test_the_rewind_row_and_secret_rule_name_every_pattern() -> None:
+    from ract import tree_snapshot as ts
+
+    text = (ROOT / "docs" / "QUICKSTART.md").read_text(encoding="utf-8")
+    row = next(line for line in text.splitlines() if line.startswith("| `/rewind"))
+    patterns = [
+        *ts._SECRET_NAMES,
+        *(g for g in ts._SECRET_GLOBS if not g.startswith(("secrets.", "id_"))),
+        *ts._DATA_STEMS,
+        *ts._DATA_SUFFIXES,
+    ]
+    for pattern in patterns:
+        assert f"`{pattern}`" in row, pattern
+        assert pattern in ts.SECRET_RULE, pattern
+    assert "folder named `secrets`" in row
+    assert "folder named secrets" in ts.SECRET_RULE
+
+
+def test_only_request_words_longer_than_three_letters_rank(tmp_path: Path) -> None:
+    assert "longer than three letters" in _paragraph()
+    (tmp_path / "a.md").write_text("A_FIRST\n", encoding="utf-8")
+    (tmp_path / "jump.md").write_text("JUMP_NOTES\n", encoding="utf-8")
+    (tmp_path / "zzz.md").write_text("ZZZ_NOTES\n", encoding="utf-8")
+    # "jump" has four letters and ranks jump.md first; "zzz" has three and
+    # gives zzz.md nothing, so it keeps its listed place after a.md.
+    context = _curate_context(tmp_path, "jump zzz", 100_000)
+    assert context.index("JUMP_NOTES") < context.index("A_FIRST")
+    assert context.index("A_FIRST") < context.index("ZZZ_NOTES")
+
+
+def test_a_file_under_tests_comes_before_a_top_level_py(tmp_path: Path) -> None:
+    (tmp_path / "y.py").write_text("TOP_PY = 1\n", encoding="utf-8")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "x.md").write_text("TESTS_MD\n", encoding="utf-8")
+    context = _curate_context(tmp_path, "change it", 100_000)
+    assert context.index("TESTS_MD") < context.index("TOP_PY")
+
+
 def test_the_order_is_the_order_the_paragraph_says(tmp_path: Path) -> None:
     (tmp_path / "README.md").write_text("README_BODY\n", encoding="utf-8")
     (tmp_path / "widget.md").write_text("WIDGET_NOTES\n", encoding="utf-8")

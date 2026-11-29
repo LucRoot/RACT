@@ -14,18 +14,39 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   credentials files. In a git repository git lists the
   files (`git ls-files --cached --others
   --exclude-standard`); outside git the folder is walked,
-  and links and junctions are never followed. Every name
-  the snapshot's secret rule covers is left out, such as
-  `credentials.json`, `id_rsa.txt` and the `.aws` folder,
-  and key or token data files (`api_key.txt`,
-  `access_token.json` and the like) are now secret-shaped
-  everywhere; `secrets.py` and other source are still sent.
-  If git cannot list the files in a repository, the walk
-  is used with the same rules and a note says once that
-  `.gitignore` was not applied. Ignored folders and the
-  `src` and `tests` ranking now read the path inside the
-  project, so a project under a folder named `_BUILD`,
-  `.venv`, `node_modules` or `src` keeps its context.
+  and links and junctions are never followed. A file whose
+  identity changed after it was listed is not read. Every
+  name the `/rewind` snapshot's secret rule covers is left
+  out; `secrets.py` and other source are still sent. If
+  git cannot list the files in a repository, the walk is
+  used with the same rules and a note says once that
+  `.gitignore` was not applied; a git timeout is
+  remembered and later requests walk at once. When the
+  enclosing repository ignores the project folder, no file
+  is sent and a note says so once. Ignored folders match
+  in any letter case, and they and the `src` and `tests`
+  ranking read the path inside the project, so a project
+  under a folder named `_BUILD`, `.venv`, `node_modules`
+  or `src` keeps its context. On Windows a path with a
+  part of 8.3 short-name shape is not sent.
+- New secret-shaped names: `*api_key`, `*apikey`,
+  `*secret_key`, `*private_key` and `*access_token`, each
+  with `.txt`, `.json`, `.yaml`, `.yml`, `.toml`, `.ini`
+  or `.env`. The read and write tools refuse them, git
+  staging refuses them, and step worktrees and `/rewind`
+  snapshots leave them out. Edit such a file yourself.
+- The secret rule that `/rewind` snapshots and the request
+  context share also names `client_secret*.json`,
+  `*service?account.json`, `token.json`, `token.txt`,
+  `auth.json`, the data files (`.txt`, `.json`, `.yaml`,
+  `.yml`, `.toml`, `.ini` or `.env`) named `credentials`,
+  `*_credentials`, `*-credentials`, `*_key`, `*-key`,
+  `keyfile`, `*_keys`, `*-keys`, `*apikey`, `*_token`,
+  `*-token`, `secret`, `.secrets`, `*.secret`, `password`
+  or `passwords`, and every data file in a folder named
+  `secrets`. A snapshot does not copy them and the context
+  does not send them; source files with those names, such
+  as `token.py` or `credentials.py`, are not named.
 - The tier-3 `policy.decided` event records the command's
   `argv_digest` as an HMAC-SHA256 under the project's item
   key, with `argv_digest_alg` and `key_id`, in place of a

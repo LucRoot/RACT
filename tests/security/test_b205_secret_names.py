@@ -52,6 +52,9 @@ SECRET = [
     ".git-credentials",
     ".env.EXAMPLE",
     ".env.DIST",
+    # A key or token kept as a data file.
+    "api_key.txt",
+    "github_access_token.env",
 ]
 NOT_SECRET = [
     ".env.example",
@@ -70,8 +73,8 @@ NOT_SECRET = [
 ]
 
 
-def test_the_table_has_forty_names() -> None:
-    assert len(SECRET) + len(NOT_SECRET) == 40
+def test_the_table_has_forty_two_names() -> None:
+    assert len(SECRET) + len(NOT_SECRET) == 42
 
 
 @pytest.mark.parametrize("name", SECRET)

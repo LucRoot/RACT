@@ -26,6 +26,49 @@ SECRET_FILES = (
     "id_rsa.txt",
     ".aws/credentials",
     "config/service_api_key.json",
+    "credentials.yml",
+    "credentials.yaml",
+    "credentials.txt",
+    "config/credentials.yml",
+    "token.json",
+    "token.txt",
+    "client_secret.json",
+    "client_secret_1234.apps.json",
+    "service-account.json",
+    "sa-key.json",
+    "keyfile.json",
+    "api-key.txt",
+    "API-KEY.json",
+    "api_keys.json",
+    "api_token.txt",
+    "auth_token.json",
+    "refresh_token.json",
+    "bearer_token.txt",
+    "openai_key.txt",
+    "secret.json",
+    ".secrets.json",
+    "settings.secret.json",
+    "secrets/prod.json",
+    "auth.json",
+    "password.txt",
+    "passwords.json",
+    "aws_credentials.txt",
+)
+# Source and prose files whose names look like a secret file: they are sent.
+LOOK_ALIKES = (
+    "src/secrets.py",
+    "src/api_key.py",
+    "src/token.py",
+    "src/credentials.py",
+    "src/auth.py",
+    "src/password.py",
+    "src/keyfile.py",
+    "src/service_account.py",
+    "schemas/service_account_schema.json",
+    "src/secrets/__init__.py",
+    "docs/access_token.md",
+    "docs/credentials.md",
+    "docs/api_keys.md",
 )
 
 
@@ -48,6 +91,30 @@ def _project(root: Path) -> None:
     _write(root, "README.md", "README_BODY\n")
     for rel in SECRET_FILES:
         _write(root, rel, f"SECRET_VALUE_{rel}\n")
+
+
+@pytest.mark.parametrize("rel", SECRET_FILES)
+def test_each_probe_name_is_named_by_the_snapshot_rule(rel: str) -> None:
+    from ract.tree_snapshot import is_secret_path
+
+    assert is_secret_path(rel)
+
+
+@pytest.mark.parametrize("rel", LOOK_ALIKES)
+def test_each_look_alike_is_not_named_by_the_snapshot_rule(rel: str) -> None:
+    from ract.tree_snapshot import is_secret_path
+
+    assert not is_secret_path(rel)
+
+
+def test_look_alike_source_files_are_sent(tmp_path: Path) -> None:
+    _project(tmp_path)
+    for rel in LOOK_ALIKES:
+        _write(tmp_path, rel, f"LOOK_ALIKE_{rel}\n")
+    context = _curate_context(tmp_path, "update the app", 1_000_000)
+    for rel in LOOK_ALIKES:
+        assert f"LOOK_ALIKE_{rel}" in context, rel
+    assert "SECRET_VALUE" not in context
 
 
 def test_secret_shaped_names_are_never_in_the_context(tmp_path: Path) -> None:
@@ -99,14 +166,20 @@ def test_git_failing_in_a_repository_walks_with_the_rules_and_says_so(
     _project(repo)
     _write(repo, "node_modules/pkg/index.json", '{"NODE_MODULES": 1}\n')
 
-    def broken(root: Path) -> None:
+    calls: list[Path] = []
+
+    def broken(root: Path, **_kwargs: object) -> None:
+        calls.append(root)
         raise subprocess.TimeoutExpired("git", 1)
 
     monkeypatch.setattr(tree_snapshot, "_git_listing", broken)
+    monkeypatch.setattr(tree_snapshot, "_GIT_TIMED_OUT", set())
     monkeypatch.setattr(harness, "_GIT_LIST_NOTED", set())
     first = _curate_context(repo, "update the app", 100_000)
     second = _curate_context(repo, "update the app", 100_000)
     assert first == second
+    # A timeout is remembered for the project: the second request walks at once.
+    assert len(calls) == 1
     assert "APP_SOURCE" in first
     assert "SECRET_VALUE" not in first
     assert "NODE_MODULES" not in first
@@ -192,6 +265,95 @@ def test_key_and_token_text_files_are_secret_shaped(name: str) -> None:
 )
 def test_source_and_doc_names_stay_plain(name: str) -> None:
     assert not is_secret_shaped(name)
+
+
+def test_a_project_the_enclosing_repository_ignores_says_so_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    parent = tmp_path / "parent"
+    parent.mkdir()
+    assert _git(parent, "init", "-q").returncode == 0
+    _write(parent, ".gitignore", "scratch/\n")
+    project = parent / "scratch" / "project"
+    _write(project, "app.py", "APP_SOURCE = 1\n")
+    monkeypatch.setattr(harness, "_GIT_LIST_NOTED", set())
+    assert _curate_context(project, "update the app", 100_000) == ""
+    assert _curate_context(project, "update the app", 100_000) == ""
+    out = capsys.readouterr().out
+    note = (
+        "the project folder is ignored by the enclosing git repository; "
+        "no file is sent as context"
+    )
+    assert out.count(note) == 1
+
+
+def test_a_project_in_a_subfolder_of_a_repository_gets_its_files(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    parent = tmp_path / "parent"
+    parent.mkdir()
+    assert _git(parent, "init", "-q").returncode == 0
+    _write(parent, "outside.py", "OUTSIDE_PROJECT = 1\n")
+    project = parent / "sub"
+    _write(project, "app.py", "APP_SOURCE = 1\n")
+    context = _curate_context(project, "update the app", 100_000)
+    assert "APP_SOURCE" in context
+    assert "OUTSIDE_PROJECT" not in context
+    assert "ignored by the enclosing" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("folder", ["_build", "Node_Modules", ".VENV", "__PYCACHE__"])
+def test_ignored_folders_match_in_any_letter_case(tmp_path: Path, folder: str) -> None:
+    _write(tmp_path, "app.py", "APP_SOURCE = 1\n")
+    _write(tmp_path, f"{folder}/inner.py", "INNER_IGNORED = 1\n")
+    context = _curate_context(tmp_path, "update the app", 100_000)
+    assert "APP_SOURCE" in context
+    assert "INNER_IGNORED" not in context
+
+
+@pytest.mark.parametrize("parent", ["_build", "NODE_MODULES"])
+def test_a_project_under_an_ignored_name_in_another_case_keeps_its_context(
+    tmp_path: Path, parent: str
+) -> None:
+    project = tmp_path / parent / "project"
+    _write(project, "app.py", "APP_SOURCE = 1\n")
+    assert "APP_SOURCE" in _curate_context(project, "update the app", 100_000)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="8.3 short names are a Windows alias")
+def test_a_short_name_shaped_part_is_refused_on_windows(tmp_path: Path) -> None:
+    _write(tmp_path, "app.py", "APP_SOURCE = 1\n")
+    _write(tmp_path, "ABCDEF~1.TXT", "SHORT_NAME_FILE\n")
+    _write(tmp_path, "PROGRA~1/inner.py", "SHORT_NAME_FOLDER = 1\n")
+    context = _curate_context(tmp_path, "update the app", 100_000)
+    assert "APP_SOURCE" in context
+    assert "SHORT_NAME_FILE" not in context
+    assert "SHORT_NAME_FOLDER" not in context
+
+
+def test_a_file_changed_after_listing_is_not_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A listed file whose identity differs when it is opened (swapped) is skipped."""
+    from ract import tree_snapshot
+
+    _write(tmp_path, "app.py", "APP_SOURCE = 1\n")
+    _write(tmp_path, "other.py", "OTHER_SOURCE = 1\n")
+    real = tree_snapshot.readable_files
+
+    def swapped(root: Path, skip_dirs: object = ()) -> tuple[list, str | None]:
+        listed, note = real(root, skip_dirs)
+        stats = {rel: info for rel, info in listed}
+        # other.py is listed with app.py's identity, as if it were swapped.
+        return [
+            (rel, stats["app.py"] if rel == "other.py" else info)
+            for rel, info in listed
+        ], note
+
+    monkeypatch.setattr(tree_snapshot, "readable_files", swapped)
+    context = _curate_context(tmp_path, "update the app", 100_000)
+    assert "APP_SOURCE" in context
+    assert "OTHER_SOURCE" not in context
 
 
 def test_the_size_cap_and_budget_are_module_constants() -> None:

@@ -8,6 +8,7 @@ router, manager, planner, and executor, and runs an intent end-to-end. Every
 operation returns a Rooted result so callers can inspect assumptions.
 """
 
+import os
 from collections.abc import Callable
 from importlib import resources
 from pathlib import Path
@@ -57,7 +58,7 @@ from ract.planner import Planner
 from ract.providers.router import ProviderRouter
 from ract.rooted import Rooted
 from ract.token_budget import TokenBudget
-from ract.workspace_path import is_never_sent
+from ract.workspace_path import _SHORT_NAME_RE, is_never_sent
 from ract import plan_gate, run_checkpoint, strong_path, turn_context, write_gate
 from ract.session_events import plan_event_data
 
@@ -78,6 +79,8 @@ _CONTEXT_IGNORE_DIRS = {
     ".pytest_cache",
     ".ruff_cache",
 }
+# Matched in any letter case, on the path inside the project only.
+_CONTEXT_IGNORE_FOLDED = frozenset(name.casefold() for name in _CONTEXT_IGNORE_DIRS)
 # A file larger than this many bytes is never put in the request context.
 CONTEXT_MAX_FILE_BYTES = 100_000
 # The context budget in tokens when ract.yaml sets no context_budget_tokens.
@@ -264,6 +267,39 @@ def _context_relevance(
     return min(score, 1.0)
 
 
+def _read_listed(path: Path, listed: os.stat_result) -> str | None:
+    """The UTF-8 text of *path* if it is still the file that was listed, else None.
+
+    The file is opened without following a final link where the system can,
+    and its identity (device and inode) must match the listing's ``lstat``,
+    so a file swapped for a link or another file after it was listed is not
+    read. Over ``CONTEXT_MAX_FILE_BYTES`` or not UTF-8: None. Line endings are
+    read as ``\\n``, as text mode reads them.
+    """
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError:
+        return None
+    try:
+        opened = os.fstat(fd)
+        if (opened.st_dev, opened.st_ino) != (listed.st_dev, listed.st_ino):
+            return None
+        with os.fdopen(fd, "rb", closefd=False) as handle:
+            data = handle.read(CONTEXT_MAX_FILE_BYTES + 1)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+    if len(data) > CONTEXT_MAX_FILE_BYTES:
+        return None
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 def _curate_context(
     project_dir: Path,
     intent: str,
@@ -285,8 +321,10 @@ def _curate_context(
     repository, so a git-ignored file is never sent; links are not followed;
     every name ``SECRET_RULE`` covers is left out. When git cannot list in a
     repository the tree is walked with the same rules and a note says, once,
-    that .gitignore was not applied. The ignored folders are matched on the
-    path inside the project only.
+    that .gitignore was not applied; when the enclosing repository ignores
+    the project folder, nothing is sent and a note says so once. The ignored
+    folders are matched in any letter case on the path inside the project
+    only, and each file is read only if it is still the file that was listed.
     """
     from ract import held_out, plan_mode, tree_snapshot
 
@@ -303,13 +341,17 @@ def _curate_context(
     if note is not None and str(project_dir) not in _GIT_LIST_NOTED:
         _GIT_LIST_NOTED.add(str(project_dir))
         print(f"[harness] request context: {note}", flush=True)
-    for rel, size in listed:
+    for rel, info in listed:
         file_path = project_dir / rel
         if file_path.suffix.lower() not in _CONTEXT_SUFFIXES:
             continue
-        if any(part in _CONTEXT_IGNORE_DIRS for part in Path(rel).parts):
+        parts = Path(rel).parts
+        if any(part.casefold() in _CONTEXT_IGNORE_FOLDED for part in parts):
             continue
-        if size > CONTEXT_MAX_FILE_BYTES:
+        # On Windows a name of 8.3 shape may be another file's alias.
+        if os.name == "nt" and any(_SHORT_NAME_RE.match(part) for part in parts):
+            continue
+        if info.st_size > CONTEXT_MAX_FILE_BYTES:
             continue
         # V7-R20: a plan file is the model's own earlier text, not project
         # source. Only the project's own top-level plans folder is skipped,
@@ -325,12 +367,9 @@ def _curate_context(
         # Skip the harness's own prompt files; they are handled by Manager.
         if rel.startswith(prompts_prefix) or rel.startswith("prompts/"):
             continue
-        try:
-            content = file_path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
+        content = _read_listed(file_path, info)
+        if content is None:
             continue
-        if len(content.encode("utf-8")) > CONTEXT_MAX_FILE_BYTES:
-            continue  # grew after it was listed
         relevance = _context_relevance(file_path, intent, project_dir)
         candidates.append((file_path, relevance, content))
 
