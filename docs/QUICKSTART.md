@@ -316,6 +316,17 @@ ract run "commit the greeting tool" --config ract.yaml --mode git
 - `ract plan export --session <id> --output <path>` / `replay --plan <path>`, deterministic plan replay.
 - `ract doctor [--check-providers]`: run config and project diagnostics.
 
+The MCP commands above, and the two doctor reports on what a repository
+brings with it:
+
+```bash
+ract mcp config --target vscode --config ract.yaml   # print the block that starts the evidence server
+ract mcp serve --config ract.yaml                    # the read-only evidence server, on stdio
+ract mcp import --from .vscode/mcp.json --config ract.yaml   # diff, then write what you confirm
+ract doctor --extensions                             # each hook and MCP server, and what this machine enforces
+ract doctor --adapters                               # each verifier adapter; installs nothing
+```
+
 ## Run the self-recursing loop
 
 For tasks that need multiple iterations of plan/execute/verify, use `--loop`. The loop plans milestones, executes one per iteration, runs your test command, and continues until the work is done, a regression is detected, or the iteration limit is reached.
@@ -434,6 +445,19 @@ ract ship verify
 Nothing in `ract ship` deploys, publishes, pushes, tags or merges.
 
 [Ship checks](SHIP.md) says what each gate checks, why a gate says `not_run`, and what a pass means.
+
+## Make a change as a sketch
+
+```bash
+ract sketch "add a retry to the fetch helper" --config ract.yaml
+ract promote <id> --config ract.yaml
+ract promote <id> --drop
+```
+
+- `ract sketch` runs one turn whose change is held, not reviewed or applied. Your files are not touched. The change is kept under `refs/ract/held/<id>` and listed in the user state folder with the label `unverified`, so `ract ship check` fails while it is held. Without a terminal it is refused unless you pass `--yolo`, and the change is still held.
+- `ract promote <id>` runs the built-in gates of your trusted `ract.ship.yaml` on a clone of the repository, once on the held change and once on its base, and counts only what the change adds. Command gates, repository adapter gates and the coverage and mutation gates are not run, so they leave the change unverified. When the gates pass, the change is applied through the per-hunk review, and only onto the base it was made on.
+- A change whose gates did not pass is applied only with `--accept-unverified --reason "<text>"` at a terminal. That is refused without a terminal and under `--yolo`, and it is recorded before anything is applied.
+- `ract promote <id> --drop` removes the held change, its ref and any claim on it, and applies nothing.
 
 ## Operator handshakes
 

@@ -186,6 +186,12 @@ it too: it is no protection. To tell later whether a trace was
 cut short or rewritten, record it with `ract trace anchor` and keep the anchor
 on another disk.
 
+```bash
+ract trace anchor <run_id> <file>            # a new file; an existing one is refused
+ract trace verify <run_id> --anchor <file>   # exit 2 when the trace was cut short or rewritten since
+ract trace export <run_id> --otel <file>     # spans in the OTLP JSON form, to a local file only
+```
+
 ## `ract verify --run`
 
 ```bash

@@ -140,6 +140,7 @@ ract -p --accept-edits "fix the failing test" --output-format json   # one ract.
 ract -p "summarize this log" < build.log              # stdin as the prompt's context
 ract -p --ask "where is the config loaded?"           # answer only; no plan, no file written
 ract -p --accept-edits "fix the failing test" --output-format stream-json   # every event
+ract -p --no-prompt "fix the failing test"             # deny and list every action that would ask a person
 ```
 
 Exit codes: 0 done, 1 the task failed, 2 usage or configuration error, 3
@@ -292,7 +293,7 @@ ract doctor                              # workspace health + dependencies
 ract provenance verify <file>             # check a file's Rootknot (RK-1 + RK-2 + RK-3 + AL-1)
 ract conformance run --provider fake     # run the per-provider conformance corpus
 ract trace replay <run_id>               # replays a run's trace (every run writes one)
-ract trace verify <run_id>               # check a run's event-log hash chain (--cold re-reads the whole file)
+ract trace verify <run_id>               # check a run's event-log hash chain from the first event (--anchor <file> also checks a recorded head)
 ract trace diff <run_a> <run_b>           # structured diff of two runs' event logs
 ract eval compare <run_a> <run_b>         # two runs side by side; exit 1 when either fails the replay checklist
 ract eval replay <run_id>                 # rebuild a run's model requests, answered from the recording
