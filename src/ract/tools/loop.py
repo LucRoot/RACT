@@ -278,9 +278,12 @@ _EXTERNAL = {"web_fetch": "fetched page", "web_search": "search result"}
 
 
 def origin_of(tool: str) -> str:
-    """``file``, ``command output``, ``fetched page``, ``search result`` or ``RACT``."""
+    """``file``, ``command output``, ``fetched page``, ``search result``, ``kept output`` or ``RACT``."""
     if tool in _EXTERNAL:
         return _EXTERNAL[tool]
+    if tool == "read_masked":
+        # V7-R17: an earlier tool output RACT kept when it masked it.
+        return "kept output"
     if tool in _READS:
         return "file"
     if tool.startswith(("run_", "git_")):
@@ -338,6 +341,63 @@ def _report_malformed(call: ToolCall, ids: Any, wrong: str) -> None:
     )
 
 
+def _refetch(keeper: Any, call: ToolCall, ids: Any, spent: bool) -> tuple[bool, str]:
+    """V7-R17: run a ``read_masked`` call against the loop's offload store; report it.
+
+    The handle is model text: the keeper checks it against the handles it
+    issued and never treats it as a path. A call with other keys, or one
+    past the tool-call budget (*spent*), is refused.
+    """
+    from ract.offload import OffloadError  # noqa: PLC0415
+
+    call_id = f"t{next(ids)}"
+    summary = _summary(call)
+    turn_context.report(
+        "tool.call.started",
+        {
+            "id": call_id,
+            "tool": call.name,
+            "tier": "T0",
+            "summary": summary,
+            "repairs": [],
+            "rung": call.rung,
+        },
+    )
+    started = time.monotonic()
+    arguments = {k: v for k, v in call.arguments.items() if v is not None}
+    unknown = sorted(set(arguments) - {"handle", "start_line", "count"})
+    if spent:
+        ok, text = False, "the step's tool-call budget is spent"
+    elif unknown:
+        ok, text = (
+            False,
+            f"read_masked takes handle, start_line? and count?; not {', '.join(unknown)}",
+        )
+    else:
+        try:
+            text = keeper.refetch(
+                arguments.get("handle"),
+                arguments.get("start_line", 1),
+                arguments.get("count", 200),
+            )
+            ok = True
+        except OffloadError as exc:
+            ok, text = False, f"read_masked refused: {exc}"
+    turn_context.report(
+        "tool.call.finished",
+        {
+            "id": call_id,
+            "ok": ok,
+            "duration_ms": int((time.monotonic() - started) * 1000),
+            "summary": summary,
+            "truncated": False,
+            "hint": None if ok else text,
+            "denied": False,
+        },
+    )
+    return ok, text
+
+
 def _run_call(
     gate: ToolInvocationGate,
     call: ToolCall,
@@ -346,6 +406,7 @@ def _run_call(
     facts_out: list[dict[str, Any]] | None = None,
     root: Path | None = None,
     contract_repairs: tuple[str, ...] = (),
+    id_out: list[str] | None = None,
 ) -> tuple[bool, str, str | None, bool]:
     """Run one call through the gate; report it; return (ok, text, hint).
 
@@ -353,8 +414,11 @@ def _run_call(
     *call*'s arguments (V7-R21); they are reported with the call.
 
     A successful call's facts are appended to *facts_out* with its tool name.
+    The call's id is appended to *id_out* (V7-R17: a masked output keeps it).
     """
     call_id = f"t{next(ids)}"
+    if id_out is not None:
+        id_out.append(call_id)
     summary = _summary(call)
     spec = (tools if tools is not None else answer_tools()).get(call.name)
     arguments = {k: v for k, v in call.arguments.items() if v is not None}
@@ -615,11 +679,14 @@ def answer_with_tools(
     budgets: LoopBudgets | None = None,
     max_tokens: int | None = None,
     system: str | None = None,
+    context_window: int | None = None,
 ) -> Rooted[str]:
     """Answer *question*, letting the model read the project at *root*.
 
     *system* replaces the question-answering system prompt for another role
     (the REVIEWER, B-061b); the tools, the gate and the budgets are the same.
+    With *context_window* (the model's window, when known) stale outputs are
+    masked and the conversation compacted near it (V7-R17).
     """
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": system or _system_prompt()},
@@ -632,6 +699,7 @@ def answer_with_tools(
         tools=answer_tools(),
         budgets=budgets or LoopBudgets(),
         max_tokens=max_tokens,
+        context_window=context_window,
     )
 
 
@@ -664,12 +732,16 @@ def work_with_tools(
     approve_tier_2: Callable[[str, Any], bool] | None = None,
     work: StepWork | None = None,
     profile: str = STANDARD,
+    context_window: int | None = None,
+    plan_text: str | None = None,
 ) -> Rooted[StepWork]:
     """Carry out *instruction* in *root* (the step's worktree) with every tool (D5).
 
     *work* is filled as the loop runs, so a caller that gets an error back
     still sees what was written before it. On success the value is *work*
-    with the model's summary.
+    with the model's summary. With *context_window* stale outputs are masked
+    and the conversation compacted near it (V7-R17); *plan_text* is RACT's
+    copy of the approved plan, re-injected after a compaction.
     """
     work = work if work is not None else StepWork()
     tools = work_tools(profile)
@@ -687,6 +759,8 @@ def work_with_tools(
         approve_tier_2=approve_tier_2,
         work=work,
         facts_out=work.todo_facts,
+        context_window=context_window,
+        plan_text=plan_text,
     )
     if not done.is_ok():
         return Rooted(
@@ -750,14 +824,29 @@ def _drive(
     approve_tier_2: Callable[[str, Any], bool] | None = None,
     work: StepWork | None = None,
     facts_out: list[dict[str, Any]] | None = None,
+    context_window: int | None = None,
+    plan_text: str | None = None,
 ) -> Rooted[str]:
     """The loop itself: turns until a final answer, a budget or a stop.
 
     With *work* (the step agent loop), a failed call ends the turn's calls,
     the token budget counts, and successful writes are recorded in *work*.
     """
+    from ract import context_keeper  # noqa: PLC0415
+
     gate = _gate(root, budgets, tools, approve_tier_2)
     signatures = _signatures(tools)
+    # V7-R17: with a known window and a run trace, stale outputs are masked
+    # and the conversation compacted near the window. read_masked is read
+    # from replies but not listed in the system text, so the prefix is the
+    # same; a placeholder says how to call it.
+    keeper = context_keeper.for_loop(messages, window=context_window, plan=plan_text)
+    refetches = 0
+    if keeper is not None:
+        signatures = [
+            *signatures,
+            ToolSignature(context_keeper.REFETCH_TOOL, context_keeper.REFETCH_ARGS),
+        ]
     guard = LoopGuard()
     # V7-R14: repeats are judged on the call AND its result, so polling whose
     # output changes is not a loop; a loop stops the step for the operator.
@@ -786,6 +875,30 @@ def _drive(
                 f"The answer took longer than {budgets.max_wall_seconds:.0f} s.",
                 "raise agent.max_wall_seconds in ract.yaml, or ask a narrower question",
             )
+        if keeper is not None:
+            relief = keeper.relieve(messages, complete)
+            tokens += relief.tokens
+            if relief.masked:
+                turn_context.report(
+                    "notice",
+                    {
+                        "text": f"RACT masked {relief.masked} earlier tool "
+                        "output(s) near the model's window; each is kept and "
+                        "can be read again by its handle",
+                        "reason": "context_masked",
+                    },
+                )
+            elif relief.compaction:
+                said = {
+                    "compacted": "RACT compacted the conversation near the "
+                    "model's window; the rules, the task and the plan were "
+                    "put back from RACT's copies",
+                    "vetoed": f"the compaction was vetoed: {relief.reason}",
+                    "refused": f"the compaction did not happen: {relief.reason}",
+                }[relief.compaction]
+                turn_context.report(
+                    "notice", {"text": said, "reason": "context_compacted"}
+                )
         response = complete(messages)
         if not response.is_ok():
             return _stopped(
@@ -793,6 +906,8 @@ def _drive(
                 response.hint or "provider",
             )
         raw = response.unwrap()
+        if keeper is not None:
+            keeper.note_reply(raw)
         tokens += _used_tokens(raw)
         if work is not None:
             work.turns += 1
@@ -835,6 +950,8 @@ def _drive(
         if extraction.outcome == "tool_calls" and not summarize:
             messages.append({"role": "assistant", "content": content})
             blocks = []
+            # V7-R17: the blocks of this reply the keeper may mask later.
+            observed: list[tuple[str, ToolCall, str, str]] = []
             failed = False
             for call in extraction.calls:
                 if failed:
@@ -851,6 +968,18 @@ def _drive(
                     blocks.append(_result_block(call, False, wall_stop))
                     summarize = True
                     break
+                if keeper is not None and call.name == context_keeper.REFETCH_TOOL:
+                    refetches += 1
+                    ok, text = _refetch(
+                        keeper, call, ids, refetches > budgets.max_tool_calls
+                    )
+                    if work is not None:
+                        work.tool_calls += 1
+                    if not ok and guard.record_failure(call, text):
+                        summarize = True
+                    block = _result_block(call, ok, text)
+                    blocks.append(block)
+                    continue
                 call, contract_repairs = _contract(
                     call, tools if tools is not None else answer_tools()
                 )
@@ -869,9 +998,13 @@ def _drive(
                         )
                     continue
                 before = len(facts_out) if facts_out is not None else 0
+                call_ids: list[str] = []
                 ok, text, _hint, denied = _run_call(
-                    gate, call, ids, tools, facts_out, root, contract_repairs
+                    gate, call, ids, tools, facts_out, root, contract_repairs, call_ids
                 )
+                if keeper is not None and ok:
+                    keeper.note_call(call, _spec_of(call, tools), root)
+                    keeper.note_todo((facts_out or [])[before:])
                 if denied:
                     # V7-R03: a denial goes back as a denial, with the reason and
                     # the instruction not to work around it; it is counted, in a
@@ -964,12 +1097,25 @@ def _drive(
                     )
                 if not ok and guard.record_failure(call, text):
                     summarize = True
-                blocks.append(_result_block(call, ok, text))
+                block = _result_block(call, ok, text)
+                blocks.append(block)
+                if call_ids:
+                    observed.append((call_ids[0], call, text, block))
             follow = "\n\n".join(blocks)
             if summarize:
                 follow += "\n\n" + SUMMARY_REQUEST
                 summary_asked = True
             messages.append({"role": "user", "content": follow})
+            if keeper is not None:
+                for call_id, seen_call, seen_text, seen_block in observed:
+                    keeper.observe(
+                        len(messages) - 1,
+                        call_id=call_id,
+                        tool=seen_call.name,
+                        action=_summary(seen_call),
+                        block=seen_block,
+                        output=seen_text,
+                    )
             continue
         if (
             extraction.outcome in {"unknown_tool", "invalid_arguments"}

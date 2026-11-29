@@ -554,7 +554,7 @@ def _hook_record(path: Path) -> dict[str, Any]:
     if phase not in PHASES:
         record["refused"] = (
             "the file name does not start with pre_, post_, "
-            "before-request_, after-request_ or notify_"
+            "before-request_, after-request_, notify_ or pre-compact_"
         )
         return record
     try:

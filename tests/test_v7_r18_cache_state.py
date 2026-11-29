@@ -335,7 +335,14 @@ def test_every_system_message_site_is_one_of_the_checked_places() -> None:
         text = path.read_text(encoding="utf-8")
         if pattern.search(text):
             sites.add(path.relative_to(src).as_posix())
-    assert sites == {"executor/steps.py", "manager.py", "tools/loop.py"}
+    # context_keeper.py: the summary request's system text is a constant and a
+    # compacted loop's is the loop's own copy (tests/test_v7_r17_context_keeper.py).
+    assert sites == {
+        "context_keeper.py",
+        "executor/steps.py",
+        "manager.py",
+        "tools/loop.py",
+    }
 
 
 def test_two_turns_with_different_notes_share_the_context_prefix() -> None:

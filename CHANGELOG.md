@@ -43,6 +43,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- The agent loops mask stale tool outputs and compact the
+  conversation near the model's window, when the window is
+  known and the run keeps a trace. At the edit budget's
+  `input_target / input_max` share of the window (two thirds
+  by default) of the reported input tokens, each stale output
+  over 1 KiB is kept in the run's offload store and replaced
+  by a placeholder with its call id, the action as shown and
+  a handle, which `read_masked` reads again (a handle this
+  loop issued, never a path, bounded and scanned). If the next
+  report is still there, a model's summary in four checked
+  sections replaces the conversation after the task, inside a
+  nonce-closed data region, after RACT's own copies of the
+  system message, the task, the plan and an index of the files
+  the tool calls touched. A new `pre-compact` hook phase can
+  veto it; a failing hook vetoes. New events `context.masked`
+  and `context.compacted` carry keyed digests (the output, the
+  replaced conversation and the summary), never the text, and
+  `ract trace inspect` notes each one with whether the system
+  text and tools changed.
+
 - Three documents written from real runs: `docs/TRACE.md`
   (where a run's trace, kept bodies and replies, verify
   checkpoint and item key are kept, how a run names itself

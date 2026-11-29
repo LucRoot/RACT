@@ -250,6 +250,28 @@ _GATE_KINDS = {
 }
 
 
+def _context_note(kind: str, payload: dict[str, Any], step: StepRow | None) -> str:
+    """V7-R17: one note for a masking or a compaction, and what it did to the prefix.
+
+    The prefix words come from the event's ``prefix_changed``, which only
+    ``True`` turns to "changed"; a summary is always called model output.
+    """
+    where = f"step {step.index}: " if step is not None else ""
+    prefix = (
+        "system and tools changed"
+        if payload.get("prefix_changed") is True
+        else "system and tools unchanged"
+    )
+    if kind == "context.masked":
+        return f"{where}tool output masked, kept by handle; {prefix}"
+    outcome = _text(payload.get("outcome"))
+    if outcome == "compacted":
+        return f"{where}context compacted, summary is model output; {prefix}"
+    if outcome == "vetoed":
+        return f"{where}compaction vetoed, context unchanged"
+    return f"{where}compaction refused, context unchanged"
+
+
 def view_from_events(events: list[Any], run_id: str = "") -> RunView:
     """Assemble a run's timeline from loaded events (never raises on a payload)."""
     view = RunView(run_id=run_id)
@@ -262,6 +284,9 @@ def view_from_events(events: list[Any], run_id: str = "") -> RunView:
     pending_prefix_alg = ""
     pending_items: list[Any] = []
     last_prefix: dict[tuple[str, str], str] = {}
+    # V7-R17: each context note, with how many events gave it.
+    context_notes: dict[str, int] = {}
+    context_shown = 0
     for index, event in enumerate(events):
         payload = event.payload if isinstance(event.payload, dict) else {}
         kind = str(event.kind)
@@ -380,6 +405,16 @@ def view_from_events(events: list[Any], run_id: str = "") -> RunView:
                     kind=kind,
                 )
             )
+        elif kind in ("context.masked", "context.compacted"):
+            note = _context_note(kind, payload, open_step)
+            # One masking pass writes one event per output: a note is said
+            # once, with its count, so a long run does not flood the screen.
+            # A hostile trace cannot add more than 32 such notes.
+            seen = note in context_notes
+            context_notes[note] = context_notes.get(note, 0) + 1
+            if not (kind == "context.masked" and seen) and context_shown < 32:
+                context_shown += 1
+                view.notes.append(note)
         elif kind in ("run.completed", "run.aborted"):
             view.ended = True
             view.end_ns = stamp
@@ -394,6 +429,12 @@ def view_from_events(events: list[Any], run_id: str = "") -> RunView:
                 and not isinstance(exit_value, bool)
                 and 0 <= exit_value <= 255
                 else None
+            )
+    for position, note in enumerate(view.notes):
+        count = context_notes.get(note, 0)
+        if count > 1 and "tool output masked" in note:
+            view.notes[position] = note.replace(
+                "tool output masked", f"{count} tool outputs masked"
             )
     if not view.steps and view.requests:
         view.steps.append(StepRow(index=1, kind="run", word="recorded"))

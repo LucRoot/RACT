@@ -141,6 +141,19 @@ Every harness operation returns a `Rooted` result. Common failure modes:
   the threads it starts, meet only that run's hooks; a request made outside its run's context
   while a run is open is denied and recorded. With no such file, nothing
   runs.
+- Pre-compact hooks (V7-R17). A hook file `.ract/hooks/pre-compact_<name>.json` with
+  `"phase": "pre-compact"` runs before an agent loop compacts its conversation (see "Masking and
+  compaction" below). It gets, on its stdin as one JSON object and as `RACT_*` names, the reported
+  input tokens, the window, the threshold, the number of messages, and the keyed digest of the
+  conversation to be replaced with its `_alg` and `key_id`; never the text. A hook with
+  `"can_block": true` can only veto: `allow` lets the compaction go on and changes nothing,
+  `deny` vetoes it, and `ask` vetoes it too (nobody is asked before a compaction). A failure (a
+  non-zero exit, a timeout after 30 seconds, an answer that is not one JSON object with a known
+  decision, output past the cap, a file RACT refused) vetoes it (fail closed); there is no
+  allow-once question. Nothing a hook prints is put in the conversation. A veto leaves the
+  conversation as it was and is recorded in `context.compacted` with each hook's verdict, never
+  its words. A hook without `can_block` is an observer and changes nothing. With no such file,
+  nothing runs.
 - Questions in the interactive session. A policy hook's ask, a
   before-request hook's ask, the allow-once question after an extension
   failed, an MCP tool call, MCP tool definitions not yet approved and a
@@ -216,6 +229,48 @@ Every harness operation returns a `Rooted` result. Common failure modes:
   cannot start is kept in that result as its `failure`, never raised. Only
   a notify hook may have an `on` key, and it must be a plain dotted name.
 - Wrap `Harness` in a UI, scheduler, or CI step.
+
+## Masking and compaction
+
+The read-only answer loop and the step agent loop relieve a conversation
+that nears the model's window (`src/ract/context_keeper.py`). They do so
+only when the window is known (the probe's measured window, else the
+manager provider's `context_window` in `ract.yaml`, as `session.started`
+reports it) and the run keeps a trace; otherwise nothing is masked or
+compacted. The threshold is the edit budget's `input_target / input_max`
+share of the window (two thirds with the shipped defaults), compared with
+the input tokens the server reported for the last request; nothing is
+estimated from bytes, and a server that reports no usage never reaches it.
+
+1. At the threshold, each stale tool output (not in one of the last two
+   tool-result replies, and over 1 KiB) is kept whole in the run's offload
+   store (`offload/` beside the trace, in the user state folder) and
+   replaced by a placeholder: the call id, the action as you were shown it,
+   and a handle. The model reads it again with
+   `{"tool": "read_masked", "arguments": {"handle": "..."}}`; the handle must
+   be one this loop issued, is never a path, and a read returns at most 200
+   lines and 16 KiB after the outbound secret scan. `read_masked` is read
+   from replies but not listed in the system text, so the system text and
+   the tool list stay the same. Recorded as `context.masked`.
+2. If the next report is still at the threshold, the conversation after
+   the task is compacted. A model writes a summary as one JSON object with
+   exactly `goal`, `decisions`, `open_problems` and `next_step`; any other
+   shape is refused and the conversation stays as it was. The summary is
+   put inside a `ract-data-start` / `ract-data-end-<nonce>` region with a
+   fresh nonce and said to be data. Before it RACT puts back, from its own
+   copies and never from the summary: the system message (the same bytes),
+   the task (the question, for the answer loop), in the step agent loop
+   the plan the run executes, and the files the step read or
+   wrote (an index RACT keeps from the tool calls). The to-do calls of the
+   step (their text is the model's) and the handles of the masked outputs
+   go inside the data region. A `pre-compact` hook may veto it (above).
+   Recorded as `context.compacted`, with keyed digests of the replaced
+   conversation and of the summary.
+
+The summary request is one more model request, outside the turn count; its
+tokens count toward the step's token budget. `ract trace inspect` shows a
+note for each masking group and each compaction, with the words
+`system and tools unchanged` (or `changed`, read from the event).
 
 ## Tool gate
 

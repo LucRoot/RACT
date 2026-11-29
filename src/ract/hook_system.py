@@ -47,8 +47,12 @@ DECISIONS = ("allow", "deny", "ask")
 BEFORE_REQUEST = "before-request"
 AFTER_REQUEST = "after-request"
 NOTIFY = "notify"
-PHASES = ("pre", "post", BEFORE_REQUEST, AFTER_REQUEST, NOTIFY)
-BLOCKING_PHASES = frozenset({"pre", BEFORE_REQUEST})
+# V7-R17: runs before an agent loop's conversation is compacted. A policy hook
+# here can only veto the compaction (deny, ask or any failure); it never adds
+# to the context. ``ract.context_keeper`` runs it.
+PRE_COMPACT = "pre-compact"
+PHASES = ("pre", "post", BEFORE_REQUEST, AFTER_REQUEST, NOTIFY, PRE_COMPACT)
+BLOCKING_PHASES = frozenset({"pre", BEFORE_REQUEST, PRE_COMPACT})
 MODEL_PHASES = frozenset({BEFORE_REQUEST, AFTER_REQUEST})
 # The phases whose observer hooks are stopped after the observer timeout.
 OBSERVER_PHASES = MODEL_PHASES | {NOTIFY}

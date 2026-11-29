@@ -521,6 +521,10 @@ class Harness:
         # the tier-0 tools, within the budgets in ract.yaml (``agent``).
         self.executor.read_tools = _read_tools_budgets(self.config)
         self.executor.step_tools = _step_tools_budgets(self.config)
+        # V7-R17: the window the agent loops mask and compact against.
+        self.executor.context_window = _loop_context_window(
+            self.config, self.project_dir
+        )
         # B-137: with the step agent loop on, a model that answers in prose twice
         # gets the request as one step through the loop.
         self.manager.agent_steps = self.executor.step_tools is not None
@@ -1547,6 +1551,27 @@ def _git_init_declined(why: str) -> Rooted[Any]:
             "time; questions about the code work without it"
         ),
     )
+
+
+def _loop_context_window(config: dict[str, Any], project: Path | None) -> int | None:
+    """V7-R17: the manager provider's window, as ``session.started`` reports it (B-084).
+
+    The probe's measured window, else the ``context_window`` the provider's
+    entry declares, else None, and then the agent loops neither mask nor
+    compact. A window that cannot be read is None, with the reason on stderr.
+    """
+    if project is None:
+        return None
+    from ract.context_window import context_limit
+
+    name, _error = resolve_manager_provider(config)
+    providers = config.get("providers")
+    entry = providers.get(name) if isinstance(providers, dict) and name else None
+    try:
+        return context_limit(project, entry if isinstance(entry, dict) else None)
+    except Exception as exc:  # noqa: BLE001 -- fallback: no window, no compaction
+        print(f"[harness] the model's window was not read: {exc}", flush=True)
+        return None
 
 
 def _step_tools_budgets(config: dict[str, Any]) -> Any:

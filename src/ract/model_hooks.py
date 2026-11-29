@@ -110,6 +110,16 @@ def _binding() -> Tuple[bool, Optional[Tuple[HookManager, Optional[Question]]]]:
     return any_open, None
 
 
+def bound_hooks() -> Tuple[bool, Optional[HookManager]]:
+    """(outside, hooks): this context's run's hooks, as :func:`_binding` decides.
+
+    Used by the pre-compact hooks (V7-R17), which meet the same run's hooks
+    as its model requests do.
+    """
+    outside, binding = _binding()
+    return outside, (binding[0] if binding is not None else None)
+
+
 def outside_open_run() -> bool:
     """True when this context carries no run's binding while some run is open."""
     return _binding()[0]

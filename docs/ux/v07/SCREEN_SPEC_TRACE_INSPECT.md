@@ -42,6 +42,11 @@ meaning.
   trace holds no provider cache counts, so a cache hit is not shown; the screen never says `cached`.
   `--json` gives each request `prefix_digest` (the full digest, or null) and `prefix`
   (`first_for_this_model`, `system_and_tools_unchanged`, `system_and_tools_changed` or `not_recorded`).
+- Context notes (V7-R17): a `note:` line under the run line for each `context.masked` group of a step
+  (`step 2: 3 tool outputs masked, kept by handle; system and tools unchanged`) and for each
+  `context.compacted` (`context compacted, summary is model output`, `compaction vetoed, context
+  unchanged` or `compaction refused, context unchanged`). The prefix words read the event's
+  `prefix_changed`; only `true` gives `system and tools changed`. At most 32 such notes are shown.
 - Numbers use thousands separators and the unit is always written (`tokens`, `KiB`, `s`).
 - Digests show their first twelve hexadecimal characters and the word `digest`. The full digest is in
   `--json` only.
