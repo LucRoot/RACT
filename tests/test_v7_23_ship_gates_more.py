@@ -248,8 +248,13 @@ def test_ship_never_runs_git_push_or_a_network_call_by_default(tmp_path: Path) -
     import re
 
     banned_push = re.compile(r"[\"'](push|tag|merge|publish)[\"']")
+    # A network client: urllib.parse only splits text, so it is not one.
+    clients = (
+        r"(httpx|requests|socket|ssl|http\.client|urllib\.request|urllib3|aiohttp)"
+    )
     network_imports = re.compile(
-        r"^\s*(import httpx|import urllib(\.\w+)?|import requests|from (httpx|urllib(\.\w+)?|requests) import)",
+        rf"^\s*(import {clients}\b|import urllib\s*$|from {clients} import"
+        r"|from urllib import (request|urlopen))",
         re.MULTILINE,
     )
     src = Path(__file__).resolve().parents[1] / "src" / "ract"

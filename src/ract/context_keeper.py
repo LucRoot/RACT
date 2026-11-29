@@ -70,6 +70,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable
 
+from ract.canonical import dumps_jcs
 from ract.offload import HANDLE_PATTERN, OffloadError, OffloadStore
 
 # The last two tool-result replies stay whole: the model is working on them.
@@ -627,9 +628,7 @@ class ContextKeeper:
         replaced = messages[2 : len(messages) - len(kept)]
         if not replaced:
             return Relief()
-        original = json.dumps(replaced, ensure_ascii=True, sort_keys=True).encode(
-            "ascii"
-        )
+        original = dumps_jcs(replaced)
         original_digest = _keyed(self.key, original)
         base = {
             "input_tokens": reported,

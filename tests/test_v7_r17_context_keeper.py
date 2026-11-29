@@ -254,13 +254,15 @@ def test_compaction_records_both_digests(
     keeper = _keeper(tmp_path)
     messages = _conversation(keeper)
     # The last reply and its tool results are kept, so they are not replaced.
-    replaced = json.dumps(messages[2:-2], ensure_ascii=True, sort_keys=True)
+    from ract.canonical import dumps_jcs
+
+    replaced = dumps_jcs(messages[2:-2])
 
     keeper.compact(messages, lambda _r: _reply(HOSTILE_SUMMARY), WINDOW - 10)
 
     record = [p for k, p in events if k == "context.compacted"][0]
     assert record["outcome"] == "compacted"
-    assert record["original_digest"] == item_key.digest(KEY, replaced.encode("ascii"))
+    assert record["original_digest"] == item_key.digest(KEY, replaced)
     assert record["summary_digest"] == item_key.digest(
         KEY, HOSTILE_SUMMARY.encode("utf-8")
     )
@@ -274,7 +276,7 @@ def test_compaction_records_both_digests(
 
     plain = {
         hashlib.sha256(HOSTILE_SUMMARY.encode("utf-8")).hexdigest(),
-        hashlib.sha256(replaced.encode("ascii")).hexdigest(),
+        hashlib.sha256(replaced).hexdigest(),
     }
     assert not plain & set(map(str, record.values()))
     assert "delete" not in json.dumps(record), "no summary text in the trace"
