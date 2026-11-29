@@ -98,6 +98,25 @@ def run_checklist(
     ]
 
 
+def cold_checklist(path: Path) -> list[CheckLine]:
+    """The checklist after a cold verify of the trace at *path*.
+
+    A verify that raises is an ``INVALID`` verdict in words, never a crash.
+    ``ract trace replay`` and ``ract eval compare`` both read a run this way.
+    """
+    from ract.trace.verify import cold_verify  # noqa: PLC0415
+
+    try:
+        verdict = cold_verify(path)
+    except Exception as exc:  # noqa: BLE001 -- a verify that raises is a verdict in words
+        return run_checklist(
+            path,
+            "INVALID",
+            f"the trace could not be verified ({type(exc).__name__})",
+        )
+    return run_checklist(path, verdict.status, verdict.reason, verdict.tamper_details)
+
+
 def _plural(count: int, one: str, many: str) -> str:
     return f"{count} {one if count == 1 else many}"
 
@@ -141,23 +160,76 @@ def _digest_line(path: Path, events: list[Event]) -> CheckLine:
             name, "unavailable", "no request body was kept, so no digest can be checked"
         )
     report = check_kept_bodies(path)
+    positions = request_positions(events)
     if report.mismatched:
         first = report.mismatched[0]
         ref, sep, _ = first.partition(": ")
         if sep and ref.endswith(".json"):
-            return CheckLine(
-                name, "fail", f"the kept request body {ref} does not match its digest"
-            )
+            return CheckLine(name, "fail", body_problem_words(first, positions))
         return CheckLine(name, "fail", f"the request digests do not hold: {first}")
     if report.not_checked:
         # A body that could not be checked (its key is missing or not the
         # run's, or no body file is here) is neither a pass nor a failure.
+        reason = body_problem_words(report.not_checked[0], positions)
         return CheckLine(
             name,
             "unavailable",
-            f"{report.matched} of {len(kept)} kept checked; {report.not_checked[0]}",
+            f"{report.matched} of {len(kept)} kept checked; {reason}",
         )
     return CheckLine(name, "pass", f"{len(kept)} kept")
+
+
+def request_positions(events: list[Event]) -> dict[str, int]:
+    """Each kept body's file name and the place of its first request (1 is first).
+
+    The places are the numbering ``ract trace inspect`` shows.
+    """
+    positions: dict[str, int] = {}
+    index = 0
+    for ev in events:
+        if ev.kind != "model.request":
+            continue
+        index += 1
+        positions.setdefault(str(ev.payload.get("body_ref")), index)
+    return positions
+
+
+def body_problem_words(entry: str, positions: dict[str, int]) -> str:
+    """One kept-body finding with the request named by its number.
+
+    A kept body's file is named by the digest of what was sent, so its name is
+    never shown: the request's number takes its place, or, when no request
+    keeps it, a plain sentence with no name. A finding that names no file is
+    returned as it is.
+    """
+    ref, sep, rest = entry.partition(": ")
+    if not (sep and ref.endswith(".json")):
+        return entry
+    position = positions.get(ref)
+    if rest.startswith("does not match"):
+        if position is None:
+            return "a kept request body does not match its digest"
+        return f"request {position} does not match its record"
+    if rest.startswith("refused"):
+        # Not a mismatch: the body could not be read, so the record of what
+        # was sent cannot be shown to hold.
+        if position is None:
+            return "a kept request body could not be read"
+        return f"request {position}: its kept body could not be read"
+    who = f"request {position}" if position is not None else "a kept request body"
+    return f"{who}: {rest}"
+
+
+def kept_body_findings(path: Path) -> tuple[list[str], list[str]]:
+    """The kept-body failures and the bodies not checked, named by request."""
+    from ract.trace.model_record import check_kept_bodies  # noqa: PLC0415
+
+    report = check_kept_bodies(path)
+    positions = request_positions(EventReader.read_all_events(path))
+    return (
+        [body_problem_words(entry, positions) for entry in report.mismatched],
+        [body_problem_words(entry, positions) for entry in report.not_checked],
+    )
 
 
 def _call_id(ev: Event) -> str:
@@ -240,6 +312,14 @@ def _gate_line(events: list[Event]) -> CheckLine:
     gated = [ev for ev in events if ev.kind.startswith("tool.invocation.")]
     if not gated:
         return CheckLine(name, "unavailable", "no tool was run in this run")
+    bypassed = sum(1 for ev in gated if ev.kind == "tool.invocation.bypassed")
+    if bypassed:
+        # A bypassed call ran with no gate decision at all.
+        ran = "tool ran" if bypassed == 1 else "tools ran"
+        gone = "it bypassed the gate" if bypassed == 1 else "they bypassed the gate"
+        return CheckLine(
+            name, "fail", f"{bypassed} {ran} without a gate decision: {gone}"
+        )
     # Each tool execution (a post event) needs an earlier gate decision (the pre event)
     # for the same tool; a refused call never runs, so it needs none.
     # Both events must name the tool by a non-empty string, or they cannot

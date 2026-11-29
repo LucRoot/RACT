@@ -104,6 +104,145 @@ def build_sample_run(
     return trace_path(repo_root, RUN_ID)
 
 
+# The two runs the compare screen's goldens describe (V7-15), filed under
+# ``evals/runs/<label>/events.jsonl``. "pass": every check passes except
+# retrieval (the run asked for none). "digest_fail": as "pass" in shape, with
+# two steps, a retry, a refused tool call and a T5 budget halt, and the kept
+# body of request 3 changed after the run, so the request digests check fails.
+COMPARE_PROFILES = ("pass", "digest_fail")
+_T0 = 1_700_000_000 * 10**9
+_SECOND = 10**9
+
+
+def _keep(run_hex: str, text: str) -> str:
+    """Keep *text* as a request body in the body store; return its digest.
+
+    A plain SHA-256 digest, the form a log written before keyed digests
+    records, so the check needs no project key.
+    """
+    import hashlib
+    import json
+
+    from ract.trace.model_record import BODY_SCHEMA
+    from ract.trace.run_trace import prompts_root
+
+    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    folder = prompts_root() / run_hex
+    folder.mkdir(parents=True, exist_ok=True)
+    record = {
+        "schema": BODY_SCHEMA,
+        "request_digest": digest,
+        "redacted": False,
+        "body": text,
+    }
+    (folder / f"{digest}.json").write_text(json.dumps(record), encoding="utf-8")
+    return digest
+
+
+def build_compare_run(
+    root: Path, label: str, profile: str = "pass", *, run_hex: str | None = None
+) -> Path:
+    """Write one compare sample run under *root*; return its events file.
+
+    The trace is written by the real writer; the kept bodies go to the body
+    store in the state folder the caller has pointed at a temporary folder.
+    """
+    from ract.trace.writer import JsonlEventWriter
+
+    if profile not in COMPARE_PROFILES:
+        raise ValueError(f"unknown compare profile {profile!r}")
+    run_hex = run_hex or (label.encode("utf-8").hex() * 4)[:32].ljust(32, "0")
+    path = root / "evals" / "runs" / label / "events.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    writer = JsonlEventWriter(path, run_id=bytes.fromhex(run_hex))
+    clock = iter(range(_T0, _T0 + 10_000 * _SECOND, _SECOND // 10))
+
+    def emit(kind: str, payload: dict[str, Any], **kw: Any) -> None:
+        writer.emit(kind, payload, timestamp_ns=next(clock), **kw)  # type: ignore[arg-type]
+
+    def request(purpose: str, attempt: int, text: str, usage: tuple[int, int]) -> str:
+        digest = _keep(run_hex, text)
+        emit(
+            "model.request",
+            {
+                "purpose": purpose,
+                "request_digest": digest,
+                "attempt": attempt,
+                "body_kept": True,
+                "body_ref": f"{digest}.json",
+            },
+        )
+        emit(
+            "model.response",
+            {"usage": {"input_tokens": usage[0], "output_tokens": usage[1]}},
+        )
+        return digest
+
+    def tools(count: int) -> None:
+        for index in range(count):
+            tool = "fs.write" if index % 2 == 0 else "run.tests"
+            emit("tool.invocation.pre", {"tool_id": tool, "args_repr": "{}"})
+            emit("tool.invocation.post", {"tool_id": tool, "ok": True})
+
+    step_1, step_2 = bytes.fromhex("11" * 16), bytes.fromhex("22" * 16)
+    emit("run.started", {"intent": "add a test"})
+    emit("step.started", {}, step_id=step_1)
+    if profile == "pass":
+        request("plan", 1, '{"messages": ["plan the test"]}', (1000, 40))
+        request("edit", 1, '{"messages": ["write the test"]}', (120, 50))
+        tools(3)
+        emit(
+            "rootknot.verified", {"workspace_path": "a.py", "artifact_digest": "b" * 64}
+        )
+        emit("step.committed", {}, step_id=step_1)
+        writer.emit(
+            "run.completed", {"reason": "done"}, timestamp_ns=_T0 + 41 * _SECOND
+        )
+        writer.close()
+        return path
+    request("plan", 1, '{"messages": ["plan the test"]}', (1204, 88))
+    emit("step.committed", {}, step_id=step_1)
+    emit("step.started", {}, step_id=step_2)
+    request("edit", 1, '{"messages": ["write the test"]}', (735, 105))
+    third = request("edit", 2, '{"messages": ["write the test again"]}', (735, 105))
+    tools(4)
+    emit(
+        "tool.invocation.refused",
+        {
+            "tool_id": "run.shell",
+            "gate": "policy",
+            "reason": "not allowed",
+            "details": {},
+        },
+    )
+    emit("rootknot.verified", {"workspace_path": "a.py", "artifact_digest": "b" * 64})
+    emit("step.rolled_back", {"reason": "failed"}, step_id=step_2)
+    writer.emit(
+        "run.aborted",
+        {
+            "termination_cause": "T5 budget",
+            "detail": "the time limit ran out",
+            "exit": 4,
+        },
+        timestamp_ns=_T0 + 118 * _SECOND,
+    )
+    writer.close()
+    _change_kept_body(run_hex, third)
+    return path
+
+
+def _change_kept_body(run_hex: str, digest: str) -> None:
+    """Change a kept body after the run, so it no longer matches its digest."""
+    import json
+
+    from ract.trace.run_trace import prompts_root
+
+    body = prompts_root() / run_hex / f"{digest}.json"
+    record = json.loads(body.read_text(encoding="utf-8"))
+    record["body"] = record["body"] + " "
+    body.write_text(json.dumps(record), encoding="utf-8")
+
+
 def kept_body_files(run_id_hex: str = RUN_ID) -> list[Path]:
     """The kept body files of a run in the user state folder (for tamper tests)."""
     from ract.trace.run_trace import prompts_root  # noqa: PLC0415

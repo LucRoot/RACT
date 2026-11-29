@@ -340,6 +340,20 @@ an events file or a run folder is read as given:
   workspace file changed since the run, as information; today's
   manifests name messages, not files, and the screen says so.
 
+`ract eval compare <run_a> <run_b> [--json]` finds two runs the same
+way and reads each through the same bounded loader as `ract trace
+inspect`, then prints them side by side: tool calls, requests by
+purpose, tokens in and out, gate denials, halt cause, step verdicts,
+verification and wall time. Under the table it gives each run's
+replay checklist result (the checks of `ract trace replay`) with its
+count of `fail` and `unavailable` lines, and each failing check. It
+exits 1 when either run has a `fail` line, 2 when a run cannot be
+read, and 0 otherwise; `unavailable` never makes it exit 1. Gate
+denials count `tool.invocation.refused`, `tool.refused` and
+`sandbox.denied`; tool calls include `tool.invocation.bypassed`, and a
+bypassed call fails the checklist's gate check. A rejected handshake is
+not counted as a denial.
+
 See ADR-0015 for the design rationale and rejected alternatives, and
 `docs/RACT_v0.4.0_SUBSTRATE_SPEC.md` §6 (Substrate Layer 5) plus §11
 signals 9, 10, 11 for the master-spec source.

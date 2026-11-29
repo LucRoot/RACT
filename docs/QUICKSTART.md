@@ -387,6 +387,18 @@ ract trace inspect <run_id> --model-view 1
 
 The model view prints the request's digest, and whether a body was kept (a body is kept only when prompts are kept: `--keep-prompts` or `keep_prompts: true` under `trace:`). It checks the kept body against the digest and prints one result word: `MODEL_VIEW_OK` when they match and the trace's hash chain verifies; `MODEL_VIEW_MISMATCH` otherwise, which exits 1; and `MODEL_VIEW_UNAVAILABLE` when no body was kept. Unavailable is not a failure. Add `--json` to either form to print one JSON document instead.
 
+## Compare two runs
+
+`ract eval compare` reads two runs, found by their run ids as for `ract trace inspect`, and prints them side by side: tool calls, requests by purpose, tokens in and out, gate denials, halt cause, step verdicts, verification and wall time. Then it prints each run's replay checklist result, `pass` or `fail`, with how many checks failed and how many were unavailable, and names each failing check. Verification reads `verified` when no check of the run fails.
+
+```bash
+ract eval compare <run_a> <run_b>
+```
+
+Tool calls count every call asked for, a refused one and one that ran without the tool gate (`tool.invocation.bypassed`) included. Gate denials count each refused tool call and each time the sandbox refused to enter a step (`sandbox.denied`). A milestone a person rejects is not a refused tool action and is not counted. A run with no end event shows `not finished`; a trace cut short by whole lines reads the same way, so to catch a cut, record the run with `ract trace anchor` and check it with `ract trace verify --anchor`. When both arguments name the same trace, the screen says so.
+
+It exits 1 when either run fails a check, and names that run. A tool that ran without the tool gate fails the replay checklist's gate check. An unavailable check (nothing to check, such as a run with no retrieval) is never counted as a pass and never makes it exit 1. A run that cannot be read is refused with exit 2. Add `--json` to print one JSON document instead.
+
 ## Check your project before you ship
 
 `ract ship` runs the gates listed in `ract.ship.yaml` at the project root.

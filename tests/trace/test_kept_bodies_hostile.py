@@ -109,6 +109,9 @@ def test_verify_run_reports_the_hostile_body_without_a_traceback(
     had = verify_run(repo, RUN, _runs_root(), report)
     assert had is True
     assert report.trace_failed is True
-    assert "a" * 64 in report.trace_line
+    # The body is named by its request, never by its file name (a digest).
+    assert "request 1: its kept body could not be read" in report.trace_line
+    assert "a" * 64 not in report.trace_line
     rendered = report.render()
+    assert "a" * 16 not in rendered
     assert "Traceback" not in rendered

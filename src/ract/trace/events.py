@@ -347,10 +347,10 @@ EventKind = Literal[
     # replaced the caller's declared value. Producer:
     # :func:`ract.memory.budget_registry.request_budget`.
     "budget.adjusted_by_probes",
-    # ``tool.invocation.bypassed`` -- executor observed a step
-    # that skipped a declared tool invocation (dry-run guard,
-    # allowlist refusal, or precondition failure). Producer:
-    # :func:`ract.executor.steps.run_step`.
+    # ``tool.invocation.bypassed`` -- the executor called an MCP tool
+    # without the tool-invocation gate (it was built with no substrate
+    # loop); the tool runs with no gate decision. Producer: the
+    # executor's MCP fallback in :mod:`ract.executor.steps`.
     "tool.invocation.bypassed",
     # ``laziness.skipped`` -- ALM pre-commit gate elected NOT to
     # run for the current diff (small edit, docs-only, or

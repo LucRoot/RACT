@@ -30,12 +30,11 @@ import json
 import os
 import sys
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 from ract.git_run import run_git
 from ract.trace.events import ChainBrokenError, Event
-from ract.trace.checklist import any_failed, rows, run_checklist
+from ract.trace.checklist import any_failed, cold_checklist, rows, run_checklist
 from ract.trace.repair import repair as repair_events
 from ract.trace.shown import MachineJSONRefused, machine_json, shown_line
 from ract.trace.writer import EventReader, JsonlEventWriter
@@ -222,10 +221,7 @@ def cmd_replay(args: argparse.Namespace) -> int:
         "warnings": warnings,
     }
     log_path = _run_events_path(args.runs_root, run_id)
-    verdict = _verdict_for(log_path)
-    checklist = run_checklist(
-        log_path, verdict.status, verdict.reason, verdict.tamper_details
-    )
+    checklist = cold_checklist(log_path)
     if args.json_output:
         print_machine({"summary": summary, "reel": reel, "checklist": rows(checklist)})
     else:
@@ -260,20 +256,6 @@ def _print_checklist(lines: list[Any], columns: int | None = None) -> None:
         wrapped[0] = f"  {line.result:<11} " + wrapped[0][len(_CHECK_INDENT) :]
         for out in wrapped:
             builtins.print(out)
-
-
-def _verdict_for(log_path: Path) -> Any:
-    """A cold verify of the run, or an INVALID verdict when it cannot be read."""
-    from ract.trace.verify import cold_verify  # noqa: PLC0415
-
-    try:
-        return cold_verify(log_path)
-    except Exception as exc:  # noqa: BLE001 -- a verify that raises is a verdict in words
-        return SimpleNamespace(
-            status="INVALID",
-            reason=f"the trace could not be verified ({type(exc).__name__})",
-            tamper_details=None,
-        )
 
 
 def _last_committed_snapshot(events: list[Event]) -> str | None:
@@ -598,9 +580,11 @@ def cmd_verify(args: argparse.Namespace) -> int:
 
     Prints one status line + a summary. Exit codes:
 
-    - 0 -- VALID or TORN_TAIL (chain is resumable)
-    - 1 -- INVALID (structural refusal recoverable as a dataclass), or an
-      anchor that cannot be read or whose signature does not hold
+    - 0 -- VALID or TORN_TAIL (chain is resumable) and no checklist line fails
+    - 1 -- INVALID (structural refusal recoverable as a dataclass), an
+      anchor that cannot be read or whose signature does not hold, or any
+      replay checklist line that fails (for example a kept body that does
+      not match, or a tool that ran without the tool gate)
     - 2 -- TAMPERED (hash mismatch OR mutated payload), or a trace cut
       short, rewritten or deleted since the ``--anchor`` record
     - 3 -- no event log at the resolved path (and no ``--anchor``)
@@ -665,13 +649,14 @@ def cmd_verify(args: argparse.Namespace) -> int:
     # V7-12: a kept body whose bytes no longer match the digest the trace
     # recorded makes the run not verified, whatever the chain says: the
     # record of what the model saw is part of the evidence.
-    from ract.trace.model_record import check_kept_bodies  # noqa: PLC0415
+    # Each finding names the request by its number, never the body's file
+    # name (the digest of what was sent).
+    from ract.trace.checklist import kept_body_findings  # noqa: PLC0415
 
     body_problems: list[str] = []
     body_not_checked: list[str] = []
     try:
-        kept = check_kept_bodies(log_path)
-        body_problems, body_not_checked = kept.mismatched, kept.not_checked
+        body_problems, body_not_checked = kept_body_findings(log_path)
     except Exception as exc:  # noqa: BLE001 -- a hostile body is a refusal, not a crash
         body_problems = [f"the kept bodies could not be checked ({type(exc).__name__})"]
     if body_not_checked:

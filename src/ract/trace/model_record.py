@@ -368,26 +368,27 @@ def load_body(run_id_hex: str, name: str) -> dict[str, Any]:
     root = prompts_root()
     path = root / run_id_hex / name
     linked = _is_link(root) or _is_link(path.parent) or _is_link(path)
+    # The messages never name the file: its name is the digest of what was
+    # sent, and the caller names the request instead.
     if not linked and not path.exists():
         # Nothing there at all: a trace read away from its state folder.
-        raise BodyMissing(f"no kept body {name}")
+        raise BodyMissing("no kept body file is here")
     if linked or not path.is_file():
-        raise ValueError(f"no kept body {name}")
+        raise ValueError("the kept body is not a plain file")
     if path.stat().st_size > MAX_BODY_FILE_BYTES:
-        raise ValueError(f"the kept body {name} is over the size cap")
+        raise ValueError("the kept body is over the size cap")
     try:
         record = json.loads(path.read_text(encoding="utf-8"))
     except Exception as exc:  # noqa: BLE001 -- an unread body is a refusal in words
         raise ValueError(
-            f"the kept body {name} could not be read "
-            f"({type(exc).__name__}: {redact_short(str(exc))}); it is refused"
+            f"the kept body could not be read ({type(exc).__name__}); it is refused"
         ) from exc
     if (
         not isinstance(record, dict)
         or set(record) != _BODY_KEYS
         or record["schema"] != BODY_SCHEMA
     ):
-        raise ValueError(f"the kept body {name} is not a {BODY_SCHEMA} record")
+        raise ValueError(f"the kept body is not a {BODY_SCHEMA} record")
     return record
 
 
@@ -555,9 +556,10 @@ def check_kept_bodies(trace: Any) -> KeptBodyReport:
             )
             continue
         except Exception as exc:  # noqa: BLE001 -- one refusal per kept body
-            problems.append(
-                f"{ref}: refused ({redact_short(f'{type(exc).__name__}: {exc}')})"
-            )
+            # Only load_body's own words are passed on (they name no file);
+            # any other error, which may carry a path, gives its type alone.
+            said = str(exc) if type(exc) is ValueError else type(exc).__name__
+            problems.append(f"{ref}: refused ({redact_short(said)})")
             continue
         if matched:
             report.matched += 1
