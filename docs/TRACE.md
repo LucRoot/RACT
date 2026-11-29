@@ -153,7 +153,7 @@ and `ract verify --run` reports it and exits 1 (tests:
 | `ract trace verify <run_id>` | the whole trace (and its checkpoint, as a cross-check), the kept bodies and the item key, and with `--anchor` the anchor file | the `.verify.json` checkpoint (test: `tests/test_trace_docs_claims.py::test_verify_adds_only_the_verify_checkpoint_beside_the_trace`) |
 | `ract eval replay <run_id>` | the trace, its kept bodies and replies, the item key and the current `ract.yaml`; it sends nothing to a model (test: `tests/test_eval_replay.py::test_the_replay_reaches_no_socket_and_makes_no_http_client`) | a run trace of its own under a new run id, and `prompts/<its run id>/` with a copy of the kept bodies and replies it used; then it prints the `ract eval compare` command for the pair (test: `tests/test_trace_docs_claims.py::test_eval_replay_adds_only_its_own_trace_and_its_copy_of_bodies_and_replies`) |
 | `ract trace anchor <run_id> <file>` | the trace | the new file you name; an existing file is refused (test: `tests/test_trace_anchor.py::test_an_anchor_is_never_overwritten`) |
-| `ract trace export <run_id> --otel <file>` | the trace | the file you name |
+| `ract trace export <run_id> --otel <file>` | the trace | the new local file you name, outside the project and RACT's state folders (tests: `tests/trace/test_otel_export.py::test_an_existing_file_is_refused_and_kept`, `tests/trace/test_otel_export.py::test_a_target_inside_a_protected_folder_is_refused`, `tests/trace/test_otel_export.py::test_a_network_path_is_refused`) |
 | `ract trace repair <run_id>` | the trace | with `--apply`, close events appended to the trace and a torn last line trimmed |
 | `ract trace to-test <run_id> --out <file>` | the trace | the test file you name |
 | `ract trace replay`, `ract trace diff`, `ract trace fork` | the trace (replay also asks git for the project's HEAD) | no file (test: `tests/test_trace_docs_claims.py::test_inspect_compare_and_doctor_change_no_file_in_the_state_folder`) |
@@ -189,7 +189,7 @@ on another disk.
 ```bash
 ract trace anchor <run_id> <file>            # a new file; an existing one is refused
 ract trace verify <run_id> --anchor <file>   # exit 2 when the trace was cut short or rewritten since
-ract trace export <run_id> --otel <file>     # spans in the OTLP JSON form, to a local file only
+ract trace export <run_id> --otel <file>     # a new local file outside the project and RACT's state folders
 ```
 
 ## `ract verify --run`

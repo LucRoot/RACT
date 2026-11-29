@@ -321,7 +321,7 @@ brings with it:
 
 ```bash
 ract mcp config --target vscode --config ract.yaml   # print the block that starts the evidence server
-ract mcp serve --config ract.yaml                    # the read-only evidence server, on stdio
+ract mcp serve --config ract.yaml                    # an editor starts this; it waits on stdin
 ract mcp import --from .vscode/mcp.json --config ract.yaml   # diff, then write what you confirm
 ract doctor --extensions                             # each hook and MCP server, and what this machine enforces
 ract doctor --adapters                               # each verifier adapter; installs nothing
