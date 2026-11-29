@@ -90,6 +90,12 @@ def bound(
             _mine.set(None)
 
 
+def current_hooks() -> Tuple[bool, Optional[HookManager]]:
+    """(bound, hooks): whether this context carries a run's binding, and its hooks."""
+    mine = _mine.get()
+    return (mine is not None, mine[0] if mine is not None else None)
+
+
 # A request with no binding of its own while a run is open.
 OUTSIDE = "the model request was made outside its run's context"
 

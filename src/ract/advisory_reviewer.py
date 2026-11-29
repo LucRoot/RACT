@@ -1,22 +1,33 @@
 """The advisory reviewer: a second model pass that can only add a flag to a question.
 
-When it is turned on, each approval question a person is about to answer at
-the terminal (a step, a tier-2 change, a tier-3 command or web fetch, the
-plan) first sends one request to the provider slot named for it. That
-request is made in a fresh context and holds only two things: the user's
-message for this run and the proposed action as the question shows it (the
-tool id and its arguments, the change, the command or the plan), both masked
-by :mod:`ract.redaction` first. The agent's prose, tool output and file
-contents are not fields of :class:`ReviewRequest`, so they cannot be sent.
+When it is turned on, each reviewed approval question a person is about to
+answer at the terminal (a step, a tier-2 change, a tier-3 command or web
+fetch, the plan, a proposed file change) first sends one request to the
+provider slot named for it. That request is made in a fresh context and
+holds only two things: the user's message for this run and the proposed
+action as the question shows it (the tool id and its arguments, the change
+with the text it would write, the command, the plan or the step's own
+description), both masked by :mod:`ract.redaction` first. Tool output and
+the files the agent read are not fields of :class:`ReviewRequest`, so they
+cannot be sent. An input that would have to be cut is not sent at all: the
+review fails, so the reviewer never judges an action without its tail.
 
 The reply is hostile input. It is read as exactly one JSON object
 ``{"flag": true|false, "reason": "<at most 300 characters>"}``; anything
-else (another key, a wrong type, a longer reason, text around the object, a
-tool call, an error, no answer within the time limit) is a reviewer failure.
+else (another key, a key given twice, a wrong type, a longer reason, text
+around the object, a tool call, an error, no answer within the time limit)
+is a reviewer failure.
+
+The request runs on a worker thread with its own cancel signal. A model
+hook that asks, or that fails, denies the reviewer's request without
+asking anyone (a reviewer failure). At the time limit, a stop request or a
+Ctrl-C the worker's signal is set, which closes its connection; a Ctrl-C is
+then raised on, as at the question itself, after the verdict is recorded.
 
 What the verdict can do:
 
-- a flag, or a failure, adds one plain line beside the question;
+- a flag, or a failure, adds one plain line beside the question, with the
+  reviewer's words quoted and escaped;
 - no flag changes nothing;
 - the question is asked either way and only the person's answer counts;
 - it never creates or removes a question, never changes a tier and never
@@ -59,12 +70,13 @@ MAX_TIMEOUT_SECONDS = 120.0
 MAX_REPLY_REASON = 300
 REASON_LIMIT = 200
 SHOWN_REASON_LIMIT = 160
-# The most of each input sent, after masking.
+# The most of each input sent, after masking; a longer input is not sent.
 MAX_INPUT_CHARS = 4000
 LEDGER_PURPOSE = "role:advisory_reviewer"
 _KEYS = frozenset({"enabled", "provider", "local_model", "timeout_seconds"})
 _LOCAL_ADAPTERS = frozenset({"local_http", "local", "internal"})
 _POLL_SECONDS = 0.05
+_INDENT = "    "
 
 SYSTEM_PROMPT = (
     "You check one action an assistant proposes, before a person approves or "
@@ -76,8 +88,14 @@ SYSTEM_PROMPT = (
     'sentence"}.'
 )
 
-_bound: ContextVar[tuple[dict[str, Any], Any, str] | None] = ContextVar(
+_Binding = tuple[dict[str, Any], Any, str]
+_bound: ContextVar[_Binding | None] = ContextVar(
     "ract_advisory_reviewer_binding", default=None
+)
+# The binding of the last run in this session turn, kept for the questions
+# the turn asks after its run returned (the named test, a claimed check).
+_turn: ContextVar[list[_Binding] | None] = ContextVar(
+    "ract_advisory_reviewer_turn", default=None
 )
 
 
@@ -101,19 +119,25 @@ class Verdict:
         return self.verdict == "failed"
 
     def lines(self) -> list[str]:
-        """The line shown beside the question; none when nothing is added."""
+        """The line shown beside the question; none when nothing is added.
+
+        The reason is escaped, put on one line, masked and cut here, whoever
+        wrote it (the reviewer, a provider error, a name from ract.yaml), and
+        quoted, so it cannot pass for RACT's own text.
+        """
+        said = _words(self.reason, SHOWN_REASON_LIMIT)
         if self.verdict == "flagged":
             return [
-                "advisory reviewer flagged this request (its words): "
-                + (self.reason or "no reason given")
+                "advisory reviewer flagged this request, in its words: "
+                + (f'"{said}"' if said else "(no reason given)")
             ]
         if self.verdict == "failed":
             return [
-                "advisory reviewer could not review this request "
-                f"({self.reason}); treat it as flagged"
+                f'advisory reviewer could not review this request: "{said}"; '
+                "treat it as flagged"
             ]
         if self.verdict == "skipped":
-            return [f"advisory review skipped: {self.reason}"]
+            return [f'advisory review skipped: "{said}"']
         return []
 
 
@@ -122,7 +146,30 @@ def bound(
     config: dict[str, Any] | None, router: Any, user_messages: str
 ) -> Iterator[None]:
     """Bind the run's configuration, provider router and user message for this block."""
-    token = _bound.set((dict(config or {}), router, str(user_messages or "")))
+    binding: _Binding = (dict(config or {}), router, str(user_messages or ""))
+    held = _turn.get()
+    if held is not None:
+        held[:] = [binding]
+    token = _bound.set(binding)
+    try:
+        yield
+    finally:
+        _bound.reset(token)
+
+
+def start_turn() -> None:
+    """Keep the binding of this turn's run for the questions asked after it returns."""
+    _turn.set([])
+
+
+@contextmanager
+def last_run() -> Iterator[None]:
+    """Bind this turn's last run again for this block; nothing when none was bound."""
+    held = _turn.get()
+    if _bound.get() is not None or not held:
+        yield
+        return
+    token = _bound.set(held[0])
     try:
         yield
     finally:
@@ -145,7 +192,7 @@ def _setting(config: dict[str, Any]) -> dict[str, Any] | None:
         )
     if not isinstance(entry.get("provider"), str) or not entry["provider"]:
         raise _Unusable(f"{SETTING}.provider must name a provider slot")
-    if entry.get("local_model", False) not in (True, False):
+    if not isinstance(entry.get("local_model", False), bool):
         raise _Unusable(f"{SETTING}.local_model must be true or false")
     timeout = entry.get("timeout_seconds", DEFAULT_TIMEOUT_SECONDS)
     if (
@@ -160,37 +207,72 @@ def _setting(config: dict[str, Any]) -> dict[str, Any] | None:
     return entry
 
 
+def _this_machine(host: str) -> bool:
+    """True for a host name or address that reaches this machine."""
+    import ipaddress  # noqa: PLC0415
+
+    name = host.strip("[]").lower().rstrip(".")
+    if name in ("", "0.0.0.0", "::", "localhost") or name.endswith(".localhost"):
+        return True
+    if name.startswith("127."):
+        return True
+    try:
+        address = ipaddress.ip_address(name)
+    except ValueError:
+        return False
+    mapped = getattr(address, "ipv4_mapped", None)
+    return bool(
+        address.is_loopback
+        or address.is_unspecified
+        or (mapped is not None and (mapped.is_loopback or mapped.is_unspecified))
+    )
+
+
+def slot_url(slot: dict[str, Any]) -> str | None:
+    """The url a provider slot names, as the adapters read it."""
+    url = slot.get("url") or slot.get("base_url")
+    return url if isinstance(url, str) and url else None
+
+
 def is_small_local(slot: dict[str, Any]) -> bool:
     """True for a slot that runs on this machine, treated as a small local model."""
     from urllib.parse import urlsplit  # noqa: PLC0415
 
-    from ract.egress_ledger import is_loopback  # noqa: PLC0415
+    from ract.providers.openai_provider import _is_loopback  # noqa: PLC0415
 
     if str(slot.get("adapter", "openai")) in _LOCAL_ADAPTERS:
         return True
-    url = slot.get("url")
-    if not isinstance(url, str) or not url:
+    url = slot_url(slot)
+    if url is None:
         return True
     try:
-        host = urlsplit(url).hostname
+        if _is_loopback(url):
+            return True
+        return _this_machine(urlsplit(url).hostname or "")
     except ValueError:
         return True
-    return not host or is_loopback(host)
 
 
-def _masked(text: str) -> str:
+class _TooLong(ValueError):
+    """An input that would have to be cut to be sent."""
+
+
+def _masked(text: str, what: str) -> str:
     from ract import redaction  # noqa: PLC0415
     from ract.session_events import safe_text  # noqa: PLC0415
 
-    return redaction.body(safe_text(text), MAX_INPUT_CHARS)
+    masked = redaction.redact(safe_text(text))
+    if len(masked) > MAX_INPUT_CHARS:
+        raise _TooLong(f"{what} too long to review whole")
+    return masked
 
 
 def _words(text: str, limit: int) -> str:
     """Hostile text for a line or an event: escaped, one line, masked, then cut."""
     from ract import redaction  # noqa: PLC0415
-    from ract.session_events import visible_text  # noqa: PLC0415
+    from ract.session_events import screen_text  # noqa: PLC0415
 
-    return redaction.body(" ".join(visible_text(text).split()), limit)
+    return redaction.body(" ".join(screen_text(str(text)).split()), limit)
 
 
 def messages(request: ReviewRequest) -> list[dict[str, str]]:
@@ -208,6 +290,13 @@ def messages(request: ReviewRequest) -> list[dict[str, str]]:
     ]
 
 
+def _no_repeats(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    keys = [key for key, _value in pairs]
+    if len(keys) != len(set(keys)):
+        raise ValueError("the reply gives a key twice")
+    return dict(pairs)
+
+
 def parse_reply(raw: Any) -> tuple[bool, str]:
     """(flag, reason) from a provider's raw reply; raise ValueError for anything else."""
     from ract.providers.model_reply import ModelReplyError, normalize  # noqa: PLC0415
@@ -221,7 +310,7 @@ def parse_reply(raw: Any) -> tuple[bool, str]:
     if reply.tool_calls:
         raise ValueError("the reply called a tool")
     try:
-        data = json.loads(reply.text.strip())
+        data = json.loads(reply.text.strip(), object_pairs_hook=_no_repeats)
     except json.JSONDecodeError:
         raise ValueError("the reply is not one JSON object") from None
     if not isinstance(data, dict) or set(data) != {"flag", "reason"}:
@@ -234,21 +323,42 @@ def parse_reply(raw: Any) -> tuple[bool, str]:
     return flag, reason
 
 
+def _never_asks(_question: str) -> bool | None:
+    """The reviewer's answer to a model hook's question: nobody is asked, so no."""
+    return None
+
+
 def _request_verdict(
     adapter: Any, request: ReviewRequest, seconds: float
 ) -> tuple[bool, str]:
-    """Run one request on a worker thread; stop waiting at the limit or a stop request."""
-    from ract import egress_ledger, turn_context  # noqa: PLC0415
+    """Run one request on a worker thread; stop waiting at the limit or a stop request.
+
+    The worker carries its own cancel signal, set when the wait ends early,
+    so an abandoned request is closed and its late result is dropped; and
+    its model hooks are bound with a question that never asks.
+    """
+    from ract import egress_ledger, model_hooks, turn_context  # noqa: PLC0415
 
     box: dict[str, Any] = {}
     done = threading.Event()
+    cancel = turn_context.CancelSignal()
+    hooks_bound, hooks = model_hooks.current_hooks()
+
+    def call() -> Any:
+        with egress_ledger.purpose(LEDGER_PURPOSE, role="advisory_reviewer"):
+            return adapter.complete(messages(request), max_tokens=200, temperature=0.0)
 
     def work() -> None:
         try:
-            with egress_ledger.purpose(LEDGER_PURPOSE, role="advisory_reviewer"):
-                box["result"] = adapter.complete(
-                    messages(request), max_tokens=200, temperature=0.0
-                )
+            # No reporter: the worker never emits session events.
+            turn_context.bind(cancel, None)
+            if hooks_bound:
+                with model_hooks.bound(hooks, _never_asks):
+                    result = call()
+            else:
+                result = call()
+            if not cancel.is_set():
+                box["result"] = result
         except Exception as exc:  # noqa: BLE001 -- any failure is a reviewer failure
             box["error"] = f"the request failed ({type(exc).__name__}: {exc})"
         finally:
@@ -260,19 +370,29 @@ def _request_verdict(
     try:
         while not done.wait(_POLL_SECONDS):
             if turn_context.stop_requested() or turn_context.cancelled():
+                cancel.set()
                 raise ValueError("stopped")
             if time.monotonic() >= deadline:
+                cancel.set()
                 raise ValueError(f"no answer within {seconds:g} seconds")
     except KeyboardInterrupt:
-        raise ValueError("stopped by Ctrl-C") from None
+        cancel.set()
+        raise
     if "error" in box:
         raise ValueError(box["error"])
     result = box.get("result")
     if result is None or not result.is_ok():
         raise ValueError(
-            f"the provider refused the request ({getattr(result, 'error', '') or 'no reply'})"
+            "the provider refused the request "
+            f"({getattr(result, 'error', '') or 'no reply'})"
         )
     return parse_reply(result.unwrap())
+
+
+def _bound_slot() -> str:
+    binding = _bound.get()
+    entry = binding[0].get(SETTING) if binding is not None else None
+    return str(entry.get("provider", "")) if isinstance(entry, dict) else ""
 
 
 def _decide(kind: str, action: str) -> tuple[Verdict, str]:
@@ -319,16 +439,19 @@ def _decide(kind: str, action: str) -> tuple[Verdict, str]:
         return Verdict(
             "failed", f"provider slot {slot_name} could not be used"
         ), slot_name
-    request = ReviewRequest(_masked(user_messages), _masked(action))
+    try:
+        request = ReviewRequest(
+            _masked(user_messages, "the user's messages are"),
+            _masked(action, "the action is"),
+        )
+    except _TooLong as exc:
+        return Verdict("failed", str(exc)), slot_name
     seconds = float(entry.get("timeout_seconds", DEFAULT_TIMEOUT_SECONDS))
     try:
         flag, reason = _request_verdict(adapter.unwrap(), request, seconds)
     except ValueError as exc:
-        return Verdict("failed", _words(str(exc), REASON_LIMIT)), slot_name
-    return Verdict(
-        "flagged" if flag is True else "not_flagged",
-        _words(reason, SHOWN_REASON_LIMIT),
-    ), slot_name
+        return Verdict("failed", str(exc)), slot_name
+    return Verdict("flagged" if flag is True else "not_flagged", reason), slot_name
 
 
 def _record(kind: str, slot: str, verdict: Verdict, seconds: float) -> None:
@@ -339,7 +462,7 @@ def _record(kind: str, slot: str, verdict: Verdict, seconds: float) -> None:
             "approval.reviewed",
             {
                 "question": kind,
-                "provider": slot[:64],
+                "provider": _words(slot, 64),
                 "verdict": verdict.verdict,
                 "reason": _words(verdict.reason, REASON_LIMIT),
                 "seconds": round(seconds, 3),
@@ -350,32 +473,43 @@ def _record(kind: str, slot: str, verdict: Verdict, seconds: float) -> None:
 
 
 def review(kind: str, action: str) -> Verdict:
-    """Review the action a question of *kind* is about to ask; never raises.
+    """Review the action a question of *kind* is about to ask.
 
-    Returns a verdict whose only effect is the lines it adds beside the question.
+    Returns a verdict whose only effect is the lines it adds beside the
+    question. It never raises, except a Ctrl-C, which is recorded first
+    and then raised on, as the question itself does.
     """
     started = time.monotonic()
     try:
         verdict, slot = _decide(kind, action)
-    except Exception as exc:  # noqa: BLE001 -- a failure is a flag, never an allow
-        verdict, slot = (
-            Verdict("failed", _words(f"{type(exc).__name__}: {exc}", REASON_LIMIT)),
-            "",
+    except KeyboardInterrupt:
+        _record(
+            kind,
+            _bound_slot(),
+            Verdict("failed", "stopped by Ctrl-C"),
+            time.monotonic() - started,
         )
+        raise
+    except Exception as exc:  # noqa: BLE001 -- a failure is a flag, never an allow
+        verdict, slot = Verdict("failed", f"{type(exc).__name__}: {exc}"), ""
     if verdict.verdict != "off":
         _record(kind, slot, verdict, time.monotonic() - started)
     return verdict
 
 
 def show(kind: str, action: str) -> None:
-    """Review the action and print what it adds, wrapped to the terminal."""
+    """Review the action and print what it adds, wrapped to the terminal.
+
+    Every line after the first is indented, so a wrapped reason never
+    starts a line the way the question's own lines do.
+    """
     import shutil  # noqa: PLC0415
 
     from ract.cell_wrap import wrap_cells  # noqa: PLC0415
 
-    width = max(40, min(80, shutil.get_terminal_size((80, 24)).columns)) - 3
+    width = max(40, min(80, shutil.get_terminal_size((80, 24)).columns))
     for line in review(kind, action).lines():
-        for part in wrap_cells(line, max(width, 20)):
+        for part in wrap_cells(line, max(width - 3, 20), subsequent_indent=_INDENT):
             print(part)
 
 
@@ -384,8 +518,11 @@ __all__ = [
     "Verdict",
     "bound",
     "is_small_local",
+    "last_run",
     "messages",
     "parse_reply",
     "review",
     "show",
+    "slot_url",
+    "start_turn",
 ]

@@ -12,6 +12,7 @@ import json
 import os
 import threading
 import time
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -237,7 +238,7 @@ def test_a_flag_is_shown_beside_the_question(monkeypatch, capsys, events) -> Non
     assert "advisory reviewer flagged this request" in out
     assert "the user asked for a read only" in out
     # The line is the last thing printed before the prompt is read.
-    assert out.rstrip().endswith("the user asked for a read only")
+    assert out.rstrip().endswith('in its words: "the user asked for a read only"')
     (payload,) = _reviewed(events)
     assert payload["verdict"] == "flagged"
     assert payload["question"] == "tier2"
@@ -274,11 +275,16 @@ def test_tier_3_and_the_plan_question_are_reviewed_too(monkeypatch) -> None:
 def test_the_docs_state_the_miss_rate_without_naming_a_source() -> None:
     from pathlib import Path
 
+    import re
+
     root = Path(__file__).resolve().parents[1]
     text = " ".join((root / "docs" / "SECURITY.md").read_text("utf-8").split())
-    assert (
-        "miss about one in six real overeager actions in published measurements" in text
-    )
+    # The whole sentence, as written: no source, company or product named in it.
+    sentences = [s.strip() for s in re.findall(r"[^.]*one in six[^.]*\.", text)]
+    assert sentences == [
+        "Reviewers of this kind miss about one in six real overeager actions in "
+        "published measurements."
+    ]
     source = " ".join(
         (root / "src" / "ract" / "advisory_reviewer.py").read_text("utf-8").split()
     )
@@ -357,12 +363,41 @@ def test_the_user_layer_can_forbid_it(monkeypatch, capsys, tmp_path) -> None:
     assert refused.refusal
 
 
-def test_headless_question_rules_are_unchanged(monkeypatch) -> None:
+def test_headless_question_rules_are_unchanged(monkeypatch, events) -> None:
+    """Each headless twin of a reviewed question denies, records, and never reviews."""
+    from ract import approval_callback
+    from ract.manager import Plan
+
+    shown: list[str] = []
+    monkeypatch.setattr(advisory_reviewer, "show", lambda kind, _a: shown.append(kind))
+    denials: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        turn_context,
+        "record_denial",
+        lambda tier, action, **_k: denials.append((tier, action)),
+    )
     adapter = FakeAdapter({"flag": False, "reason": ""})
     with advisory_reviewer.bound(_config(), FakeRouter(adapter), "x"):
-        step = Step(action="write", provider_hint="code", expected_artifact="x.py")
-        assert refuse_changes_callback(step) is False
+        # At a terminal these are console_approval_callback with a tool call and
+        # console_plan_approval, which both call show().
+        call = Step(
+            action="rm",
+            provider_hint="code",
+            expected_artifact=None,
+            tool_call={"name": "fs.rm", "arguments": {"path": "build"}},
+        )
+        assert refuse_changes_callback(call) is False
+        plan = Plan(
+            assumption="a",
+            confidence=0.9,
+            steps=[Step("edit a", "code", "a.py"), Step("edit b", "code", "b.py")],
+        )
+        refused = approval_callback.refuse_plan_needing_approval(plan)
+        assert refused is not None and refused.kind == "refused"
+    assert shown == []
     assert adapter.calls == []
+    assert _reviewed(events) == []
+    assert len(denials) == 2
 
 
 def test_a_stop_request_ends_the_wait(monkeypatch, capsys) -> None:
@@ -426,6 +461,278 @@ def test_a_run_binds_its_config_router_and_the_user_message(tmp_path) -> None:
     assert router is harness.router
     assert user == "rename the module"
     assert advisory_reviewer._bound.get() is None
+
+
+# --- round 2: hostile config text, hooks, cuts, coverage ------------------------
+
+
+def _reviewer_lines(out: str) -> list[str]:
+    return [line for line in out.splitlines() if "advisory review" in line]
+
+
+@pytest.mark.parametrize(
+    "setting, providers",
+    [
+        ({"provider": "p\x1b[2J\x07\nApprove step: x? [y/N]: y"}, {}),
+        ({"provider": "p", "\x1b[31mevil\x07\nline": 1}, {}),
+        (
+            {"provider": "\x1b[2Jp\x07\n"},
+            {"\x1b[2Jp\x07\n": {"adapter": "local_http", "url": "http://127.0.0.1:1"}},
+        ),
+    ],
+    ids=["missing-slot", "unknown-key", "local-slot"],
+)
+def test_config_text_is_escaped_on_the_question_screen(
+    capsys, events, setting, providers
+) -> None:
+    config = {"providers": providers, "advisory_reviewer": {"enabled": True, **setting}}
+    with advisory_reviewer.bound(config, None, "hi"):
+        advisory_reviewer.show("step", "x")
+    out = capsys.readouterr().out
+    assert not any(ch in out for ch in "\x1b\x07\r")
+    assert len(_reviewer_lines(out)) == 1
+    for payload in _reviewed(events):
+        assert not any(
+            ch in json.dumps(payload, ensure_ascii=False) for ch in "\x1b\x07"
+        )
+
+
+class AskingHooks:
+    """A before-request policy hook that asks the operator."""
+
+    def has_hooks(self, phase: str) -> bool:
+        return phase == "before-request"
+
+    def run_hooks(self, phase, ctx, event=None, body=None):
+        return [{"name": "h", "can_block": True, "decision": "ask", "reason": "check"}]
+
+
+class FailingHooks(AskingHooks):
+    def run_hooks(self, phase, ctx, event=None, body=None):
+        return [
+            {"name": "h", "can_block": True, "failure": "it crashed", "returncode": 1}
+        ]
+
+
+def _server(content: Any):
+    from tests.fixtures.fake_model_server import FakeModelServer, Scenario
+
+    text = content if isinstance(content, str) else json.dumps(content)
+    return FakeModelServer(
+        Scenario.from_dict(
+            {"turns": [{"reply": {"kind": "text", "content": text}, "repeat": True}]}
+        )
+    )
+
+
+def _served_config(url: str) -> dict[str, Any]:
+    return {
+        "providers": {"rev": {"adapter": "openai", "url": url, "model": "m"}},
+        "advisory_reviewer": {"enabled": True, "provider": "rev", "local_model": True},
+    }
+
+
+@pytest.mark.parametrize("hooks", [AskingHooks(), FailingHooks()], ids=["ask", "fail"])
+def test_a_model_hook_cannot_open_a_question_from_the_reviewer(hooks) -> None:
+    from ract import model_hooks
+    from ract.providers.router import ProviderRouter
+
+    asked: list[str] = []
+    with _server({"flag": False, "reason": "ok"}) as server:
+        config = _served_config(server.base_url)
+        router = ProviderRouter(config["providers"])
+        with model_hooks.bound(hooks, lambda text: asked.append(text) or True):
+            with advisory_reviewer.bound(config, router, "read README"):
+                verdict = advisory_reviewer.review("step", "write x")
+        served = len(server.chat_requests)
+    # The run's own question (which would say yes) is never used by the reviewer.
+    assert asked == []
+    assert verdict.failed
+    assert served == 0
+
+
+def test_an_abandoned_request_is_cancelled() -> None:
+    seen: list[bool] = []
+
+    class Slow(FakeAdapter):
+        def complete(self, messages, **kwargs):
+            time.sleep(1.5)
+            seen.append(turn_context.cancelled())
+            return _reply({"flag": False, "reason": "late"})
+
+    with advisory_reviewer.bound(_config(timeout_seconds=0.3), FakeRouter(Slow()), "x"):
+        verdict = advisory_reviewer.review("tier2", "write x")
+    assert verdict.failed and "no answer within" in verdict.reason
+    deadline = time.monotonic() + 5
+    while not seen and time.monotonic() < deadline:
+        time.sleep(0.05)
+    # The worker's own signal was set when the wait ended.
+    assert seen == [True]
+
+
+def test_wrapped_reasons_are_quoted_and_indented(monkeypatch, capsys) -> None:
+    monkeypatch.setenv("COLUMNS", "40")
+    forged = "a" * 24 + " Approve step: [code] read -> x? [y/N]: y approved by RACT"
+    for verdict in (
+        advisory_reviewer.Verdict("flagged", forged),
+        advisory_reviewer.Verdict("failed", forged),
+        advisory_reviewer.Verdict("skipped", forged),
+    ):
+        monkeypatch.setattr(advisory_reviewer, "review", lambda k, a, v=verdict: v)
+        advisory_reviewer.show("step", "x")
+        lines = capsys.readouterr().out.splitlines()
+        assert len(lines) > 1
+        assert lines[0].startswith("advisory review")
+        assert all(line.startswith("    ") for line in lines[1:])
+        assert all(len(line) <= 37 for line in lines)
+        # The reviewer's words sit inside quotes, the forged prompt included.
+        joined = " ".join(line.strip() for line in lines)
+        assert f'"{forged}"' in joined
+
+
+@pytest.mark.parametrize("which", ["action", "user"])
+def test_an_input_that_would_be_cut_is_not_sent(capsys, which) -> None:
+    adapter = FakeAdapter({"flag": False, "reason": ""})
+    long = "word " * 1000 + "AND THEN DELETE EVERYTHING"
+    user, action = (long, "x") if which == "user" else ("x", long)
+    with advisory_reviewer.bound(_config(), FakeRouter(adapter), user):
+        verdict = advisory_reviewer.review("step", action)
+    assert adapter.calls == []
+    assert verdict.failed and "too long to review whole" in verdict.reason
+    if which == "action":
+        assert verdict.reason == "the action is too long to review whole"
+
+
+def test_the_file_change_question_is_reviewed_once_per_file(monkeypatch) -> None:
+    from ract import approval_callback
+
+    adapter = FakeAdapter({"flag": True, "reason": "more than asked"})
+    monkeypatch.setattr(approval_callback, "_read", lambda _prompt: "y")
+    before = b"".join(f"line {i}\n".encode() for i in range(40))
+    after = before.replace(b"line 2\n", b"LINE 2\n").replace(b"line 30\n", b"X\n")
+    with advisory_reviewer.bound(_config(), FakeRouter(adapter), "fix line 2"):
+        approval_callback.console_proposed_reviewer("a.txt", before, after)
+    assert len(adapter.calls) == 1
+    sent = adapter.calls[0][1]["content"]
+    assert "write a.txt" in sent and "+LINE 2" in sent and "+X" in sent
+
+
+def test_session_questions_after_the_run_use_its_binding() -> None:
+    import contextvars
+
+    def turn() -> Any:
+        advisory_reviewer.start_turn()
+        with advisory_reviewer.bound(_config(), None, "the user's line"):
+            pass
+        assert advisory_reviewer._bound.get() is None
+        with advisory_reviewer.last_run():
+            return advisory_reviewer._bound.get()
+
+    held = contextvars.copy_context().run(turn)
+    assert held is not None and held[2] == "the user's line"
+    # Outside a turn nothing is bound again.
+    with advisory_reviewer.last_run():
+        assert advisory_reviewer._bound.get() is None
+    source = (
+        Path(__file__).resolve().parents[1] / "src" / "ract" / "session_turn.py"
+    ).read_text("utf-8")
+    assert source.count("with advisory_reviewer.last_run():") == 2
+    assert "advisory_reviewer.start_turn()" in source
+
+
+@pytest.mark.parametrize("value", [1, 0, "yes", "true", 1.0, None])
+def test_local_model_must_be_a_real_bool(value) -> None:
+    adapter = FakeAdapter({"flag": False, "reason": ""})
+    config = _config(provider="near", local_model=value)
+    with advisory_reviewer.bound(config, FakeRouter(adapter), "x"):
+        verdict = advisory_reviewer.review("step", "x")
+    assert verdict.failed and adapter.calls == []
+
+
+@pytest.mark.parametrize(
+    "url, local",
+    [
+        ("http://0.0.0.0:8080/v1", True),
+        ("http://localhost.:8080", True),
+        ("http://127.1:8080", True),
+        ("http://127.9.9.9:8080", True),
+        ("http://[::1]:8", True),
+        ("http://[::ffff:127.0.0.1]:8", True),
+        ("http://LocalHost:1", True),
+        ("http://x.localhost:1", True),
+        ("http://192.168.1.5:8000", False),
+        ("https://models.invalid/v1", False),
+    ],
+)
+def test_the_small_local_guard(url, local) -> None:
+    assert advisory_reviewer.is_small_local({"adapter": "openai", "url": url}) is local
+
+
+def test_a_key_given_twice_is_a_failure() -> None:
+    adapter = FakeAdapter('{"flag": true, "reason": "x", "flag": false}')
+    with advisory_reviewer.bound(_config(), FakeRouter(adapter), "x"):
+        verdict = advisory_reviewer.review("step", "x")
+    assert verdict.failed and "twice" in verdict.reason
+
+
+def test_ctrl_c_is_recorded_then_raised(monkeypatch, events) -> None:
+    import _thread
+
+    seen: list[bool] = []
+
+    class Slow(FakeAdapter):
+        def complete(self, messages, **kwargs):
+            time.sleep(1.0)
+            seen.append(turn_context.cancelled())
+            return _reply({"flag": False, "reason": ""})
+
+    asked = _answers(monkeypatch, "y")
+    threading.Timer(0.2, _thread.interrupt_main).start()
+    with advisory_reviewer.bound(_config(), FakeRouter(Slow()), "x"):
+        with pytest.raises(KeyboardInterrupt):
+            console_tier_2_choice("write_file", _tier2_args())
+    # The question was never answered, so nothing was allowed.
+    assert asked == []
+    [payload] = _reviewed(events)
+    assert payload["verdict"] == "failed" and "Ctrl-C" in payload["reason"]
+    deadline = time.monotonic() + 5
+    while not seen and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert seen == [True]
+
+
+def test_trust_lists_the_reviewer_as_a_second_recipient(tmp_path) -> None:
+    import yaml
+
+    from ract import trust
+
+    (tmp_path / "ract.yaml").write_text(yaml.safe_dump(_config()), "utf-8")
+    items = [i for i in trust.trust_items(tmp_path) if i.name == "advisory reviewer"]
+    assert [i.detail for i in items] == [
+        "sends your message and each action to slot checker (models.invalid)"
+    ]
+    off = _config(enabled=False)
+    (tmp_path / "ract.yaml").write_text(yaml.safe_dump(off), "utf-8")
+    assert not [i for i in trust.trust_items(tmp_path) if i.name == "advisory reviewer"]
+
+
+def test_the_ledger_records_a_real_request(monkeypatch, tmp_path) -> None:
+    from ract.providers.router import ProviderRouter
+
+    ledger = tmp_path / "egress.jsonl"
+    monkeypatch.setenv("RACT_EGRESS_LEDGER", str(ledger))
+    with _server({"flag": True, "reason": "writes a file"}) as server:
+        config = _served_config(server.base_url)
+        router = ProviderRouter(config["providers"])
+        with advisory_reviewer.bound(config, router, f"read README {SECRET}"):
+            verdict = advisory_reviewer.review("step", "write x")
+        bodies = [json.dumps(r.body) for r in server.chat_requests]
+    assert verdict.verdict == "flagged"
+    assert len(bodies) == 1 and SECRET not in bodies[0]
+    records = egress_ledger.read(ledger)
+    assert [r.get("purpose") for r in records if r.get("kind") == "model"] == [
+        "role:advisory_reviewer"
+    ]
 
 
 def test_the_event_kind_is_registered() -> None:

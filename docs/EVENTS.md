@@ -1556,11 +1556,13 @@ reviewer looked at (`src/ract/advisory_reviewer.py`), written just before
 the question is asked; nothing is emitted while the reviewer is off. It
 records a verdict beside the question and never answers it: the question
 is asked either way, and only the person's answer decides.
-Fields: `question` (the kind of question: `step`, `tier2`, `tier3` or
-`plan`), `provider` (string, at most 64 characters: the provider slot
+Fields: `question` (the kind of question: `step`, `review` (a proposed
+file change), `tier2`, `tier3` or `plan`), `provider` (string, at most 64
+characters, escaped: the provider slot
 named in `advisory_reviewer.provider`; empty when the setting itself could
 not be used), `verdict` (`flagged`, `not_flagged`, `failed` or `skipped`),
-`reason` (string, at most 200 characters, masked before it is cut: the
+`reason` (string, at most 200 characters, escaped and masked before it
+is cut: the
 reviewer's own reason for `flagged` and `not_flagged`, why the review
 failed for `failed`, why it did not run for `skipped`), `seconds` (number,
 how long the review took). No digest of the request or of the user's

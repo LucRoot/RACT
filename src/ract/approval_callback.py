@@ -283,6 +283,18 @@ def console_tier_2_callback(name: str, args: object) -> bool:
     return console_tier_2_choice(name, args) in {"once", "session"}
 
 
+def _file_change(path: str, before: bytes | None, after: bytes | None) -> str:
+    """A proposed file change as a unified diff, for the advisory reviewer."""
+    from ract.review.stage import unified_diff
+
+    def text(data: bytes | None) -> str | None:
+        return None if data is None else data.decode("utf-8", "replace")
+
+    if after is None:
+        return f"delete {path}"
+    return f"write {path}\n" + unified_diff(path, text(before), cast(str, text(after)))
+
+
 def console_proposed_reviewer(path: str, before: bytes | None, after: bytes | None):
     """Ask about each hunk a step proposes for *path*, at the console (B-110 D6).
 
@@ -292,11 +304,17 @@ def console_proposed_reviewer(path: str, before: bytes | None, after: bytes | No
     from ract.review_hunks import review_proposed_file
 
     width = _terminal_width()
+    reviewed: list[bool] = []
 
     def ask(question: str) -> str | None:
         # One notice per run: the review of a run's files is one approval,
         # asked hunk by hunk; a review with nothing to ask sends none.
         approval_notice.requested("review", once=True)
+        if not reviewed:
+            # The advisory reviewer sees the file's whole change once, at its
+            # first question; a file with nothing to ask is not reviewed.
+            reviewed.append(True)
+            advisory_reviewer.show("review", _file_change(path, before, after))
         lines = wrap_cells(question, max(width - 3, 20)) or [""]
         for line in lines[:-1]:
             print(line)
