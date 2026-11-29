@@ -60,7 +60,10 @@ def test_every_suffix_and_left_out_name_is_named() -> None:
         assert f"`{suffix}`" in paragraph, suffix
     for name in ("`ract.yaml`", "`ract.yml`", "the planning prompt file"):
         assert name in paragraph, name
-    assert "manager.txt" not in paragraph
+    # The planning prompt file is named in words, not by its file name.
+    for name in harness._CONTEXT_IGNORE_FILES:
+        if not name.startswith("ract."):
+            assert name not in paragraph, name
 
 
 def test_each_named_secret_example_is_secret_and_secrets_py_is_not() -> None:
@@ -85,8 +88,11 @@ def test_the_rewind_row_and_secret_rule_name_every_pattern() -> None:
     patterns = [
         *ts._SECRET_NAMES,
         *(g for g in ts._SECRET_GLOBS if not g.startswith(("secrets.", "id_"))),
+        *ts._KEY_FILES,
         *ts._DATA_STEMS,
         *ts._DATA_SUFFIXES,
+        *ts._TEXT_STEMS,
+        *(g.removesuffix(".*") for g in ts._PUBLIC_KEY_GLOBS),
     ]
     for pattern in patterns:
         assert f"`{pattern}`" in row, pattern

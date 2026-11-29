@@ -60,6 +60,7 @@ from pathlib import Path
 from typing import Any
 
 from ract.undo_backup import check_entry, repository_key, require_name
+from ract.workspace_path import SSH_KEY_NAMES
 
 SCHEMA = "ract.snapshot/1"
 KEEP_SNAPSHOTS = 20
@@ -112,6 +113,7 @@ _SECRET_NAMES = frozenset(
     {
         "credentials",
         "credentials.json",
+        "local.settings.json",
         ".npmrc",
         ".htpasswd",
         ".pgpass",
@@ -120,8 +122,12 @@ _SECRET_NAMES = frozenset(
         "ract.yml",
     }
 )
-_KEY_FILES = ("id_rsa", "id_dsa", "id_ecdsa", "id_ed25519")
+# Every OpenSSH private key name, each also with any extension. Not
+# "identity": identity.py is source.
+_KEY_FILES = tuple(sorted(SSH_KEY_NAMES - {"identity"}))
 _SECRET_GLOBS = (
+    "kubeconfig.*",
+    "*.kubeconfig",
     ".yarnrc",
     ".yarnrc.*",
     "*.tfvars",
@@ -149,51 +155,106 @@ _SECRET_GLOBS = (
     "client_secret*.json",
     # Not *service?account*.json: service_account_schema.json is not a key.
     "*service?account.json",
-    "token.json",
-    "token.txt",
-    "auth.json",
+    "*serviceaccount.json",
+    "*firebase-adminsdk*.json",
+    # Cloud console key downloads (user_accessKeys.csv, credentials.csv).
+    "*accesskeys.csv",
+    "*credentials.csv",
 )
 # Data files only: credentials.py, token.py or api_key.py is source and is
 # not named. A data file is one of these suffixes.
 _DATA_SUFFIXES = (".txt", ".json", ".yaml", ".yml", ".toml", ".ini", ".env")
 _DATA_STEMS = (
     "credentials",
+    "credentials.*",
+    "credentials-*",
+    "credentials_*",
     "*_credentials",
     "*-credentials",
-    "*_key",
-    "*-key",
-    "keyfile",
-    "*_keys",
-    "*-keys",
-    "*apikey",
-    "*_token",
-    "*-token",
+    "secrets",
+    "secrets.*",
+    "secrets-*",
+    "secrets_*",
     "secret",
     ".secrets",
     "*.secret",
+    "key",
+    "keyfile",
+    "sa-key",
+    "sa_key",
+    "*-sa-key",
+    "*_sa_key",
+    "*apikey",
+    "*api-key",
+    "*secret-key",
+    "*private-key",
+    "*access_key",
+    "*access-key",
+    "*api_keys",
+    "*api-keys",
+    "*access_keys",
+    "*secret_keys",
+    "*private_keys",
+    "token",
+    "auth",
+    "*access_token",
+    "*access-token",
+    "*auth_token",
+    "*auth-token",
+    "*refresh_token",
+    "*refresh-token",
+    "*api_token",
+    "*api-token",
+    "*bot_token",
+    "*bot-token",
+    "*id_token",
+    "*id-token",
     "password",
     "passwords",
+    "*_password",
+    "*-password",
+    "*_passwords",
+    "*-passwords",
 )
 _DATA_GLOBS = tuple(stem + suffix for stem in _DATA_STEMS for suffix in _DATA_SUFFIXES)
-# A data file in a folder named secrets, at any depth (secrets/prod.json).
+# A bare key or token name is often ordinary data (sort_key.json,
+# design_token.json): only a .txt or .env file is presumed to hold one, and a
+# public key is not a secret.
+_TEXT_SUFFIXES = (".txt", ".env")
+_TEXT_STEMS = ("*_key", "*-key", "*_token", "*-token")
+_TEXT_GLOBS = tuple(stem + suffix for stem in _TEXT_STEMS for suffix in _TEXT_SUFFIXES)
+_PUBLIC_KEY_GLOBS = ("*public_key.*", "*public-key.*")
+# A data file in a folder named secrets, at any depth (secrets/prod.json), is
+# presumed secret, schema or not; source and prose there are not.
 _SECRET_DATA_FOLDERS = frozenset({"secrets"})
 # Said in the docs and on a rewind, word for word with the code above.
 SECRET_RULE = (
     "secret-shaped files (as RACT names them everywhere, such as .env, "
     "*.pem, *.key, *.p12, .netrc and .pypirc), the folders .ssh, .aws, "
     ".gnupg, .docker, .kube, .azure and .config/gcloud at any depth, and "
-    "the names credentials, credentials.json, .npmrc, .htpasswd, .pgpass, "
-    "kubeconfig, ract.yaml, ract.yml, .yarnrc, .yarnrc.*, *.tfvars, "
-    "*.tfvars.json, *.tfstate, *.tfstate.backup, *.ovpn, *.p8, secrets.json "
-    "(and .yaml, .yml, .toml, .ini, .env, .txt), *service*account*key*.json, "
-    "*service*account*cred*.json, deploy_key, *private_key, *secret_key, "
-    "*api_key, *ssh_key, id_rsa, id_dsa, id_ecdsa and id_ed25519 (and "
-    "each with any extension), client_secret*.json, *service?account.json, "
-    "token.json, token.txt, auth.json, the data files (.txt, .json, .yaml, "
-    ".yml, .toml, .ini or .env) named credentials, *_credentials, "
-    "*-credentials, *_key, *-key, keyfile, *_keys, *-keys, *apikey, "
-    "*_token, *-token, secret, .secrets, *.secret, password or passwords, "
-    "and every data file in a folder named secrets, every one also with .bak"
+    "the names credentials, credentials.json, local.settings.json, .npmrc, "
+    ".htpasswd, .pgpass, kubeconfig, kubeconfig.*, *.kubeconfig, ract.yaml, "
+    "ract.yml, .yarnrc, .yarnrc.*, *.tfvars, *.tfvars.json, *.tfstate, "
+    "*.tfstate.backup, *.ovpn, *.p8, secrets.json (and .yaml, .yml, .toml, "
+    ".ini, .env, .txt), *service*account*key*.json, "
+    "*service*account*cred*.json, *service?account.json, "
+    "*serviceaccount.json, *firebase-adminsdk*.json, client_secret*.json, "
+    "*accesskeys.csv, *credentials.csv, deploy_key, *private_key, "
+    "*secret_key, *api_key, *ssh_key, id_dsa, id_ecdsa, id_ecdsa_sk, "
+    "id_ed25519, id_ed25519_sk, id_rsa and id_xmss (and each with any "
+    "extension), the data files (.txt, .json, .yaml, .yml, .toml, .ini or "
+    ".env) named credentials, credentials.*, credentials-*, credentials_*, "
+    "*_credentials, *-credentials, secrets, secrets.*, secrets-*, secrets_*, "
+    "secret, .secrets, *.secret, key, keyfile, sa-key, sa_key, *-sa-key, "
+    "*_sa_key, *apikey, *api-key, *secret-key, *private-key, *access_key, "
+    "*access-key, *api_keys, *api-keys, *access_keys, *secret_keys, "
+    "*private_keys, token, auth, *access_token, *access-token, *auth_token, "
+    "*auth-token, *refresh_token, *refresh-token, *api_token, *api-token, "
+    "*bot_token, *bot-token, *id_token, *id-token, password, passwords, "
+    "*_password, *-password, *_passwords or *-passwords, the .txt and .env "
+    "files named *_key, *-key, *_token or *-token (not *public_key or "
+    "*public-key), and every data file in a folder named secrets, every one "
+    "also with .bak"
 )
 
 # What no snapshot covers, said on every rewind.
@@ -474,6 +535,10 @@ def _secret_problem(rel: str) -> str | None:
         or bare in _SECRET_NAMES
         or any(fnmatch.fnmatchcase(bare, glob) for glob in _SECRET_GLOBS)
         or any(fnmatch.fnmatchcase(bare, glob) for glob in _DATA_GLOBS)
+        or (
+            any(fnmatch.fnmatchcase(bare, glob) for glob in _TEXT_GLOBS)
+            and not any(fnmatch.fnmatchcase(bare, glob) for glob in _PUBLIC_KEY_GLOBS)
+        )
         or (data_file and any(part in _SECRET_DATA_FOLDERS for part in folders))
     ):
         return "a secret-shaped file is not copied"

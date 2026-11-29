@@ -86,8 +86,8 @@ _CONTEXT_IGNORE_FOLDED = frozenset(name.casefold() for name in _CONTEXT_IGNORE_D
 CONTEXT_MAX_FILE_BYTES = 100_000
 # The context budget in tokens when ract.yaml sets no context_budget_tokens.
 CONTEXT_BUDGET_TOKENS = 4096
-# Projects already told that git could not list their files (said once).
-_GIT_LIST_NOTED: set[str] = set()
+# (project, note) pairs already said: each listing note once per project.
+_GIT_LIST_NOTED: set[tuple[str, str]] = set()
 
 
 def _default_manager_prompt_path() -> Path:
@@ -284,7 +284,17 @@ def _read_listed(path: Path, listed: os.stat_result) -> str | None:
         return None
     try:
         opened = os.fstat(fd)
-        if (opened.st_dev, opened.st_ino) != (listed.st_dev, listed.st_ino):
+        if opened.st_dev != listed.st_dev:
+            return None
+        if 0 in (opened.st_ino, listed.st_ino):
+            # A file system that reports no inode number (0) cannot be
+            # compared by identity: the size and time must match instead.
+            if (opened.st_size, opened.st_mtime_ns) != (
+                listed.st_size,
+                listed.st_mtime_ns,
+            ):
+                return None
+        elif opened.st_ino != listed.st_ino:
             return None
         with os.fdopen(fd, "rb", closefd=False) as handle:
             data = handle.read(CONTEXT_MAX_FILE_BYTES + 1)
@@ -339,8 +349,8 @@ def _curate_context(
         return ""
     prompts_prefix = prompts_dir.strip("/\\").replace("\\", "/") + "/"
     listed, note = tree_snapshot.readable_files(project_dir, _CONTEXT_IGNORE_DIRS)
-    if note is not None and str(project_dir) not in _GIT_LIST_NOTED:
-        _GIT_LIST_NOTED.add(str(project_dir))
+    if note is not None and (str(project_dir), note) not in _GIT_LIST_NOTED:
+        _GIT_LIST_NOTED.add((str(project_dir), note))
         print(f"[harness] request context: {note}", flush=True)
     for rel, info in listed:
         file_path = project_dir / rel

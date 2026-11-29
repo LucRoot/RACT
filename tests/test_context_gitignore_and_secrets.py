@@ -13,6 +13,8 @@ from __future__ import annotations
 import os
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -53,9 +55,50 @@ SECRET_FILES = (
     "password.txt",
     "passwords.json",
     "aws_credentials.txt",
+    "db_password.txt",
+    "db-passwords.json",
+    "secrets.prod.json",
+    "secrets-dev.yaml",
+    "secrets_old.json",
+    "credentials.prod.json",
+    "credentials-dev.json",
+    "credentials_backup.yaml",
+    "my-firebase-adminsdk-abc12.json",
+    "gcpserviceaccount.json",
+    "kubeconfig.yaml",
+    "clusters/prod.kubeconfig",
+    "local.settings.json",
+    "id_ed25519_sk.txt",
+    "key.json",
+    "user_accessKeys.csv",
+    "credentials.csv",
+    "access_keys.json",
+    "my-api-keys.yaml",
+    "gh_bot_token.json",
+    "google_id_token.json",
+    "access-token.yaml",
+    "auth.yaml",
+    "token.yaml",
+    "deploy_token.env",
+    "openai-key.txt",
+    "secrets/schema.json",
 )
-# Source and prose files whose names look like a secret file: they are sent.
+# Source, prose and ordinary data files whose names look like a secret file:
+# they are sent. A data file in a folder named secrets (secrets/schema.json
+# above) is presumed secret; source and prose there are not.
 LOOK_ALIKES = (
+    "data/sort_key.json",
+    "data/primary-key.json",
+    "data/foreign_key.yaml",
+    "data/cache_key.json",
+    "data/public_key.json",
+    "data/public_key.txt",
+    "data/public-key.env",
+    "data/translation_keys.json",
+    "data/design_token.json",
+    "data/max_token.json",
+    "src/identity.py",
+    "src/secrets/README.md",
     "src/secrets.py",
     "src/api_key.py",
     "src/token.py",
@@ -113,7 +156,9 @@ def test_look_alike_source_files_are_sent(tmp_path: Path) -> None:
         _write(tmp_path, rel, f"LOOK_ALIKE_{rel}\n")
     context = _curate_context(tmp_path, "update the app", 1_000_000)
     for rel in LOOK_ALIKES:
-        assert f"LOOK_ALIKE_{rel}" in context, rel
+        # A .env suffix is not one the context reads at all.
+        if Path(rel).suffix in harness._CONTEXT_SUFFIXES:
+            assert f"LOOK_ALIKE_{rel}" in context, rel
     assert "SECRET_VALUE" not in context
 
 
@@ -354,6 +399,79 @@ def test_a_file_changed_after_listing_is_not_read(
     context = _curate_context(tmp_path, "update the app", 100_000)
     assert "APP_SOURCE" in context
     assert "OTHER_SOURCE" not in context
+
+
+def test_each_different_note_for_a_project_is_said_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from ract import tree_snapshot
+
+    _write(tmp_path, "app.py", "APP_SOURCE = 1\n")
+    notes = iter(["first note", "first note", "second note", "second note"])
+
+    def noted(root: Path, skip_dirs: object = ()) -> tuple[list, str | None]:
+        return [], next(notes)
+
+    monkeypatch.setattr(tree_snapshot, "readable_files", noted)
+    monkeypatch.setattr(harness, "_GIT_LIST_NOTED", set())
+    for _ in range(4):
+        _curate_context(tmp_path, "update the app", 100_000)
+    out = capsys.readouterr().out
+    assert out.count("first note") == 1
+    assert out.count("second note") == 1
+
+
+def test_read_listed_reads_line_endings_as_text_mode_does(tmp_path: Path) -> None:
+    path = tmp_path / "mixed.txt"
+    path.write_bytes(b"one\r\ntwo\rthree\nfour")
+    assert harness._read_listed(path, os.lstat(path)) == "one\ntwo\nthree\nfour"
+
+
+def test_read_listed_refuses_bytes_that_are_not_utf8(tmp_path: Path) -> None:
+    path = tmp_path / "latin.txt"
+    path.write_bytes(b"caf\xe9\n")
+    assert harness._read_listed(path, os.lstat(path)) is None
+
+
+def test_read_listed_compares_size_and_time_when_there_is_no_inode(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "a.txt"
+    path.write_text("SAME\n", encoding="utf-8")
+    real = os.lstat(path)
+
+    def listed(size: int = real.st_size, mtime_ns: int = real.st_mtime_ns) -> Any:
+        # A file system that reports no inode number: st_ino is 0.
+        return SimpleNamespace(
+            st_dev=real.st_dev, st_ino=0, st_size=size, st_mtime_ns=mtime_ns
+        )
+
+    assert harness._read_listed(path, listed()) == "SAME\n"
+    assert harness._read_listed(path, listed(size=real.st_size + 7)) is None
+    assert (
+        harness._read_listed(path, listed(mtime_ns=real.st_mtime_ns - 10**11)) is None
+    )
+
+
+def test_keyword_retrieval_honours_gitignore_and_the_secret_rule(
+    tmp_path: Path,
+) -> None:
+    from ract.retrieval_adapter import KeywordRetrievalAdapter
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    assert _git(repo, "init", "-q").returncode == 0
+    _write(repo, ".gitignore", "local_notes.md\n")
+    _write(repo, "app.py", "def widget():\n    return 'widget'\n")
+    _write(repo, "credentials.json", '{"widget": "SECRET_VALUE"}\n')
+    _write(repo, "token.json", '{"widget": "SECRET_VALUE"}\n')
+    _write(repo, "local_notes.md", "widget widget IGNORED\n")
+    found = KeywordRetrievalAdapter(repo).search("widget", top_k=10).unwrap()
+    sources = {Path(result.source).as_posix() for result in found}
+    assert "app.py" in sources
+    assert "credentials.json" not in sources
+    assert "token.json" not in sources
+    assert "local_notes.md" not in sources
 
 
 def test_the_size_cap_and_budget_are_module_constants() -> None:

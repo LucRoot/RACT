@@ -35,18 +35,41 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   or `.env`. The read and write tools refuse them, git
   staging refuses them, and step worktrees and `/rewind`
   snapshots leave them out. Edit such a file yourself.
-- The secret rule that `/rewind` snapshots and the request
-  context share also names `client_secret*.json`,
-  `*service?account.json`, `token.json`, `token.txt`,
-  `auth.json`, the data files (`.txt`, `.json`, `.yaml`,
-  `.yml`, `.toml`, `.ini` or `.env`) named `credentials`,
-  `*_credentials`, `*-credentials`, `*_key`, `*-key`,
-  `keyfile`, `*_keys`, `*-keys`, `*apikey`, `*_token`,
-  `*-token`, `secret`, `.secrets`, `*.secret`, `password`
-  or `passwords`, and every data file in a folder named
-  `secrets`. A snapshot does not copy them and the context
-  does not send them; source files with those names, such
-  as `token.py` or `credentials.py`, are not named.
+- The secret rule that `/rewind` snapshots, the request
+  context and keyword retrieval share also names
+  `local.settings.json`, `kubeconfig.*`, `*.kubeconfig`,
+  `*service?account.json`, `*serviceaccount.json`,
+  `*firebase-adminsdk*.json`, `client_secret*.json`,
+  `*accesskeys.csv`, `*credentials.csv`, every OpenSSH
+  private key name with any extension (`id_ecdsa_sk`,
+  `id_ed25519_sk` and `id_xmss` too), the data files
+  (`.txt`, `.json`, `.yaml`, `.yml`, `.toml`, `.ini` or
+  `.env`) named `credentials`, `credentials.*`,
+  `credentials-*`, `credentials_*`, `*_credentials`,
+  `*-credentials`, `secrets`, `secrets.*`, `secrets-*`,
+  `secrets_*`, `secret`, `.secrets`, `*.secret`, `key`,
+  `keyfile`, `sa-key`, `sa_key`, `*-sa-key`, `*_sa_key`,
+  `*apikey`, `*api-key`, `*secret-key`, `*private-key`,
+  `*access_key`, `*access-key`, `*api_keys`, `*api-keys`,
+  `*access_keys`, `*secret_keys`, `*private_keys`,
+  `token`, `auth`, `*access_token`, `*access-token`,
+  `*auth_token`, `*auth-token`, `*refresh_token`,
+  `*refresh-token`, `*api_token`, `*api-token`,
+  `*bot_token`, `*bot-token`, `*id_token`, `*id-token`,
+  `password`, `passwords`, `*_password`, `*-password`,
+  `*_passwords` or `*-passwords`, the `.txt` and `.env`
+  files named `*_key`, `*-key`, `*_token` or `*-token`
+  (not `*public_key` or `*public-key`), and every data
+  file in a folder named `secrets`. A snapshot does not
+  copy them, and the context and retrieval do not send
+  them. Source files with those names (`token.py`,
+  `credentials.py`) and ordinary data such as
+  `sort_key.json`, `public_key.json` or
+  `design_token.json` are not named.
+- Keyword retrieval lists files the way the request
+  context does: git lists them in a repository, so a
+  git-ignored file is never offered, and links are not
+  followed.
 - The tier-3 `policy.decided` event records the command's
   `argv_digest` as an HMAC-SHA256 under the project's item
   key, with `argv_digest_alg` and `key_id`, in place of a
