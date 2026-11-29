@@ -329,8 +329,9 @@ def test_a_failing_command_gate_fails_the_check(tmp_path: Path) -> None:
     subprocess.run(["git", "add", "-A"], cwd=root, check=True)
     manifest = load_manifest(root, builtin_ids())
     assert manifest is not None
-    result = run_check(root, manifest)
+    result = run_check(root, manifest, allow_commands=True)
     assert result.exit_code == 1
+    assert result.results[0].word == "fail", result.results[0].note
 
 
 def test_the_command_gate_environment_is_scrubbed(tmp_path: Path) -> None:
