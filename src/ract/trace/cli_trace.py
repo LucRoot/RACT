@@ -594,12 +594,10 @@ def cmd_repair(args: argparse.Namespace) -> int:
 def cmd_verify(args: argparse.Namespace) -> int:
     """Verify a run's event-log hash chain (v0.5.2 module_05).
 
-    Warm path by default: reads
-    ``<run_dir>/{run_id}.verify.json`` sidecar and replays only
-    the delta past ``last_verified_offset``. Cold verify
-    (``--cold``) ignores the sidecar and re-reads the whole
-    file from GENESIS. On a suspected-tamper investigation,
-    always use ``--cold``.
+    Every verify re-reads the whole file from GENESIS. When a
+    ``{run_id}.verify.json`` checkpoint is present, its tail
+    spot-check is run as well, as an extra cross-check; it never
+    lets the verify skip events. ``--cold`` skips the cross-check.
 
     Prints one status line + a summary. Exit codes:
 

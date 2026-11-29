@@ -313,14 +313,12 @@ EventKind = Literal[
     # :class:`ChainBrokenError` because non-append corruption is
     # a hard failure.
     "trace.torn_tail_detected",
-    # ``trace.incremental_verify_resumed`` -- fires when
-    # :func:`ract.trace.verify.verify_trace` chose the warm path
-    # (sidecar valid, header check passed, tail spot-check passed)
-    # and is about to replay only the delta past
-    # ``last_verified_offset``. Payload carries ``run_id``,
-    # ``last_offset``, ``file_size``, ``new_bytes`` (file_size -
-    # last_offset). Load-bearing observability signal that the
-    # F-4.1 O(n^2) fix is actually doing work.
+    # ``trace.incremental_verify_resumed`` -- not emitted any more:
+    # :func:`ract.trace.verify.verify_trace` walks the whole chain
+    # from GENESIS on every verify and never replays only the delta
+    # past a checkpoint. Older versions emitted it with ``run_id``,
+    # ``last_offset``, ``file_size`` and ``new_bytes``; it stays
+    # registered so a log that holds it keeps verifying.
     "trace.incremental_verify_resumed",
     # ``trace.verify_completed`` -- fires at the end of every
     # cold + warm verify pass (regardless of status). Payload
