@@ -245,18 +245,19 @@ def test_ship_never_runs_git_push_or_a_network_call_by_default(tmp_path: Path) -
     """
     import re
 
-    banned_push = re.compile(r"[\"']push[\"']")
+    banned_push = re.compile(r"[\"'](push|tag|merge|publish)[\"']")
     network_imports = re.compile(
         r"^\s*(import httpx|import urllib(\.\w+)?|import requests|from (httpx|urllib(\.\w+)?|requests) import)",
         re.MULTILINE,
     )
-    paths = list(Path("src/ract").glob("ship*.py")) + [
-        Path("src/ract/trust.py"),
-        Path("src/ract/bounded_parse.py"),
+    src = Path(__file__).resolve().parents[1] / "src" / "ract"
+    paths = sorted(src.glob("ship*.py")) + [
+        src / "trust.py",
+        src / "bounded_parse.py",
     ]
+    # The scan must read real files: a path that moved would make it pass on nothing.
+    assert len(paths) >= 8 and all(path.is_file() for path in paths), paths
     for path in paths:
-        if not path.exists():
-            continue
         text = path.read_text(encoding="utf-8")
         assert not network_imports.search(text), f"{path} imports a network client"
         for n, line in enumerate(text.splitlines(), start=1):
@@ -405,3 +406,6 @@ def test_the_network_and_push_construction_test_would_fire() -> None:
     assert pattern.search(text)
     push_call = '_git(root, "push", "origin")'
     assert re.search(r"\"push\"|'push'", push_call)
+    guard = re.compile(r"[\"'](push|tag|merge|publish)[\"']")
+    for word in ("push", "tag", "merge", "publish"):
+        assert guard.search(f'run_git("-C", root, "{word}")'), word

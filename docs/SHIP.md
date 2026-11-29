@@ -5,13 +5,20 @@ report of what they found, records a person's approval of that report, and
 checks a report later. It has four commands: `check`, `report`, `approve` and
 `verify`. Each takes `--json` and then prints one JSON document.
 
-No `ract ship` command deploys, publishes, pushes, tags or merges, and the ship
-modules open no network client (test:
+RACT's own ship code never deploys, publishes, pushes, tags or merges, and
+opens no network client (test:
 `tests/test_v7_23_ship_gates_more.py::test_ship_never_runs_git_push_or_a_network_call_by_default`).
+A program a gate starts is another matter: a `command` gate, the `coverage` and
+`mutation` gates and an `adapter` gate run a program the repository names, and
+that program can do anything its own code does, the network included. RACT
+starts it with a scrubbed environment and a time limit, and no ship process is
+sandboxed. Read a manifest, and the `coverage_gate` and `mutation_gate` entries
+of `ract.yaml`, before you trust them.
 
 The output on this page is real: it comes from
 [a capture of the ship commands](ux/v07/captures/ship_walkthrough.txt) on a
-scratch project, at 60 columns.
+scratch project, made with `COLUMNS=60`. Commit hashes and digests that change
+from run to run are shown as `xxxx...`.
 
 ## What a pass means
 
@@ -85,6 +92,13 @@ for this run
 manifest: untrusted (exit 2)
 ```
 
+Trusting the manifest is the only yes the `coverage` and `mutation` gates need
+at this version. Once it is trusted, they run the command `ract.yaml` sets for
+them with or without `--allow-commands`, and while the network is off; only
+`sandbox.strict` stops them (test:
+`tests/test_trace_docs_claims.py::test_the_coverage_gate_runs_its_command_without_allow_commands_and_offline`).
+A `command` gate and a repository's own adapter also need `--allow-commands`.
+
 ## `ract ship check`
 
 ```bash
@@ -151,7 +165,8 @@ The gates that read files read the files git tracks, at most 1 MiB each and
 20,000 files. A file a gate could not read, or files past that count, make the
 gate say `warn` with the count when it found nothing else (test:
 `tests/test_v7_22_ship_gates.py::test_a_file_the_gate_could_not_read_is_never_a_silent_pass`).
-Without git, these gates say `not_run`.
+Without git, these gates say `not_run` (test:
+`tests/test_v7_22_ship_gates.py::test_a_gate_without_git_is_not_run_never_pass`).
 
 | Gate | What it checks |
 | --- | --- |
@@ -159,10 +174,10 @@ Without git, these gates say `not_run`.
 | `lockfile` | Each manifest that declares dependencies (such as `pyproject.toml`, `package.json`, `go.mod`) has a lockfile that is not empty, beside it or in a folder above it. It checks that the lockfile exists, not that it matches. |
 | `hidden-text` | Bidirectional, zero-width, invisible format and control characters fail the gate. A line that reads like an instruction to an agent is a low finding; when it is the only finding, the gate says `warn`. |
 | `secrets` | Secret-shaped text, such as private key blocks, access key ids, API keys, bearer tokens and password assignments, by path, line and pattern. |
-| `trust-inventory` | Lists the repository's hooks, MCP servers, provider commands and network items as information, without running them, and passes (or says `warn` when it could not read every file). |
-| `provenance` | Each tracked `.<name>.rootknot.json` sidecar is checked against its file; a sidecar that does not verify, or whose file is missing, fails the gate (test: `tests/test_v7_23_ship_gates_more.py::test_provenance_gate_fails_on_an_invalid_sidecar`). |
-| `unverified` | A change a sketch is holding without promotion fails the gate, with `ract promote <id>` (or `--drop`) as the fix. |
-| `coverage`, `mutation` | Run the command set under `coverage_gate` or `mutation_gate` in `ract.yaml` (`enabled: true` and `command` as a list), with a scrubbed environment and a time limit: exit 0 passes, any other exit fails. |
+| `trust-inventory` | Lists the repository's hooks, MCP servers, provider commands and network items as information, without running them, and passes (or says `warn` when it could not read every file; test: `tests/test_v7_23_ship_gates_more.py::test_trust_inventory_lists_the_extensions`). |
+| `provenance` | Each tracked `.<name>.rootknot.json` sidecar is checked against its file and its signature against the key store of this machine. A sidecar that does not verify, whose file is missing, or whose signing key is not in this machine's store, fails the gate (tests: `tests/test_v7_23_ship_gates_more.py::test_provenance_gate_fails_on_an_invalid_sidecar`, `tests/test_trace_docs_claims.py::test_a_sidecar_whose_key_is_not_on_this_machine_fails_the_provenance_gate`). The screen spec names `warn` for an unsigned result; at this version the gate has no such case, and a sidecar it cannot verify is a `fail`. |
+| `unverified` | A change a sketch is holding without promotion fails the gate, with `ract promote <id>` (or `--drop`) as the fix (test: `tests/test_v7_23_ship_gates_more.py::test_unverified_gate_fails_when_a_change_is_held`). |
+| `coverage`, `mutation` | Run the command set under `coverage_gate` or `mutation_gate` in `ract.yaml` (`enabled: true` and `command` as a list), with a scrubbed environment and a time limit: exit 0 passes, any other exit fails. At this version they run once the manifest is trusted, without `--allow-commands` and while the network is off; only `sandbox.strict` stops them (test: `tests/test_trace_docs_claims.py::test_the_coverage_gate_runs_its_command_without_allow_commands_and_offline`). |
 
 A gate of kind `adapter` runs an outside tool through a verifier adapter; see
 [Verifier adapters](VERIFIER_ADAPTERS.md). A gate of kind `command` runs the
@@ -174,31 +189,42 @@ five-minute limit and a 1 MiB output cap; exit 0 passes.
 These are the reasons in this version:
 
 - A `command` gate, or an `adapter` gate whose definition comes from the
-  repository, without `--allow-commands`:
+  repository, without `--allow-commands` (test:
+  `tests/test_v7_23_ship_gates_more.py::test_a_command_gate_without_allow_commands_is_not_run`).
+  The `coverage` gate beside it still ran:
 
 ```text
 phase test
   tests        not_run
     the gate 'tests' runs the project's own
     command; pass --allow-commands to run it
+  coverage     pass
+    coverage command passed
 ```
 
 - A `command` gate while the network is off (`--no-network` on the command
-  line, or `RACT_NO_NETWORK` set), even with `--allow-commands`:
+  line, or `RACT_NO_NETWORK` set), even with `--allow-commands`. The switch
+  stops `command` gates only: at this version the `coverage` and `mutation`
+  gates run while it is on (test:
+  `tests/test_trace_docs_claims.py::test_the_coverage_gate_runs_its_command_without_allow_commands_and_offline`):
 
 ```bash
-RACT_NO_NETWORK=1 ract ship check --trust-project --allow-commands
+ract --no-network ship check --trust-project --allow-commands
 ```
 
 ```text
 phase test
   tests        not_run
-    the network is off (RACT_NO_NETWORK), so
+    the network is off (--no-network), so
     the command gate does not run
+  coverage     pass
+    coverage command passed
 ```
 
 - An adapter that needs the network, without `--allow-network <adapter>`, or
-  while the network is off (the network switch wins over `--allow-network`).
+  while the network is off (the network switch wins over `--allow-network`;
+  test:
+  `tests/test_v7_26_verifier_adapters.py::test_network_required_adapter_does_not_run_without_the_flag`).
 - An adapter's tool that is not on `PATH`; RACT installs no tool (test:
   `tests/test_v7_26_verifier_adapters.py::test_missing_tool_is_not_run_not_pass`).
   An adapter's other reasons (a time-out, output over its cap, output that
@@ -215,7 +241,7 @@ phase test
   `tests/test_v7_r08_sandbox_strict.py::test_the_bounded_ship_runner_starts_nothing_under_strict`).
   A `command` gate names itself; the others name the ship check's process
   starter. With the network off, a `command` gate gives the network reason
-  first. From the capture, with a `coverage` gate added:
+  first. From the capture:
 
 ```text
   tests        not_run
@@ -244,13 +270,11 @@ phase test
 ```
 
 - `coverage` or `mutation` with no command configured, or with a command given
-  as a string.
+  as a string (test:
+  `tests/test_v7_23_ship_gates_more.py::test_coverage_gate_is_not_run_when_not_configured`).
 - git could not list the tracked files.
-- The gate ran past its time budget of 300 seconds, or stopped with an error.
-
-`--allow-commands` is asked for gates of kind `command` and for adapters the
-repository defines. The `coverage` and `mutation` gates run the command set in
-`ract.yaml` whenever their gate is in a trusted manifest and strict is off.
+- The gate ran past its time budget of 300 seconds, or stopped with an error
+  (test: `tests/test_v7_22_ship_gates.py::test_every_gate_stops_at_its_time_budget`).
 
 ## `ract ship report`
 
@@ -264,23 +288,28 @@ findings and the network facts, the time, and the digest of all of that. It
 prints a summary, the report digest in two halves, and the closing sentence:
 
 ```text
-commit: 17e3f3b69534 (HEAD)
+commit: xxxxxxxxxxxx (HEAD)
 tree: clean
 RACT version: 0.6.0
-manifest hash: 84e293ecdcd8
+manifest hash: xxxxxxxxxxxx
 gates: 4 pass
 findings: none
 signature: unsigned
 report digest:
-  91d66f9840cfa6262e482989539502c0
-  f0a5cedb62da447deb3e5c6ceea78fb6
+  xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+  xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 ```
+
+The version line is the package's version string, which still reads `0.6.0` on
+the release branch at this version.
 
 The report is written to the state folder, under
 `ship/<repository key>/report-<time>-<first 8 characters of the digest>.json`
 (test: `tests/test_v7_24_ship_report.py::test_a_report_is_written_outside_the_workspace`).
-With `--out <path>` a copy is also written there. The report is unsigned; its
-digest identifies it. Its exit code is the check's.
+With `--out <path>` a copy is also written there, except with `--json`: at this
+version `--json --out` prints the report and writes no copy (test:
+`tests/test_trace_docs_claims.py::test_ship_report_json_with_out_writes_no_copy_at_this_version`).
+The report is unsigned; its digest identifies it. Its exit code is the check's.
 
 ## `ract ship approve`
 
@@ -288,15 +317,16 @@ digest identifies it. Its exit code is the check's.
 ract ship approve --reason "read the report"
 ```
 
-A person approves a report at a terminal. It takes the newest report of the
-repository, or the report file you name. It is refused, with exit 2 and the
-reason, when:
+A person approves a report. It takes the newest report of the repository, or
+the report file you name. It is refused, with exit 2 and the reason, when:
 
-- there is no terminal: `approving needs a person at a terminal; it is never
-  done headless` (test:
-  `tests/test_v7_24_ship_report.py::test_approve_is_refused_headless`);
+- standard input and output are not a terminal: `approving needs a person at a
+  terminal; it is never done headless` (test:
+  `tests/test_v7_24_ship_report.py::test_approve_is_refused_headless`). That is
+  the whole check: any program that runs it in a terminal passes it;
 - the report has a blocking gate that did not pass (`the report has a blocking
-  failure`);
+  failure`; test:
+  `tests/test_v7_24_ship_report.py::test_approve_refuses_a_report_with_a_blocking_failure`);
 - the report is for another commit, or the working tree is dirty (tests:
   `tests/test_v7_24_ship_report.py::test_approve_refuses_a_stale_commit`,
   `tests/test_v7_24_ship_report.py::test_approve_refuses_a_dirty_tree`);
@@ -305,12 +335,16 @@ reason, when:
 - the reason is empty. Nothing is recorded then (test:
   `tests/test_trace_docs_claims.py::test_an_approval_with_no_reason_records_nothing`).
 
-With the operator's key on the machine, the approval is signed by that key.
-Without it, the approval is recorded as a note with `signature: unsigned`, and
-`ract ship verify --require-approval` does not accept a note (test:
+What makes an approval count is the operator key. When the operator key is set
+up on the machine, `ract ship approve` asks for its passphrase at the terminal
+and signs the approval with the unlocked key. When there is no key, or the
+passphrase is wrong or cannot be read, the approval is recorded as a note with
+`signature: unsigned`, and `ract ship verify --require-approval` does not
+accept a note (test:
 `tests/test_v7_24_ship_report.py::test_verify_exit_3_when_the_only_approval_is_unsigned`).
-The approval is written to `ship/<repository key>/approvals/` in the state
-folder and beside the report.
+Keep the operator key off CI machines: CI verifies with the public key and
+never needs the private one. The approval is written to
+`ship/<repository key>/approvals/` in the state folder and beside the report.
 
 ## `ract ship verify`
 
@@ -321,15 +355,16 @@ ract ship verify --require-approval
 It checks the newest report of the repository, or the one you name: that its
 digest holds, that its commit is HEAD (or the commit given with `--commit`),
 that the tree was clean when the checks ran, and that every blocking gate
-passed. With `--require-approval` it also checks that a signed approval of that
-digest exists and verifies against the operator's public key.
+passed. With `--require-approval` it also checks that an approval of that
+digest exists, signed with the operator key, and verifies against the
+operator's public key.
 
 ```text
 $ ract ship verify --require-approval
-ship verify: report 91d66f9840cf
+ship verify: report xxxxxxxxxxxx
 
 report digest: present
-commit: HEAD (17e3f3b69534)
+commit: HEAD (xxxxxxxxxxxx)
 approval: missing
 
 result: approval is missing (exit 3)
@@ -338,6 +373,8 @@ CI cannot approve. A person runs ship approve.
 
 - Exit 0: the report holds (and, when asked, the approval verifies).
 - Exit 1: the digest, the commit, the tree or a blocking gate fails the check.
+  At this version the line that names a blocking gate is printed whole, wider
+  than 60 columns.
 - Exit 2: there is no report yet, or the file is not a report (test:
   `tests/test_v7_24_ship_report.py::test_verify_exit_2_on_an_unreadable_report`).
 - Exit 3: with `--require-approval`, the approval is missing, is a note, or

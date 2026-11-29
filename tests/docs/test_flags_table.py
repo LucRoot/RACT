@@ -30,6 +30,7 @@ USER_DOCS = (
     "docs/cli_json_cheat_sheet.md",
     "docs/TRACE.md",
     "docs/SHIP.md",
+    "docs/ux/v07/J12_TRACE_INSPECT_AND_COMPARE.md",
 )
 
 # Each exception: the flag, and the reason it is not a flag of ract's parser.
@@ -47,6 +48,8 @@ ALLOWLIST = {
     "--contains": "executor internal named in docs/THREAT_MODEL.md (handoff: say it is internal)",
     "--soft": "executor internal named in docs/THREAT_MODEL.md (handoff: say it is internal)",
     "--force-overwrite": "designed, not built (docs/THREAT_MODEL.md says so)",
+    "--scenario": "option of the test server (python -m tests.fixtures.fake_model_server) in the J12 walk-through, not a ract flag",
+    "--write": "option of the capture driver (tests/docs/walkthrough_captures.py) in the J12 walk-through, not a ract flag",
     "--by": "the session command `/cost --by purpose|step|role` (V7-08), not a ract parser flag",
     "--code": "the session command `/rewind N --code`, not a ract parser flag",
     "--conversation": "the session command `/rewind N --conversation`, not a ract parser flag",

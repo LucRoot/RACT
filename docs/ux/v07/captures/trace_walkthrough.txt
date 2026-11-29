@@ -1,8 +1,10 @@
-# Captured: two runs, then inspect, compare and verify; fake server, no real model; 60 columns, piped.
+# Captured: two runs, then inspect, compare and verify; fake server, no real model; COLUMNS=60, piped.
 # Driver: python tests/docs/walkthrough_captures.py --write
-# Generic: the temporary folder is <tmp>; run ids are a... and b...;
-# the repository digest is c...; kept body names d... and e...; date 2026-11-28.
-# A temporary path the screen wrapped is joined on one line, then made generic.
+# Generic: the temporary folder is <tmp>, and a path of it the screen
+# wrapped is joined on one line first. Run ids are a... and b..., the
+# repository digest c..., kept body names d... and e...; commit hashes,
+# report, manifest, request and prefix digests are x...; token counts
+# and byte counts that vary by run are n.
 $ ract run "fix add" --yolo
  intent: fix add
 ▸ yolo mode: executing without approval
@@ -54,10 +56,10 @@ prompts/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/ddddddddddddddddddddddddddddddddddddddd
 prompts/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.json
 runs/
 runs/cccccccccccccccc/
-runs/cccccccccccccccc/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/
-runs/cccccccccccccccc/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/events.jsonl
 runs/cccccccccccccccc/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/
 runs/cccccccccccccccc/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/events.jsonl
+runs/cccccccccccccccc/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/
+runs/cccccccccccccccc/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/events.jsonl
 
 $ ract verify --run aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 ract verify
@@ -72,15 +74,15 @@ halt: not recorded (the run has no end event)
 
 steps
   1  completion  done
-     1 request, 716 in / 16 out tokens
+     1 request, n in / n out tokens
 
 requests by purpose
-  completion  2 requests  2,150 in / 68 out tokens
+  completion  2 requests  n in / n out tokens
 
 prompt prefix
-  1  run     completion  digest cd8e796e6236
+  1  run     completion  digest xxxxxxxxxxxx
      first for this model
-  2  step 1  completion  digest e2a93c92e236
+  2  step 1  completion  digest xxxxxxxxxxxx
      system and tools changed
   The digest covers only the system text and the tool
   schemas, not the context, the files or the task; each
@@ -101,15 +103,15 @@ halt: not recorded (the run has no end event)
 
 steps
   1  completion  done
-     1 request, 716 in / 16 out tokens
+     1 request, n in / n out tokens
 
 requests by purpose
-  completion  2 requests  2,150 in / 68 out tokens
+  completion  2 requests  n in / n out tokens
 
 prompt prefix
-  1  run     completion  digest cd8e796e6236
+  1  run     completion  digest xxxxxxxxxxxx
      first for this model
-  2  step 1  completion  digest e2a93c92e236
+  2  step 1  completion  digest xxxxxxxxxxxx
      system and tools changed
   The digest covers only the system text and the tool
   schemas, not the context, the files or the task; each
@@ -125,8 +127,8 @@ halt cause
 
 model view: run bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb, step 1,
   request 1 of 1 (completion)
-request digest: 646fc0236384 (first 12 characters)
-body: kept, 2,940 bytes
+request digest: xxxxxxxxxxxx (first 12 characters)
+body: kept, n bytes
 result: MODEL_VIEW_OK
 the body's digest matches the recorded digest.
 manifest: 2 message items; check against the kept body: pass
@@ -138,15 +140,15 @@ halt: not recorded (the run has no end event)
 
 steps
   1  completion  done
-     1 request, 277 in / 16 out tokens
+     1 request, n in / n out tokens
 
 requests by purpose
-  completion  2 requests  1,269 in / 68 out tokens
+  completion  2 requests  n in / n out tokens
 
 prompt prefix
-  1  run     completion  digest cd8e796e6236
+  1  run     completion  digest xxxxxxxxxxxx
      first for this model
-  2  step 1  completion  digest e2a93c92e236
+  2  step 1  completion  digest xxxxxxxxxxxx
      system and tools changed
   The digest covers only the system text and the tool
   schemas, not the context, the files or the task; each
@@ -162,7 +164,7 @@ halt cause
 
 model view: run aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, step 1,
   request 1 of 1 (completion)
-request digest: cd59d3e2c9da (first 12 characters)
+request digest: xxxxxxxxxxxx (first 12 characters)
 body: not kept (the run did not keep prompts)
 result: MODEL_VIEW_UNAVAILABLE
 this is not a failure: only the manifest is shown.
@@ -183,8 +185,8 @@ requests: completion
   aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: 2
   bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: 2
 tokens in
-  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: 1,269
-  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: 2,150
+  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: 1,267
+  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: 2,148
 tokens out
   aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: 68
   bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: 68
@@ -242,14 +244,17 @@ $ ract trace verify bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 
 # the runs folder after ract verify --run and ract trace verify
 cccccccccccccccc/
-cccccccccccccccc/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/
-cccccccccccccccc/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.verify.json
-cccccccccccccccc/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/events.jsonl
 cccccccccccccccc/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/
 cccccccccccccccc/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.verify.json
 cccccccccccccccc/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/events.jsonl
+cccccccccccccccc/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/
+cccccccccccccccc/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.verify.json
+cccccccccccccccc/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/events.jsonl
 
-# one byte of the kept body of step 1's request changed
+# the kept body of run b...'s step 1 request is the one without
+# the plan request's text; it holds this line:
+Task: Fix add() in src/calc.py so it adds
+# one byte of that body changed
 
 $ ract trace inspect bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb --model-view 1
 run bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: 1 step, 2 requests
@@ -257,15 +262,15 @@ halt: not recorded (the run has no end event)
 
 steps
   1  completion  done
-     1 request, 716 in / 16 out tokens
+     1 request, n in / n out tokens
 
 requests by purpose
-  completion  2 requests  2,150 in / 68 out tokens
+  completion  2 requests  n in / n out tokens
 
 prompt prefix
-  1  run     completion  digest cd8e796e6236
+  1  run     completion  digest xxxxxxxxxxxx
      first for this model
-  2  step 1  completion  digest e2a93c92e236
+  2  step 1  completion  digest xxxxxxxxxxxx
      system and tools changed
   The digest covers only the system text and the tool
   schemas, not the context, the files or the task; each
@@ -281,8 +286,8 @@ halt cause
 
 model view: run bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb, step 1,
   request 1 of 1 (completion)
-request digest: 646fc0236384 (first 12 characters)
-body: kept, 2,940 bytes
+request digest: xxxxxxxxxxxx (first 12 characters)
+body: kept, n bytes
 result: MODEL_VIEW_MISMATCH
 the stored body does not match the recorded digest. The body
 was changed or damaged. ract trace verify reports the run as
@@ -330,8 +335,8 @@ requests: completion
   aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: 2
   bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: 2
 tokens in
-  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: 1,269
-  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: 2,150
+  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: 1,267
+  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: 2,148
 tokens out
   aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: 68
   bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: 68
@@ -373,78 +378,14 @@ result: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb fails the checklist
 (exit 1)
 [exit 1]
 
+# only the trace_storage check of the output is kept
 $ ract doctor --json
-{
-  "passed": 9,
-  "total": 9,
-  "providers_contacted": false,
-  "step_branches": {
-    "count": 2,
-    "oldest_days": 0.0,
-    "pruned": []
-  },
-  "sandbox": {
-    "platform": "Windows",
-    "backend": "none",
-    "backend_binary_found": false,
-    "executes_commands": false,
-    "properties": {
-      "filesystem": "not enforced in this build",
-      "network": "not enforced in this build",
-      "process limits": "not enforced in this build",
-      "environment": "scrubbed by allowlist for hook commands; inherited from your shell for test, lint and step commands",
-      "tier-3 commands": "not confined on this platform (sandbox: best_effort)"
-    }
-  },
-  "checks": [
-    {
-      "check": "config_exists",
-      "passed": true,
-      "message": "Found ract.yaml."
-    },
-    {
-      "check": "config_parse",
-      "passed": true,
-      "message": "ract.yaml parses cleanly."
-    },
-    {
-      "check": "project_name",
-      "passed": true,
-      "message": "Project name is 'demo'."
-    },
-    {
-      "check": "manager_provider",
-      "passed": true,
-      "message": "Manager provider 'local' is configured."
-    },
-    {
-      "check": "providers",
-      "passed": true,
-      "message": "1 provider(s) configured."
-    },
-    {
-      "check": "prompt_file",
-      "passed": true,
-      "message": "Manager prompt found at prompts\\manager.txt."
-    },
-    {
-      "check": "skills",
-      "passed": true,
-      "message": "No skill configured; optional."
-    },
-    {
-      "check": "operator_key",
-      "passed": true,
-      "message": "Operator key: no operator key on this machine; `ract policy keygen` makes one."
-    },
-    {
-      "check": "trace_storage",
-      "passed": true,
-      "message": "Run traces: 2 runs, 0.0 MiB in <tmp>\\state\\ract\\runs; kept prompts: 1 run, 0.0 MiB in <tmp>\\state\\ract\\prompts. RACT never deletes them; remove old runs by hand."
-    }
-  ],
-  "providers": [],
-  "advice": []
-}
+[
+  {
+    "check": "trace_storage",
+    "passed": true,
+    "message": "Run traces: 2 runs, 0.0 MiB in <tmp>\\state\\ract\\runs; kept prompts: 1 run, 0.0 MiB in <tmp>\\state\\ract\\prompts. RACT never deletes them; remove old runs by hand."
+  }
+]
 [exit 0]
 

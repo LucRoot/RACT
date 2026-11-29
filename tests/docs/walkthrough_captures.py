@@ -6,16 +6,17 @@ a temporary user state folder, and writes what each command printed to
 ``docs/ux/v07/captures/``. Nothing here touches the operator's own state folder
 or reaches a host other than this machine.
 
-The captures are made at 60 columns, piped (so no colour), with ``NO_COLOR``
-unset. Machine paths and run ids are made generic: the temporary folder becomes
-``<tmp>``, the first run's id becomes 32 ``a`` characters, the second run's
-32 ``b`` characters, the repository digest 16 ``c`` characters and a kept
-body's file name 64 ``d`` or ``e`` characters. Every other byte is as printed.
+The captures are made with ``COLUMNS=60`` in the environment, piped (so no
+colour), with ``NO_COLOR`` unset. git's author and committer dates are pinned,
+so the commits are the same on every run. What still differs from run to run,
+or names this machine, is made generic (see :data:`GENERIC`); every other byte
+is as printed. ``tests/docs/test_walkthrough_captures_fresh.py`` makes them
+again into a temporary folder and compares.
 """
 
 from __future__ import annotations
 
-import datetime as _dt
+import json
 import os
 import re
 import subprocess
@@ -27,6 +28,38 @@ ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "docs" / "ux" / "v07" / "captures"
 COLUMNS = "60"
 _IDENTITY = ["-c", "user.name=demo", "-c", "user.email=demo@example.invalid"]
+_DATE = "2026-01-01T00:00:00+00:00"
+_GIT_DATES = {"GIT_AUTHOR_DATE": _DATE, "GIT_COMMITTER_DATE": _DATE}
+# The scenario the walk-through starts: the fix-add plan and the corrected file, twice.
+TWO_RUNS = "walkthrough_two_runs"
+
+# What is made generic, in the words of each capture's header.
+GENERIC = (
+    "# Generic: the temporary folder is <tmp>, and a path of it the screen",
+    "# wrapped is joined on one line first. Run ids are a... and b..., the",
+    "# repository digest c..., kept body names d... and e...; commit hashes,",
+    "# report, manifest, request and prefix digests are x...; token counts",
+    "# and byte counts that vary by run are n.",
+)
+
+
+def _x(match: re.Match[str]) -> str:
+    if len(set(match.group(2))) == 1:
+        # Already generic (a run id of all a or all b).
+        return match.group(0)
+    return match.group(1) + "x" * len(match.group(2)) + match.group(3)
+
+
+# (pattern, replacement): each keeps the line's width.
+_HEX_RULES = (
+    (r"(commit: )([0-9a-f]{12})( \(HEAD\))", _x),
+    (r"(commit: HEAD \()([0-9a-f]{12})(\))", _x),
+    (r"(report )([0-9a-f]{12})()", _x),
+    (r"(manifest hash: )([0-9a-f]{12})()", _x),
+    (r"(request digest: )([0-9a-f]{12})()", _x),
+    (r"(digest )([0-9a-f]{12})()", _x),
+    (r"^(  )([0-9a-f]{32})()$", _x),
+)
 
 
 class Session:
@@ -58,14 +91,21 @@ class Session:
         self.env["PYTHONPATH"] = str(ROOT / "src")
         self.env["COLUMNS"] = COLUMNS
         self.env["PYTHONIOENCODING"] = "utf-8"
-        self.ws = rb._workspace(tmp, "project", git=True, files=rb.CALC_FILES)
+        # A commit a run or a step makes is the same on every run too.
+        self.env.update(_GIT_DATES)
+        self.ws = rb._workspace(tmp, "project", git=False, files=rb.CALC_FILES)
+        self.git("init", "-q")
         rb._configure(self.ws, base_url, "fake-coder")
         self.git("add", "-A")
         self.git("commit", "-q", "-m", "start")
 
     def git(self, *args: str) -> None:
         subprocess.run(
-            ["git", *_IDENTITY, *args], cwd=self.ws, check=True, capture_output=True
+            ["git", *_IDENTITY, *args],
+            cwd=self.ws,
+            check=True,
+            capture_output=True,
+            env={**os.environ, **_GIT_DATES},
         )
 
     @property
@@ -76,7 +116,8 @@ class Session:
         folders = [p for p in (self.state / "runs").glob("*/*") if p.is_dir()]
         return [p.name for p in sorted(folders, key=lambda p: p.stat().st_ctime)]
 
-    def ract(self, *args: str, shown: str | None = None) -> int:
+    def ract(self, *args: str, keep=None) -> int:  # noqa: ANN001
+        """Run ``ract *args`` in the project; *keep* may cut stdout down first."""
         proc = subprocess.run(
             [sys.executable, "-m", "ract.cli", *args],
             cwd=self.ws,
@@ -88,8 +129,9 @@ class Session:
             timeout=300,
             stdin=subprocess.DEVNULL,
         )
-        self.lines.append(f"$ {shown or 'ract ' + ' '.join(_quote(a) for a in args)}")
-        self.lines.extend(proc.stdout.rstrip("\n").split("\n") if proc.stdout else [])
+        out = keep(proc.stdout) if keep is not None else proc.stdout
+        self.lines.append("$ ract " + " ".join(_quote(a) for a in args))
+        self.lines.extend(out.rstrip("\n").split("\n") if out else [])
         if proc.stderr.strip():
             self.lines.append("[stderr]")
             self.lines.extend(proc.stderr.rstrip("\n").split("\n"))
@@ -106,13 +148,15 @@ class Session:
                 for prefix in only
             ):
                 continue
-            self.lines.append(f"{rel}/" if path.is_dir() else rel)
+            # Marked, so text() sorts the listing after the names are made generic.
+            self.lines.append(_LISTED + (f"{rel}/" if path.is_dir() else rel))
         self.lines.append("")
 
     def text(self, names: dict[str, str]) -> str:
-        body = "\n".join(
-            _join_wrapped_path([line.rstrip() for line in self.lines], str(self.tmp))
+        lines = _join_wrapped_path(
+            [line.rstrip() for line in self.lines], str(self.tmp)
         )
+        body = "\n".join(lines)
         for real, generic in names.items():
             body = body.replace(real, generic)
         # Paths under the temporary folder, as either separator writes them.
@@ -122,7 +166,35 @@ class Session:
             self.tmp.as_posix(),
         ):
             body = body.replace(form, "<tmp>")
-        return body
+        return normalise(_sort_listings(body))
+
+
+_LISTED = "\x00"
+
+
+def _sort_listings(body: str) -> str:
+    """Each run of listing lines in name order, the marker removed."""
+    out: list[str] = []
+    run: list[str] = []
+    for line in body.split("\n"):
+        if line.startswith(_LISTED):
+            run.append(line[len(_LISTED) :])
+            continue
+        out.extend(sorted(run))
+        run = []
+        out.append(line)
+    out.extend(sorted(run))
+    return "\n".join(out)
+
+
+def normalise(text: str) -> str:
+    """The digests, hashes and counts that differ from run to run, made generic."""
+    for pattern, replace in _HEX_RULES:
+        text = re.sub(pattern, replace, text, flags=re.M)
+    # Token and byte counts move with the prompt's length (the temporary path).
+    text = re.sub(r"\b\d[\d,]* (in|out)\b", r"n \1", text)
+    text = re.sub(r"(body: kept, )[\d,]+( bytes)", r"\1n\2", text)
+    return text
 
 
 def _join_wrapped_path(lines: list[str], tmp: str) -> list[str]:
@@ -161,22 +233,43 @@ def _names(session: Session, runs: list[str]) -> dict[str, str]:
     for folder in (session.state / "runs").glob("*"):
         if folder.is_dir():
             names[folder.name] = "c" * 16
-    letters = iter("de")
-    for body in sorted((session.state / "prompts").glob("*/*.json")):
-        names[body.stem] = next(letters, "f") * 64
+    bodies = sorted((session.state / "prompts").glob("*/*.json"))
+    plan = [b for b in bodies if b"fix add" in b.read_bytes()]
+    for body in bodies:
+        names[body.stem] = ("d" if body in plan else "e") * 64
     return names
 
 
 def _header(what: str) -> list[str]:
-    today = _dt.date.today().isoformat()
     return [
-        f"# Captured: {what}; fake server, no real model; {COLUMNS} columns, piped.",
+        f"# Captured: {what}; fake server, no real model; COLUMNS={COLUMNS}, piped.",
         "# Driver: python tests/docs/walkthrough_captures.py --write",
-        "# Generic: the temporary folder is <tmp>; run ids are a... and b...;",
-        f"# the repository digest is c...; kept body names d... and e...; date {today}.",
-        "# A temporary path the screen wrapped is joined on one line, then made generic.",
+        *GENERIC,
         "",
     ]
+
+
+def _trace_storage_only(stdout: str) -> str:
+    """``ract doctor --json`` cut down to its trace_storage check."""
+    try:
+        checks = json.loads(stdout)["checks"]
+    except (ValueError, KeyError, TypeError):
+        return stdout
+    row = [c for c in checks if c.get("check") == "trace_storage"]
+    return json.dumps(row, indent=2) + "\n"
+
+
+def _task_line(body: Path) -> str:
+    """The ``Task:`` line of a kept request body, as the body holds it."""
+    record = json.loads(body.read_text(encoding="utf-8"))
+    request = json.loads(record["body"])
+    for message in request.get("messages", []):
+        content = message.get("content")
+        if isinstance(content, str):
+            for line in content.splitlines():
+                if line.startswith("Task: "):
+                    return line
+    raise SystemExit(f"no Task: line in {body.name}")
 
 
 def trace_walkthrough(tmp: Path) -> str:
@@ -208,16 +301,22 @@ def trace_walkthrough(tmp: Path) -> str:
         names = _names(s, [a, b])
         bodies = sorted((s.state / "prompts" / b).glob("*.json"))
         step_body = _step_request_body(b, bodies)
+        s.lines.append(
+            "# the kept body of run b...'s step 1 request is the one without"
+        )
+        s.lines.append("# the plan request's text; it holds this line:")
+        s.lines.append(_task_line(step_body))
         data = step_body.read_bytes()
         at = data.index(b"return a - b")
         step_body.write_bytes(data[:at] + b"R" + data[at + 1 :])
-        s.lines.append("# one byte of the kept body of step 1's request changed")
+        s.lines.append("# one byte of that body changed")
         s.lines.append("")
         s.ract("trace", "inspect", b, "--model-view", "1")
         s.ract("trace", "verify", b)
         s.ract("verify", "--run", b)
         s.ract("eval", "compare", a, b)
-        s.ract("doctor", "--json")
+        s.lines.append("# only the trace_storage check of the output is kept")
+        s.ract("doctor", "--json", keep=_trace_storage_only)
         return (
             "\n".join(_header("two runs, then inspect, compare and verify"))
             + s.text(names)
@@ -226,19 +325,16 @@ def trace_walkthrough(tmp: Path) -> str:
 
 
 def _step_request_body(run: str, bodies: list[Path]) -> Path:
-    """The kept body of step 1's request: the one that is not the plan request.
+    """The kept body of step 1's request: the one without the plan request's text.
 
-    The plan request names the task; the step's request carries the file.
+    The plan request carries the task as typed ("fix add"); the step's
+    request carries the step's own Task: line and the file.
     """
     for body in bodies:
         data = body.read_bytes()
         if b"fix add" not in data and b"return a - b" in data:
             return body
     raise SystemExit(f"no kept body of run {run} is step 1's request")
-
-
-# The scenario the walk-through starts: the fix-add plan and the corrected file, twice.
-TWO_RUNS = "walkthrough_two_runs"
 
 
 SHIP_MANIFEST = """gates:
@@ -288,15 +384,7 @@ def ship_walkthrough(tmp: Path) -> str:
         s.ract("ship", "check")
         s.ract("ship", "check", "--trust-project")
         s.ract("ship", "check", "--trust-project", "--allow-commands")
-        s.env["RACT_NO_NETWORK"] = "1"
-        s.ract(
-            "ship",
-            "check",
-            "--trust-project",
-            "--allow-commands",
-            shown="RACT_NO_NETWORK=1 ract ship check --trust-project --allow-commands",
-        )
-        del s.env["RACT_NO_NETWORK"]
+        s.ract("--no-network", "ship", "check", "--trust-project", "--allow-commands")
         # A secret-shaped line, put together here so no scanner reads it in this file.
         value = "sk-" + "abcdefghij" * 3 + "0123456789"
         (s.ws / "src" / "settings.py").write_text(
@@ -332,6 +420,8 @@ def ship_walkthrough(tmp: Path) -> str:
                 "",
             ]
         )
+        s.ract("--no-network", "ship", "check", "--trust-project", "--allow-commands")
+        s.ract("ship", "check", "--trust-project")
         user_config = s.tmp / "config" / "ract" / "config.yaml"
         user_config.parent.mkdir(parents=True, exist_ok=True)
         user_config.write_text("sandbox:\n  strict: true\n", encoding="utf-8")
@@ -344,15 +434,14 @@ def ship_walkthrough(tmp: Path) -> str:
         text = s.text({})
         if value in text:
             raise SystemExit("the secret-shaped value reached a capture")
-        return "\n".join(_header("the ship verbs on one project")) + text + "\n"
+        return "\n".join(_header("the ship commands on one project")) + text + "\n"
 
 
-def main(argv: list[str]) -> int:
-    if argv != ["--write"]:
-        print("usage: python tests/docs/walkthrough_captures.py --write")
-        return 2
+def write_captures(out: Path) -> list[Path]:
+    """Make both captures into *out*; the paths written."""
     sys.path.insert(0, str(ROOT))
-    OUT.mkdir(parents=True, exist_ok=True)
+    out.mkdir(parents=True, exist_ok=True)
+    written = []
     for name, build in (
         ("trace_walkthrough.txt", trace_walkthrough),
         ("ship_walkthrough.txt", ship_walkthrough),
@@ -360,8 +449,17 @@ def main(argv: list[str]) -> int:
         with tempfile.TemporaryDirectory(prefix="ract-walk-") as tmp:
             text = build(Path(tmp).resolve())
         text = re.sub(r"[ \t]+\n", "\n", text)
-        (OUT / name).write_text(text, encoding="utf-8", newline="\n")
-        print(f"wrote {OUT / name}")
+        (out / name).write_text(text, encoding="utf-8", newline="\n")
+        written.append(out / name)
+    return written
+
+
+def main(argv: list[str]) -> int:
+    if argv != ["--write"]:
+        print("usage: python tests/docs/walkthrough_captures.py --write")
+        return 2
+    for path in write_captures(OUT):
+        print(f"wrote {path}")
     return 0
 
 

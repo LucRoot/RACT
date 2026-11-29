@@ -22,21 +22,33 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `docs/ux/v07/J12_TRACE_INSPECT_AND_COMPARE.md` (a
   step-by-step walk-through of `ract trace inspect` and
   `ract eval compare` on two runs, with a body changed on
-  purpose). Their output samples are copied from captures
-  that `python tests/docs/walkthrough_captures.py --write`
-  makes against the test server, at 60 columns; a docs test
-  checks that each sample is in a capture and fits 60
-  columns, and that each "does not" names a test that
-  exists. New tests check that inspect, compare, replay,
-  diff, fork and doctor change no file in the state folder,
+  purpose). They state, as the code does at this version,
+  that `ract trace inspect` takes the current folder as the
+  repository, that `ract ship report --json --out` writes
+  no copy, and that the `coverage` and `mutation` gates run
+  their `ract.yaml` command once the manifest is trusted,
+  without `--allow-commands` and while the network is off.
+  Their output samples are copied from captures that
+  `python tests/docs/walkthrough_captures.py --write` makes
+  against the test server with `COLUMNS=60` and pinned git
+  dates, with digests and counts that vary by run made
+  generic; a slow test makes them again and compares. A
+  docs test checks that each sample is in a capture and
+  fits 60 columns, and that each sentence that says
+  something does not happen names a test that exists. New
+  tests check that inspect, compare, replay, diff, fork and
+  plain `ract doctor` change no file in the temporary tree,
   that `ract verify --run` and `ract trace verify` add only
   the `.verify.json` checkpoint, that none of them opens a
   socket, that an approval with an empty reason records
   nothing, and that a working-tree snapshot is kept in the
   state folder and copies no `.git`, `.ract` or
   secret-shaped file. `docs/TRACE.md` also says where the
-  snapshots `/rewind` reads are kept. The test server gains the `walkthrough_two_runs`
-  scenario.
+  snapshots `/rewind` reads are kept. The ship guard test
+  now reads the source from its own checkout, fails when
+  it scans no file, and also refuses a git `tag`, `merge`
+  or `publish`. Tests gain a `slow` marker, and the test
+  server gains the `walkthrough_two_runs` scenario.
 - `ract eval compare <run_a> <run_b>` prints two runs side
   by side: tool calls, requests by purpose, tokens in and
   out, gate denials, halt cause, step verdicts,

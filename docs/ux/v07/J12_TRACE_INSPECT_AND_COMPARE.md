@@ -2,15 +2,16 @@
 
 This is the protocol for walking through `ract trace inspect` and
 `ract eval compare` on two real runs. A person can follow it in about ten
-minutes from a checkout of the repository. It uses the scripted test server, so
-the runs are the same each time and no model is called.
+minutes from a checkout of the repository. It uses the scripted test server in
+place of a model, so the runs give the same replies each time.
 
 Every output block below is copied from
 [the capture of this protocol](captures/trace_walkthrough.txt), written by
-`python tests/docs/walkthrough_captures.py --write` at 60 columns. Run ids are
-shown as `aaaa...` (the first run) and `bbbb...` (the second); yours are 32
+`python tests/docs/walkthrough_captures.py --write` with `COLUMNS=60`. Run ids
+are shown as `aaaa...` (the first run) and `bbbb...` (the second); yours are 32
 hexadecimal characters. Digests differ on every run, because each project's
-digests are made under its own random key. Where each file lives is in
+digests are made under its own random key, so the capture shows them as
+`xxxx...`, and token and byte counts as `n`. Where each file lives is in
 [the trace guide](../../TRACE.md).
 
 ## Before you start
@@ -71,15 +72,16 @@ halt: not recorded (the run has no end event)
 
 steps
   1  completion  done
-     1 request, 716 in / 16 out tokens
+     1 request, n in / n out tokens
 
 requests by purpose
-  completion  2 requests  2,150 in / 68 out tokens
+  completion  2 requests  n in / n out tokens
 ```
 
 Check: the run has two requests, the plan request (shown as `run` under
 `prompt prefix`) and step 1's request. A single `ract run` writes no end event
-in this version, so the halt cause reads not recorded.
+in this version, so the halt cause reads not recorded (test:
+`tests/test_trace_docs_claims.py::test_a_single_run_writes_no_end_event_at_this_version`).
 
 ## Step 6: what the model was sent for step 1
 
@@ -90,7 +92,7 @@ ract trace inspect <run_b> --model-view 1
 The timeline is printed again, then:
 
 ```text
-body: kept, 2,940 bytes
+body: kept, n bytes
 result: MODEL_VIEW_OK
 the body's digest matches the recorded digest.
 manifest: 2 message items; check against the kept body: pass
@@ -100,7 +102,8 @@ It exits 0.
 
 ## Step 7: the same view for the first run
 
-The first run kept no body:
+The first run kept no body (test:
+`tests/test_trace_docs_claims.py::test_a_run_without_keep_prompts_keeps_no_body`):
 
 ```bash
 ract trace inspect <run_a> --model-view 1
@@ -139,9 +142,18 @@ digests check is unavailable. An unavailable line is never printed as `pass`
 
 ## Step 9: make the second run fail, on purpose
 
-In the temporary state folder only, open `prompts/<run_b>/`. Of its two files,
-the one that holds the text of `src/calc.py` and not the task is step 1's
-request. Change one letter inside its `body` text and save it.
+In the temporary state folder only, open `prompts/<run_b>/`. It holds two
+files, one per request. The plan request's file holds the task as you typed it
+(`fix add`); step 1's file is the other one, the one where `fix add` is absent.
+It holds the step's own task line (test:
+`tests/test_trace_docs_claims.py::test_the_kept_body_is_the_whole_request_with_the_projects_file`):
+
+```text
+Task: Fix add() in src/calc.py so it adds
+```
+
+Change one letter inside its `body` text (the capture changed the `r` of
+`return a - b`) and save it.
 
 ## Step 10: see the failure in each command
 
@@ -190,8 +202,10 @@ RACT keeps every trace until you remove it (test:
   not kept, and `MODEL_VIEW_MISMATCH` (exit 1) for a body that was changed.
 - The comparison gives one checklist line per run and a result line: exit 0
   while both pass, and exit 1 naming the run after the change.
-- Every line fits the terminal: the screens are drawn at the terminal's width,
-  held between 40 and 80 columns (tests:
+- Every line of `ract trace inspect` and `ract eval compare` fits the
+  terminal: these two screens are drawn at the terminal's width, held between
+  40 and 80 columns. At this version `ract trace verify` and `ract verify --run`
+  can print a line wider than that (tests:
   `tests/test_v7_12_trace_inspect.py::test_any_terminal_width_is_drawn_inside_40_to_80`,
   `tests/test_v7_15_eval_compare.py::test_any_terminal_width_is_drawn_inside_40_to_80`).
 - With `NO_COLOR` set, or in a pipe, the output is plain text (tests:

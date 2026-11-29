@@ -89,6 +89,17 @@ def _main(*args: str) -> int:
         return int(exc.code or 0)
 
 
+def _step_hex(r: Runs) -> str:
+    """A step id the second run's trace really holds (the inspect screen shows none)."""
+    from ract.trace.writer import EventReader
+
+    [trace] = list((r.state / "runs").glob(f"*/{r.b}/events.jsonl"))
+    for event in EventReader.read_all_events(trace):
+        if event.kind == "step.started" and event.step_id:
+            return bytes(event.step_id).hex()
+    raise AssertionError("the run has no step.started event")
+
+
 def _read_verbs(r: Runs) -> list[tuple[str, ...]]:
     return [
         ("trace", "inspect", r.b),
@@ -98,7 +109,15 @@ def _read_verbs(r: Runs) -> list[tuple[str, ...]]:
         ("eval", "compare", r.a, r.b, "--json"),
         ("trace", "replay", r.b),
         ("trace", "diff", r.a, r.b),
-        ("trace", "fork", r.b, "--at", "step:00", "--with", "another task"),
+        (
+            "trace",
+            "fork",
+            r.b,
+            "--at",
+            f"step:{_step_hex(r)}",
+            "--with",
+            "another task",
+        ),
         ("doctor",),
         ("doctor", "--json"),
     ]
@@ -130,20 +149,26 @@ def test_the_item_key_is_kept_in_the_state_folder_beside_the_runs(runs: Runs) ->
 def test_inspect_compare_and_doctor_change_no_file_in_the_state_folder(
     in_state: Runs,
 ) -> None:
-    before = _snapshot(in_state.state)
+    # The whole temporary tree: the state, the user configuration, the home
+    # folder and the project with its .git folder (refs, index, objects).
+    whole = in_state.session.tmp
+    before = _snapshot(whole)
+    assert any(name.startswith("project/.git/refs/") for name in before)
     for args in _read_verbs(in_state):
-        # fork names a step the run does not have, so it reads the trace and stops (2).
-        assert _main(*args) in ((2,) if args[1:2] == ("fork",) else (0, 1)), args
-    assert _snapshot(in_state.state) == before
+        assert _main(*args) in (0, 1), args
+    after = _snapshot(whole)
+    assert sorted(set(after) ^ set(before)) == []
+    assert [name for name in before if after[name] != before[name]] == []
 
 
 def test_verify_adds_only_the_verify_checkpoint_beside_the_trace(
     in_state: Runs,
 ) -> None:
-    before = _snapshot(in_state.state)
+    whole = in_state.session.tmp
+    before = _snapshot(whole)
     assert _main("verify", "--run", in_state.a) == 0
     assert _main("trace", "verify", in_state.b) == 0
-    after = _snapshot(in_state.state)
+    after = _snapshot(whole)
     added = set(after) - set(before)
     changed = {k for k in before if k in after and after[k] != before[k]}
     assert set(before) <= set(after)
@@ -169,10 +194,80 @@ def test_the_read_verbs_open_no_socket(
     monkeypatch.setattr(socket.socket, "connect_ex", refuse)
     monkeypatch.setattr(socket, "create_connection", lambda *a, **k: refuse(None, a))
     sent = len(in_state.server.requests)
-    for args in [*_read_verbs(in_state), ("verify", "--run", in_state.b)]:
+    for args in [
+        *_read_verbs(in_state),
+        ("verify", "--run", in_state.b),
+        ("trace", "verify", in_state.b),
+        ("trace", "verify", in_state.b, "--cold"),
+    ]:
         _main(*args)
     assert opened == []
     assert len(in_state.server.requests) == sent
+
+
+def test_a_single_run_writes_no_end_event_at_this_version(runs: Runs) -> None:
+    from ract.trace.writer import EventReader
+
+    for run in (runs.a, runs.b):
+        [trace] = list((runs.state / "runs").glob(f"*/{run}/events.jsonl"))
+        kinds = {str(e.kind) for e in EventReader.read_all_events(trace)}
+        assert not kinds & {"run.completed", "run.aborted"}, kinds
+
+
+def test_verify_run_with_no_trace_and_no_range_exits_2(
+    in_state: Runs, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert _main("verify", "--run", "f" * 32) == 2
+    assert "trace: none recorded for this run" in capsys.readouterr().out
+
+
+def test_trace_inspect_reads_the_current_folder_as_the_repository(
+    in_state: Runs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """At this version inspect takes the current folder as the repository.
+
+    The other trace verbs look up to the nearest ract.yaml; inspect does not,
+    so from a subfolder of the project it finds no trace in the state folder.
+    """
+    assert _main("trace", "inspect", in_state.b) == 0
+    monkeypatch.chdir(in_state.session.ws / "src")
+    assert _main("trace", "inspect", in_state.b) == 2
+    assert _main("trace", "replay", in_state.b) == 0
+
+
+def test_the_kept_body_is_the_whole_request_with_the_projects_file(
+    runs: Runs,
+) -> None:
+    import json
+
+    texts = []
+    for body in (runs.state / "prompts" / runs.b).glob("*.json"):
+        record = json.loads(body.read_text(encoding="utf-8"))
+        texts.append(record["body"])
+    joined = "\n".join(texts)
+    assert "fix add" in joined
+    assert "return a - b" in joined
+    # The plan request names the task as typed; step 1's request is the other
+    # body, where that text is absent and the step's Task: line is present.
+    [step] = [text for text in texts if "fix add" not in text]
+    assert "Task: Fix add() in src/calc.py so it adds" in step
+
+
+def test_a_sidecar_whose_key_is_not_on_this_machine_fails_the_provenance_gate(
+    in_state: Runs, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ract.ship_gates import provenance
+
+    ws = in_state.session.ws
+    assert (ws / "src" / ".calc.py.rootknot.json").is_file()
+    assert provenance(ws).word == "pass"
+    elsewhere = tmp_path / "another-machine"
+    elsewhere.mkdir()
+    for key in ("LOCALAPPDATA", "XDG_STATE_HOME"):
+        monkeypatch.setenv(key, str(elsewhere))
+    outcome = provenance(ws)
+    assert outcome.word == "fail", outcome
+    assert outcome.word != "warn"
 
 
 def test_the_model_view_counts_only_numbered_steps(in_state: Runs) -> None:
@@ -260,6 +355,70 @@ def test_a_snapshot_lives_in_the_state_folder_and_copies_no_git_ract_or_secret_f
     for data in marks.values():
         assert data not in stored
     assert not any(".git" in p.parts for p in store.rglob("*"))
+
+
+def _ship_project(tmp_path: Path, manifest: str, config: str = "") -> Path:
+    root = tmp_path / "proj"
+    root.mkdir()
+    (root / "ract.yaml").write_text("project:\n  name: t\n" + config, encoding="utf-8")
+    (root / "ract.ship.yaml").write_text(manifest, encoding="utf-8", newline="\n")
+    identity = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+    for args in (["init", "-q"], ["add", "-A"], [*identity, "commit", "-qm", "first"]):
+        subprocess.run(["git", *args], cwd=root, check=True, capture_output=True)
+    return root
+
+
+_COVERAGE_MANIFEST = (
+    "gates:\n  - id: coverage\n    phase: test\n    kind: builtin\n    blocking: true\n"
+)
+_COVERAGE_CONFIG = (
+    "coverage_gate:\n  enabled: true\n"
+    "  command: [\"python\", \"-c\", \"open('ran.txt', 'w').write('x')\"]\n"
+)
+
+
+def test_the_coverage_gate_runs_its_command_without_allow_commands_and_offline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """At this version: --allow-commands and the network switch leave it running.
+
+    Only sandbox.strict stops it (tests/test_v7_r08_sandbox_strict.py).
+    """
+    from ract.ship_check import run_check
+    from ract.ship_gates import GATES
+    from ract.ship_manifest import load_manifest
+
+    root = _ship_project(tmp_path, _COVERAGE_MANIFEST, _COVERAGE_CONFIG)
+    monkeypatch.setenv("RACT_NO_NETWORK", "1")
+    manifest = load_manifest(root, frozenset(GATES))
+    result = run_check(root, manifest, allow_commands=False)
+    assert [r.word for r in result.results] == ["pass"]
+    assert (root / "ran.txt").is_file()
+
+
+def test_ship_report_json_with_out_writes_no_copy_at_this_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import io
+
+    from ract.ship_cli import ship_command
+
+    root = _ship_project(
+        tmp_path,
+        "gates:\n  - id: hidden-text\n    phase: static\n    kind: builtin\n"
+        "    blocking: true\n",
+    )
+    monkeypatch.chdir(root)
+    copy = tmp_path / "copy.json"
+    code = ship_command(
+        ["report", "--trust-project", "--json", "--out", str(copy)], out=io.StringIO()
+    )
+    assert code == 0
+    assert not copy.exists()
+    code = ship_command(
+        ["report", "--trust-project", "--out", str(copy)], out=io.StringIO()
+    )
+    assert code == 0 and copy.is_file()
 
 
 def test_the_ship_capture_never_holds_the_planted_value() -> None:

@@ -24,6 +24,7 @@ DOC_FILES = (
     "docs/SESSION_GUIDE.md",
     "docs/TRACE.md",
     "docs/SHIP.md",
+    "docs/ux/v07/J12_TRACE_INSPECT_AND_COMPARE.md",
 )
 FENCE_TAGS = {"bash", "sh", "console", "powershell"}
 # Commands the scratch-project run may execute: an allowlist, not a denylist.

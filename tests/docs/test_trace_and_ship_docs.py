@@ -24,7 +24,9 @@ DOCS = (
 )
 CAPTURES = ROOT / "docs" / "ux" / "v07" / "captures"
 FENCE = re.compile(r"^```([^\n]*)\n(.*?)^```", re.S | re.M)
-NEGATIVE = re.compile(r"\b(does not|do not|never|nothing|cannot)\b", re.I)
+NEGATIVE = re.compile(
+    r"\b(does not|do not|never|nothing|cannot|without|no [a-z][\w-]*)\b", re.I
+)
 TEST_REF = re.compile(r"`(tests/[\w/]+\.py)::(test_\w+)`")
 MACHINE = re.compile(r"[A-Za-z]:\\Users|/home/\w|AppData\\|/Users/\w")
 WIDTH = 60
@@ -149,5 +151,13 @@ def test_the_trace_and_ship_guides_are_scanned_for_commands() -> None:
     from tests.docs.doc_commands import DOC_FILES
     from tests.docs.test_flags_table import USER_DOCS
 
-    for name in ("docs/TRACE.md", "docs/SHIP.md"):
+    for name in (
+        "docs/TRACE.md",
+        "docs/SHIP.md",
+        "docs/ux/v07/J12_TRACE_INSPECT_AND_COMPARE.md",
+    ):
         assert name in DOC_FILES and name in USER_DOCS, name
+    # Every ract command line of the ship guide is scanned: none hides behind
+    # an environment assignment at the start of the line.
+    ship = _text(ROOT / "docs" / "SHIP.md")
+    assert not re.search(r"(?m)^[A-Z_]+=\S+ ract ", ship)
