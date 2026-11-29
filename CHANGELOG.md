@@ -36,7 +36,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   Only the value True allows, the default of the ship
   functions is no, and outside a check, or in a thread the
   check did not start, nothing starts. Built-in adapters are
-  unchanged.
+  unchanged. `ract doctor --adapters --allow-commands` follows
+  the same rule for a repository adapter's version probe: it
+  starts the tool only for exactly True and never while the
+  network is off, and the row says so.
 
 ### Added
 

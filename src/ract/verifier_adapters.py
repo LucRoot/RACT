@@ -1440,6 +1440,8 @@ def doctor_rows(
     the repository chose); otherwise its row says it was not probed.
     *adapters* is the set trust was decided on; without it the definitions are read here.
     """
+    from ract.egress_ledger import network_off
+
     root = Path(root)
     if adapters is None:
         adapters = load_adapters(root)
@@ -1447,8 +1449,17 @@ def doctor_rows(
     entries: list[tuple[Adapter | None, str, bool, str | None, bool]] = [
         (a, a.origin, True, None, False) for a in adapters.builtin.values()
     ]
+    # A repository's tool starts as its gate would: trusted, with exactly
+    # --allow-commands, and never while the network is off.
+    off_because = network_off()
     entries.extend(
-        (d.adapter, d.path, trusted and allow_commands, d.refusal, True)
+        (
+            d.adapter,
+            d.path,
+            trusted and allow_commands is True and not off_because,
+            d.refusal,
+            True,
+        )
         for d in adapters.repository
     )
     for adapter, origin, may_probe, refusal, from_repository in entries:
@@ -1473,6 +1484,11 @@ def doctor_rows(
             version = probe_version(adapter, prefix, root)
         elif from_repository and not trusted:
             note = "the repository is not trusted, so the tool was not started"
+        elif from_repository and off_because and allow_commands is True:
+            note = (
+                f"not probed: the network is off ({off_because}), so a repository "
+                "adapter's tool is not started"
+            )
         elif from_repository:
             note = NOT_PROBED
         rows.append(
