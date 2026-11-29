@@ -525,6 +525,9 @@ class Harness:
         self.executor.context_window = _loop_context_window(
             self.config, self.project_dir
         )
+        self.executor.context_windows = _loop_context_windows(
+            self.config, self.project_dir
+        )
         # B-137: with the step agent loop on, a model that answers in prose twice
         # gets the request as one step through the loop.
         self.manager.agent_steps = self.executor.step_tools is not None
@@ -1553,25 +1556,44 @@ def _git_init_declined(why: str) -> Rooted[Any]:
     )
 
 
-def _loop_context_window(config: dict[str, Any], project: Path | None) -> int | None:
-    """V7-R17: the manager provider's window, as ``session.started`` reports it (B-084).
-
-    The probe's measured window, else the ``context_window`` the provider's
-    entry declares, else None, and then the agent loops neither mask nor
-    compact. A window that cannot be read is None, with the reason on stderr.
-    """
-    if project is None:
-        return None
+def _slot_window(project: Path, entry: Any) -> int | None:
+    """One provider slot's window (``ract.context_window``); None when unknown."""
     from ract.context_window import context_limit
 
-    name, _error = resolve_manager_provider(config)
-    providers = config.get("providers")
-    entry = providers.get(name) if isinstance(providers, dict) and name else None
     try:
         return context_limit(project, entry if isinstance(entry, dict) else None)
     except Exception as exc:  # noqa: BLE001 -- fallback: no window, no compaction
         print(f"[harness] the model's window was not read: {exc}", flush=True)
         return None
+
+
+def _loop_context_window(config: dict[str, Any], project: Path | None) -> int | None:
+    """V7-R17: the planning provider's window, as ``session.started`` reports it (B-084).
+
+    The probe's measured window, else the ``context_window`` the provider's
+    entry declares, else None. A step uses its own provider slot's window
+    (``_loop_context_windows``) and this one only for an adapter of no
+    known slot. A window that cannot be read is None, with the reason
+    printed.
+    """
+    if project is None:
+        return None
+    name, _error = resolve_manager_provider(config)
+    providers = config.get("providers")
+    entry = providers.get(name) if isinstance(providers, dict) and name else None
+    return _slot_window(project, entry)
+
+
+def _loop_context_windows(
+    config: dict[str, Any], project: Path | None
+) -> dict[str, int | None]:
+    """V7-R17: each provider slot's window, by slot name; empty without a project."""
+    providers = config.get("providers")
+    if project is None or not isinstance(providers, dict):
+        return {}
+    return {
+        str(name): _slot_window(project, entry) for name, entry in providers.items()
+    }
 
 
 def _step_tools_budgets(config: dict[str, Any]) -> Any:

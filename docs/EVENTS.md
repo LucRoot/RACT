@@ -1500,11 +1500,13 @@ conversation by a placeholder. This happens only when a known window is set
 the threshold: the edit budget's `input_target / input_max` share of the
 window (two thirds with the shipped defaults). An output is stale when it is
 not in one of the last two tool-result replies, and it is masked only when its
-block is over 1 KiB. The output is kept whole in the run's offload store
+block is over 1 KiB and its call succeeded with data (never a refusal, a
+denial or RACT's own message). The output is kept whole in the run's offload store
 (`offload/` beside the trace, in the user state folder) and read again by its
 handle with `read_masked`. Fields: `tool_id` (string, the call's id, such as
 `t3`), `tool` (string, at most 64 characters), `action` (string, at most 200
-characters: the call as the person was shown it), `handle` (string,
+characters: the call as the person was shown it, masked like other
+recorded text), `handle` (string,
 `artifact:<loop id>/<message>/<call id>`), `output_digest` (hex, keyed),
 `output_digest_alg` (`hmac-sha256/v1`), `key_id` (string, the item key's
 id), `output_bytes` (int), `input_tokens` (int, as reported), `window`
@@ -1517,15 +1519,22 @@ event.
 Added in schema_version 12 (V7-R17). Emitted by
 `src/ract/context_keeper.py` for each compaction an agent loop tried: when
 the report after a masking is still at the threshold (or nothing was left to
-mask). A model writes a summary in four sections (`goal`, `decisions`,
-`open_problems`, `next_step`); it is model output, schema-checked and kept
-inside a data region closed by a line with a fresh nonce. The conversation
-after the task is replaced by RACT's own copies of the task and the approved
-plan, the files the step touched (kept by RACT from the tool calls), the
-to-do calls and the handles of the masked outputs, then the summary; the
-system message is RACT's copy, the same bytes. A `pre-compact` hook may veto
-it; a hook that fails, prints anything but an allow, or asks, vetoes it, and
-a veto or a refused summary leaves the conversation unchanged. Fields:
+mask), at most once per crossing of the threshold, never while a request of
+RACT's own waits for its answer, and never after two vetoed or refused
+attempts in one loop. A model writes a summary in four sections (`goal`,
+`decisions`, `open_problems`, `next_step`); it is model output,
+schema-checked and kept inside a data region whose start and end lines
+carry a fresh nonce announced before it, every line inside behind `| `.
+The conversation between the task and the model's last reply is replaced by
+RACT's own copies of the task and the approved plan, the files the step
+touched (kept by RACT from the tool calls), the actions denied in the step,
+then the region with the summary, the to-do calls and the handles of the
+masked outputs; the model's last reply and its tool results follow as they
+were; the system message is RACT's copy, the same bytes. The summary
+request's `model.request` has the purpose `compaction`. A `pre-compact` hook
+may veto it; a hook that fails, prints anything but an allow, or asks,
+vetoes it, and a veto or a refused summary leaves the conversation
+unchanged. Fields:
 `outcome` (`compacted`, `vetoed` or `refused`), `reason` (string, at most 300
 characters, written by RACT and masked; empty when compacted),
 `original_digest` (hex, keyed: the replaced messages as sorted ASCII JSON),
@@ -1547,7 +1556,7 @@ A hook's own words are never recorded.
   "summary_digest": "41ad...", "summary_digest_alg": "hmac-sha256/v1",
   "summary_bytes": 612, "summary_untrusted": true, "key_id": "a1b2c3d4e5f60718",
   "input_tokens": 21950, "window": 32768, "threshold": 21845,
-  "messages_before": 23, "messages_after": 2, "files_indexed": 4,
+  "messages_before": 23, "messages_after": 4, "files_indexed": 4,
   "masked_outputs": 7, "prefix_changed": false, "hooks": []
 }
 ```

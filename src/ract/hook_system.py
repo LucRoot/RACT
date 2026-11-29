@@ -41,9 +41,11 @@ _EVENT_NAME = re.compile(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){0,7}")
 DECISIONS = ("allow", "deny", "ask")
 # The hook phases. ``pre`` and ``post`` run around each step; ``before-request``
 # and ``after-request`` run around each model request (V7-R22); ``notify`` runs
-# when the event its ``on`` key names happens. A hook with ``can_block`` is a
-# policy hook only in a blocking phase; elsewhere it observes. A notify hook
-# is always an observer: one that asks to block is refused.
+# when the event its ``on`` key names happens; ``pre-compact`` runs before an
+# agent loop's conversation is compacted (V7-R17). A hook with ``can_block``
+# is a policy hook only in a blocking phase (pre, before-request,
+# pre-compact); elsewhere it observes. A notify hook is always an observer:
+# one that asks to block is refused.
 BEFORE_REQUEST = "before-request"
 AFTER_REQUEST = "after-request"
 NOTIFY = "notify"
@@ -55,7 +57,7 @@ PHASES = ("pre", "post", BEFORE_REQUEST, AFTER_REQUEST, NOTIFY, PRE_COMPACT)
 BLOCKING_PHASES = frozenset({"pre", BEFORE_REQUEST, PRE_COMPACT})
 MODEL_PHASES = frozenset({BEFORE_REQUEST, AFTER_REQUEST})
 # The phases whose observer hooks are stopped after the observer timeout.
-OBSERVER_PHASES = MODEL_PHASES | {NOTIFY}
+OBSERVER_PHASES = MODEL_PHASES | {NOTIFY, PRE_COMPACT}
 
 
 class HookFileRefused(ValueError):
@@ -736,7 +738,7 @@ class HookManager:
         Each result has the exit code and the kept output (capped and redacted). A
         refused hook file is a result with ``returncode`` -2 and the reason, and is
         not run, and so is a hook that declares no permissions. A policy
-        hook (``can_block``, pre or before-request phase only) also has its
+        hook (``can_block``, pre, before-request or pre-compact phase only) also has its
         ``decision`` and ``reason``; anything but a clean answer is ``deny``,
         and then ``failure`` says what went wrong (V7-R02).
 

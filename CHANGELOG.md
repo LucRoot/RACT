@@ -53,15 +53,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   a handle, which `read_masked` reads again (a handle this
   loop issued, never a path, bounded and scanned). If the next
   report is still there, a model's summary in four checked
-  sections replaces the conversation after the task, inside a
-  nonce-closed data region, after RACT's own copies of the
-  system message, the task, the plan and an index of the files
-  the tool calls touched. A new `pre-compact` hook phase can
-  veto it; a failing hook vetoes. New events `context.masked`
-  and `context.compacted` carry keyed digests (the output, the
-  replaced conversation and the summary), never the text, and
-  `ract trace inspect` notes each one with whether the system
-  text and tools changed.
+  sections replaces the conversation between the task and the
+  last reply, inside a data region fenced by a nonce on both
+  lines with every line behind `| `, after RACT's own copies of
+  the system message, the task, the plan, an index of the files
+  the tool calls touched and the denied actions; the last reply
+  and its tool results are kept as they were. It is tried once
+  per crossing, never while RACT's own request waits, and a
+  loop still full after it stops. A new `pre-compact` hook
+  phase can veto it; a failing hook vetoes. New events
+  `context.masked` and `context.compacted` carry keyed digests
+  (the output, the replaced conversation and the summary),
+  never the text; the summary request is recorded with the
+  purpose `compaction`, and `ract trace inspect` notes each
+  event with whether the system text and tools changed and
+  leaves the summary request out of its prefix comparison.
 
 - Three documents written from real runs: `docs/TRACE.md`
   (where a run's trace, kept bodies and replies, verify

@@ -28,7 +28,9 @@ just before it (a digest left waiting is dropped at a step or run event), and
 whether it is the same as the last request's to the same provider and model:
 ``first_for_this_model``, ``system_and_tools_unchanged``,
 ``system_and_tools_changed``, or ``not_recorded`` for a request with no
-digest (a log written before the field). The digest covers only the system
+digest (a log written before the field), or ``summary_request`` for a
+request recorded with the purpose ``compaction`` (V7-R17), which is left out
+of the comparison. The digest covers only the system
 text and the tool schemas, so the words name that, never the whole prompt;
 and never "cached": the trace holds no provider cache counts, so it cannot
 see a cache hit.
@@ -159,12 +161,14 @@ PREFIX_STATES = (
     "system_and_tools_unchanged",
     "system_and_tools_changed",
     "not_recorded",
+    "summary_request",
 )
 _PREFIX_WORDS = {
     "first_for_this_model": "first for this model",
     "system_and_tools_unchanged": "system and tools unchanged",
     "system_and_tools_changed": "system and tools changed",
     "not_recorded": "not recorded",
+    "summary_request": "summary request, not compared",
 }
 _PREFIX_NOTE = (
     "The digest covers only the system text and the tool schemas, not the "
@@ -362,7 +366,12 @@ def view_from_events(events: list[Any], run_id: str = "") -> RunView:
             pending_prefix = ""
             pending_prefix_alg = ""
             pending_items = []
-            if row.prefix_digest:
+            if row.purpose == "compaction":
+                # V7-R17: the summary request has its own system text; it is
+                # left out of the comparison, so the loop's next request is
+                # compared with the loop's last one.
+                row.prefix = "summary_request"
+            elif row.prefix_digest:
                 key = (row.provider, row.model)
                 before = last_prefix.get(key)
                 if before is None:

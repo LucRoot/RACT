@@ -680,13 +680,15 @@ def answer_with_tools(
     max_tokens: int | None = None,
     system: str | None = None,
     context_window: int | None = None,
+    summary_complete: Complete | None = None,
 ) -> Rooted[str]:
     """Answer *question*, letting the model read the project at *root*.
 
     *system* replaces the question-answering system prompt for another role
     (the REVIEWER, B-061b); the tools, the gate and the budgets are the same.
     With *context_window* (the model's window, when known) stale outputs are
-    masked and the conversation compacted near it (V7-R17).
+    masked and the conversation compacted near it (V7-R17); the summary
+    request goes through *summary_complete* when given.
     """
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": system or _system_prompt()},
@@ -700,6 +702,7 @@ def answer_with_tools(
         budgets=budgets or LoopBudgets(),
         max_tokens=max_tokens,
         context_window=context_window,
+        summary_complete=summary_complete,
     )
 
 
@@ -734,6 +737,7 @@ def work_with_tools(
     profile: str = STANDARD,
     context_window: int | None = None,
     plan_text: str | None = None,
+    summary_complete: Complete | None = None,
 ) -> Rooted[StepWork]:
     """Carry out *instruction* in *root* (the step's worktree) with every tool (D5).
 
@@ -741,7 +745,8 @@ def work_with_tools(
     still sees what was written before it. On success the value is *work*
     with the model's summary. With *context_window* stale outputs are masked
     and the conversation compacted near it (V7-R17); *plan_text* is RACT's
-    copy of the approved plan, re-injected after a compaction.
+    copy of the approved plan, re-injected after a compaction, and the
+    summary request goes through *summary_complete* when given.
     """
     work = work if work is not None else StepWork()
     tools = work_tools(profile)
@@ -761,6 +766,7 @@ def work_with_tools(
         facts_out=work.todo_facts,
         context_window=context_window,
         plan_text=plan_text,
+        summary_complete=summary_complete,
     )
     if not done.is_ok():
         return Rooted(
@@ -813,6 +819,17 @@ def _note_written(changes: list[dict[str, Any]]) -> None:
                 context.model_written.add(str(path))
 
 
+def _ract_request_waits(messages: list[dict[str, Any]]) -> bool:
+    """V7-R17: True when the last message is a request of RACT's own awaiting its answer."""
+    last = messages[-1] if messages else {}
+    text = last.get("content") if last.get("role") == "user" else None
+    if not isinstance(text, str):
+        return False
+    return text == PLAIN_WORDS_REQUEST or text.endswith(
+        (SUMMARY_REQUEST, REFORMAT_REQUEST)
+    )
+
+
 def _drive(
     complete: Complete,
     messages: list[dict[str, Any]],
@@ -826,11 +843,14 @@ def _drive(
     facts_out: list[dict[str, Any]] | None = None,
     context_window: int | None = None,
     plan_text: str | None = None,
+    summary_complete: Complete | None = None,
 ) -> Rooted[str]:
     """The loop itself: turns until a final answer, a budget or a stop.
 
     With *work* (the step agent loop), a failed call ends the turn's calls,
     the token budget counts, and successful writes are recorded in *work*.
+    *summary_complete* makes the compaction's summary request (V7-R17),
+    with room for its reply; without it *complete* does.
     """
     from ract import context_keeper  # noqa: PLC0415
 
@@ -841,7 +861,8 @@ def _drive(
     # from replies but not listed in the system text, so the prefix is the
     # same; a placeholder says how to call it.
     keeper = context_keeper.for_loop(messages, window=context_window, plan=plan_text)
-    refetches = 0
+    # Tool calls made in this loop, read_masked included, against max_tool_calls.
+    calls_made = 0
     if keeper is not None:
         signatures = [
             *signatures,
@@ -876,8 +897,20 @@ def _drive(
                 "raise agent.max_wall_seconds in ract.yaml, or ask a narrower question",
             )
         if keeper is not None:
-            relief = keeper.relieve(messages, complete)
+            relief = keeper.relieve(
+                messages,
+                summary_complete or complete,
+                pending=summarize or _ract_request_waits(messages),
+            )
             tokens += relief.tokens
+            if relief.stop:
+                turn_context.report(
+                    "notice", {"text": relief.stop, "reason": "context_filled"}
+                )
+                return _stopped(
+                    relief.stop + ".",
+                    "use a model with a larger window, or split the step",
+                )
             if relief.masked:
                 turn_context.report(
                     "notice",
@@ -969,16 +1002,40 @@ def _drive(
                     summarize = True
                     break
                 if keeper is not None and call.name == context_keeper.REFETCH_TOOL:
-                    refetches += 1
+                    # V7-R17: counted against max_tool_calls and judged by the
+                    # loop detector like any other call.
                     ok, text = _refetch(
-                        keeper, call, ids, refetches > budgets.max_tool_calls
+                        keeper, call, ids, calls_made >= budgets.max_tool_calls
                     )
+                    calls_made += 1
                     if work is not None:
                         work.tool_calls += 1
+                    verdict = detector.observe(
+                        _loop_call(call),
+                        Observation(result_digest=_text_digest(text)),
+                        edit_paths=(),
+                    )
+                    if verdict.stop:
+                        turn_context.report(
+                            "notice",
+                            {"text": verdict.ask_text, "reason": verdict.reason},
+                        )
+                        _record_loop_stop(call, verdict, stopped_step=work is not None)
+                        if work is not None:
+                            return _stopped(
+                                verdict.ask_text,
+                                "look at the last tool calls, then ask again to go on",
+                            )
+                        blocks.append(_result_block(call, ok, text))
+                        blocks.append(
+                            "[RACT's own message]\nTool use has stopped: "
+                            + verdict.model_text
+                        )
+                        summarize = True
+                        break
                     if not ok and guard.record_failure(call, text):
                         summarize = True
-                    block = _result_block(call, ok, text)
-                    blocks.append(block)
+                    blocks.append(_result_block(call, ok, text))
                     continue
                 call, contract_repairs = _contract(
                     call, tools if tools is not None else answer_tools()
@@ -1002,9 +1059,12 @@ def _drive(
                 ok, text, _hint, denied = _run_call(
                     gate, call, ids, tools, facts_out, root, contract_repairs, call_ids
                 )
+                calls_made += 1
                 if keeper is not None and ok:
                     keeper.note_call(call, _spec_of(call, tools), root)
                     keeper.note_todo((facts_out or [])[before:])
+                if keeper is not None and denied:
+                    keeper.note_denied(_denied_action(call))
                 if denied:
                     # V7-R03: a denial goes back as a denial, with the reason and
                     # the instruction not to work around it; it is counted, in a
@@ -1099,7 +1159,9 @@ def _drive(
                     summarize = True
                 block = _result_block(call, ok, text)
                 blocks.append(block)
-                if call_ids:
+                # Only a result that is data is ever masked: never a refusal, a
+                # denial or RACT's own message.
+                if call_ids and ok and not denied and origin_of(call.name) != "RACT":
                     observed.append((call_ids[0], call, text, block))
             follow = "\n\n".join(blocks)
             if summarize:

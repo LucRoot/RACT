@@ -119,15 +119,19 @@ STEP_SYSTEM_TEXT = (
 
 def _plan_text(plan: Any) -> str | None:
     """V7-R17: the plan as RACT holds it, one line a step, for re-injection."""
-    from ract.session_events import safe_text
+    from ract.session_events import visible_text
 
     steps = getattr(plan, "steps", None)
     if not isinstance(steps, list) or not steps:
         return None
     lines = []
     for n, step in enumerate(steps[:50], start=1):
-        action = safe_text(" ".join(str(getattr(step, "action", "")).split()))[:300]
-        target = safe_text(str(getattr(step, "expected_artifact", "") or "none"))[:200]
+        # One line a step: control characters (a newline in a target too)
+        # are shown as escapes, so no field can start a line of its own.
+        action = visible_text(" ".join(str(getattr(step, "action", "")).split()))[:300]
+        target = visible_text(str(getattr(step, "expected_artifact", "") or "none"))[
+            :200
+        ]
         lines.append(f"{n}. {action} (target: {target})")
     if len(steps) > 50:
         lines.append(f"... and {len(steps) - 50} more steps")
@@ -273,6 +277,9 @@ class Executor:
     # declares it (``ract.context_window``), set by the harness; with it the
     # agent loops mask stale outputs and compact near it. None: neither.
     context_window: int | None = None
+    # V7-R17: each provider slot's window, by slot name, set by the harness;
+    # a step's loop uses the window of the slot its adapter came from.
+    context_windows: dict[str, int | None] | None = None
     # V7-R17: RACT's copy of the plan this run executes, re-injected after a
     # compaction; set by ``execute``.
     _plan_text: str | None = None
@@ -2360,14 +2367,36 @@ class Executor:
                     outside.setdefault(key(str(path)), str(path))
         return sorted(outside.values())
 
-    def _context_options(self, *, plan: bool) -> dict[str, Any]:
-        """V7-R17: the agent loop's window (and plan copy), only when a window is known."""
-        window = self.context_window
+    def _window_for(self, adapter: Any) -> int | None:
+        """V7-R17: the window of the provider slot *adapter* belongs to, else the planning one."""
+        windows = self.context_windows or {}
+        adapters = getattr(self.router, "_adapters", None)
+        if isinstance(adapters, dict):
+            for slot, known in adapters.items():
+                if known is adapter and slot in windows:
+                    return windows[slot]
+        return self.context_window
+
+    def _context_options(
+        self, *, plan: bool, adapter: Any = None, temperature: float | None = None
+    ) -> dict[str, Any]:
+        """V7-R17: the agent loop's window, plan copy and summary request, when a window is known."""
+        window = self._window_for(adapter)
         if isinstance(window, bool) or not isinstance(window, int) or window <= 0:
             return {}
         options: dict[str, Any] = {"context_window": window}
         if plan and self._plan_text:
             options["plan_text"] = self._plan_text
+        if adapter is not None:
+            from ract.context_keeper import SUMMARY_MAX_TOKENS
+
+            def summary_complete(messages, _adapter=adapter):
+                # Room for the summary's four sections (V7-R17).
+                return _adapter.complete(
+                    messages, max_tokens=SUMMARY_MAX_TOKENS, temperature=temperature
+                )
+
+            options["summary_complete"] = summary_complete
         return options
 
     def _work_with_step_tools(
@@ -2475,7 +2504,9 @@ class Executor:
                         approve_tier_2=self.tier_2_approver,
                         profile=self.profile,
                         work=work,
-                        **self._context_options(plan=True),
+                        **self._context_options(
+                            plan=True, adapter=adapter, temperature=temperature
+                        ),
                     )
                     # The commands the step's own tools ran; the harness's
                     # checks below run in a copy and change nothing here.
@@ -2747,7 +2778,9 @@ class Executor:
                     cast(Path, self.project_dir),
                     budgets=self.read_tools,
                     max_tokens=1024,
-                    **self._context_options(plan=False),
+                    **self._context_options(
+                        plan=False, adapter=adapter, temperature=temperature
+                    ),
                 )
             except Exception as exc:  # noqa: BLE001
                 info = classify_error(exc)
