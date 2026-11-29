@@ -20,8 +20,17 @@ from tests.ux import run_baseline as rb
 _IDENTITY = ["-c", "user.name=d", "-c", "user.email=d@example.invalid"]
 
 
+_GIT_IDENTITY = {
+    "GIT_AUTHOR_NAME": "d",
+    "GIT_AUTHOR_EMAIL": "d@example.invalid",
+    "GIT_COMMITTER_NAME": "d",
+    "GIT_COMMITTER_EMAIL": "d@example.invalid",
+}
+
+
 def _ract(ws: Path, *args: str) -> subprocess.CompletedProcess[str]:
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith("RACT_")}
+    env.update(_GIT_IDENTITY)
     env["NO_COLOR"] = "1"
     env["COLUMNS"] = "200"
     return subprocess.run(
@@ -140,3 +149,47 @@ def test_git_mode_enabled_runs_and_commits(
     assert result.returncode == 0, result.stdout + result.stderr
     assert server.requests
     assert "return a + b" in (ws / "src" / "calc.py").read_text(encoding="utf-8")
+    subject = subprocess.run(
+        ["git", "log", "-1", "--format=%s"],
+        cwd=ws,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    assert subject.startswith("RACT:"), subject
+    status = subprocess.run(
+        ["git", "status", "--porcelain", "--", "src/calc.py"],
+        cwd=ws,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert status == "", status
+
+
+def test_loop_with_git_mode_is_refused(tmp_path: Path, fake_model_server: Any) -> None:
+    # The loop builds its own harness and would ignore git mode silently.
+    server = fake_model_server("baseline_j4_today")
+    ws = rb._workspace(tmp_path, "ws", git=True, files=rb.CALC_FILES)
+    rb._configure(ws, server.base_url, "fake-coder")
+    with (ws / "ract.yaml").open("a", encoding="utf-8") as fh:
+        fh.write("git_mode: true\n")
+    _commit_all(ws)
+    before = _tree(ws)
+
+    result = _ract(
+        ws,
+        "run",
+        "--config",
+        "ract.yaml",
+        "--yolo",
+        "--loop",
+        "--mode",
+        "git",
+        "tests/test_calc.py::test_add fails, fix it",
+    )
+
+    assert result.returncode == 2, result.stdout + result.stderr
+    assert "--loop and --mode git" in result.stderr
+    assert server.requests == []
+    assert _tree(ws) == before

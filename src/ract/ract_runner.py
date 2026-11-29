@@ -580,10 +580,12 @@ def run_ract(
             provenance=["ract_runner.run_ract"],
             error=str(exc),
         )
-    if kwargs.get("mode") == "git" and Path(config_path).is_file():
+    commits = not any(kwargs.get(k) for k in ("dry_run", "ask", "rollback"))
+    if kwargs.get("mode") == "git" and commits and Path(config_path).is_file():
         # Git mode is checked before the run does anything (its trace, a
         # model request, a file write, a step) when it could not commit at
-        # the end. A missing config is the run's own refusal, below.
+        # the end. A plan, a question or a rollback commits nothing and is
+        # not refused here. A missing config is the run's own refusal, below.
         refused = _git_mode_refusal(Path(config_path))
         if refused is not None:
             return cast(Rooted[ExecutionReport | Plan], refused)

@@ -6135,6 +6135,10 @@ def main(argv: list[str] | None = None) -> int:
             # V7-40: a loop run builds its own harness for planning and for each iteration and
             # does not carry a profile yet, so --profile would be ignored; it is refused instead.
             parser.error("--loop and --profile cannot be used together yet")
+        if args.mode == "git":
+            # The loop builds its own harness and commits nothing, so git
+            # mode would be ignored silently; it is refused instead.
+            parser.error("--loop and --mode git cannot be used together yet")
         if not args.yolo:
             # B-104 (D-104): the loop has no question before a change yet.
             console.error(LOOP_NEEDS_YOLO)

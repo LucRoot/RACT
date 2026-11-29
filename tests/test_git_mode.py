@@ -181,7 +181,127 @@ def test_refusal_names_the_repository_outside_one(tmp_path):
     from ract.git_mode import refusal
 
     error = refusal({"git_mode": True}, tmp_path)
-    assert error is not None and "git repository" in error
+    assert error is not None and "top of a git repository" in error
+
+
+def test_refusal_in_a_subfolder_of_a_repository(tmp_path):
+    # A project inside a parent repository would commit (and branch) in the
+    # parent; it is refused like a folder outside any repository.
+    from ract.git_mode import refusal
+
+    _repo(tmp_path)
+    project = tmp_path / "sub"
+    project.mkdir()
+    error = refusal({"git_mode": True}, project)
+    assert error is not None and "top of a git repository" in error
+
+
+def test_refusal_says_a_quoted_or_numeric_value_is_not_true(tmp_path):
+    from ract.git_mode import refusal
+
+    _repo(tmp_path)
+    for value in ("true", 1, "yes"):
+        error = refusal({"git_mode": value}, tmp_path)
+        assert error is not None
+        assert "`git_mode` must be true (unquoted)" in error
+    plain = refusal({"git_mode": False}, tmp_path)
+    assert plain is not None and "git_mode: true" in plain
+    assert "unquoted" not in plain
+
+
+def test_refusal_when_git_does_not_answer(tmp_path, monkeypatch, capsys):
+    import subprocess
+
+    import ract.git_mode as mod
+
+    seen = {}
+
+    def slow(*args, **kwargs):
+        seen.update(kwargs)
+        raise subprocess.TimeoutExpired(cmd="git", timeout=30)
+
+    monkeypatch.setattr(mod, "run_git", slow)
+    error = mod.refusal({"git_mode": True}, tmp_path)
+    assert seen.get("timeout") == 30
+    assert error is not None and "did not answer within 30 s" in error
+    assert "nothing was run" in error
+    assert "git_mode" in capsys.readouterr().err
+
+
+def test_refusal_when_git_cannot_be_started(tmp_path, monkeypatch, capsys):
+    import ract.git_mode as mod
+
+    def missing(*args, **kwargs):
+        raise FileNotFoundError("no git here")
+
+    monkeypatch.setattr(mod, "run_git", missing)
+    error = mod.refusal({"git_mode": True}, tmp_path)
+    assert error is not None and "git could not be started" in error
+    assert "top of a git repository" not in error
+    assert "git could not be started" in capsys.readouterr().err
+
+
+def test_every_git_mode_refusal_is_exit_2_with_a_hint_naming_both_switches():
+    from ract import config_errors
+    from ract.session_turn import exit_code_for, hint_for
+
+    for sentence in (
+        config_errors.GIT_MODE_NOT_ENABLED,
+        config_errors.GIT_MODE_NOT_TRUE,
+        config_errors.GIT_MODE_NOT_TOP,
+        config_errors.git_mode_unchecked("git could not be started"),
+    ):
+        assert exit_code_for(sentence) == 2, sentence
+        hint = hint_for(sentence)
+        assert "--mode git" in hint and "/set task git" in hint, hint
+
+
+def test_a_failed_commit_has_its_own_hint():
+    from ract.session_turn import hint_for
+
+    hint = hint_for("Git commit failed: nothing to commit")
+    assert "not committed" in hint and "by hand" in hint
+
+
+def test_commit_calls_have_a_time_limit(tmp_path, monkeypatch):
+    import ract.git_mode as mod
+
+    seen = {}
+
+    def fake_run_git(*args, **kwargs):
+        seen.update(kwargs)
+        from unittest.mock import MagicMock
+
+        return MagicMock(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(mod, "run_git", fake_run_git)
+    GitMode(root=tmp_path)._run_git(["git", "status"])
+    assert seen.get("timeout") == 30
+
+
+def test_a_dry_run_or_question_in_git_mode_is_not_refused(tmp_path, monkeypatch):
+    # They commit nothing, so the git-mode check does not apply to them.
+    from ract import ract_runner
+
+    (tmp_path / "ract.yaml").write_text(
+        "project:\n  name: p\nmanager_provider: local\nproviders: {}\n",
+        encoding="utf-8",
+    )
+    reached = []
+
+    def ran(*args, **kwargs):
+        reached.append(kwargs)
+        return ract_runner.Rooted(
+            value=None, assumption="a", confidence=0.0, provenance=[], error="stub"
+        )
+
+    monkeypatch.setattr(ract_runner, "_trusted_run", ran)
+    for flag in ("dry_run", "ask"):
+        result = ract_runner.run_ract(
+            tmp_path / "ract.yaml", "do it", mode="git", **{flag: True}
+        )
+        assert result.error == "stub", result.error
+    assert len(reached) == 2
 
 
 def test_refusal_is_none_in_a_repository_with_git_mode(tmp_path):
@@ -195,9 +315,9 @@ def test_git_mode_refusals_are_configuration_exits_with_their_hint():
     from ract.session_turn import exit_code_for, hint_for
 
     assert exit_code_for(config_errors.GIT_MODE_NOT_ENABLED) == 2
-    assert exit_code_for(config_errors.GIT_MODE_NO_REPOSITORY) == 2
+    assert exit_code_for(config_errors.GIT_MODE_NOT_TOP) == 2
     assert "git_mode: true" in hint_for(config_errors.GIT_MODE_NOT_ENABLED)
-    assert "git init" in hint_for(config_errors.GIT_MODE_NO_REPOSITORY)
+    assert "git init" in hint_for(config_errors.GIT_MODE_NOT_TOP)
 
 
 def test_run_ract_refuses_git_mode_before_its_trace(tmp_path, monkeypatch):

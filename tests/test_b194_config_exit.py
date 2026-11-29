@@ -51,7 +51,9 @@ def _real_sentences(tmp_path: Path) -> list[str]:
         config_errors.NO_PROVIDERS,
         "HTTP 401: invalid key",
         config_errors.GIT_MODE_NOT_ENABLED,
-        config_errors.GIT_MODE_NO_REPOSITORY,
+        config_errors.GIT_MODE_NOT_TRUE,
+        config_errors.GIT_MODE_NOT_TOP,
+        config_errors.git_mode_unchecked("git could not be started"),
     ]
 
 

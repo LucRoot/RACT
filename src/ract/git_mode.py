@@ -4,8 +4,10 @@ from __future__ import annotations
 _SENTINEL = object()
 
 from dataclasses import dataclass
+import os
 from pathlib import Path
 import subprocess
+import sys
 from typing import Any, List
 
 from ract import config_errors
@@ -15,6 +17,8 @@ from ract.git_run import run_git
 # The expectations audit (CLI_EXPECTATIONS.md, row 12): the bare sentence
 # named no way to turn the mode on, in the error, the help, or the docs.
 _NOT_ENABLED = config_errors.GIT_MODE_NOT_ENABLED
+# Every git command git mode runs waits at most this long.
+_GIT_TIMEOUT_S = 30
 
 
 def enabled_in(config: Any) -> bool:
@@ -29,20 +33,50 @@ def refusal(config: Any, project_dir: Path) -> str | None:
     a project without ``git_mode: true`` (or outside a repository) found out
     only then. The run layer asks this first and refuses before any model
     request, file write or step. Reading the repository runs one read-only
-    git command in *project_dir*.
+    git command in *project_dir*, with a time limit.
+
+    The project folder must be the top of its repository: a project inside a
+    parent repository would have its run's branches and commit made in the
+    parent, so it is refused like a folder outside any repository.
     """
     if not enabled_in(config):
+        if isinstance(config, dict) and config.get("git_mode") not in (None, False):
+            return config_errors.GIT_MODE_NOT_TRUE
         return config_errors.GIT_MODE_NOT_ENABLED
     try:
         probe = run_git(
-            "rev-parse", "--is-inside-work-tree", cwd=project_dir, text=True
+            "rev-parse",
+            "--show-toplevel",
+            cwd=project_dir,
+            text=True,
+            timeout=_GIT_TIMEOUT_S,
         )
+    except subprocess.TimeoutExpired:
+        reason = f"git did not answer within {_GIT_TIMEOUT_S} s"
+        print(f"[git_mode] {reason}", file=sys.stderr, flush=True)
+        return config_errors.git_mode_unchecked(reason)
     except OSError as exc:
-        print(f"[git_mode] git could not be started: {exc}", flush=True)
-        return config_errors.GIT_MODE_NO_REPOSITORY
-    if probe.returncode != 0 or (probe.stdout or "").strip() != "true":
-        return config_errors.GIT_MODE_NO_REPOSITORY
+        from ract.redaction import redact
+
+        print(
+            f"[git_mode] git could not be started: {redact(str(exc))}",
+            file=sys.stderr,
+            flush=True,
+        )
+        return config_errors.git_mode_unchecked("git could not be started")
+    top = (probe.stdout or "").strip()
+    if probe.returncode != 0 or not top or not _same_folder(Path(top), project_dir):
+        return config_errors.GIT_MODE_NOT_TOP
     return None
+
+
+def _same_folder(a: Path, b: Path) -> bool:
+    """True when *a* and *b* name one folder (links resolved, case per OS)."""
+    try:
+        return os.path.normcase(str(a.resolve())) == os.path.normcase(str(b.resolve()))
+    except OSError as exc:
+        print(f"[git_mode] could not resolve a folder: {exc}", flush=True)
+        return False
 
 
 @dataclass
@@ -101,7 +135,10 @@ class GitMode:
         # B-206: RACT's own commit, with the whole hardening (git's full path,
         # no fsmonitor, no hook or signing program of the repository's).
         return run_git(
-            *(args[1:] if args[:1] == ["git"] else args), cwd=self.root, text=True
+            *(args[1:] if args[:1] == ["git"] else args),
+            cwd=self.root,
+            text=True,
+            timeout=_GIT_TIMEOUT_S,
         )
 
     def commit_files(
@@ -129,8 +166,13 @@ class GitMode:
                 stdout=f"None of {len(paths)} path(s) exist; nothing to commit.",
             )
 
-        self._run_git(["git", "add", *existing])
-        commit_result = self._run_git(["git", "commit", "-m", message, *existing])
+        try:
+            self._run_git(["git", "add", *existing])
+            commit_result = self._run_git(["git", "commit", "-m", message, *existing])
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError(
+                f"Git commit failed: git did not answer within {_GIT_TIMEOUT_S} s"
+            ) from exc
         if commit_result.returncode != 0:
             self._run_git(["git", "reset", "HEAD", *existing])
             raise RuntimeError(

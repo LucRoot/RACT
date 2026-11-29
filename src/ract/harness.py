@@ -1048,7 +1048,10 @@ class Harness:
 
         If *mode* is "documentation", the intent is rewritten to prioritize
         documentation updates. If *mode* is "git", successfully produced
-        artifacts are staged and committed after execution.
+        artifacts are staged and committed after execution. ``run_ract``
+        refuses a git-mode run before it starts when it could not commit; a
+        caller of this method directly meets only the late check at the
+        commit, after the files are written.
 
         *pre_execute_callback* is called after planning/validation and before
         execution. It receives the validated plan and is useful for capturing
