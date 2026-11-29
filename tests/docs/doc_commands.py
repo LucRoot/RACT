@@ -43,6 +43,8 @@ TOP_LEVEL_FLAGS = {
     # The offline switch: stripped before any verb's parser, like --no-color.
     "--no-network",
 }
+# The switches cli.main strips wherever they stand on the line.
+GLOBAL_SWITCHES = {"--plain", "--no-color", "--no-network"}
 # Anything matching these is never run, and its flags are not read.
 NEVER_WORDS = re.compile(r"\b(pip|rm|sudo|curl|wget|chmod|dd|mkfs)\b|git\s+push")
 NON_LOOPBACK_URL = re.compile(r"https?://(?!127\.0\.0\.1|localhost|\[::1\])")
@@ -50,6 +52,7 @@ SHELL_META = re.compile(r"[;&|`<>]|\$\(")
 COMMENT = re.compile(r"\s+#.*$")
 PLACEHOLDER = re.compile(r"<[\w.\-/]+>")
 QUOTED_INTENT = re.compile(r"^ract\s+[\"']")
+SWITCHED_INTENT = re.compile(r"^ract(\s+--(plain|no-color|no-network))+\s+[\"']")
 FLAG = re.compile(r"^--[a-zA-Z][\w-]*")
 MAIN = "import sys; from ract.cli import main; sys.exit(main(sys.argv[1:]))"
 
@@ -200,6 +203,11 @@ def check_block(block: Block) -> Result:
         return Result("flag-ok", "bare ract", where)
     if kind == "run":
         return Result("run", "run in a scratch project", where)
+    # The global switches, valid anywhere on the line: cli.main strips them
+    # before any parser reads the rest, so the rest is checked without them.
+    argv = [arg for arg in argv if arg not in GLOBAL_SWITCHES]
+    if not argv:
+        return Result("flag-ok", "top-level flag exists", where)
     if argv[0] == "-p":
         return _check_flags(argv[1:], _headless_help(), "ract -p", where)
     if argv[0].startswith("-"):
@@ -210,7 +218,7 @@ def check_block(block: Block) -> Result:
     from ract import cli
 
     if argv[0] not in cli.CLI_VERBS:
-        if QUOTED_INTENT.match(block.command):
+        if QUOTED_INTENT.match(block.command) or SWITCHED_INTENT.match(block.command):
             # A quoted intent runs as `ract run "..."` does.
             return _check_flags(argv[1:], _help("run") or "", "ract run", where)
         return Result("fail", f"unknown verb: {argv[0]}", where)

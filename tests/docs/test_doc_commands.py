@@ -89,6 +89,33 @@ def test_a_real_subcommand_and_whole_flag_pass(command):
     assert check_block(Block("doc.md", 1, command)).status == "flag-ok"
 
 
+@pytest.mark.parametrize(
+    "command, wrong",
+    [
+        ("ract --no-network ship chekc --trust-project", "chekc"),
+        ("ract --plain trace verify <run_id> --anch <f>", "--anch"),
+        ("ract trace verify <run_id> --no-color --anch <f>", "--anch"),
+    ],
+)
+def test_a_line_with_a_global_switch_is_still_checked(command, wrong):
+    result = check_block(Block("doc.md", 1, command))
+    assert result.status == "fail", result
+    assert wrong in result.reason
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "ract --no-network ship check --trust-project --allow-commands",
+        "ract --plain",
+        "ract --no-network --no-color",
+        'ract --plain "add a retry" --config ract.yaml',
+    ],
+)
+def test_a_correct_line_with_global_switches_passes(command):
+    assert check_block(Block("doc.md", 1, command)).status == "flag-ok"
+
+
 def test_a_block_with_curl_or_sudo_is_never_run(tmp_path, monkeypatch):
     doc = _write(
         tmp_path,
