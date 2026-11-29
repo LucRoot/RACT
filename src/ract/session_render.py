@@ -213,6 +213,14 @@ class PlainRenderer:
         for item in skipped:
             self._line(f"  skipped: {item.get('path')} ({item.get('reason')})")
 
+    def _on_checkpoint_created(self, d: dict[str, Any]) -> None:
+        # A snapshot taken is said by /rewind; one not taken is said now.
+        if d.get("taken") is not True:
+            self._line(
+                f"note: no snapshot before this turn: {d.get('reason')}; "
+                "/rewind cannot go back to it"
+            )
+
     def _on_input_queued(self, d: dict[str, Any]) -> None:
         self._line(f"  queued ({d.get('position')}): {d.get('text', '')}")
 

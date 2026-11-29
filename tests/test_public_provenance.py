@@ -121,6 +121,9 @@ ALLOWED_IMPORT_ROOTS = {
     # OS-enforced sandbox backends
     "fnmatch",
     "shlex",
+    # tree_snapshot: the runs whose first loop iteration was snapshotted,
+    # held weakly so a finished run is forgotten. Stdlib.
+    "weakref",
     # module_06: Rootknot.signature deprecation alias emits a
     # ``DeprecationWarning`` via stdlib ``warnings``; provenance.py
     # emits the same at RK-3-skipped-for-v1 sites. Both stdlib.

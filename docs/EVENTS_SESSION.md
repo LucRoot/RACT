@@ -106,7 +106,7 @@ Every event is one JSON object:
 | `session.started` | `workspace` (string, display name only), `model` (string, or null when no config names one), `provider` (string or null, the same), `branch` (string or null), `mode` (`default`, `plan`, `auto-accept`, `unrestricted`), `tier3` (`off`, `ask`, `allowlist`, `unrestricted`, `suspended`), `tier3_status` (string, the status line's words for it from the project's grant: `T3 off (no grant)`, `T3 off (grant expired <date>)`, `T3 ask`, `T3 allowlist`, `UNRESTRICTED (signed grant)`, `T3 suspended: policy changed`), `context_limit` (integer or null: the probe's measured usable window when `.ract/probes/capability.json` exists, else the provider's `context_window` in `ract.yaml`, else null), `session_id` (string or null: the id `--resume` takes; null when the session is not saved), `profile` (string or null: the run's profile as `--profile` names it; null is the standard profile, the one no flag names), `provider_reachable` (boolean or null when not checked), `tool_calling` (`native`, `fallback`, `none`, `unknown`), `extensions` (object: `loaded`, a list of `{kind, name}`, and `skipped`, a list of `{kind, name, reason}`; `kind` is `hook`, `mcp`, `skill`, `policy`, `guidance`, `command` (a provider the repository runs as a program) or `network` (a model host only the repository names)) |
 | `session.resumed` | the same fields as `session.started` except `profile` (only the interactive session resumes, and it has no profile), plus `resumed_from` (session id) and `turns` (integer, turns already in the session) |
 | `session.ended` | `reason` (`exit`, `eof`, `interrupted`, `terminated`, `error`), `turns` (integer), `duration_ms` (integer), `cleanup` (object, present only when an interrupted turn was still cleaning up at exit: `waited_ms` (integer), `finished` (boolean)) |
-| `session.rewound` | `to_turn` (integer), `scope` (`conversation`, `code`, `both`, `summary`), `restored` (integer), `skipped` (list of `{path, reason}`) |
+| `session.rewound` | `to_turn` (integer), `scope` (`conversation`, `code`, `both`, `summary`), `restored` (integer), `skipped` (list of `{path, reason}`), and from a whole-tree rewind, where `skipped` also names each file kept because nothing could give it back and, first, `(the tree)` when nothing was changed: `removed` (integer, files made after the snapshot), `not_covered` (list of strings: what the rewind could not undo, at most 200), `reproposed` (boolean: the person sent the snapshot's request again) |
 | `mode.changed` | `mode`, `tier3`, `by` (`operator`, or `policy` when tier 3 is suspended because `.ract/policy.yaml` or its signature changed during the session) |
 
 `session.started` is always the first event and `session.ended` the last.
@@ -237,6 +237,7 @@ local model has not produced a token yet.
 | `diff.proposed` | `path` (string), `hunks` (list of `{id, header, added, removed, text}`), `tier` (`T1` or `T2`) |
 | `diff.reviewed` | `path`, `hunk` (id), `decision` (`accepted`, `rejected`, `edited`) |
 | `change.applied` | `paths` (list), `checkpoint` (string), `skipped` (list of `{path, reason}`) |
+| `checkpoint.created` | Before a turn that can write, a snapshot of the whole tree: `checkpoint` (string, the snapshot's id, or null when none was taken), `taken` (boolean), `files` (integer), `bytes` (integer), `skipped` (list of `{path, reason}`, at most 200: files left out, such as a secret-shaped file, a link or a file over 8 MiB), `skipped_more` (integer, the rest), `reason` (string or null: why no snapshot was taken, such as a tree over 256 MiB or 20000 files). No digest of any file is in the event. |
 
 ### Approvals
 
@@ -301,7 +302,6 @@ the names:
 |---|---|
 | `context.compacted` | the conversation was summarized; `before` and `after` token counts (R-165) |
 | `verification.started`, `verification.finished` | a test or check command run, live, ahead of the summary in `turn.finished` |
-| `checkpoint.created` | a checkpoint was written (B-013) |
 | `mcp.server.started`, `mcp.server.failed` | an MCP server's startup result |
 
 ## Headless mode

@@ -309,8 +309,15 @@ def sa3(tmp: Path, walk: Walk, cols: int) -> Recording:
                 ("answer", "a"),
                 ("quiet", 4.0),
                 ("line", "/rewind"),
-                ("expect", r"rewind to which turn"),
-                ("answer", "2"),
+                # Snapshot 1 is the tree before the second turn: as the first left it.
+                ("expect", r"rewind to which snapshot"),
+                ("answer", "1"),
+                ("expect", r"code, conversation or both"),
+                ("answer", "code"),
+                ("expect", r"rewind now"),
+                ("answer", "y"),
+                ("expect", r"send it again"),
+                ("answer", ""),
                 ("quiet", 3.0),
             ],
         )
