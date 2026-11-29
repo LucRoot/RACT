@@ -68,16 +68,7 @@ class OffloadStore:
         data = text.encode("utf-8")
         if len(data) <= OFFLOAD_THRESHOLD:
             return Placed(text=text, handle=None, offloaded=False)
-        if not re.fullmatch(_PART, name):
-            raise OffloadError(f"output name {name!r} is not a plain name")
-        handle = f"artifact:{self.session_id}/{turn}/{name}"
-        path = self._path(handle)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        # B-238: the stored bytes go through the state-path guard and a
-        # fresh temporary file, never through a link planted at the name
-        # (B-212 class): the rename replaces the directory entry.
-        check_state_path(path)
-        write_atomic(path, data)
+        handle = self.keep(text, turn=turn, name=name)
         lines = text.splitlines()
         # B-238: the stub is model-facing text; the head and tail pass the
         # same outbound scan as a slice, so a secret in the shown lines is
@@ -104,6 +95,27 @@ class OffloadStore:
         return Placed(
             text=f"{UNTRUSTED_LABEL}\n{summary}", handle=handle, offloaded=True
         )
+
+    def keep(self, text: str, *, turn: int, name: str) -> str:
+        """Store *text* whole, whatever its size, and return its handle.
+
+        Used by :meth:`place` for a large output and by the observation
+        masking of the agent loops (V7-R17), which keeps a stale output here
+        and puts a placeholder with the handle in the conversation.
+        """
+        if not re.fullmatch(_PART, name):
+            raise OffloadError(f"output name {name!r} is not a plain name")
+        if isinstance(turn, bool) or not isinstance(turn, int) or not 0 <= turn < 10**6:
+            raise OffloadError(f"turn {turn!r} is not a number of at most six digits")
+        handle = f"artifact:{self.session_id}/{turn}/{name}"
+        path = self._path(handle)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # B-238: the stored bytes go through the state-path guard and a
+        # fresh temporary file, never through a link planted at the name
+        # (B-212 class): the rename replaces the directory entry.
+        check_state_path(path)
+        write_atomic(path, text.encode("utf-8", "surrogatepass"))
+        return handle
 
     def read_slice(self, handle: str, *, start_line: int, count: int) -> Slice:
         """Return at most SLICE_MAX_LINES lines and SLICE_MAX_BYTES bytes, from start_line."""

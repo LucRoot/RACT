@@ -24,6 +24,9 @@ from __future__ import annotations
 import hashlib
 import math as _math
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -52,6 +55,24 @@ _ROLE_TRUST = {
 # the interpreter's recursion limit (V7-11).
 _REQUEST_WALK_LIMIT = 200
 _LONE_SURROGATE = re.compile("[\ud800-\udfff]")
+
+
+COMPACTION_PURPOSE = "compaction"
+# V7-R17: the purpose the requests made inside ``purpose_for`` are recorded
+# with, in place of the provider's own ("completion").
+_purpose_override: ContextVar[str | None] = ContextVar(
+    "ract_model_record_purpose", default=None
+)
+
+
+@contextmanager
+def purpose_for(name: str) -> Iterator[None]:
+    """Record the requests made inside the block with *name* as their purpose."""
+    token = _purpose_override.set(name)
+    try:
+        yield
+    finally:
+        _purpose_override.reset(token)
 
 
 class RequestRefused(ValueError):
@@ -845,6 +866,7 @@ def record_request(
     recorded, and nothing else raises.
     """
     require_trace()
+    purpose = _purpose_override.get() or purpose
     # The item key first: without it nothing is kept or written.
     key = _item_key_for_record()
     # Encode (or refuse) first: a refused request keeps no body and
