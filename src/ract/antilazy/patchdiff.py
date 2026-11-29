@@ -148,15 +148,20 @@ class Patch:
             seen.setdefault(h.path, None)
         return tuple(seen.keys())
 
-    def digest(self) -> str:
-        """SHA-256 of the concatenated hunk payloads. Hex form."""
-        h = hashlib.sha256()
+    def digest_bytes(self) -> bytes:
+        """The bytes :meth:`digest` covers: each hunk's path and payload, framed."""
+        parts: list[bytes] = []
         for hunk in self.hunks:
-            h.update(hunk.path.encode("utf-8"))
-            h.update(b"\0")
-            h.update(hunk.content_bytes())
-            h.update(b"\0")
-        return h.hexdigest()
+            parts += [hunk.path.encode("utf-8"), b"\0", hunk.content_bytes(), b"\0"]
+        return b"".join(parts)
+
+    def digest(self) -> str:
+        """SHA-256 of the concatenated hunk payloads. Hex form.
+
+        For in-process use and the gate's report only: a trace event
+        records a keyed digest of :meth:`digest_bytes` instead.
+        """
+        return hashlib.sha256(self.digest_bytes()).hexdigest()
 
     def added_line_count(self) -> int:
         """Total added-line count across all hunks."""

@@ -260,27 +260,54 @@ def _record_decision(
     """Record one tier-3 decision in the run's trace (``policy.decided``, V7-R01).
 
     It names the verdict, the layer and the rule that decided; the command
-    is recorded by digest, never as text (the command record holds the argv).
+    is recorded by keyed digest, never as text (the command record holds
+    the argv). The rule and the reason are masked before they are cut.
     """
-    import hashlib
-
-    from ract.canonical import dumps_jcs
+    from ract import redaction
     from ract.trace.sink import emit
 
-    try:
-        argv_digest = hashlib.sha256(dumps_jcs(list(argv))).hexdigest()
-    except (TypeError, ValueError):
-        argv_digest = ""
     emit(
         "policy.decided",
         {
             "verdict": verdict,
             "layer": layer or "none",
-            "rule": rule[:200],
-            "reason": reason[:300],
-            "argv_digest": argv_digest,
+            "rule": redaction.body(str(rule), 200),
+            "reason": redaction.body(str(reason), 300),
+            **_argv_digest(argv),
         },
     )
+
+
+def _argv_digest(argv: tuple[str, ...]) -> dict[str, str]:
+    """The command's digest fields: HMAC-SHA256 under the run's item key.
+
+    A plain SHA-256 of a command line could be guessed offline and the
+    guess confirmed against the trace, so the digest is keyed with the
+    item key of the project the run's trace is filed under (the key the
+    run's model records use, ``ract.trace.item_key``). When there is no
+    command, no run trace, or no key can be had, the digest, its form and
+    the key id are empty and ``argv_digest_error`` says why in plain words;
+    a plain digest is never written.
+    """
+    from ract import redaction
+    from ract.canonical import dumps_jcs
+    from ract.trace.model_record import keyed_digest_fields
+
+    def empty(why: str) -> dict[str, str]:
+        return {
+            "argv_digest": "",
+            "argv_digest_alg": "",
+            "key_id": "",
+            "argv_digest_error": why,
+        }
+
+    if not argv:
+        return empty("no command")
+    try:
+        data = dumps_jcs(list(argv))
+    except (TypeError, ValueError) as exc:
+        return empty(redaction.body(f"the command could not be serialised: {exc}", 300))
+    return keyed_digest_fields({"argv_digest": data}, "argv_digest_error")
 
 
 def run_under_rule(

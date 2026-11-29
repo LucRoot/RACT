@@ -350,7 +350,12 @@ def create_key(path: Path) -> bytes:
         raise ItemKeyUnavailable(
             f"the item key at {path} could not be made ({type(exc).__name__})"
         ) from None
-    return read_key(path)
+    try:
+        return read_key(path)
+    except OSError as exc:
+        raise ItemKeyUnavailable(
+            f"the item key at {path} could not be read ({type(exc).__name__})"
+        ) from None
 
 
 def load(workspace_root: Path | str) -> bytes:

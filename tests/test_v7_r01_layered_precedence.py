@@ -199,7 +199,9 @@ def test_the_decision_event_names_the_rule_and_tier_that_decided(
     assert decided[0]["verdict"] == "deny"
     assert decided[0]["layer"] == "user"
     assert decided[0]["rule"] == "python --version"
-    assert len(decided[0]["argv_digest"]) == 64
+    # No run trace is open here, so no key is used and no digest is written.
+    assert decided[0]["argv_digest"] == ""
+    assert decided[0]["argv_digest_error"]
     assert "argv" not in decided[0]
 
 

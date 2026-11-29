@@ -640,11 +640,19 @@ to the composed verdict, not the commitment-floor branch alone).
 Fields: `run_id` (string, hex; ambient or empty), `commitment_count`
 (int; sum of AST commitments + factual claims), `floor` (int;
 `MIN_COMMITMENT_FLOOR` at classify time, default 3),
-`response_excerpt_hash` (string; 16-hex prefix of SHA-256 over
-the first 256 bytes of the response),
-`response_full_hash` (string; 64-hex SHA-256 over the entire
-response body -- SP Q4b amendment, disambiguates long-prefix
-collisions), `null_op_score` (float 0.0-1.0),
+`response_excerpt_hash` (string; HMAC-SHA256 over the first 256
+bytes of the response, under the item key of the project the trace
+is filed under), `response_excerpt_hash_alg` (string,
+`hmac-sha256/v1`), `response_full_hash` (string; HMAC-SHA256 over
+the entire response body under the same key, which tells apart two
+replies with the same first 256 bytes), `response_full_hash_alg`
+(string, `hmac-sha256/v1`), `key_id` (string, the item key's id),
+`response_hash_error` (string, at most 300 characters, else empty;
+when no run trace is open at classify time or no item key can be
+made or read, both digests, their forms and `key_id` are empty and
+this says why; a plain digest is never written; traces written
+before this carry plain SHA-256 values and none of the new fields),
+`null_op_score` (float 0.0-1.0),
 `null_op_threshold` (float; the `NULL_OP_SCORE_THRESHOLD` in
 effect at classify time, default 0.7 -- SP Q3 exposes runtime
 overrides that land on this payload), `trigger` (string; one of
@@ -1044,6 +1052,24 @@ it as a tool call.
 Payload: `tool_id` (`mcp:`-prefixed), `reason`, `step_index`,
 `args_repr`.
 
+### `laziness.violated`
+
+Emitted by the anti-laziness gates when one finds a violation; `kind`
+names the gate's finding. The patch differentiation gate
+(`ract.antilazy.pre_commit.enforce_g3`) emits it with `kind`
+`semantic_noop` or `solution_leakage` and these fields: `step_id`,
+`branch`, `patch_digest` (string, HMAC-SHA256 of each hunk's path and
+added or changed content, framed, under the item key of the project the
+trace is filed under), `patch_digest_alg` (string, `hmac-sha256/v1`),
+`key_id` (string, the item key's id), `patch_digest_error` (string, at
+most 300 characters, else empty), `baseline_kind`, `generated_tests`,
+`tests_that_distinguish`, `leakage_matches`, `leakage_below_floor` and
+`retrieval_index_absent`. When no run trace is open or no item key can
+be made or read, `patch_digest`, `patch_digest_alg` and `key_id` are
+empty and `patch_digest_error` says why; a plain digest is never
+written. Traces written before this carry a plain SHA-256 in
+`patch_digest`; no reader recomputes it.
+
 ### `laziness.skipped`
 
 Emitted by :func:`ract.antilazy.pre_commit` when the pre-commit
@@ -1166,9 +1192,15 @@ key, each marked `hmac-sha256/v1`:
   model-request hook is given;
 - `output_digest` of `context.masked` and `original_digest` and
   `summary_digest` of `context.compacted` (each with its `_alg` and the
-  event's `key_id`).
+  event's `key_id`);
+- `argv_digest` of a tier-3 command's `policy.decided`
+  (`argv_digest_alg`, `key_id`);
+- `response_excerpt_hash` and `response_full_hash` of
+  `whisperer.contract_violation` (each with its `_alg`, and `key_id`);
+- `patch_digest` of the patch differentiation gate's
+  `laziness.violated` (`patch_digest_alg`, `key_id`).
 
-Two digests stay plain SHA-256. `context_digest` covers the item list,
+Two digests of the model records stay plain SHA-256. `context_digest` covers the item list,
 whose message digests are keyed, so it confirms only a guess at that whole
 list, keyed digests included. `tool_schema_digest` covers the tool schemas
 sent, RACT's own and those of configured MCP servers; it confirms a guess
@@ -1178,6 +1210,12 @@ these events is signed or checked away from this machine: `ract verify
 read them here, and `ract mcp serve` passes them on as recorded. The
 OpenTelemetry export sends none of them (see "OpenTelemetry export"
 below).
+
+These other events still record plain SHA-256 digests of user content:
+`expected_prompt_digest` and `actual_prompt_digest` of `run.completed`
+(prompt drift), `tree_digest` of `check.copied`, `requested_hash` of
+`state.budget_capped`, and `artifact_digest` of `rootknot.created` and
+`rootknot.verified`.
 
 The key is 32 random bytes kept in the user state folder under
 `keys/<project digest>/trace/items.key`, where `<project digest>` is the
@@ -1372,8 +1410,19 @@ Added in schema_version 12 (V7-R01). Emitted by the tier-3 run path
 question not asked because its turn was stopped, or `none` when a
 built-in check refused it), `rule` (string, at most 200 characters: the
 rule that decided, or empty), `reason` (string, at most 300 characters),
-`argv_digest` (string, SHA-256 of the command's canonical JSON; the command
-itself is in the command record, not here).
+`argv_digest` (string, HMAC-SHA256 of the command's canonical JSON under
+the item key of the project the trace is filed under, the key the run's
+model records use (`src/ract/trace/item_key.py`); the command itself is in
+the command record, not here), `argv_digest_alg` (string, `hmac-sha256/v1`),
+`key_id` (string, the item key's id) and `argv_digest_error` (string, at
+most 300 characters, else empty). The rule and the reason are masked
+(`ract.redaction`) before they are cut. When there is no command (a user
+file that turns tier 3 off), no run trace is open, or no item key can be
+made or read, `argv_digest`, `argv_digest_alg` and `key_id` are empty and
+`argv_digest_error` says why (the key's path, never the key); a plain
+digest is never written. Traces written before this carry a plain SHA-256
+in `argv_digest` and none of the three new fields; no reader recomputes
+the value, so they verify as before.
 
 The rule value `external_content` marks a decision on an action
 labelled `write_external` that asked because the session holds external
@@ -1396,8 +1445,9 @@ arguments or by the tool's own prepare writes none. Its `layer` is
 `operator` (the operator answered a tier-2 question), `harness` (the turn
 was stopped during the snapshot wait) or `none` (nobody could answer);
 its `rule` is `tier 0` to `tier 3`, `plan mode`, `tier-2 approval` or
-`snapshot`; its `argv_digest` is
-empty, and it adds `tool` (string,
+`snapshot`; its rule and reason are masked and cut to 200 and 300
+characters as above; its `argv_digest`, `argv_digest_alg`, `key_id` and
+`argv_digest_error` are empty, and it adds `tool` (string,
 the tool's name), `tier` (string, `T0` to `T3`, the call's tier after the
 paths it touches raised it), `args_bytes` (int, the byte length of the
 validated arguments' canonical JSON, or -1 when they cannot be

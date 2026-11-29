@@ -261,7 +261,6 @@ def _item_key_for_record() -> bytes:
     and no key is made on disk.
     """
     import secrets  # noqa: PLC0415
-    from pathlib import Path  # noqa: PLC0415
 
     from ract.trace import item_key  # noqa: PLC0415
     from ract.trace.run_trace import TraceUnavailable  # noqa: PLC0415
@@ -269,6 +268,66 @@ def _item_key_for_record() -> bytes:
     writer = sink.current_writer()
     if writer is None:
         return secrets.token_bytes(item_key.KEY_BYTES)
+    try:
+        return writer_item_key(writer)
+    except item_key.ItemKeyUnavailable as exc:
+        # Masked whole, then cut long enough to keep the key's path.
+        reason = f"the trace's item key cannot be used: {redact_short(str(exc), 600)}"
+        if hasattr(writer, "failure"):
+            writer.failure = reason
+        raise TraceUnavailable(reason) from None
+
+
+def keyed_digest_fields(items: dict[str, bytes], error_field: str) -> dict[str, str]:
+    """Event fields for keyed digests of *items* under the run's item key.
+
+    For each name in *items*: the name holds HMAC-SHA256 of its bytes and
+    ``<name>_alg`` holds ``hmac-sha256/v1``; ``key_id`` names the key. When
+    no run trace is open or no item key can be had, every digest, form
+    and key id is empty and *error_field* says why in plain, masked words
+    (the key's path, never the key). A plain digest is never returned.
+    """
+    from ract import redaction  # noqa: PLC0415
+    from ract.trace import item_key  # noqa: PLC0415
+
+    def empty(why: str) -> dict[str, str]:
+        fields = {name: "" for name in items}
+        fields.update({f"{name}_alg": "" for name in items})
+        fields["key_id"] = ""
+        fields[error_field] = why
+        return fields
+
+    writer = sink.current_writer()
+    if writer is None:
+        return empty("no run trace is open, so no key is used")
+    try:
+        key = writer_item_key(writer)
+    except item_key.ItemKeyUnavailable as exc:
+        return empty(redaction.body(f"no item key: {exc}", 300))
+    except OSError as exc:
+        # A belt: the key helper turns these into ItemKeyUnavailable.
+        return empty(redaction.body(f"no item key: it could not be read ({exc})", 300))
+    fields = {name: item_key.digest(key, data) for name, data in items.items()}
+    fields.update({f"{name}_alg": item_key.ALG for name in items})
+    fields["key_id"] = item_key.key_id(key)
+    fields[error_field] = ""
+    return fields
+
+
+def writer_item_key(writer: Any) -> bytes:
+    """The item key of the project *writer*'s trace is filed under.
+
+    The key of the project named by the trace's folder; for a writer with
+    no such file, the folder the run was started for, else the current
+    folder. It is made on first use and kept on the writer, so every
+    keyed digest in one run is made under one key. Raises
+    :class:`ract.trace.item_key.ItemKeyUnavailable` (naming the key's
+    path, never the key) when it cannot be made or read.
+    """
+    from pathlib import Path  # noqa: PLC0415
+
+    from ract.trace import item_key  # noqa: PLC0415
+
     held = getattr(writer, "_ract_item_key", None)
     if isinstance(held, bytes):
         return held
@@ -276,14 +335,7 @@ def _item_key_for_record() -> bytes:
     path = item_key.key_path_for_trace(trace) if trace is not None else None
     if path is None:
         path = item_key.key_path(getattr(writer, "repo_root", None) or Path.cwd())
-    try:
-        key = item_key.create_key(path)
-    except item_key.ItemKeyUnavailable as exc:
-        # Masked whole, then cut long enough to keep the key's path.
-        reason = f"the trace's item key cannot be used: {redact_short(str(exc), 600)}"
-        if hasattr(writer, "failure"):
-            writer.failure = reason
-        raise TraceUnavailable(reason) from None
+    key = item_key.create_key(path)
     try:
         writer._ract_item_key = key
     except AttributeError as exc:
