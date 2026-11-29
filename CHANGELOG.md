@@ -8,6 +8,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Security
+
+- The `coverage` and `mutation` ship gates run the command a
+  repository's `ract.yaml` names (`coverage_gate.command`,
+  `mutation_gate.command`) only with `--allow-commands`, as
+  a command gate does. Without it they are `not_run` with
+  the same reason a command gate gives, and with the network
+  off they are `not_run` as a command gate is. The check sits
+  where every ship route that runs a configured command
+  meets, so a gate called outside `ract ship check` or
+  `ract ship report` starts nothing.
+
 ### Added
 
 - `ract eval compare <run_a> <run_b>` prints two runs side

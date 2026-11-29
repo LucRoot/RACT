@@ -11,7 +11,8 @@ invalid or untrusted or the usage is wrong.
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -69,6 +70,44 @@ BUILTINS: dict[str, BuiltinGate] = {}
 # Each gate's wall-clock budget: a gate past it is not_run ("ran out of time"), never pass.
 GATE_SECONDS = 300.0
 _DEADLINE: list[float] = []
+# Whether the running check may start a command the repository's configuration names
+# (a command gate, the coverage and mutation commands in ract.yaml): the operator's
+# --allow-commands for this invocation, pushed by run_check. Empty means no.
+_COMMANDS_ALLOWED: list[bool] = []
+
+
+class CommandNotAllowed(Exception):
+    """A command from the repository's configuration may not start in this check."""
+
+
+def commands_note(gate_id: str) -> str:
+    """The plain reason a gate that runs the project's own command is not run."""
+    return (
+        f"the gate {gate_id!r} runs the project's own command; pass "
+        "--allow-commands to run it"
+    )
+
+
+def network_off_note(off_because: str) -> str:
+    """The plain reason a command gate is not run while the network is off."""
+    return f"the network is off ({off_because}), so the command gate does not run"
+
+
+def repository_command_refusal(gate_id: str) -> str | None:
+    """Why a command from the repository's configuration may not start, or None.
+
+    A repository's ract.yaml and ract.ship.yaml are outside input: a command
+    either names runs only with --allow-commands for this check, and never
+    while the network is off by policy. Outside a check nothing is allowed.
+    """
+    if not (_COMMANDS_ALLOWED and _COMMANDS_ALLOWED[-1] is True):
+        return commands_note(gate_id)
+    from ract.egress_ledger import network_off
+
+    off_because = network_off()
+    if off_because:
+        return network_off_note(off_because)
+    return None
 
 
 class GateOutOfTime(BaseException):
@@ -120,16 +159,37 @@ def run_check(
     registry = BUILTINS if gates is None else gates
     allowed_network = frozenset(allow_network)
     result = CheckResult()
+    with commands_allowed(allow_commands):
+        _run_each(
+            root, manifest, registry, result, allow_commands, adapters, allowed_network
+        )
+    return result
+
+
+@contextmanager
+def commands_allowed(allow: bool) -> Iterator[None]:
+    """Inside the block, a command from the repository's configuration may start
+    only when *allow* is exactly True (the operator's --allow-commands)."""
+    _COMMANDS_ALLOWED.append(allow is True)
+    try:
+        yield
+    finally:
+        _COMMANDS_ALLOWED.pop()
+
+
+def _run_each(
+    root: Path | str,
+    manifest: Manifest,
+    registry: Mapping[str, BuiltinGate],
+    result: CheckResult,
+    allow_commands: bool,
+    adapters: Any,
+    allowed_network: frozenset[str],
+) -> None:
     for gate in manifest.ordered():
         started = time.monotonic()
         if gate.kind == "command" and not allow_commands:
-            outcome = GateOutcome(
-                "not_run",
-                note=(
-                    f"the gate {gate.id!r} runs the project's own command; pass "
-                    "--allow-commands to run it"
-                ),
-            )
+            outcome = GateOutcome("not_run", note=commands_note(gate.id))
         elif (
             gate.kind == "adapter"
             and not allow_commands
@@ -156,7 +216,6 @@ def run_check(
                 network=outcome.network,
             )
         )
-    return result
 
 
 def _from_repository(gate: Gate, adapters: Any) -> bool:
@@ -213,12 +272,7 @@ def _run_gate(
 
         off_because = network_off()
         if off_because:
-            return GateOutcome(
-                "not_run",
-                note=(
-                    f"the network is off ({off_because}), so the command gate does not run"
-                ),
-            )
+            return GateOutcome("not_run", note=network_off_note(off_because))
         # V7-R08: a command gate has no sandboxed path; under strict it never runs.
         from ract.security.command_sandbox import strict_refusal
 
@@ -231,7 +285,7 @@ def _run_gate(
             raise
         except GateOutOfTime:
             raise
-        except StrictRefused as exc:
+        except (StrictRefused, CommandNotAllowed) as exc:
             return GateOutcome("not_run", note=str(exc))
         except BaseException as exc:  # noqa: BLE001 -- a gate that could not run is not_run, never pass
             return GateOutcome(
@@ -249,7 +303,7 @@ def _run_gate(
         raise
     except GateOutOfTime:
         return GateOutcome("not_run", note=f"ran out of time ({GATE_SECONDS:.0f} s)")
-    except StrictRefused as exc:
+    except (StrictRefused, CommandNotAllowed) as exc:
         return GateOutcome("not_run", note=str(exc))
     except BaseException as exc:  # noqa: BLE001 -- a gate that could not run is not_run, never pass
         return GateOutcome(
@@ -274,7 +328,7 @@ def _run_command_gate(root: Path, gate: Gate) -> GateOutcome:
     from ract.ship_gates_more import _run_bounded_command
     from ract.ship_finding import Finding
 
-    code, out, err = _run_bounded_command(root, list(gate.command))
+    code, out, err = _run_bounded_command(root, list(gate.command), gate_id=gate.id)
     if code == 0:
         from ract.session_events import safe_text
 

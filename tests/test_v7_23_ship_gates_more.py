@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from ract.ship_check import builtin_ids, run_check
+from ract.ship_check import builtin_ids, commands_allowed, run_check
 from ract.ship_gates import GATES, provenance, secrets, trust_inventory, unverified
 from ract.ship_manifest import MANIFEST_NAME, Gate, Manifest, load_manifest
 
@@ -196,7 +196,8 @@ def test_coverage_gate_runs_the_configured_command(tmp_path: Path) -> None:
             )
         },
     )
-    outcome = GATES["coverage"](root)
+    with commands_allowed(True):
+        outcome = GATES["coverage"](root)
     assert outcome.word == "pass"
 
 
@@ -211,7 +212,8 @@ def test_a_failing_configured_command_fails_its_gate(tmp_path: Path) -> None:
             )
         },
     )
-    outcome = GATES["coverage"](root)
+    with commands_allowed(True):
+        outcome = GATES["coverage"](root)
     assert outcome.word == "fail"
     assert "exited 3" in outcome.note
 

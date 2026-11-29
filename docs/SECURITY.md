@@ -45,6 +45,7 @@ The audit records are kept in the project's coordination folder, which is not pa
 | An MCP server's reply | the MCP client (`src/ract/mcp_adapter.py`): capped, matched to the request, requests for input refused; see [MCP_CONFORMANCE.md](MCP_CONFORMANCE.md) |
 | Text printed to a terminal | `safe_text` (`src/ract/session_events.py`): control and bidirectional characters are shown escaped |
 | Text sent to a provider | the egress scan (`src/ract/egress_scan.py`) and the egress ledger (`src/ract/egress_ledger.py`); credentials are redacted (`src/ract/redaction.py`) |
+| A command a repository's configuration names for `ract ship` (a command gate, `coverage_gate.command`, `mutation_gate.command`) | `src/ract/ship_gates_more.py`, where those routes meet: it starts only with `--allow-commands` for that check and never while the network is off; otherwise the gate is `not_run` with the reason |
 | A sandboxed command | the sandbox backend. Where the backend does not enforce, the run records `sandbox.unenforced` and the page says "declared, not enforced". |
 
 A key or token RACT resolves (a provider key, a search key, the GitHub release token) is masked
