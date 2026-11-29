@@ -306,6 +306,15 @@ _HINTS: tuple[tuple[re.Pattern[str], str], ...] = (
         "the model returned no steps for this intent; rephrase it with the file and "
         "the change you want, or pick another model with /model",
     ),
+    (
+        # A run asked for git mode the project cannot use; nothing was run.
+        re.compile(r"Git mode is not enabled", re.I),
+        "add `git_mode: true` to ract.yaml, or run without --mode git",
+    ),
+    (
+        re.compile(r"Git mode needs a git repository", re.I),
+        "run `git init` in the project folder, or run without --mode git",
+    ),
 )
 _DEFAULT_HINT = "run `ract doctor --check-providers` to check the setup, then try again"
 

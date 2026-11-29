@@ -48,6 +48,31 @@ from ract.session_store import SessionCorruptedError, SessionState, SessionStore
 VALID_MODES = {"default", "documentation", "git"}
 
 
+def _git_mode_refusal(config_path: Path) -> Rooted[Any] | None:
+    """The refusal of a git-mode run that could not commit, or None.
+
+    ract.yaml is read the way the harness reads it; a file it cannot read is
+    refused with the harness's own error, so nothing runs on a config the
+    run would refuse later.
+    """
+    from ract import git_mode
+    from ract.harness import _load_config
+
+    loaded = _load_config(config_path)
+    if not loaded.is_ok():
+        return loaded.with_step("ract_runner.run_ract")
+    error = git_mode.refusal(loaded.unwrap(), config_path.resolve().parent)
+    if error is None:
+        return None
+    return Rooted(
+        value=None,
+        assumption="Git mode is enabled in ract.yaml, in a git repository.",
+        confidence=0.0,
+        provenance=["ract_runner.run_ract"],
+        error=error,
+    )
+
+
 def _normalize_mode(mode: str | None) -> str:
     """Return a validated run mode or raise a clear error."""
     if mode is None:
@@ -555,6 +580,13 @@ def run_ract(
             provenance=["ract_runner.run_ract"],
             error=str(exc),
         )
+    if kwargs.get("mode") == "git" and Path(config_path).is_file():
+        # Git mode is checked before the run does anything (its trace, a
+        # model request, a file write, a step) when it could not commit at
+        # the end. A missing config is the run's own refusal, below.
+        refused = _git_mode_refusal(Path(config_path))
+        if refused is not None:
+            return cast(Rooted[ExecutionReport | Plan], refused)
     from ract.trace import run_trace, sink  # noqa: PLC0415
 
     # A run inside another run (an iteration of a --loop run) writes into the

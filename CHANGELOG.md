@@ -886,6 +886,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- `ract run --mode git` (and a session's `/set task git`)
+  is refused before the run starts, with exit 2 and
+  nothing written or sent to the model, when ract.yaml
+  lacks `git_mode: true` (exactly true) or the project
+  folder is not in a git repository; the commit at the
+  end of a run keeps its own check and runs git in the
+  project folder.
 - The help and the documents name what this release added:
   `ract --help` and the README index name the `trace`
   subcommands `inspect`, `anchor` and `export`, the `mcp`

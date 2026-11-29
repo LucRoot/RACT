@@ -34,6 +34,7 @@ from ract.executor.worktree import (
     ensure_git_repo,
 )
 from ract.git_mode import GitMode
+from ract.git_mode import enabled_in as git_mode_enabled_in
 from ract.handshake_registry import HandshakeRegistry
 from ract.hook_system import HookManager
 from ract.legacy_whisperer import LegacyWhisperer
@@ -411,8 +412,8 @@ class Harness:
         )
         # A run never copies a legacy skills/ folder into .ract/skills.
         self.skills_registry = project_registry(project_dir, copy_legacy=False)
-        self.git_mode = GitMode()
-        if config.get("git_mode"):
+        self.git_mode = GitMode(root=project_dir)
+        if git_mode_enabled_in(config):
             self.git_mode.enable()
         self.mcp_registry = (
             McpToolRegistry.from_config({})

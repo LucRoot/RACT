@@ -6,22 +6,51 @@ _SENTINEL = object()
 from dataclasses import dataclass
 from pathlib import Path
 import subprocess
-from typing import List
+from typing import Any, List
 
+from ract import config_errors
 from ract.manager import Plan, Step
 from ract.git_run import run_git
 
 # The expectations audit (CLI_EXPECTATIONS.md, row 12): the bare sentence
 # named no way to turn the mode on, in the error, the help, or the docs.
-_NOT_ENABLED = (
-    "Git mode is not enabled: add `git_mode: true` to ract.yaml, then "
-    "RACT stages and commits what a run produced."
-)
+_NOT_ENABLED = config_errors.GIT_MODE_NOT_ENABLED
+
+
+def enabled_in(config: Any) -> bool:
+    """True only when ract.yaml says ``git_mode: true`` (exactly True)."""
+    return isinstance(config, dict) and config.get("git_mode") is True
+
+
+def refusal(config: Any, project_dir: Path) -> str | None:
+    """Why a run asking for git mode cannot commit, or None when it can.
+
+    LR:: The commit came after the run had planned and written its files, so
+    a project without ``git_mode: true`` (or outside a repository) found out
+    only then. The run layer asks this first and refuses before any model
+    request, file write or step. Reading the repository runs one read-only
+    git command in *project_dir*.
+    """
+    if not enabled_in(config):
+        return config_errors.GIT_MODE_NOT_ENABLED
+    try:
+        probe = run_git(
+            "rev-parse", "--is-inside-work-tree", cwd=project_dir, text=True
+        )
+    except OSError as exc:
+        print(f"[git_mode] git could not be started: {exc}", flush=True)
+        return config_errors.GIT_MODE_NO_REPOSITORY
+    if probe.returncode != 0 or (probe.stdout or "").strip() != "true":
+        return config_errors.GIT_MODE_NO_REPOSITORY
+    return None
 
 
 @dataclass
 class GitMode:
     _enabled: bool = False
+    # The project folder: git runs there, so the commit lands in the repository
+    # the run's files are in (None: the current folder).
+    root: Path | None = None
 
     def enable(self) -> None:
         """Enable Git mode."""
@@ -71,7 +100,9 @@ class GitMode:
         """Run a git command and return the completed process."""
         # B-206: RACT's own commit, with the whole hardening (git's full path,
         # no fsmonitor, no hook or signing program of the repository's).
-        return run_git(*(args[1:] if args[:1] == ["git"] else args), text=True)
+        return run_git(
+            *(args[1:] if args[:1] == ["git"] else args), cwd=self.root, text=True
+        )
 
     def commit_files(
         self,

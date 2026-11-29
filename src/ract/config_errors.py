@@ -62,6 +62,17 @@ def slot_misconfigured(name: str, exc: object) -> str:
 
 NO_PROVIDERS = "No providers are configured."
 
+# A run asked for git mode (`--mode git`, the session's /set task git) in a
+# project that cannot commit what it writes. Said before the run starts.
+GIT_MODE_NOT_ENABLED = (
+    "Git mode is not enabled: add `git_mode: true` to ract.yaml, then "
+    "RACT stages and commits what a run produced."
+)
+GIT_MODE_NO_REPOSITORY = (
+    "Git mode needs a git repository: this project folder is not in one; "
+    "nothing was run."
+)
+
 # Every sentence above, and the server's own answer to a wrong key, is a
 # configuration problem: exit 2, error kind ``config``.
 PATTERNS: tuple[re.Pattern[str], ...] = (
@@ -73,6 +84,7 @@ PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"Unknown provider adapter", re.I),
     re.compile(r"No providers are configured", re.I),
     re.compile(r"HTTP 401|HTTP 403", re.I),
+    re.compile(r"Git mode is not enabled|Git mode needs a git repository", re.I),
 )
 
 
@@ -82,6 +94,8 @@ def is_config_problem(text: str) -> bool:
 
 
 __all__ = [
+    "GIT_MODE_NOT_ENABLED",
+    "GIT_MODE_NO_REPOSITORY",
     "NO_PROVIDERS",
     "PATTERNS",
     "config_not_found",
