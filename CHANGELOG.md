@@ -18,19 +18,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (this session's record and memory arena) or both as a
   snapshot holds them, including files a shell command
   changed, and removes files made since. A snapshot never
-  copies, and a rewind never writes, files git ignores, links,
-  files over 8 MiB, any `.git` or `.ract` folder at any depth,
-  and secret files: secret-shaped files, the folders `.ssh`,
-  `.aws`, `.gnupg`, `.docker`, `.kube`, `.azure` and
-  `.config/gcloud`, and the names `credentials`,
-  `credentials.json`, `.npmrc`, `.yarnrc*`, `*.tfvars`,
-  `*.tfstate`, `.htpasswd`, `secrets.*`,
-  `*service*account*.json`, `*_key`, `deploy_key`, `id_rsa*`,
-  `id_dsa*`, `id_ecdsa*` and `id_ed25519*`, also with `.bak`.
-  Before it writes, a rewind checks every copy and snapshots
-  the tree as it is now; if either fails nothing is changed. A
-  file is overwritten or removed only when that snapshot holds
-  it; any other is kept and named. It asks for a yes at a
+  copies files git ignores, links, files over 8 MiB, any `.git`
+  or `.ract` folder at any depth, or secret files: secret-shaped
+  files, the folders `.ssh`, `.aws`, `.gnupg`, `.docker`,
+  `.kube`, `.azure` and `.config/gcloud`, and the names
+  `credentials`, `credentials.json`, `.npmrc`, `.htpasswd`,
+  `.pgpass`, `kubeconfig`, `ract.yaml`, `ract.yml`, `.yarnrc`,
+  `.yarnrc.*`, `*.tfvars`, `*.tfvars.json`, `*.tfstate`,
+  `*.tfstate.backup`, `*.ovpn`, `*.p8`, `secrets.json` (and
+  `.yaml`, `.yml`, `.toml`, `.ini`, `.env`, `.txt`),
+  `*service*account*key*.json`, `*service*account*cred*.json`,
+  `deploy_key`, `*private_key`, `*secret_key`, `*api_key`,
+  `*ssh_key`, and `id_rsa`, `id_dsa`, `id_ecdsa` and
+  `id_ed25519` with any extension, each also with `.bak`. A
+  rewind removes only files a snapshot would list and never
+  writes into those folders or secret files. Before it writes,
+  a rewind checks every copy and snapshots the tree as it is
+  now; if either fails nothing is changed. Just before each
+  write or removal it checks the file still matches that
+  snapshot's copy; any other file is kept and named. It asks for a yes at a
   terminal, and without one it is refused unless `--yes`, a
   number and a scope are given. The turn's request is shown
   whole and sent again only on a yes at a terminal, never when

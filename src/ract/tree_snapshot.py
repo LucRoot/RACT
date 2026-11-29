@@ -78,6 +78,8 @@ EVENT_LIST_LIMIT = 200
 # The store lock: a holder older than this is taken to have died.
 LOCK_STALE_SECONDS = 120.0
 LOCK_WAIT_SECONDS = 15.0
+# The holder touches the lock this often, so a live holder never looks stale.
+LOCK_REFRESH_SECONDS = 5.0
 
 _OBJECT_NAME = re.compile(r"^[0-9a-f]{64}$")
 _MANIFEST_NAME = re.compile(r"^\d{8}T\d{12}Z-[0-9a-f]{6}\.json$")
@@ -104,28 +106,56 @@ _SCOPES = ("code", "conversation", "both")
 _STATE_FOLDERS = frozenset({".git", ".ract"})
 _SECRET_FOLDERS = frozenset({".ssh", ".aws", ".gnupg", ".docker", ".kube", ".azure"})
 _SECRET_NAMES = frozenset(
-    {"credentials", "credentials.json", ".npmrc", ".htpasswd", "deploy_key"}
+    {
+        "credentials",
+        "credentials.json",
+        ".npmrc",
+        ".htpasswd",
+        ".pgpass",
+        "kubeconfig",
+        "ract.yaml",
+        "ract.yml",
+    }
 )
+_KEY_FILES = ("id_rsa", "id_dsa", "id_ecdsa", "id_ed25519")
 _SECRET_GLOBS = (
-    ".yarnrc*",
+    ".yarnrc",
+    ".yarnrc.*",
     "*.tfvars",
+    "*.tfvars.json",
     "*.tfstate",
-    "secrets.*",
-    "*service*account*.json",
-    "*_key",
-    "id_rsa*",
-    "id_dsa*",
-    "id_ecdsa*",
-    "id_ed25519*",
+    "*.tfstate.backup",
+    "*.ovpn",
+    "*.p8",
+    "secrets.json",
+    "secrets.yaml",
+    "secrets.yml",
+    "secrets.toml",
+    "secrets.ini",
+    "secrets.env",
+    "secrets.txt",
+    "*service*account*key*.json",
+    "*service*account*cred*.json",
+    "deploy_key",
+    "*private_key",
+    "*secret_key",
+    "*api_key",
+    "*ssh_key",
+    *_KEY_FILES,
+    *(f"{name}.*" for name in _KEY_FILES),
 )
 # Said in the docs and on a rewind, word for word with the code above.
 SECRET_RULE = (
-    "secret-shaped files (as RACT names them everywhere, such as .env and "
-    "*.pem), the folders .ssh, .aws, .gnupg, .docker, .kube, .azure and "
-    ".config/gcloud at any depth, and the names credentials, "
-    "credentials.json, .npmrc, .yarnrc*, *.tfvars, *.tfstate, .htpasswd, "
-    "secrets.*, *service*account*.json, *_key, deploy_key, id_rsa*, id_dsa*, "
-    "id_ecdsa* and id_ed25519*, each also with .bak"
+    "secret-shaped files (as RACT names them everywhere, such as .env, "
+    "*.pem, *.key, *.p12, .netrc and .pypirc), the folders .ssh, .aws, "
+    ".gnupg, .docker, .kube, .azure and .config/gcloud at any depth, and "
+    "the names credentials, credentials.json, .npmrc, .htpasswd, .pgpass, "
+    "kubeconfig, ract.yaml, ract.yml, .yarnrc, .yarnrc.*, *.tfvars, "
+    "*.tfvars.json, *.tfstate, *.tfstate.backup, *.ovpn, *.p8, secrets.json "
+    "(and .yaml, .yml, .toml, .ini, .env, .txt), *service*account*key*.json, "
+    "*service*account*cred*.json, deploy_key, *private_key, *secret_key, "
+    "*api_key, *ssh_key, id_rsa, id_dsa, id_ecdsa and id_ed25519 (and "
+    "each with any extension), every one also with .bak"
 )
 
 # What no snapshot covers, said on every rewind.
@@ -207,7 +237,7 @@ def _write_private(path: Path, data: bytes, *, sync: bool) -> None:
     manifest is.
     """
     _private_dir(path.parent)
-    handle, temp = tempfile.mkstemp(prefix=".", suffix=".tmp", dir=path.parent)
+    handle, temp = tempfile.mkstemp(prefix=".", suffix=".ract-tmp", dir=path.parent)
     try:
         with os.fdopen(handle, "wb") as out:
             out.write(data)
@@ -245,39 +275,109 @@ def _store_lock(store: Path) -> Iterator[None]:
         return
     _private_dir(store)
     lock = store / "lock"
+    token = uuid.uuid4().hex
     deadline = time.monotonic() + LOCK_WAIT_SECONDS
     while True:
         try:
             lock.mkdir()
-            break
         except FileExistsError:
-            try:
-                age = time.time() - lock.stat().st_mtime
-            except OSError:
-                age = 0.0
-            if age > LOCK_STALE_SECONDS and not _is_link(lock):
-                try:
-                    lock.rmdir()
-                except OSError as exc:
-                    print(
-                        f"[tree_snapshot] a stale lock stays: {_masked(exc)}",
-                        flush=True,
-                    )
-                continue
+            if _stale(lock) and _break_stale(store, lock):
+                continue  # broken and removed: try to take it at once
             if time.monotonic() > deadline:
                 raise StoreBusy(
                     "another RACT is using this project's snapshots; try again"
                 ) from None
             time.sleep(0.05)
+            continue
+        try:
+            owner = {"pid": os.getpid(), "token": token, "started": time.time()}
+            (lock / "owner").write_text(json.dumps(owner), encoding="utf-8")
+        except OSError:
+            _remove_lock(lock)
+            raise
+        break
+    stop = threading.Event()
+    refresher = threading.Thread(
+        target=_refresh_lock, args=(lock, token, stop), daemon=True
+    )
+    refresher.start()
     depth[key] = 1
     try:
         yield
     finally:
         depth[key] = 0
+        stop.set()
+        refresher.join(timeout=LOCK_REFRESH_SECONDS)
+        if _lock_token(lock) == token:
+            _remove_lock(lock)
+        else:
+            print("[tree_snapshot] the lock is not ours now; it stays", flush=True)
+
+
+def _lock_token(lock: Path) -> str | None:
+    try:
+        data = json.loads((lock / "owner").read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return None
+    token = data.get("token") if isinstance(data, dict) else None
+    return token if isinstance(token, str) else None
+
+
+def _refresh_lock(lock: Path, token: str, stop: threading.Event) -> None:
+    """Touch the lock while it is held and ours, so it never looks stale."""
+    while not stop.wait(LOCK_REFRESH_SECONDS):
+        if _lock_token(lock) != token:
+            return
         try:
-            lock.rmdir()
+            os.utime(lock)
         except OSError as exc:
-            print(f"[tree_snapshot] the lock stays: {_masked(exc)}", flush=True)
+            print(
+                f"[tree_snapshot] the lock was not refreshed: {_masked(exc)}",
+                flush=True,
+            )
+
+
+def _stale(lock: Path) -> bool:
+    """Not refreshed for LOCK_STALE_SECONDS, or refreshed in the future (a wrong clock)."""
+    try:
+        if _is_link(lock):
+            return False
+        age = time.time() - lock.stat().st_mtime
+    except OSError:
+        return False
+    return age > LOCK_STALE_SECONDS or age < -LOCK_REFRESH_SECONDS
+
+
+def _remove_lock(lock: Path) -> None:
+    try:
+        (lock / "owner").unlink(missing_ok=True)
+        lock.rmdir()
+    except OSError as exc:
+        print(f"[tree_snapshot] the lock stays: {_masked(exc)}", flush=True)
+
+
+def _break_stale(store: Path, lock: Path) -> bool:
+    """Move a stale lock aside, check it is still stale, and remove it; True when removed.
+
+    The move is one rename, so of two that try only one succeeds. A lock
+    refreshed in between is put back. Any failure leaves the caller waiting.
+    """
+    aside = store / f"lock.stale-{uuid.uuid4().hex}"
+    try:
+        os.rename(lock, aside)
+    except OSError:
+        return False
+    if not _stale(aside):
+        try:
+            os.rename(aside, lock)
+        except OSError as exc:
+            print(
+                f"[tree_snapshot] a live lock was moved aside: {_masked(exc)}",
+                flush=True,
+            )
+        return False
+    _remove_lock(aside)
+    return not aside.exists()
 
 
 # ------------------------------------------------------------------ rules
@@ -287,8 +387,11 @@ def _part_problem(part: str) -> str | None:
     if os.name == "nt" and part.rstrip(" .") != part:
         return "a name ending in a dot or a space, which Windows reads differently"
     if part.rstrip(" .").casefold() in _STATE_FOLDERS:
-        return "a .git or .ract folder, never copied or written"
+        return _STATE_REASON
     return None
+
+
+_STATE_REASON = "a .git or .ract folder, never copied or written"
 
 
 def _text_problem(rel: str) -> str | None:
@@ -328,6 +431,7 @@ def _secret_problem(rel: str) -> str | None:
     bare = name[: -len(".bak")] if name.endswith(".bak") else name
     if (
         is_secret_shaped(rel)
+        or is_secret_shaped(bare)
         or bare in _SECRET_NAMES
         or any(fnmatch.fnmatchcase(bare, glob) for glob in _SECRET_GLOBS)
     ):
@@ -431,7 +535,8 @@ def _walk_listing(root: Path, skipped: list[tuple[str, str]]) -> list[str]:
             rel = name if rel_dir == "." else f"{rel_dir}/{name}"
             problem = _part_problem(name)
             if problem is not None:
-                if rel_dir != ".":
+                # A .git or .ract folder is said once, in ALWAYS_NOT_COVERED.
+                if problem != _STATE_REASON:
                     skipped.append((rel, problem))
                 continue
             if _is_link(here / name):
@@ -469,7 +574,11 @@ def _listing(root: Path) -> _Listing:
     prefix = os.fspath(root)
     total = 0
     for rel in names:
+        if rel.endswith(".ract-tmp"):
+            continue  # a temporary file of RACT's own, never a file of the tree
         why = _why_left_out(root, rel, cache)
+        if why == _STATE_REASON:
+            continue  # said once, in ALWAYS_NOT_COVERED
         info = None
         if why is None:
             info, why = _plain_stat(os.path.join(prefix, rel))
@@ -533,7 +642,8 @@ def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _put_object(store: Path, data: bytes) -> str:
+def _put_object(store: Path, data: bytes, *, verify: bool = False) -> str:
+    """Keep *data*; with *verify*, a copy already there is trusted only once re-hashed."""
     name = _sha256(data)
     target = _object_path(store, name)
     try:
@@ -544,6 +654,8 @@ def _put_object(store: Path, data: bytes) -> str:
         )
     except OSError:
         present = False
+    if present and verify:
+        present = _read_object(store, name, len(data)) is not None
     if not present:
         _write_private(target, data, sync=False)
     return name
@@ -621,7 +733,10 @@ def _take(
     listing = _listing(base)
     if listing.problem is not None:
         return SnapshotResult(taken=False, reason=listing.problem)
-    newest = _newest(store, base)
+    # The snapshot before a rewind is what the rewind gives back from, so it
+    # hashes every file and re-checks every copy: a stat can miss an edit.
+    careful = kind == "rewind"
+    newest = None if careful else _newest(store, base)
     previous = newest.get("files") if newest is not None else None
     previous = previous if isinstance(previous, dict) else {}
     skipped = list(listing.skipped)
@@ -642,11 +757,20 @@ def _take(
             entries[rel] = _entry_for(info, old["o"], info.st_size)
             continue
         try:
-            data = (base / rel).read_bytes()
+            with open(base / rel, "rb") as handle:
+                opened = os.fstat(handle.fileno())
+                if (opened.st_ino, opened.st_dev) != (info.st_ino, info.st_dev):
+                    skipped.append((rel, "changed while it was copied"))
+                    continue
+                data = handle.read(MAX_FILE_BYTES + 1)
         except OSError as exc:
             skipped.append((rel, f"could not be read: {_masked(exc)}"))
             continue
-        entries[rel] = _entry_for(info, _put_object(store, data), len(data))
+        if len(data) > MAX_FILE_BYTES:
+            skipped.append((rel, f"larger than {MAX_FILE_BYTES // (1024 * 1024)} MiB"))
+            continue
+        name = _put_object(store, data, verify=careful)
+        entries[rel] = _entry_for(info, name, len(data))
     conversation = (
         _keep_conversation(store, base, session_id) if session_id is not None else None
     )
@@ -691,7 +815,7 @@ def _keep_file(store: Path, path: Path) -> tuple[bool, str | None]:
         return True, None
     if path.stat().st_size > MAX_CONVERSATION_BYTES:
         return False, None
-    return True, _put_object(store, path.read_bytes())
+    return True, _put_object(store, path.read_bytes(), verify=True)
 
 
 def _keep_conversation(
@@ -944,7 +1068,7 @@ def _write_target_problem(base: Path, rel: str) -> str | None:
     if _link_on_the_way(base, rel):
         return "a path through a link or junction"
     target = base / rel
-    if target.exists() and not target.is_file():
+    if target.exists() and not (target.is_file() or target.is_dir()):
         return "not a plain file in the workspace"
     return None
 
@@ -970,9 +1094,21 @@ def _restore_write(base: Path, rel: str, data: bytes) -> None:
 
     target = base / rel
     parent = target.parent
-    parent.mkdir(parents=True, exist_ok=True)
     if _link_on_the_way(base, rel):
         raise _Moved
+    # Folders are made one part at a time, each checked before the next, so
+    # none is ever made through a link or junction.
+    current = base
+    for part in rel.replace("\\", "/").split("/")[:-1]:
+        current = current / part
+        if _is_link(current):
+            raise _Moved
+        if not current.exists():
+            current.mkdir()
+            if _is_link(current):
+                raise _Moved
+    if target.is_dir() and not _is_link(target):
+        target.rmdir()  # an empty folder where the file was; one with files stays
     expected = os.path.join(os.fspath(base), *rel.replace("\\", "/").split("/")[:-1])
     handle, temp = tempfile.mkstemp(prefix=".", suffix=".ract-tmp", dir=parent)
     try:
@@ -1021,13 +1157,15 @@ def rewind(
     scope: str = "both",
     session_id: str | None = None,
     preview: bool = False,
+    progress: list[RewindResult] | None = None,
 ) -> RewindResult:
     """Put the tree (and with *scope* the conversation of *session_id*) back as *snapshot* holds it.
 
     With *preview* nothing is written: the result says what would happen,
     including a refusal. Only the conversation of *session_id*, the current
     session, is rewound. A bad id or scope, or a store another RACT holds,
-    raises ValueError.
+    raises ValueError. The result is put in *progress* as soon as it exists,
+    so a caller interrupted part way can still say what was done.
     """
     if scope not in _SCOPES:
         raise ValueError(
@@ -1038,7 +1176,7 @@ def rewind(
     store = store_dir(base)
     try:
         with _store_lock(store):
-            return _rewind(base, store, snap_id, scope, session_id, preview)
+            return _rewind(base, store, snap_id, scope, session_id, preview, progress)
     except StoreBusy as exc:
         raise ValueError(str(exc)) from None
 
@@ -1050,6 +1188,7 @@ def _rewind(
     scope: str,
     session_id: str | None,
     preview: bool,
+    progress: list[RewindResult] | None = None,
 ) -> RewindResult:
     data = _load(_manifest_path(store, snap_id))
     if (
@@ -1066,6 +1205,8 @@ def _rewind(
         request_cut=data.get("request_cut") is not False,
         request_masked=data.get("request_masked") is not False,
     )
+    if progress is not None:
+        progress.append(result)
     result.not_covered.extend(ALWAYS_NOT_COVERED)
     if data.get("git") is True:
         result.not_covered.append("files git ignores, which a snapshot does not copy")
@@ -1152,24 +1293,30 @@ def _rewind(
     return result
 
 
-def _holds(store: Path, before_files: dict[str, Any], rel: str) -> bool:
-    """True when the pre-rewind snapshot holds *rel*'s content (a preview: would hold it)."""
-    entry = before_files.get(rel)
-    if entry is True:
-        return True
-    if not isinstance(entry, dict) or not isinstance(entry.get("o"), str):
-        return False
-    if not _OBJECT_NAME.match(entry["o"]):
-        return False
-    path = _object_path(store, entry["o"])
-    try:
-        return (
-            not _is_link(path)
-            and path.is_file()
-            and path.stat().st_size == entry.get("n")
-        )
-    except OSError:
-        return False
+_CHANGED = "kept: changed during the rewind"
+
+
+def _guard(store: Path, kept: Any, path: Path, no_copy: str) -> str | None:
+    """Why the file at *path* must be kept, or None when it may be replaced or removed.
+
+    Run just before each write or removal. Nothing there: nothing to lose.
+    Otherwise the file as it is now must hash to the pre-rewind snapshot's
+    copy (*kept*: its content name, or True in a preview, where the snapshot
+    is not taken), and that copy must read back whole.
+    """
+    if not os.path.lexists(path) or (path.is_dir() and not _is_link(path)):
+        return None
+    if kept is True:
+        return None
+    name = kept.get("o") if isinstance(kept, dict) else kept
+    if not isinstance(name, str):
+        return no_copy
+    if _file_digest(path) != name:
+        return _CHANGED
+    size = kept.get("n") if isinstance(kept, dict) else None
+    if _read_object(store, name, size) is None:
+        return no_copy
+    return None
 
 
 def _plan_writes(
@@ -1211,20 +1358,7 @@ def _apply_code(
     result: RewindResult,
     preview: bool,
 ) -> None:
-    for rel, entry in writes:
-        if (base / rel).exists() and not _holds(store, before_files, rel):
-            result.kept.append((rel, "kept: no copy to undo the change"))
-            continue
-        content = None if preview else _read_object(store, entry["o"], entry["n"])
-        if not preview and content is None:
-            result.refused.append(
-                (rel, "the snapshot's copy is missing or does not match")
-            )
-            continue
-        if preview or _attempt(
-            result, rel, lambda r=rel, c=content: _restore_write(base, r, c)
-        ):
-            result.restored.append(rel)
+    kept_now = {_fold(rel): entry for rel, entry in before_files.items()}
     held = {_fold(rel) for rel in files if isinstance(rel, str)}
     same: set[tuple[int, int]] = set()
     for rel in files:
@@ -1250,8 +1384,11 @@ def _apply_code(
         if why is not None:
             result.refused.append((rel, why))
             continue
-        if not _holds(store, before_files, rel):
-            result.kept.append((rel, "kept: no copy to undo the removal"))
+        guard = _guard(
+            store, kept_now.get(folded), base / rel, "kept: no copy to undo the removal"
+        )
+        if guard is not None:
+            result.kept.append((rel, guard))
             continue
         if preview or _attempt(result, rel, lambda r=rel: _restore_unlink(base, r)):
             result.removed.append(rel)
@@ -1265,6 +1402,26 @@ def _apply_code(
             and folded not in left_out
         ):
             result.kept.append((rel, "kept: no copy to undo the removal"))
+    # Writes come after removals, so a file that became a folder (or the
+    # other way round) is put back whole.
+    for rel, entry in writes:
+        target = base / rel
+        guard = _guard(
+            store, kept_now.get(_fold(rel)), target, "kept: no copy to undo the change"
+        )
+        if guard is not None:
+            result.kept.append((rel, guard))
+            continue
+        content = None if preview else _read_object(store, entry["o"], entry["n"])
+        if not preview and content is None:
+            result.refused.append(
+                (rel, "the snapshot's copy is missing or does not match")
+            )
+            continue
+        if preview or _attempt(
+            result, rel, lambda r=rel, c=content: _restore_write(base, r, c)
+        ):
+            result.restored.append(rel)
 
 
 def _conversation_plan(
@@ -1324,11 +1481,15 @@ def _apply_conversation(
         now_digest = _file_digest(path) if path.is_file() else None
         if now_digest == name:
             continue
-        if path.exists() and not preview:
-            assert before_talk is not None
-            if before_talk.get("o" if which == "record" else "memory") != now_digest:
-                result.kept.append((words[which], "kept: no copy to undo the change"))
-                continue
+        kept = (
+            True
+            if preview
+            else (before_talk or {}).get("o" if which == "record" else "memory")
+        )
+        guard = _guard(store, kept, path, "kept: no copy to undo the change")
+        if guard is not None:
+            result.kept.append((words[which], guard))
+            continue
         rel = path.relative_to(base).as_posix()
         if name is None:
             if not path.exists():

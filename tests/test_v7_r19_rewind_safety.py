@@ -374,7 +374,7 @@ def test_credentials_are_never_copied(tmp_path: Path) -> None:
         "infra/prod.tfvars",
         "infra/terraform.tfstate",
         "secrets.yaml",
-        "my-service-account.json",
+        "my-service-account-key.json",
         "deploy_key",
         "api_key",
         "keys/id_ed25519.bak",

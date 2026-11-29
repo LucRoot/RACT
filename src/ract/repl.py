@@ -1057,9 +1057,11 @@ class ReplSession:
             )
             return True
         for n, row in enumerate(rows, start=1):
-            asked = (
-                safe_text(" ".join(row["request"].split())) or "(request not recorded)"
-            )
+            # One shown line per snapshot: the first line of the request, cut.
+            first = (row["request"].strip().splitlines() or [""])[0].strip()
+            if len(first) > 60:
+                first = first[:57] + "..."
+            asked = safe_text(first) or "(request not recorded)"
             if row["kind"] == "rewind":
                 asked = "(the tree before a rewind)"
             session = safe_text(row["session"]) if row["session"] else "none"
@@ -1114,9 +1116,33 @@ class ReplSession:
             ).lower() not in ("y", "yes"):
                 self._print_wrapped("nothing rewound")
                 return True
-            result = tree_snapshot.rewind(
-                root, row["id"], scope=scope, session_id=session_id
-            )
+            progress: list[Any] = []
+            try:
+                result = tree_snapshot.rewind(
+                    root,
+                    row["id"],
+                    scope=scope,
+                    session_id=session_id,
+                    progress=progress,
+                )
+            except KeyboardInterrupt:
+                # Stopped part way: say what was done, as far as it got.
+                self._console.print("")
+                done = progress[0] if progress else None
+                if done is None or not (
+                    done.restored or done.removed or done.conversation
+                ):
+                    self._print_wrapped("rewind interrupted: no file was changed")
+                else:
+                    self._print_wrapped("rewind interrupted; what was done so far:")
+                    for line in done.lines():
+                        self._print_wrapped(safe_text(line))
+                if progress and progress[0].before:
+                    self._print_wrapped(
+                        "the tree as it was before this rewind is kept as snapshot "
+                        f"{safe_text(progress[0].before)}"
+                    )
+                return True
         except (OSError, ValueError) as exc:
             # Masked, then cut, then made safe to print; no machine path.
             text = redact(
@@ -1137,7 +1163,10 @@ class ReplSession:
                 if not record.exists():
                     self.state.session_started = False
             except ValueError as exc:
-                self._print_wrapped(f"the session record was not checked: {exc}")
+                self._print_wrapped(
+                    "the session record was not checked: "
+                    f"{safe_text(redact(str(exc))[:200])}"
+                )
         send = self._repropose(result, row["kind"], at_terminal)
         if self._events is not None:
             self._events.emit(
