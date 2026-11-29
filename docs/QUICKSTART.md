@@ -379,6 +379,8 @@ A trace keeps digests, not the text of the prompts. To keep each request body as
 ract trace inspect <run_id>
 ```
 
+`ract run` ends, whether the run finished, failed or raised, with two lines on stderr: `run id: <run_id>` and the `ract trace inspect <run_id>` command that reads it. A run refused before its trace was opened prints neither. After a second Ctrl-C it also prints `ract trace repair <run_id> --apply`, which closes a trace the stop left open. `ract run --json` keeps stdout for its one JSON document and prints the same lines on stderr, with the trace's 32-character id.
+
 A run that has no end event says so: the halt cause is shown as not recorded. To see what the model was sent for one request, add `--model-view`, which takes a step number, or `STEP.N` for request N of that step (request 1 by default):
 
 ```bash
@@ -421,7 +423,7 @@ ract ship verify
 
 - `ract ship check` runs the gates and prints one line per gate. It ends with `result: pass (exit 0)` or `result: fail (exit 1)`. An invalid, missing or untrusted manifest exits 2. A gate that could not run says `not_run`, and that is never a pass.
 - The manifest must be trusted first: run `ract trust`, or pass `--trust-project` for one run. Changing `ract.ship.yaml` makes the repository untrusted again until you run `ract trust`.
-- A gate that runs a command from the manifest needs `--allow-commands`. Without it that gate says `not_run`.
+- A gate that runs a command from the repository's configuration needs `--allow-commands`: a command gate in the manifest, the coverage and mutation gates, which run `coverage_gate.command` and `mutation_gate.command` from `ract.yaml`, and an adapter gate whose definition is the repository's own (`.ract/verifiers/`). Without it that gate says `not_run`. With the network off (`--no-network` or `RACT_NO_NETWORK`) these gates say `not_run` too.
 - `ract ship report` writes a report with the commit, the gate results and a digest, into the state folder, and also to the path you give with `--out`. The report is unsigned.
 - `ract ship approve` records your approval at a terminal, and it is refused when there is no terminal. With the operator's key set up, the approval is signed. Without the key it is a note, and a note is not proof.
 - `ract ship verify` checks the report against its commit. With `--require-approval` it exits 3 unless a signed approval of the report exists and verifies. A changed or stale report, a dirty tree or a blocking gate that did not pass exits 1 before that check is made.

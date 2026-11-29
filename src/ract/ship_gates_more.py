@@ -274,10 +274,23 @@ def _configured_command(root: Path, key: str) -> list[str] | None:
     return list(command)
 
 
-def _run_bounded_command(root: Path, argv: list[str]) -> tuple[int, str, str]:
+def _run_bounded_command(
+    root: Path, argv: list[str], *, gate_id: str
+) -> tuple[int, str, str]:
     """Run *argv* inside the project with a scrubbed environment, a time
     limit and an output cap. Returns (exit code, kept stdout, kept stderr).
+
+    Every ship route that runs a command the repository's configuration names
+    (a command gate, the coverage and mutation commands in ract.yaml) comes
+    through here, and follows one rule: it starts only with --allow-commands
+    for this check and never while the network is off. Otherwise it raises
+    CommandNotAllowed with the plain reason, and the gate is not_run.
     """
+    from ract.ship_check import CommandNotAllowed, repository_command_refusal
+
+    refused = repository_command_refusal(gate_id)
+    if refused:
+        raise CommandNotAllowed(refused)
     done = run_bounded_bytes(root, argv)
     out = done.out.decode("utf-8", "replace")
     err = done.err.decode("utf-8", "replace")
@@ -388,8 +401,12 @@ def run_bounded_bytes(
     return BoundedRun(code, bytes(kept["out"]), bytes(kept["err"]), timed_out=timed_out)
 
 
-def _command_gate(key: str, label: str):
-    """The coverage or mutation gate: run the configured command in a bounded child."""
+def _command_gate(key: str, label: str, gate_id: str):
+    """The coverage or mutation gate: run the configured command in a bounded child.
+
+    The command comes from the repository's ract.yaml, so it runs only as a
+    command gate does: with --allow-commands, and not while the network is off.
+    """
 
     def gate(root: Path) -> Any:
         tree = _tracked(root)
@@ -404,10 +421,11 @@ def _command_gate(key: str, label: str):
                 "not_run", (), f"no {label} command is configured (set {key}.command)"
             )
         from ract.security.command_sandbox import StrictRefused
+        from ract.ship_check import CommandNotAllowed
 
         try:
-            code, out, err = _run_bounded_command(root, argv)
-        except StrictRefused as exc:
+            code, out, err = _run_bounded_command(root, argv, gate_id=gate_id)
+        except (StrictRefused, CommandNotAllowed) as exc:
             return _outcome("not_run", (), str(exc))
         if code == 0:
             return _outcome("pass", (), f"{label} command passed")
@@ -420,5 +438,5 @@ def _command_gate(key: str, label: str):
     return gate
 
 
-coverage = _command_gate("coverage_gate", "coverage")
-mutation = _command_gate("mutation_gate", "mutation")
+coverage = _command_gate("coverage_gate", "coverage", "coverage")
+mutation = _command_gate("mutation_gate", "mutation", "mutation")

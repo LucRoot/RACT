@@ -45,6 +45,7 @@ The audit records are kept in the project's coordination folder, which is not pa
 | An MCP server's reply | the MCP client (`src/ract/mcp_adapter.py`): capped, matched to the request, requests for input refused; see [MCP_CONFORMANCE.md](MCP_CONFORMANCE.md) |
 | Text printed to a terminal | `safe_text` (`src/ract/session_events.py`): control and bidirectional characters are shown escaped |
 | Text sent to a provider | the egress scan (`src/ract/egress_scan.py`) and the egress ledger (`src/ract/egress_ledger.py`); credentials are redacted (`src/ract/redaction.py`) |
+| A command a repository chose for `ract ship`: a command gate in `ract.ship.yaml`, `coverage_gate.command` or `mutation_gate.command` in `ract.yaml`, or a repository adapter definition in `.ract/verifiers/` | `repository_command_refusal` in `src/ract/ship_check.py`, asked by `src/ract/ship_gates_more.py` (command, coverage and mutation gates) and `src/ract/verifier_adapters.py` (repository adapters, before the network decision and the version probe): it starts only with `--allow-commands` for that check and never while the network is off, whatever the adapter claims about the network; otherwise the gate is `not_run` with the reason. Built-in adapters are not covered by this row |
 | A sandboxed command | the sandbox backend. Where the backend does not enforce, the run records `sandbox.unenforced` and the page says "declared, not enforced". |
 
 A key or token RACT resolves (a provider key, a search key, the GitHub release token) is masked

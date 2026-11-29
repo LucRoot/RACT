@@ -558,7 +558,7 @@ def test_without_strict_a_ship_command_gate_still_runs(
 
     ran: list[object] = []
 
-    def fake(root, argv):
+    def fake(root, argv, **_kw):
         ran.append(argv)
         return 0, "ok", ""
 
@@ -761,10 +761,14 @@ def test_strict_makes_the_ship_coverage_and_mutation_gates_not_run(
         "_configured_command",
         lambda root, key: [sys.executable, "-c", "print(1)"],
     )
-    outcome = GATES[name](tmp_path)
-    assert outcome.word == "not_run" and "sandbox.strict" in outcome.note
-    gate = Gate(name, "check", "builtin", True)
-    through = _run_gate(tmp_path, gate, GATES)
+    from ract.ship_check import commands_allowed
+
+    # With --allow-commands the strict setting still stops the start.
+    with commands_allowed(True):
+        outcome = GATES[name](tmp_path)
+        assert outcome.word == "not_run" and "sandbox.strict" in outcome.note
+        gate = Gate(name, "check", "builtin", True)
+        through = _run_gate(tmp_path, gate, GATES)
     assert through.word == "not_run" and "sandbox.strict" in through.note
     assert no_spawn == []
 

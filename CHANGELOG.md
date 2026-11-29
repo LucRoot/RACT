@@ -8,6 +8,39 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Security
+
+- `ract trace verify` walks the whole hash chain from
+  GENESIS on every verify. The `<run>.verify.json` checkpoint
+  is only an extra tail cross-check; it no longer lets a
+  verify re-check only the events after it, so an edit
+  further back (with or without a checkpoint copied back over
+  it) is `TAMPERED` and never `VALID` with exit 0. `--cold`
+  skips the cross-check. `ract verify --run` already walked
+  the whole chain. `trace.incremental_verify_resumed` is no
+  longer emitted; it stays registered.
+
+- Three ship routes run a command a repository chose: a
+  command gate in `ract.ship.yaml`, the `coverage` and
+  `mutation` gates (`coverage_gate.command` and
+  `mutation_gate.command` in `ract.yaml`), and an adapter
+  gate whose definition is the repository's own
+  (`.ract/verifiers/*.yaml`). Each now starts only when
+  `--allow-commands` was given for that `ract ship check` or
+  `ract ship report`, and never while the network is off
+  (`--no-network` or `RACT_NO_NETWORK`), whatever network
+  claim a repository adapter makes. Otherwise the gate is
+  `not_run` with the reason. The coverage and mutation gates
+  used to run their command without `--allow-commands`, and
+  a repository adapter used to run with the network off.
+  Only the value True allows, the default of the ship
+  functions is no, and outside a check, or in a thread the
+  check did not start, nothing starts. Built-in adapters are
+  unchanged. `ract doctor --adapters --allow-commands` follows
+  the same rule for a repository adapter's version probe: it
+  starts the tool only for exactly True and never while the
+  network is off, and the row says so.
+
 ### Added
 
 - `ract eval replay <run> [--json]` builds a recorded run's
@@ -735,6 +768,44 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- `ract ship report --json --out <path>` writes the copy, as
+  the screen form does; the "report copied to" note goes to
+  stderr, so stdout stays one JSON document.
+- `ract trace inspect` finds a run from a subfolder of its
+  repository: the repository is the nearest folder with a
+  `ract.yaml`, as for `ract trace verify`, `ract trace
+  replay` and `ract eval compare`.
+- `ract verify` folds every line, its trace line and closing
+  statement included, `ract trace verify` folds its kept
+  bodies lines, and `ract ship verify` folds its blocking
+  gate message, so each fits 80, 60 and 40 columns; nothing
+  is cut. The gate ids in that message are shown cleaned.
+- `ract run` ends, finished, failed or raised, with two
+  plain lines on stderr naming its run id and the `ract
+  trace inspect` command that reads it, folded to 80, 60 or
+  40 columns, when the run opened its trace; after a second
+  Ctrl-C a third line names `ract trace repair <id> --apply`.
+  `ract run --json` keeps stdout for its one JSON document
+  (it has no field for the trace) and prints the same lines
+  on stderr with the trace's id.
+- Every run that is not inside another run (`ract run`,
+  `ract -p`, `ract run --json` and each interactive session
+  turn) now ends its trace with one end event:
+  `run.completed` with `reason: done` when it finished, or
+  `run.aborted` with the outcome word (`refused`, `budget`,
+  `interrupted`, `failed`) as its cause, so `ract trace
+  inspect` shows the halt and `ract eval compare` no longer
+  shows a finished run as `not finished`. Each invocation
+  has exactly one `run.started`: the compile's, with the
+  suite's fields, when the run executes; one with no fields
+  for a plan or a question (written first), and for a run
+  whose intent compile did not run (written just before its
+  end). A resumed run pairs each end with its start, and
+  `ract trace repair` finds a finished run already coherent.
+  One exception: a session turn started while a turn stopped
+  by a second Ctrl-C is still finishing writes no start or
+  end of its own, and its events go into the stopped turn's
+  trace. Traces written before this still verify.
 - `OtlpExporter` sends only the attributes the file export
   writes, where it used to pass every payload field on as
   recorded, keyed digests and tool arguments included. Its

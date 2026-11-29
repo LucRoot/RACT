@@ -276,7 +276,10 @@ def _intent_as_json(parser: argparse.ArgumentParser, args: argparse.Namespace) -
         flags += ["--token-budget", str(args.token_budget)]
     if getattr(args, "keep_prompts", False):
         flags += ["--keep-prompts"]
-    return run_headless(
+    from ract.ract_runner import last_trace_id, trace_opens
+
+    opens_before = trace_opens()
+    code = run_headless(
         [
             "-p",
             args.intent,
@@ -287,6 +290,13 @@ def _intent_as_json(parser: argparse.ArgumentParser, args: argparse.Namespace) -
             *flags,
         ]
     )
+    # stdout is the ract.result/1 object, which has no field for the trace;
+    # the run id goes to stderr, as notes do.
+    trace_id = last_trace_id()
+    if trace_id and trace_opens() > opens_before:
+        for line in run_id_lines(trace_id):
+            print(line, file=sys.stderr, flush=True)
+    return code
 
 
 def _undo_command(verb: str, args: list[str]) -> int:
@@ -6214,34 +6224,110 @@ def main(argv: list[str] | None = None) -> int:
             "[ract] --accept-version-change has an effect only with --resume; ignored.",
             file=sys.stderr,
         )
-    result = _interruptible(
-        run_ract,
-        args.config,
-        args.intent,
-        refuse_changes=refuse_changes,
-        token_budget=args.token_budget,
-        max_minutes=args.max_minutes,
-        profile=args.profile,
-        keep_prompts=args.keep_prompts,
-        dry_run=args.dry_run,
-        mode=args.mode,
-        session_id=args.session_id,
-        resume=args.resume,
-        force=args.force,
-        rollback=args.rollback,
-        project_doc=args.project_doc,
-        yolo=args.yolo,
-        auto=args.auto,
-        reload=args.reload,
-        stream=args.stream,
-        stream_callback=_stream_callback if args.stream else None,
-        allow_load_bearing_override=args.allow_load_bearing,
-        allow_novelty_overrun=args.allow_novelty_overrun,
-        ask=args.ask,
-        run_id=run_id,
-        accept_version_change=args.accept_version_change,
-    )
-    from ract import plan_gate
+    from ract.ract_runner import trace_opens
+
+    opens_before = trace_opens()
+    result: Any = "not returned"
+    try:
+        result = _interruptible(
+            run_ract,
+            args.config,
+            args.intent,
+            refuse_changes=refuse_changes,
+            token_budget=args.token_budget,
+            max_minutes=args.max_minutes,
+            profile=args.profile,
+            keep_prompts=args.keep_prompts,
+            dry_run=args.dry_run,
+            mode=args.mode,
+            session_id=args.session_id,
+            resume=args.resume,
+            force=args.force,
+            rollback=args.rollback,
+            project_doc=args.project_doc,
+            yolo=args.yolo,
+            auto=args.auto,
+            reload=args.reload,
+            stream=args.stream,
+            stream_callback=_stream_callback if args.stream else None,
+            allow_load_bearing_override=args.allow_load_bearing,
+            allow_novelty_overrun=args.allow_novelty_overrun,
+            ask=args.ask,
+            run_id=run_id,
+            accept_version_change=args.accept_version_change,
+        )
+        return _single_run_outcome(
+            result,
+            args,
+            run_id=run_id,
+            refuse_changes=refuse_changes,
+            stream_redactor=stream_redactor,
+        )
+    finally:
+        # A run that opened its trace ends by naming it, whatever it returned
+        # or raised; a run refused before its trace was opened names nothing.
+        if _run_has_trace(opens_before):
+            for line in run_id_lines(run_id):
+                print(line, file=sys.stderr, flush=True)
+            if result is None:
+                # The hard stop (a second Ctrl-C) may leave the run without its
+                # end event; repair closes it.
+                for line in _fold(
+                    f"hint: ract trace repair {safe_text(run_id)} --apply closes "
+                    "this run's trace"
+                ):
+                    print(line, file=sys.stderr, flush=True)
+
+
+def _run_has_trace(opens_before: int) -> bool:
+    """True when this run opened its trace: the count of trace opens grew.
+
+    An older trace for the same session does not count; a run refused before
+    it opened its trace names nothing.
+    """
+    from ract.ract_runner import trace_opens
+
+    return trace_opens() > opens_before
+
+
+def _fold(text: str, width: int | None = None) -> list[str]:
+    """*text* folded to the screen (40 to 80 columns), continuation indented."""
+    import shutil
+
+    from ract.cell_wrap import wrap_cells
+
+    if width is None:
+        width = shutil.get_terminal_size((80, 24)).columns
+    return wrap_cells(text, max(40, min(80, width)), subsequent_indent="  ")
+
+
+def run_id_lines(run_id: str, width: int | None = None) -> list[str]:
+    """The closing lines of a single `ract run`: its run id and the command
+    that inspects it, folded to the screen (40 to 80 columns), plain text."""
+    import shutil
+
+    from ract.cell_wrap import wrap_cells
+
+    if width is None:
+        width = shutil.get_terminal_size((80, 24)).columns
+    width = max(40, min(80, width))
+    shown = safe_text(run_id)
+    lines: list[str] = []
+    for text in (f"run id: {shown}", f"inspect it: ract trace inspect {shown}"):
+        lines += wrap_cells(text, width, subsequent_indent="  ")
+    return lines
+
+
+def _single_run_outcome(
+    result: Any,
+    args: argparse.Namespace,
+    *,
+    run_id: str,
+    refuse_changes: bool,
+    stream_redactor: Any,
+) -> int:
+    """What a single `ract run` prints after its run, and its exit code."""
+    from ract import plan_gate, run_checkpoint
 
     if result is None:
         return 5  # the hard stop (a second Ctrl-C); the line was printed

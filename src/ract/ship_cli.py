@@ -96,7 +96,8 @@ def ship_command(
         "--allow-commands",
         dest="allow_commands",
         action="store_true",
-        help="run the manifest's command gates (they run the project's own program)",
+        help="run commands the repository chose: command gates, the coverage and "
+        "mutation commands, repository adapters",
     )
     check.add_argument(
         "--allow-network",
@@ -132,7 +133,8 @@ def ship_command(
         "--allow-commands",
         dest="allow_commands",
         action="store_true",
-        help="run the manifest's command gates (they run the project's own program)",
+        help="run commands the repository chose: command gates, the coverage and "
+        "mutation commands, repository adapters",
     )
     report_verb.add_argument(
         "--allow-network",
@@ -259,14 +261,16 @@ def ship_command(
         )
         if outcome.returncode not in (0, 1):
             _refusal(outcome)
-        if args.json_output:
-            return outcome.returncode
         if args.out is not None and outcome.report_path is not None:
             import shutil
 
             args.out.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(outcome.report_path, args.out)
-            print(f"report copied to: {args.out}", file=stream)
+            # With --json, stdout is the one JSON document; the note goes to stderr.
+            print(
+                f"report copied to: {args.out}",
+                file=sys.stderr if args.json_output else stream,
+            )
         return outcome.returncode
     if args.verb == "approve":
         outcome = report_module.approve(
@@ -307,7 +311,7 @@ def check_project(
     trust_project: bool,
     out: TextIO,
     width: int | None = None,
-    allow_commands: bool = True,
+    allow_commands: bool = False,
     allow_network: tuple[str, ...] = (),
 ) -> int:
     """``ract ship check`` for the project at *root*; the exit code (ADR-0052 D3)."""

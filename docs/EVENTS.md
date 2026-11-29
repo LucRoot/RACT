@@ -110,6 +110,22 @@ Every kind's payload is a JSON dict; keys with no value are omitted.
 Emitted by `IntentCompiler.compile` after the frozen `AcceptanceSuite`
 is built.
 
+Every run that is not inside another run writes exactly one
+`run.started` and one end event per invocation: `ract run`, `ract -p`,
+`ract run --json` and each turn of an interactive session (all go
+through `run_ract`), so a resumed run, which appends to the same trace,
+pairs each end with its own start. A run that executes compiles its
+intent, and that compile writes the start with the fields below. A plan
+(`--dry-run`) or a question (`--ask`) compiles nothing and writes a start
+with no fields first. When the intent compile does not run (signing is
+off, there is no executor, or the run stopped before the compile), the
+start with no fields is written just before the end event. A run inside
+a `--loop` run writes neither its own start nor its own end.
+
+One exception: a session turn started while a turn stopped by a second
+Ctrl-C is still finishing writes no start and no end of its own; its
+events are written into the stopped turn's trace.
+
 Fields:
 
 - `intent_id` (string, hex UUID), the suite's intent id.
@@ -139,6 +155,11 @@ Emitted at run close when the acceptance gate is satisfied.
 Fields: `final_decision` (string), `duration_ns` (int), `event_count`
 (int).
 
+A run that is not inside another run (see `run.started`) emits it at
+the end when it finished, with `final_decision` and `reason` both `done`, `duration_ns`
+and `event_count` (the events before it). The loop's T8 and T9 halts
+emit it with their `reason`.
+
 A replay (`ract eval replay`) writes these two kinds into its own trace:
 `run.started` with `reason` (`"replay"`) and `run_id` (the recorded run's
 id), and, when the replay's trace has not failed, `run.completed` with
@@ -154,6 +175,15 @@ Emitted at run close when the loop halts before the gate is satisfied.
 
 Fields: `termination_cause` (string; one of `TerminationCause` names),
 `reason` (string), `duration_ns` (int).
+
+A run that is not inside another run and did not finish emits it at the
+end with `termination_cause` and `reason` both the outcome word a session
+turn gives: `refused`, `budget`, `interrupted` or `failed`. The error
+text is not recorded. A run stopped at once by a second Ctrl-C may end
+before this is written; `ract run` then prints the `ract trace repair
+<run_id> --apply` command, which closes the run's open `run.started`
+(a plan or a question has one from its first event; a run that executes
+has one once its intent is compiled).
 
 ### Step transactions (module_02)
 
@@ -1744,11 +1774,11 @@ of the partial bytes.
 
 ### `trace.incremental_verify_resumed`
 
-Emitted by `ract.trace.verify._emit_incremental_resumed_event` when
-`verify_trace` takes the warm path (sidecar valid, header check passed,
-tail spot-check passed) and is about to replay only the delta past
-`last_verified_offset`. The load-bearing signal that the warm-verify fast
-path is doing work rather than silently cold-verifying.
+Not emitted in this version: `verify_trace` walks the whole chain from
+GENESIS on every verify and never replays only the delta past a
+checkpoint, so a verify says VALID only for events it re-checked. The
+kind stays registered, so a log that holds it keeps verifying. Older
+versions emitted it when a verify resumed past `last_verified_offset`.
 
 Payload: `run_id` (string, hex), `last_offset` (int),
 `file_size` (int), `new_bytes` (int; `file_size - last_offset`, floored
@@ -1762,7 +1792,9 @@ every verify pass, cold and warm, regardless of status. The
 an auditor sees the refuse-then-cold sequence in the log.
 
 Payload: `run_id` (string, hex; empty when not warm-known), `mode`
-(string; one of `cold` / `warm` / `spot_check_refused`), `status` (string;
+(string; one of `cold` / `warm` / `spot_check_refused`; `warm` means a
+checkpoint was present and passed its tail cross-check, and the whole
+chain was still walked), `status` (string;
 one of `VALID` / `INVALID` / `TORN_TAIL` / `TAMPERED`),
 `events_verified` (int), `events_torn` (int), `events_tampered` (int),
 `verified_offset` (int).
