@@ -119,8 +119,17 @@ def origins() -> tuple[str, ...]:
     return _latch.origins()
 
 
+# Tools an agent loop answers itself, not through the registry. read_masked
+# (V7-R17) reads back an output RACT kept in its own offload store; the
+# output's own tool set the flag when it first returned, and masking or
+# compaction never clears it.
+LOOP_TOOLS: dict[str, frozenset[str]] = {"read_masked": NONE}
+
+
 def labels_of(name: str) -> frozenset[str]:
     """The labels of tool *name*: an MCP tool or an unknown name carries all three."""
+    if name in LOOP_TOOLS:
+        return LOOP_TOOLS[name]
     if name.startswith("mcp:") or "/" in name:
         return UNKNOWN
     from ract.tools import REGISTRY

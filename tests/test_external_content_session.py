@@ -459,6 +459,60 @@ def test_the_loop_runs_no_tests_and_no_lint_once_the_flag_is_set(tmp_path) -> No
     assert report.not_run == external_content.LOOP_NOT_RUN and not report.passed
 
 
+def test_masking_and_compaction_never_clear_the_flag(world, monkeypatch) -> None:
+    """A fetched page's output, masked and read back with read_masked, leaves
+    the flag held; read_masked itself reads RACT's own store (no labels)."""
+    import re
+
+    from ract import external_content
+    from tests.test_v7_r17_context_keeper import (
+        _keeper,
+        _near,
+        _no_request,
+        _reply,
+    )
+
+    assert external_content.labels_of("read_masked") == external_content.NONE
+    _fetch(world, monkeypatch)
+    assert external_content.held()
+    keeper = _keeper(world.project.parent)
+    page = "".join(f"fetched line {i}\n" for i in range(200))
+    messages: list[dict[str, Any]] = [
+        {"role": "system", "content": "rules"},
+        {"role": "user", "content": "task"},
+    ]
+    for n, text in enumerate([page, "a\n" * 600, "b"], start=1):
+        messages.append({"role": "assistant", "content": f"call {n}"})
+        block = (
+            f'<tool_result tool="web_fetch" status="ok" origin="fetched page">\n'
+            f"{text}\n</tool_result>"
+        )
+        messages.append({"role": "user", "content": block})
+        keeper.observe(
+            len(messages) - 1,
+            call_id=f"t{n}",
+            tool="web_fetch",
+            action=f"web_fetch(url='{URL}')",
+            block=block,
+            output=text,
+        )
+    _near(keeper)
+    assert keeper.relieve(messages, _no_request).masked >= 1
+    handle = re.search(r"kept as (artifact:\S+);", messages[3]["content"]).group(1)
+    assert "fetched line 0" in keeper.refetch(handle, 1, 3)
+    _near(keeper)
+    keeper.compact(
+        messages,
+        lambda _r: _reply(
+            '{"goal": "g", "decisions": [], "open_problems": [], "next_step": "n"}'
+        ),
+    )
+    assert external_content.held()
+    # The next outward action still asks.
+    _rooted, asked, _r = call(world, "run_tests", {}, answer=False, mode="allowlist")
+    assert len(asked) == 1 and "external content" in asked[0]["external_content"]
+
+
 def test_web_search_results_set_the_flag(monkeypatch) -> None:
     from contextlib import contextmanager
 

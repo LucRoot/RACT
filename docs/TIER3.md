@@ -134,6 +134,7 @@ project file is project content, not private data, by this rule.
 | `read_file`, `list_dir`, `glob`, `grep`, `repo_map` | none | paths stay inside the project and the never-sent rule (secret-shaped names, `.git`, `.ract`) holds |
 | `write_file`, `edit_file`, `delete_file`, `move_file`, `apply_patch` | none | every write goes through the one path jail inside the project |
 | `todo` | none | it reads and writes nothing |
+| `read_masked` | none | it reads back an output RACT kept in its own store; that output's tool set the flag when it first returned, and masking or compaction never clears it |
 | `git_status`, `git_log` | none | names, authors, dates and subjects only |
 | `git_add`, `git_commit`, `git_branch`, `git_worktree` | none | they change the repository inside the project |
 | `git_diff` | `read_private` | it shows the content of any tracked file, a secret-shaped one too |
