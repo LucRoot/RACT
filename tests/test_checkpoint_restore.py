@@ -8,6 +8,7 @@ walk stops there, so an older turn is never reversed under a newer one.
 from __future__ import annotations
 
 import shutil
+import sys
 from pathlib import Path
 
 import pytest
@@ -178,8 +179,16 @@ def _rewind(tmp_path: Path, answer: str) -> str:
 
     session, _, console = _session(config=tmp_path / "ract.yaml")
     session._read_line = lambda _prompt: answer
-    session.handle("/rewind")
+    # A rewind needs a person at a terminal to pick and confirm it.
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(sys, "stdin", _Tty())
+        session.handle("/rewind")
     return console.text
+
+
+class _Tty:
+    def isatty(self) -> bool:
+        return True
 
 
 def _turns_with_requests(root: Path) -> None:

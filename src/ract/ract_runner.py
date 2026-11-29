@@ -563,6 +563,18 @@ def _trusted_run(
     runs, `--bare`) has turned them off and is not asked again.
     """
     root = Path(config_path).resolve().parent
+    # The whole tree before a turn that can write, so /rewind can put back
+    # what a shell command changed too (a plan or a question writes nothing).
+    from ract import tree_snapshot
+
+    tree_snapshot.before_turn(
+        root,
+        intent,
+        session_id=kwargs.get("session_id"),
+        can_write=not (
+            kwargs.get("dry_run") or kwargs.get("ask") or kwargs.get("rollback")
+        ),
+    )
     # Previous versions of the files this turn replaces (S-026). A session
     # turn binds its own and reports it in the turn summary instead.
     with undo_backup.turn(

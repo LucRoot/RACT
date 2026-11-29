@@ -1890,7 +1890,7 @@ Each stage of a turn emits the kinds in its row. The session kinds are the close
 | Tool | `tool.call.started`, `tool.call.finished` | `tool.called`, `tool.result`, `tool.refused` |
 | Sandbox | none | `sandbox.granted`, `sandbox.denied`, `sandbox.unenforced`, `sandbox.env_scrubbed`, `process.reaped` |
 | Step | `step.started`, `step.finished` | `step.started`, `step.committed`, `step.rolled_back` |
-| Write | `diff.proposed`, `diff.reviewed`, `change.applied` | `rootknot.created`, `rootknot.verified` |
+| Write | `checkpoint.created`, `diff.proposed`, `diff.reviewed`, `change.applied` | `rootknot.created`, `rootknot.verified` |
 | Verify | `review.started`, `review.finished` | review.disagreed (section under v0.7); `verification.started` and `verification.finished` are reserved, not emitted |
 | Assumptions | none | `assumption.proposed`, `assumption.discharged`, `assumption.violated` |
 | Summary | `turn.finished`, `cost.updated`, `error.surfaced`, `notice` | `auction.proposal` |

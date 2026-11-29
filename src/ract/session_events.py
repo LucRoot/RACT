@@ -57,6 +57,7 @@ KINDS: frozenset[str] = frozenset(
         "diff.proposed",
         "diff.reviewed",
         "change.applied",
+        "checkpoint.created",
         "approval.requested",
         "approval.resolved",
         "plan.approval_requested",
@@ -78,7 +79,6 @@ RESERVED_KINDS: frozenset[str] = frozenset(
         "context.compacted",
         "verification.started",
         "verification.finished",
-        "checkpoint.created",
         "mcp.server.started",
         "mcp.server.failed",
     }
