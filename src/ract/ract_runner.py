@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import functools
 import sys
+import time
 from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
@@ -501,9 +502,30 @@ def run_ract(
                 Path(config_path).resolve().parent,
                 _trace_run_id(kwargs.get("run_id")),
                 keep_prompts=keep_prompts,
-            ),
+            ) as writer,
         ):
-            return _trusted_run(config_path, intent, **kwargs)
+            started_ns = time.monotonic_ns()
+            if not nested:
+                # Each invocation opens its own run.started, so a resumed run (which
+                # appends to the same trace) pairs each end event with its start.
+                _record_run_start(writer)
+            try:
+                result = _trusted_run(config_path, intent, **kwargs)
+            except run_trace.TraceUnavailable:
+                raise
+            except BaseException as exc:
+                if not nested:
+                    word = (
+                        "interrupted"
+                        if isinstance(exc, KeyboardInterrupt)
+                        else "failed"
+                    )
+                    _record_run_end(writer, started_ns, word)
+                raise
+            if not nested:
+                # A loop iteration's end is the loop's to record.
+                _record_run_end(writer, started_ns, _end_word(result))
+            return result
     except run_trace.TraceUnavailable as exc:
         if nested:
             raise
@@ -514,6 +536,82 @@ def run_ract(
             provenance=["ract_runner.run_ract", "trace.run_trace"],
             error=f"Run stopped: {exc}",
         )
+
+
+def _end_word(result: Rooted[Any]) -> str:
+    """The outcome word of a finished single run, as a session turn words it.
+
+    ``done`` for a run that finished, else ``refused``, ``budget``,
+    ``interrupted`` or ``failed`` from the run's error, by the same table
+    the turn path and the exit codes use.
+    """
+    if result.is_ok():
+        return "done"
+    from ract import plan_gate  # noqa: PLC0415
+    from ract.session_turn import exit_code_for  # noqa: PLC0415
+
+    error = result.error or ""
+    if error.startswith(plan_gate.CANCELLED):
+        return "refused"
+    if "stopped: this run reached" in error or error.startswith(
+        "stopped: this run used"
+    ):
+        return "budget"
+    code = exit_code_for(error)
+    if code == 3:
+        return "refused"
+    if code == 5:
+        return "interrupted"
+    return "failed"
+
+
+def _record_run_start(writer: Any) -> None:
+    """Write the invocation's ``run.started``; it carries no field (no suite is
+    compiled here), so its end event has a start to close, as a loop pass has."""
+    from ract.trace import sink  # noqa: PLC0415
+    from ract.trace.run_trace import TraceWriteError  # noqa: PLC0415
+
+    if getattr(writer, "failure", None) is not None:
+        return
+    try:
+        sink.emit("run.started", {})
+    except TraceWriteError:
+        return  # the writer kept the failure; require_trace stops the run
+
+
+def _record_run_end(writer: Any, started_ns: int, word: str) -> None:
+    """Write the run's one end event: ``run.completed`` when it finished,
+    ``run.aborted`` otherwise, with the outcome word as its cause.
+
+    A trace that has already failed gets nothing more; its close stops the
+    run with the failure (ADR-0051 D6). The payload holds the word and
+    counts, never the error text.
+    """
+    from ract.trace import sink  # noqa: PLC0415
+    from ract.trace.run_trace import TraceWriteError  # noqa: PLC0415
+
+    if getattr(writer, "failure", None) is not None:
+        return
+    duration_ns = max(time.monotonic_ns() - started_ns, 0)
+    try:
+        if word == "done":
+            chain = getattr(writer, "chain", None)
+            events = getattr(chain, "events", None)
+            payload: dict[str, Any] = {
+                "final_decision": "done",
+                "reason": "done",
+                "duration_ns": duration_ns,
+            }
+            if isinstance(events, list):
+                payload["event_count"] = len(events)
+            sink.emit("run.completed", payload)
+        else:
+            sink.emit(
+                "run.aborted",
+                {"termination_cause": word, "reason": word, "duration_ns": duration_ns},
+            )
+    except TraceWriteError:
+        return  # the writer kept the failure; the trace's close reports it
 
 
 def _current_trace_run_id() -> str | None:

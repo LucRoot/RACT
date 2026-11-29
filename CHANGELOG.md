@@ -703,6 +703,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- A single `ract run` (no `--loop`) now ends its trace with
+  one end event: `run.completed` with `reason: done` when it
+  finished, or `run.aborted` with the outcome word
+  (`refused`, `budget`, `interrupted`, `failed`) as its
+  cause, so `ract trace inspect` shows the halt and `ract
+  eval compare` no longer shows a finished run as `not
+  finished`. Each invocation also opens a `run.started` with
+  no fields, so a resumed run pairs each end with its start.
+  Traces written before this still verify.
 - `OtlpExporter` sends only the attributes the file export
   writes, where it used to pass every payload field on as
   recorded, keyed digests and tool arguments included. Its

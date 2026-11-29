@@ -108,7 +108,9 @@ Every kind's payload is a JSON dict; keys with no value are omitted.
 #### `run.started`
 
 Emitted by `IntentCompiler.compile` after the frozen `AcceptanceSuite`
-is built.
+is built. A single `ract run` (no `--loop`) also emits one with no
+fields at the start of each invocation, so a resumed run, which appends
+to the same trace, pairs each end event with its own start.
 
 Fields:
 
@@ -139,12 +141,24 @@ Emitted at run close when the acceptance gate is satisfied.
 Fields: `final_decision` (string), `duration_ns` (int), `event_count`
 (int).
 
+A single `ract run` (no `--loop`) that finished emits it at the end of
+the run with `final_decision` and `reason` both `done`, `duration_ns`
+and `event_count` (the events before it). The loop's T8 and T9 halts
+emit it with their `reason`.
+
 #### `run.aborted`
 
 Emitted at run close when the loop halts before the gate is satisfied.
 
 Fields: `termination_cause` (string; one of `TerminationCause` names),
 `reason` (string), `duration_ns` (int).
+
+A single `ract run` that did not finish emits it at the end of the run
+with `termination_cause` and `reason` both the outcome word a session
+turn gives: `refused`, `budget`, `interrupted` or `failed`. The error
+text is not recorded. A run stopped at once by a second Ctrl-C may end
+before this is written; `ract trace repair --apply` then closes its
+`run.started`. A run inside a `--loop` run writes neither.
 
 ### Step transactions (module_02)
 
