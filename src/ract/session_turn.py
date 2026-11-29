@@ -309,18 +309,18 @@ _HINTS: tuple[tuple[re.Pattern[str], str], ...] = (
     (
         # A run asked for git mode the project cannot use; nothing was run.
         re.compile(r"Git mode is not enabled", re.I),
-        "add `git_mode: true` (unquoted) to ract.yaml, or run without git mode "
-        "(--mode git, /set task git)",
+        "add `git_mode: true` (unquoted) to ract.yaml, or drop --mode git "
+        "(in a session, /set task default)",
     ),
     (
         re.compile(r"Git mode needs this project folder", re.I),
-        "run `git init` in the project folder, or run without git mode "
-        "(--mode git, /set task git)",
+        "run `git init` in the project folder, or drop --mode git "
+        "(in a session, /set task default)",
     ),
     (
         re.compile(r"Git mode could not check the repository", re.I),
-        "check that git is installed and answers, or run without git mode "
-        "(--mode git, /set task git)",
+        "check that git is installed and answers, or drop --mode git "
+        "(in a session, /set task default)",
     ),
     (
         # The late check: the run wrote its files, then the commit failed.

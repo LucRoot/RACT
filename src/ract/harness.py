@@ -412,7 +412,7 @@ class Harness:
         )
         # A run never copies a legacy skills/ folder into .ract/skills.
         self.skills_registry = project_registry(project_dir, copy_legacy=False)
-        self.git_mode = GitMode(root=project_dir)
+        self.git_mode = GitMode(root=project_dir.resolve())
         if git_mode_enabled_in(config):
             self.git_mode.enable()
         self.mcp_registry = (

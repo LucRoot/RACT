@@ -2,6 +2,8 @@ from __future__ import annotations
 
 _SENTINEL = object()
 
+from pathlib import Path
+
 import pytest
 
 from ract.git_mode import GitMode, _SENTINEL
@@ -253,7 +255,147 @@ def test_every_git_mode_refusal_is_exit_2_with_a_hint_naming_both_switches():
     ):
         assert exit_code_for(sentence) == 2, sentence
         hint = hint_for(sentence)
-        assert "--mode git" in hint and "/set task git" in hint, hint
+        assert "drop --mode git (in a session, /set task default)" in hint, hint
+        assert "/set task git" not in hint, hint
+
+
+def test_a_top_level_repository_with_a_non_ascii_name_is_accepted(tmp_path):
+    # git prints the top folder in UTF-8; the locale code page misread it.
+    from ract.git_mode import refusal
+
+    for name in ("café", "仓库テスト"):
+        project = tmp_path / name
+        project.mkdir()
+        _repo(project)
+        assert refusal({"git_mode": True}, project) is None, name
+
+
+def test_git_mode_reads_git_output_as_utf8(tmp_path, monkeypatch):
+    import ract.git_mode as mod
+
+    seen = []
+
+    def fake_run_git(*args, **kwargs):
+        seen.append(kwargs)
+        from unittest.mock import MagicMock
+
+        return MagicMock(returncode=0, stdout=str(tmp_path), stderr="")
+
+    monkeypatch.setattr(mod, "run_git", fake_run_git)
+    mod.refusal({"git_mode": True}, tmp_path)
+    GitMode(root=tmp_path)._run_git(["git", "status"])
+    for kwargs in seen:
+        assert kwargs.get("encoding") == "utf-8", kwargs
+        assert kwargs.get("errors") == "surrogateescape", kwargs
+        assert "text" not in kwargs, kwargs
+
+
+def test_a_reset_that_times_out_is_said_plainly(tmp_path, monkeypatch):
+    import subprocess
+    from unittest.mock import MagicMock
+
+    mode = GitMode(root=tmp_path)
+    mode.enable()
+    file = tmp_path / "foo.py"
+    file.write_text("x", encoding="utf-8")
+
+    def fake_run(args, **kwargs):
+        if args[:2] == ["git", "commit"]:
+            return MagicMock(returncode=1, stdout="", stderr="bad commit")
+        if args[:2] == ["git", "reset"]:
+            raise subprocess.TimeoutExpired(cmd=["secret-git", *args], timeout=30)
+        return MagicMock(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(mode, "_run_git", fake_run)
+    with pytest.raises(RuntimeError) as caught:
+        mode.commit_files([str(file)], message="m")
+    text = str(caught.value)
+    assert text.startswith("Git commit failed")
+    assert "within 30 s" in text and "index.lock" in text
+    assert "secret" not in text
+
+
+def test_a_commit_that_times_out_names_the_lock_file(tmp_path, monkeypatch):
+    import subprocess
+
+    mode = GitMode(root=tmp_path)
+    mode.enable()
+    file = tmp_path / "foo.py"
+    file.write_text("x", encoding="utf-8")
+
+    def slow(args, **kwargs):
+        raise subprocess.TimeoutExpired(cmd=args, timeout=30)
+
+    monkeypatch.setattr(mode, "_run_git", slow)
+    with pytest.raises(RuntimeError, match=r"index\.lock"):
+        mode.commit_files([str(file)], message="m")
+
+
+def test_commit_files_works_from_a_relative_project_folder(tmp_path, monkeypatch):
+    import ract.git_mode as mod
+    from unittest.mock import MagicMock
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "proj" / "src").mkdir(parents=True)
+    (tmp_path / "proj" / "src" / "x.py").write_text("x", encoding="utf-8")
+    calls = []
+
+    def fake_run_git(*args, cwd=None, **kwargs):
+        calls.append((args, cwd))
+        return MagicMock(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(mod, "run_git", fake_run_git)
+    mode = GitMode(root=Path("proj"))
+    mode.enable()
+    mode.commit_files([str(Path("proj") / "src" / "x.py")], message="m")
+    want = str((tmp_path / "proj" / "src" / "x.py").resolve())
+    for args, cwd in calls:
+        assert Path(cwd).is_absolute(), cwd
+        assert want in args, args
+
+
+def test_a_folder_that_cannot_be_resolved_is_logged_to_stderr(monkeypatch, capsys):
+    import ract.git_mode as mod
+
+    class Broken(type(Path())):
+        def resolve(self, strict=False):
+            raise OSError("no")
+
+    assert mod._same_folder(Broken("a"), Path("b")) is False
+    assert "could not resolve" in capsys.readouterr().err
+
+
+def test_the_run_hint_is_folded_to_the_screen(tmp_path, monkeypatch, capsys):
+    import argparse
+
+    from ract import cli
+    from ract.rooted import Rooted
+
+    failed = Rooted(
+        value=None,
+        assumption="a",
+        confidence=0.0,
+        provenance=[],
+        error="Git mode needs this project folder to be the top of a git "
+        "repository; nothing was run.",
+    )
+    args = argparse.Namespace(config=tmp_path / "ract.yaml", stream=False)
+    for width in (40, 60, 80):
+        monkeypatch.setenv("COLUMNS", str(width))
+        code = cli._single_run_outcome(
+            failed,
+            args,
+            run_id="r1",
+            refuse_changes=False,
+            stream_redactor=None,
+        )
+        assert code == 2
+        err = capsys.readouterr().err.splitlines()
+        start = next(i for i, line in enumerate(err) if line.startswith("hint:"))
+        hint = [err[start]]
+        hint += [line for line in err[start + 1 :] if line.startswith("  ")]
+        assert len(hint) > 1, err
+        assert all(len(line) <= width for line in hint), (width, hint)
 
 
 def test_a_failed_commit_has_its_own_hint():

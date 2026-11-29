@@ -6358,7 +6358,8 @@ def _single_run_outcome(
         # One hint table for the session, headless and one-shot runs (B-073).
         from ract.session_turn import hint_for
 
-        print(f"hint: {hint_for(result.error or '')}", file=sys.stderr, flush=True)
+        for line in _fold(f"hint: {hint_for(result.error or '')}"):
+            print(line, file=sys.stderr, flush=True)
         try:
             stopped_early = run_checkpoint.checkpoint_path(
                 args.config.resolve().parent, run_id

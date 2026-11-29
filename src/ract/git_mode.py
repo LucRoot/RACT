@@ -19,6 +19,9 @@ from ract.git_run import run_git
 _NOT_ENABLED = config_errors.GIT_MODE_NOT_ENABLED
 # Every git command git mode runs waits at most this long.
 _GIT_TIMEOUT_S = 30
+# git prints paths in UTF-8 whatever the locale code page is; bytes that are
+# not UTF-8 are kept, never a decoding error.
+_GIT_TEXT: dict[str, Any] = {"encoding": "utf-8", "errors": "surrogateescape"}
 
 
 def enabled_in(config: Any) -> bool:
@@ -48,8 +51,8 @@ def refusal(config: Any, project_dir: Path) -> str | None:
             "rev-parse",
             "--show-toplevel",
             cwd=project_dir,
-            text=True,
             timeout=_GIT_TIMEOUT_S,
+            **_GIT_TEXT,
         )
     except subprocess.TimeoutExpired:
         reason = f"git did not answer within {_GIT_TIMEOUT_S} s"
@@ -75,7 +78,9 @@ def _same_folder(a: Path, b: Path) -> bool:
     try:
         return os.path.normcase(str(a.resolve())) == os.path.normcase(str(b.resolve()))
     except OSError as exc:
-        print(f"[git_mode] could not resolve a folder: {exc}", flush=True)
+        print(
+            f"[git_mode] could not resolve a folder: {exc}", file=sys.stderr, flush=True
+        )
         return False
 
 
@@ -136,9 +141,9 @@ class GitMode:
         # no fsmonitor, no hook or signing program of the repository's).
         return run_git(
             *(args[1:] if args[:1] == ["git"] else args),
-            cwd=self.root,
-            text=True,
+            cwd=self.root.resolve() if self.root is not None else None,
             timeout=_GIT_TIMEOUT_S,
+            **_GIT_TEXT,
         )
 
     def commit_files(
@@ -158,7 +163,9 @@ class GitMode:
                 args=[], returncode=0, stdout="No paths provided; nothing to commit."
             )
 
-        existing = [p for p in paths if Path(p).exists()]
+        # Absolute paths: a relative project folder (and paths built on it)
+        # still names the right files once git runs inside that folder.
+        existing = [str(Path(p).resolve()) for p in paths if Path(p).exists()]
         if not existing:
             return subprocess.CompletedProcess(
                 args=[],
@@ -169,15 +176,21 @@ class GitMode:
         try:
             self._run_git(["git", "add", *existing])
             commit_result = self._run_git(["git", "commit", "-m", message, *existing])
-        except subprocess.TimeoutExpired as exc:
+            if commit_result.returncode != 0:
+                self._run_git(["git", "reset", "HEAD", *existing])
+        except subprocess.TimeoutExpired:
+            # Said in RACT's words: the exception would carry git's argv and
+            # its path. A timed-out git may leave its lock file behind.
             raise RuntimeError(
-                f"Git commit failed: git did not answer within {_GIT_TIMEOUT_S} s"
-            ) from exc
+                f"Git commit failed: git did not answer within {_GIT_TIMEOUT_S} s; "
+                "if git says another git process is running, remove "
+                ".git/index.lock once no git is running"
+            ) from None
         if commit_result.returncode != 0:
-            self._run_git(["git", "reset", "HEAD", *existing])
-            raise RuntimeError(
-                f"Git commit failed: {commit_result.stderr or commit_result.stdout}"
-            )
+            said = str(commit_result.stderr or commit_result.stdout or "")
+            # A byte git printed that is not UTF-8 is shown as a replacement.
+            said = said.encode("utf-8", "replace").decode("utf-8")
+            raise RuntimeError(f"Git commit failed: {said}")
         return commit_result
 
 
