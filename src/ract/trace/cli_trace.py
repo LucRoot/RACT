@@ -52,6 +52,14 @@ def print(*args: Any, **kwargs: Any) -> None:  # noqa: A001
     builtins.print(*(shown_line(a) for a in args), **kwargs)
 
 
+def _say(text: str, first: str = "", rest: str = "  ", file: Any = None) -> None:
+    """One line of text, cleaned once and folded to the screen (80, 60 or 40)."""
+    from ract.trace.inspect import _wrap, screen_width  # noqa: PLC0415
+
+    for out in _wrap(shown_line(text), screen_width(), first=first, rest=rest):
+        builtins.print(out, file=file)
+
+
 def print_machine(data: Any) -> None:
     """Print one ``--json`` document (V7-11).
 
@@ -614,7 +622,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
 
     log_path = _run_events_path(args.runs_root, args.run_id)
     if not log_path.is_file():
-        print(f"[ract] no event log at {log_path}", file=sys.stderr)
+        _say(f"[ract] no event log at {log_path}", file=sys.stderr)
         if getattr(args, "anchor", None) is not None:
             return _anchor_for_a_missing_trace(args.anchor, args.run_id)
         return 3
@@ -637,7 +645,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
     except Exception as exc:  # noqa: BLE001 -- any failure is a refusal in words
         # A hash step, a decode or a read that raises is a refusal, never
         # a traceback (V7-11).
-        print(
+        _say(
             f"[ract] trace unreadable: {log_path}: {type(exc).__name__}",
             file=sys.stderr,
         )
@@ -648,10 +656,10 @@ def cmd_verify(args: argparse.Namespace) -> int:
         anchor_rc, anchor_data = _anchor_outcome(anchor_path, log_path)
     if result.status in {"VALID", "TORN_TAIL"} and result.events_verified == 0:
         # An empty, newline-only or wholly torn file is not a verified trace.
-        print(f"[ract] trace empty: {log_path} holds no event", file=sys.stderr)
+        _say(f"[ract] trace empty: {log_path} holds no event", file=sys.stderr)
         if anchor_data is not None:
             for line in anchor_data["lines"]:
-                print(f"  {line}")
+                _say(line, "  ", "    ")
         return max(1, anchor_rc)
     payload = {
         "run_id": args.run_id,
@@ -720,7 +728,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
         _print_checklist(checklist)
         if anchor_data is not None:
             for line in anchor_data["lines"]:
-                print(f"  {line}")
+                _say(line, "  ", "    ")
     if result.status == "TAMPERED" or anchor_rc == 2:
         # A broken chain, or a trace cut short or rewritten since its anchor.
         return 2
@@ -780,13 +788,15 @@ def _anchor_for_a_missing_trace(anchor_path: Path, run_id: str) -> int:
     try:
         record = anchor.read_record(anchor_path)
     except anchor.AnchorRefused as exc:
-        print(_masked(f"  the anchor is not checked: {exc}"))
+        _say(_masked(f"the anchor is not checked: {exc}"), "  ", "    ")
         return 1
     named = _plain_name(run_id) and not os.path.lexists(run_id)
     if named and trace_id_for(run_id) != record["run_id"]:
-        print("  the anchor is for another run than the one named")
+        _say("the anchor is for another run than the one named", "  ", "    ")
         return 1
-    print(f"  the anchor counted {record['events']} events; the trace is gone")
+    _say(
+        f"the anchor counted {record['events']} events; the trace is gone", "  ", "    "
+    )
     return 2
 
 
@@ -803,7 +813,7 @@ def cmd_anchor(args: argparse.Namespace) -> int:
 
     log_path = _run_events_path(args.runs_root, args.run_id)
     if not log_path.is_file():
-        print(f"[ract] no event log at {log_path}", file=sys.stderr)
+        _say(f"[ract] no event log at {log_path}", file=sys.stderr)
         return 3
     try:
         head = anchor.read_head(log_path)
@@ -812,50 +822,56 @@ def cmd_anchor(args: argparse.Namespace) -> int:
         anchor.write_record(args.out, record)
     except anchor.TraceNotAnchored as exc:
         message = _masked(f"[ract] the trace is not anchored: {exc}")
-        print(f"{message}; nothing was written", file=sys.stderr)
+        _say(f"{message}; nothing was written", file=sys.stderr)
         return 2
     except anchor.AnchorRefused as exc:
         message = _masked(f"[ract] the anchor is not written: {exc}")
-        print(f"{message}; nothing was written", file=sys.stderr)
+        _say(f"{message}; nothing was written", file=sys.stderr)
         return 1
-    print(f"[ract trace anchor] {args.run_id}")
-    print(f"  written: {args.out}")
+    _say(f"[ract trace anchor] {args.run_id}")
+    _say(f"written: {args.out}", "  ", "    ")
     print(f"  events: {head.events}")
-    print(f"  head: {head.head}")
+    _say(f"head: {head.head}", "  ", "    ")
     if record["signed"]:
-        print(f"  signed by: {record['key_id']}")
+        _say(f"signed by: {record['key_id']}", "  ", "    ")
         from ract.policy.operator_key import pinned  # noqa: PLC0415
 
         key = pinned()
         if key is None:
-            print(
+            _say(
                 "[ract] warning: no operator key is pinned, so `ract trace "
                 "verify --anchor` cannot check this signature",
                 file=sys.stderr,
             )
         elif key.key_id != record["key_id"]:
-            print(
+            _say(
                 f"[ract] warning: the operator key {record['key_id']} is not "
                 f"the pinned key {key.key_id}; `ract trace verify --anchor` "
                 "will not accept this signature",
                 file=sys.stderr,
             )
     else:
-        print("  unsigned: no operator key exists on this machine")
+        _say("unsigned: no operator key exists on this machine", "  ", "    ")
         from ract.policy.operator_key import pinned  # noqa: PLC0415
 
         if pinned() is not None:
-            print(
+            _say(
                 "[ract] warning: an operator key is pinned, so `ract trace "
                 "verify --anchor` refuses this unsigned anchor",
                 file=sys.stderr,
             )
     if head.torn:
-        print("  a torn last line was left out; the anchor covers the events before it")
+        _say(
+            "a torn last line was left out; the anchor covers the events before it",
+            "  ",
+            "    ",
+        )
     if anchor.same_disk(Path(args.out).resolve().parent, log_path.parent):
-        print(
-            "  note: the anchor is on the same disk as the trace; keep a copy "
-            "on another disk or machine"
+        _say(
+            "note: the anchor is on the same disk as the trace; keep a copy "
+            "on another disk or machine",
+            "  ",
+            "    ",
         )
     return 0
 
@@ -870,10 +886,10 @@ def cmd_inspect(args: argparse.Namespace) -> int:
             _repository_here(), args.run_id, args.runs_root, allow_path=True
         )
     except (TraceRefused, OSError) as exc:
-        print(f"[ract] the trace is not read: {exc}", file=sys.stderr)
+        _say(f"[ract] the trace is not read: {exc}", file=sys.stderr)
         return 2
     if events is None:
-        print(
+        _say(
             f"[ract] no trace found for {args.run_id}; a run id finds it in "
             "the user state folder, or pass a path to an events file",
             file=sys.stderr,
@@ -911,7 +927,7 @@ def cmd_export(args: argparse.Namespace) -> int:
 
     log_path = _run_events_path(args.runs_root, args.run_id)
     if not log_path.is_file():
-        print(f"[ract] no trace found for {args.run_id}", file=sys.stderr)
+        _say(f"[ract] no trace found for {args.run_id}", file=sys.stderr)
         return 2
     here = Path.cwd().resolve()
     workspace = next(
@@ -932,18 +948,18 @@ def cmd_export(args: argparse.Namespace) -> int:
     try:
         target = check_local_target(args.otel, source=log_path, protected=protected)
     except ExportRefused as exc:
-        print(f"[ract] {exc}", file=sys.stderr)
+        _say(f"[ract] {exc}", file=sys.stderr)
         return 2
     try:
         document = read_trace_document(log_path)
     except (TraceDocumentRefused, OSError, ValueError) as exc:
-        print(
+        _say(
             f"[ract] trace unreadable: {log_path}: {type(exc).__name__}",
             file=sys.stderr,
         )
         return 2
     if document.refusal_count:
-        print(
+        _say(
             f"[ract] trace unreadable: {log_path}: {document.refusal_count} "
             "line(s) refused, so nothing is exported",
             file=sys.stderr,
@@ -951,7 +967,7 @@ def cmd_export(args: argparse.Namespace) -> int:
         return 2
     events = list(document.events)
     if not events:
-        print(f"[ract] trace empty: {log_path} holds no event", file=sys.stderr)
+        _say(f"[ract] trace empty: {log_path} holds no event", file=sys.stderr)
         return 1
     notes: dict[str, int] = {}
     if document.torn_tail:
@@ -967,7 +983,7 @@ def cmd_export(args: argparse.Namespace) -> int:
         for event in events:
             chain.append(event)
     except (ChainBrokenError, ValueError) as exc:
-        print(
+        _say(
             f"[ract] trace unreadable: {log_path}: {type(exc).__name__}; "
             "its hash chain does not hold, so nothing is exported",
             file=sys.stderr,
@@ -976,22 +992,22 @@ def cmd_export(args: argparse.Namespace) -> int:
     try:
         summary = export_otel_file(events, target, notes)
     except ExportRefused as exc:
-        print(f"[ract] {exc}", file=sys.stderr)
+        _say(f"[ract] {exc}", file=sys.stderr)
         return 2
     except OSError as exc:
         reason = redaction.body(f"{type(exc).__name__}: {exc}", 200)
-        print(f"[ract] the export is not written: {reason}", file=sys.stderr)
+        _say(f"[ract] the export is not written: {reason}", file=sys.stderr)
         return 1
     for text, count in summary.notes.items():
-        print(f"[ract] not exported ({count}): {text}", file=sys.stderr)
+        _say(f"[ract] not exported ({count}): {text}", file=sys.stderr)
     if str(events[-1].kind) not in ("run.completed", "run.aborted"):
         # A clean cut at an event boundary still verifies; without an
         # anchor this is all the export can say.
-        print(
+        _say(
             "[ract] the trace ends without a run end event; it may be cut",
             file=sys.stderr,
         )
-    print(f"[ract] wrote {summary.spans} spans to {target}")
+    _say(f"[ract] wrote {summary.spans} spans to {target}")
     print(f"  model requests: {summary.requests}")
     print(f"  tool calls: {summary.tools}")
     print("  fields: model, provider, token usage,")

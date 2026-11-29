@@ -319,12 +319,19 @@ The version line is the installed package's version string.
 The report is written to the state folder, under
 `ship/<repository key>/report-<time>-<first 8 characters of the digest>.json`
 (test: `tests/test_v7_24_ship_report.py::test_a_report_is_written_outside_the_workspace`).
-With `--out <path>` a copy is also written there, and the screen says
-`report copied to: <path>`; with `--json` too, the copy is written and that
-note goes to stderr, so stdout stays the one JSON document (tests:
+The screen names that file on a `report file: <path>` line before the
+closing sentence, which is always the last text. With `--out <path>` a copy
+is also written there, and that line says `report copied to: <path>`
+instead; with `--json` too, the copy is written and that note is one line on
+stderr, so stdout stays the one JSON document (tests:
 `tests/test_trace_docs_claims.py::test_ship_report_json_with_out_writes_the_copy_and_says_so`,
 `tests/test_ship_report_out_copy.py::test_out_writes_the_copy`).
-The report is unsigned; its digest identifies it. Its exit code is the check's.
+When the copy cannot be written (the path is a folder, say), the report is
+still written and shown with its `report file:` line, stderr says the copy
+was not written and why, and the exit code is 2 (test:
+`tests/test_screen_sweep_widths.py::test_a_copy_that_cannot_be_written_still_shows_the_report_file`).
+The report is unsigned; its digest identifies it. Otherwise its exit code is
+the check's.
 
 ## `ract ship approve`
 
@@ -378,7 +385,7 @@ operator's public key.
 
 ```text
 $ ract ship verify --require-approval
-ship verify: report xxxxxxxxxxxx
+ship verify: report xxxxxxxxxxxx...
 
 report digest: present
 commit: HEAD (xxxxxxxxxxxx)

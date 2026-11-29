@@ -2,7 +2,7 @@ ship check: sample project, manifest ract.ship.yaml
 
 phase static
   workflow-pins  pass
-  hidden-text   pass
+  hidden-text    pass
 phase dependencies
   lockfile       fail
     no lockfile for the python manifest at

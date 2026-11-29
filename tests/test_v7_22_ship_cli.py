@@ -130,9 +130,9 @@ def test_the_screen_matches_the_golden_capture(
     )
     code, text = _check(root)
     assert code == 1
-    want = [line for line in golden.splitlines() if "hidden-text" not in line]
-    got = [line for line in text.splitlines() if "hidden-text" not in line]
-    assert got == want
+    # Every line, the hidden-text row included: its result word lines up
+    # under the others, as the golden now shows it.
+    assert text.splitlines() == golden.splitlines()
 
 
 def test_check_finds_the_manifest_from_a_subfolder(

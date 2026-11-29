@@ -1024,7 +1024,10 @@ def run_replay(
         path, label = _locate(run, runs_root)
         outcome = replay(path, label, run)
     except (CompareRefused, ReplayRefused) as exc:
-        print(f"[ract] {exc}", file=errors)
+        from ract.trace.compare import _fold  # noqa: PLC0415
+
+        for line in _fold(f"[ract] {exc}", compare_layout(columns), "", "  "):
+            print(line, file=errors)
         return 2
     document = replay_document(outcome)
     if json_output:

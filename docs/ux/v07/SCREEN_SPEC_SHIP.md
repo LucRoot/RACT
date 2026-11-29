@@ -22,8 +22,10 @@ a gate that could not run is `not_run`, and a blocking `not_run` fails the check
 
 - A summary block: git commit (and `tree: clean` or `tree: dirty`), RACT version, the manifest hash, the number of
   gates by result, the number of findings by severity, and `signature: unsigned` (the report is identified by its digest, ADR-0052 D5).
-- The report digest, in full, on its own line, so it can be copied. Then the closing sentence.
-- With `--out`, the path it was written to. Without it, the path under the state folder.
+- The report digest, in full, on its own line, so it can be copied.
+- Then the path line: with `--out`, `report copied to:` and the path it was written to; without it, or when
+  the copy cannot be written, `report file:` and the path under the state folder.
+- Then the closing sentence, the last text of the screen.
 
 ## `ract ship approve <report>`
 

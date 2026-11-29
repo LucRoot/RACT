@@ -14,7 +14,7 @@ note: previous version of 1 file saved; /undo restores them
   • Step 1 (Fix add() in src/calc.py so it adds) produced
 artifact: src/calc.py
 ▸ results:
-─────── Step 1: Fix add() in src/calc.py so it adds ────────
+------- Step 1: Fix add() in src/calc.py so it adds --------
 def add(a, b):
     return a + b
 
@@ -37,7 +37,7 @@ note: previous version of 1 file saved; /undo restores them
   • Step 1 (Fix add() in src/calc.py so it adds) produced
 artifact: src/calc.py
 ▸ results:
-─────── Step 1: Fix add() in src/calc.py so it adds ────────
+------- Step 1: Fix add() in src/calc.py so it adds --------
 def add(a, b):
     return a + b
 

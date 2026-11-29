@@ -100,7 +100,7 @@ def tier3_report_lines(facts: Tier3Facts, width: int) -> list[str]:
         )
     if facts.tools_unavailable:
         out += _fold(
-            f"tools it does not: {', '.join(facts.tools_unavailable)}",
+            f"tools it does not make available: {', '.join(facts.tools_unavailable)}",
             width,
             indent="  ",
         )

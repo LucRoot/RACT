@@ -41,29 +41,37 @@ def _shown(text: str) -> str:
     return clean if len(clean) <= _SHOWN_CAP else clean[:_SHOWN_CAP] + "... (cut)"
 
 
-def _wrap(text: str, width: int) -> list[str]:
-    """Words to lines of at most *width*; a longer word (a path) breaks after a separator."""
+def _wrap(text: str, width: int, indent: str = "") -> list[str]:
+    """Words to lines of at most *width*; a longer word (a path) breaks after a separator.
+
+    Every line after the first starts with *indent*, inside the width.
+    """
     lines: list[str] = []
     line = ""
+
+    def room() -> int:
+        return width if not lines else max(width - len(indent), 1)
+
     for word in text.split():
-        while len(word) > width:
-            cut = max(word.rfind("/", 0, width), word.rfind("\\", 0, width))
-            cut = cut + 1 if cut > 0 else width
+        while len(word) > room():
             if line:
                 lines.append(line)
                 line = ""
+            r = room()
+            cut = max(word.rfind("/", 0, r), word.rfind("\\", 0, r))
+            cut = cut + 1 if cut > 0 else r
             lines.append(word[:cut])
             word = word[cut:]
         if not line:
             line = word
-        elif len(line) + 1 + len(word) <= width:
+        elif len(line) + 1 + len(word) <= room():
             line += " " + word
         else:
             lines.append(line)
             line = word
     if line:
         lines.append(line)
-    return lines
+    return [part if n == 0 else indent + part for n, part in enumerate(lines)]
 
 
 def ship_command(
@@ -224,10 +232,10 @@ def ship_command(
 
         args.report = latest_report(root, state_dir)
         if args.report is None:
-            print(
+            report_module._say(
+                stream,
                 "no report found: run `ract ship report` first (its screen ends with "
                 "the report digest)",
-                file=stream,
             )
             return EXIT_INVALID
 
@@ -247,7 +255,7 @@ def ship_command(
                 file=sys.stderr,
             )
         elif outcome.message:
-            print(f"not run: {outcome.message}", file=sys.stderr)
+            report_module._say(sys.stderr, f"not run: {outcome.message}")
 
     if args.verb == "report":
         outcome = report_module.report(
@@ -258,19 +266,12 @@ def ship_command(
             allow_commands=args.allow_commands,
             json_output=args.json_output,
             allow_network=tuple(args.allow_network),
+            # The copy is written by the report, so its screen names it before
+            # the closing sentence; with --json the note goes to stderr.
+            copy_to=args.out,
         )
         if outcome.returncode not in (0, 1):
             _refusal(outcome)
-        if args.out is not None and outcome.report_path is not None:
-            import shutil
-
-            args.out.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(outcome.report_path, args.out)
-            # With --json, stdout is the one JSON document; the note goes to stderr.
-            print(
-                f"report copied to: {args.out}",
-                file=sys.stderr if args.json_output else stream,
-            )
         return outcome.returncode
     if args.verb == "approve":
         outcome = report_module.approve(

@@ -45,7 +45,8 @@ GENERIC = {
     "ship": (
         "# Generic: the temporary folder is <tmp>, and a path of it the screen",
         "# wrapped is joined on one line first; commit hashes, report and",
-        "# manifest digests are x....",
+        "# manifest digests, and the repository key, time and digest in a",
+        "# report file's name are x....",
     ),
 }
 
@@ -66,6 +67,11 @@ _HEX_RULES = (
     (r"(request digest: )([0-9a-f]{12})()", _x),
     (r"(digest )([0-9a-f]{12})()", _x),
     (r"^(  )([0-9a-f]{32})()$", _x),
+    # The report file a ship report names: the repository key, the time and
+    # the digest's first characters in its name.
+    (r"(ship[\\/])([0-9a-f]{16})([\\/])", _x),
+    (r"(report-)(\d{8}T\d{6}\+0000)(-)", _x),
+    (r"(report-x{20}-)([0-9a-f]{8})(\.json)", _x),
 )
 
 

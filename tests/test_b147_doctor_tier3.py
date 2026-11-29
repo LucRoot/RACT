@@ -181,3 +181,34 @@ def test_the_cli_prints_the_report_and_its_json(project: Path, tmp_path: Path) -
         timeout=120,
     )
     assert json.loads(data.stdout)["tier3"]["grant"]["status"] == "none"
+
+
+@pytest.mark.parametrize(
+    "user_text, reason",
+    [
+        ("sandbox:\n  strict: maybe\n", "your user configuration"),
+        ("tier3: disabled\n", "tier3: disabled"),
+    ],
+    ids=["unusable", "disabled"],
+)
+def test_a_holding_grant_under_a_user_layer_that_refuses_is_off_everywhere(
+    project: Path, user_text: str, reason: str
+) -> None:
+    from ract.policy.layers import user_config_file
+
+    _signed(project)  # outside a repository: a usable grant would ask to record
+    path = user_config_file()
+    # The same file pins the operator key: the setting is added after the pin.
+    pinned = path.read_text(encoding="utf-8")
+    path.write_text(pinned.rstrip("\n") + "\n" + user_text, encoding="utf-8")
+    report = tier3_report(project)
+    assert report["grant"]["holds"] is True
+    assert report["tier3"] == "off"
+    assert reason in report["off_because"]
+    # Nothing is offered as available while the user layer refuses tier 3.
+    assert all("tier 3 is off" in how for how in report["tools"].values())
+    assert not [p for p in report["problems"] if "entry points" in p["problem"]]
+    assert report["next"][0] == f"fix {path} as the line above says"
+    text = " ".join(" ".join(tier3_lines(report, 80)).split())
+    assert "available (asks" not in text
+    _fits(report)

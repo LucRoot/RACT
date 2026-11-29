@@ -119,6 +119,22 @@ def tier3_report(project: Path) -> dict[str, Any]:
                 _FIX.get(state.status, "ract policy status"),
             )
         )
+    # The user layer refuses tier 3 whatever the grant says when it cannot be
+    # used or turns tier 3 off (the policy's own predicate), so it is the
+    # reason the screen names first, and nothing is offered as available.
+    from ract.policy.layers import load_user_rules, user_config_file
+
+    user_says = load_user_rules().allows_tier3()
+    usable = state.holds and not user_says
+    if user_says:
+        off_because = user_says
+        fixes.insert(
+            0,
+            (
+                "your user configuration does not allow tier 3",
+                f"fix {user_config_file()} as the line above says",
+            ),
+        )
     try:
         key = load_public()
         operator_key = {"present": True, "key_id": key.key_id}
@@ -148,7 +164,7 @@ def tier3_report(project: Path) -> dict[str, Any]:
     if state.digest:
         path = allowlist._record_path(project, state.digest)
         record = {"recorded": path.is_file(), "where": str(path)}
-        if state.holds and not path.is_file():
+        if usable and not path.is_file():
             fixes.append(
                 (
                     "the entry points are not recorded, so every command asks",
@@ -157,7 +173,7 @@ def tier3_report(project: Path) -> dict[str, Any]:
             )
     return {
         "project": str(project),
-        "tier3": "on (ask)" if state.holds else "off",
+        "tier3": "on (ask)" if usable else "off",
         "off_because": off_because,
         "grant": grant,
         "operator_key": operator_key,
@@ -175,7 +191,7 @@ def tier3_report(project: Path) -> dict[str, Any]:
             "no session here; a session starts in ask, and /permissions allowlist "
             f"raises it up to the grant's max_mode ({grant['max_mode'] or 'none'})"
         ),
-        "tools": _tools(policy, state.holds),
+        "tools": _tools(policy, usable),
         "next": [command for _problem, command in fixes],
         "problems": [{"problem": p, "command": c} for p, c in fixes],
     }

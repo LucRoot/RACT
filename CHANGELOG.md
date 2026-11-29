@@ -923,6 +923,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- `ract run --mode git` (and a session's `/set task git`)
+  is refused before the run starts, with exit 2 and
+  nothing written or sent to the model, when ract.yaml
+  lacks `git_mode: true` or the project folder is not the
+  top of a git repository; a quoted or numeric `git_mode`
+  value no longer turns git mode on. `--dry-run`, `--ask`
+  and `--rollback` commit nothing and are not refused;
+  `--loop` with `--mode git` is refused. The commit at the
+  end of a run keeps its own check, runs git in the
+  project folder with a time limit, and a failed commit
+  gets a hint.
 - The help and the documents say what the code does for four
   first-run questions: the QUICKSTART says which files the
   request context takes (`.json`, `.md`, `.py`, `.txt`,
@@ -936,6 +947,49 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   When a `ract doctor` provider check gets no answer, its next
   step now says the check waits 15 s whatever `timeout` is set
   to, where it said to raise `timeout` in ract.yaml.
+- More screens fit 80, 60 and 40 columns. `ract trace anchor`,
+  the anchor lines of `ract trace verify --anchor`, the
+  refusals of `ract trace export` and `ract eval replay`,
+  every line of `ract doctor --sandbox` and `ract doctor
+  --egress`, the hints after a failed `ract run`, the
+  `sandbox.strict` refusals of `ract --self-test` and `ract
+  mutation run`, and the `ract ship approve` and `ract ship
+  verify` lines now fold to the screen. The plan question
+  shows all its lines before the answer on a narrow screen,
+  not only the last one; the rule, follows, notes and
+  external-content lines of a tier-3 question wrap under
+  their labels; a hunk heading with a long path wraps. `ract
+  ship approve` and `ract ship verify` name the report as
+  `report <first twelve characters>...`, the refusal screen
+  has a blank line under its heading as its golden capture
+  shows, and an unsigned approval says "approval recorded as
+  a note for report ...; unsigned; verify --require-approval
+  will not accept it" (a signed one: "approval signed for
+  report ..."), as SCREEN_SPEC_SHIP.md writes. `ract doctor
+  --tier3` says "tools it does not make available". The
+  golden `ship_check_60.txt` lines up the hidden-text row's
+  result word under the others, as the screen prints it.
+  `ract ship report` names the file the report is in ("report
+  file: ..." under the state folder, or "report copied to:
+  ..." with `--out`) before its closing sentence, which stays
+  the last text; with `--json` the copy note is one line on
+  stderr. A folded ship path breaks after a separator. The ship
+  screens show the commit at twelve characters, as the goldens
+  now do. `ract doctor --tier3` names an unusable user
+  configuration as the reason tier 3 is off. `ract doctor
+  --egress` keeps the host and purpose lines indented, and a
+  heading rule is drawn with box characters only on a
+  terminal. The "failed:" line after a failed `ract run` wraps
+  with an indent and no trailing spaces. A multi-line `ract
+  mutation run` error folds each of its lines and escapes the
+  output tails. When the `--out` copy cannot be written, `ract
+  ship report` still shows the report with its `report file:`
+  line, says on stderr that the copy was not written, and exits
+  2. `ract doctor --tier3` reads the user layer's own answer:
+  with a configuration that is unusable or says `tier3:
+  disabled`, tier 3 is off and no tool is listed as available.
+  An error line shows its `[ract]` tag, and the folded "failed:"
+  line escapes its text and folds each of its lines.
 - The help and the documents name what this release added:
   `ract --help` and the README index name the `trace`
   subcommands `inspect`, `anchor` and `export`, the `mcp`
