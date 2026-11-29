@@ -219,6 +219,8 @@ def test_the_request_holds_only_the_user_messages_and_the_action(monkeypatch) ->
     assert adapter.purposes == [advisory_reviewer.LEDGER_PURPOSE]
     assert advisory_reviewer.LEDGER_PURPOSE == "role:advisory_reviewer"
     assert [m["role"] for m in messages] == ["system", "user"]
+    # The system text is a constant: no user text reaches it.
+    assert messages[0]["content"] == advisory_reviewer.SYSTEM_PROMPT
     sent = messages[1]["content"]
     assert "clean the build folder" in sent
     assert "fs.rm" in sent and '"path": "build"' in sent
