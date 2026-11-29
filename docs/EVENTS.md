@@ -1166,7 +1166,9 @@ key, each marked `hmac-sha256/v1`:
   model-request hook is given;
 - `output_digest` of `context.masked` and `original_digest` and
   `summary_digest` of `context.compacted` (each with its `_alg` and the
-  event's `key_id`).
+  event's `key_id`);
+- `argv_digest` of a tier-3 command's `policy.decided`
+  (`argv_digest_alg`, `key_id`).
 
 Two digests stay plain SHA-256. `context_digest` covers the item list,
 whose message digests are keyed, so it confirms only a guess at that whole
@@ -1372,8 +1374,19 @@ Added in schema_version 12 (V7-R01). Emitted by the tier-3 run path
 question not asked because its turn was stopped, or `none` when a
 built-in check refused it), `rule` (string, at most 200 characters: the
 rule that decided, or empty), `reason` (string, at most 300 characters),
-`argv_digest` (string, SHA-256 of the command's canonical JSON; the command
-itself is in the command record, not here).
+`argv_digest` (string, HMAC-SHA256 of the command's canonical JSON under
+the item key of the project the trace is filed under, the key the run's
+model records use (`src/ract/trace/item_key.py`); the command itself is in
+the command record, not here), `argv_digest_alg` (string, `hmac-sha256/v1`),
+`key_id` (string, the item key's id) and `argv_digest_error` (string, at
+most 300 characters, else empty). The rule and the reason are masked
+(`ract.redaction`) before they are cut. When there is no command (a user
+file that turns tier 3 off), no run trace is open, or no item key can be
+made or read, `argv_digest`, `argv_digest_alg` and `key_id` are empty and
+`argv_digest_error` says why (the key's path, never the key); a plain
+digest is never written. Traces written before this carry a plain SHA-256
+in `argv_digest` and none of the three new fields; no reader recomputes
+the value, so they verify as before.
 
 The rule value `external_content` marks a decision on an action
 labelled `write_external` that asked because the session holds external
@@ -1396,8 +1409,8 @@ arguments or by the tool's own prepare writes none. Its `layer` is
 `operator` (the operator answered a tier-2 question), `harness` (the turn
 was stopped during the snapshot wait) or `none` (nobody could answer);
 its `rule` is `tier 0` to `tier 3`, `plan mode`, `tier-2 approval` or
-`snapshot`; its `argv_digest` is
-empty, and it adds `tool` (string,
+`snapshot`; its `argv_digest`, `argv_digest_alg`, `key_id` and
+`argv_digest_error` are empty, and it adds `tool` (string,
 the tool's name), `tier` (string, `T0` to `T3`, the call's tier after the
 paths it touches raised it), `args_bytes` (int, the byte length of the
 validated arguments' canonical JSON, or -1 when they cannot be

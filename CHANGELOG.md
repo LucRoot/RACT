@@ -10,6 +10,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Security
 
+- The tier-3 `policy.decided` event records the command's
+  `argv_digest` as an HMAC-SHA256 under the project's item
+  key, with `argv_digest_alg` and `key_id`, in place of a
+  plain SHA-256 that could confirm a guessed command line.
+  With no command, no run trace or no usable key the digest
+  is empty and `argv_digest_error` says why. The event's
+  rule and reason are masked before they are cut. See
+  EVENTS.md.
 - Each tool now carries labels: `read_private`,
   `read_external`, `write_external` (an MCP tool or a tool
   with no labels carries all three). Once external content
