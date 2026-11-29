@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from ract import (
+    advisory_reviewer,
     approval_notice,
     external_content,
     run_checkpoint,
@@ -599,13 +600,17 @@ def last_trace_id() -> str | None:
     return _LAST_TRACE_ID[0] if _LAST_TRACE_ID else None
 
 
-def _end_word(result: Rooted[Any]) -> str:
+def _end_word(result: object) -> str:
     """The outcome word of a finished single run, as a session turn words it.
 
     ``done`` for a run that finished, else ``refused``, ``budget``,
     ``interrupted`` or ``failed`` from the run's error, by the same table
-    the turn path and the exit codes use.
+    the turn path and the exit codes use. Anything that is not a result
+    is ``failed``: an end event never says ``done`` for a run that did not
+    say it finished.
     """
+    if not isinstance(result, Rooted):
+        return "failed"
     if result.is_ok():
         return "done"
     from ract import plan_gate  # noqa: PLC0415
@@ -1038,6 +1043,10 @@ def _run_ract(
             profile=profile,
         )
 
+    # The user's own message, before any summary, document or memory is added:
+    # the only text of the run the advisory reviewer is sent besides the action.
+    user_message = intent
+
     if resume and resumed_plan is None:
         assert session_id is not None  # guarded by the resume check above
         try:
@@ -1211,8 +1220,17 @@ def _run_ract(
         rollback_engine.capture(session_id, artifact_paths)
 
     def _execute_once(plan: Plan | None = None) -> Rooted[ExecutionReport | Plan]:
-        # The run's notify hooks hear each approval question it asks.
-        with approval_notice.bound(_notify_folder(harness), session_id):
+        # The run's notify hooks hear each approval question it asks, and the
+        # advisory reviewer (when turned on) may add a flag beside it.
+        with (
+            approval_notice.bound(_notify_folder(harness), session_id),
+            advisory_reviewer.bound(
+                getattr(harness, "config", None),
+                getattr(harness, "router", None),
+                user_message,
+                hooks=getattr(harness, "hook_manager", None),
+            ),
+        ):
             return cast(
                 Rooted[ExecutionReport | Plan],
                 enrich_harness_run(

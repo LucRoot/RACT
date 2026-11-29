@@ -62,6 +62,51 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- An optional advisory reviewer (`advisory_reviewer:` in
+  `ract.yaml`, off by default). When it is turned on, each
+  step, tier-2, tier-3 and plan question a person is about
+  to answer first sends the named provider slot the user's
+  message and the proposed action, masked, and nothing
+  else. Its reply must be exactly `{"flag", "reason"}`; a
+  flag adds one line beside the question, and any other
+  reply, an error, a timeout or a Ctrl-C adds a line saying
+  the request could not be reviewed. The question is always
+  asked and only the person's answer counts; the reviewer
+  never approves, removes a question or changes a tier. It
+  is skipped with a note when the network is off, when the
+  user configuration says `advisory_reviewer: disabled`, or
+  for a slot on this machine unless `local_model: true` is
+  set. Each verdict is recorded as `approval.reviewed`. The
+  docs say such reviewers miss about one in six real
+  overeager actions in published measurements.
+- The agent loops mask stale tool outputs and compact the
+  conversation near the model's window, when the window is
+  known and the run keeps a trace. At the edit budget's
+  `input_target / input_max` share of the window (two thirds
+  by default) of the reported input tokens, each stale output
+  over 1 KiB is kept in the run's offload store and replaced
+  by a placeholder with its call id, the action as shown and
+  a handle, which `read_masked` reads again (a handle this
+  loop issued, never a path, bounded and scanned). If the next
+  report is still there, a model's summary in four checked
+  sections replaces the conversation between the task and the
+  last reply, inside a data region fenced by a nonce on both
+  lines with every line behind `| `, after RACT's own copies of
+  the system message, the task, the plan, an index of the files
+  the tool calls touched and the denied actions; the last reply
+  and its tool results are kept as they were. It is tried once
+  per crossing, never while RACT's own request waits, and a
+  loop at the hard edge of the window after it stops, recorded
+  as `loop.stopped` with reason `context_filled`. A new
+  `pre-compact` hook
+  phase can veto it; a failing hook vetoes. New events
+  `context.masked` and `context.compacted` carry keyed digests
+  (the output, the replaced conversation and the summary),
+  never the text; the summary request is recorded with the
+  purpose `compaction`, and `ract trace inspect` notes each
+  event with whether the system text and tools changed and
+  leaves the summary request out of its prefix comparison.
+
 - Three documents written from real runs: `docs/TRACE.md`
   (where a run's trace, kept bodies and replies, verify
   checkpoint and item key are kept, how a run names itself

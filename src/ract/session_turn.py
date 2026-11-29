@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from ract import (
+    advisory_reviewer,
     config_errors,
     egress_ledger,
     plan_gate,
@@ -554,6 +555,9 @@ def run_turn(
     )
     # V7-08: the egress ledger attributes this turn's requests to it.
     egress_ledger.set_run(f"{stream.session}:{turn}")
+    # The questions asked after the run returns (the named test, a claimed
+    # check) are reviewed under the run's own advisory reviewer binding.
+    advisory_reviewer.start_turn()
     started = time.monotonic()
     project = Path(request.config).resolve().parent
     stream.emit("turn.started", {"input": request.intent, "queued": queued}, turn=turn)
@@ -840,14 +844,15 @@ def run_turn(
             # G-216 W4: whoever answers the turn's steps, or the operator at
             # the terminal in auto-accept; --yolo and headless have no one.
             asks = request.auto or request.terminal
-            runs, not_run_reason = run_named_tests(
-                project,
-                request.intent,
-                cast(Any, console_tier_3_prompt) if asks else None,
-                expected_pin=request.grant_pin,
-                mode=request.tier3_mode,
-                session_approvals=request.tier3_session_approvals,
-            )
+            with advisory_reviewer.last_run():
+                runs, not_run_reason = run_named_tests(
+                    project,
+                    request.intent,
+                    cast(Any, console_tier_3_prompt) if asks else None,
+                    expected_pin=request.grant_pin,
+                    mode=request.tier3_mode,
+                    session_approvals=request.tier3_session_approvals,
+                )
             real = [r for r in runs if r.runner != "fake"]
             if real:
                 passed = all(r.passed for r in real)
@@ -1008,14 +1013,15 @@ def _turn_claims(
     notes: dict[str, str] = {}
     for kind in wanted:
         try:
-            new, why = rerun_claimed_check(
-                project,
-                kind,
-                cast(Any, console_tier_3_prompt) if asks else None,
-                expected_pin=request.grant_pin,
-                mode=request.tier3_mode,
-                session_approvals=request.tier3_session_approvals,
-            )
+            with advisory_reviewer.last_run():
+                new, why = rerun_claimed_check(
+                    project,
+                    kind,
+                    cast(Any, console_tier_3_prompt) if asks else None,
+                    expected_pin=request.grant_pin,
+                    mode=request.tier3_mode,
+                    session_approvals=request.tier3_session_approvals,
+                )
         except Exception as exc:  # noqa: BLE001 - a check that cannot run is not a pass
             print(f"[session_turn] the {kind} check did not run: {exc}", flush=True)
             new, why = [], f"the run could not start ({type(exc).__name__})"
