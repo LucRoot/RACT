@@ -10,6 +10,37 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `ract eval replay <run> [--json]` builds a recorded run's
+  completion requests again with the current provider code
+  (from the messages, temperature, output cap, streaming
+  choice and reasoning effort of each kept body, through the
+  matching provider of the current `ract.yaml`, with no wait
+  between retries) and answers each one with the reply the
+  run kept, matched by its request digest made as at record
+  time. Nothing is sent to a model: the provider's HTTP
+  client is replaced by one with no network code and the
+  offline switch is on. The first request not in the
+  recording, a recorded request the current code does not
+  ask, or a reply it reads differently is a divergence named
+  by its request number and step, in RACT's own words and
+  never with a reply's text (exit 1); a run with no kept
+  bodies or replies, a plain digest in a keyed run, a
+  missing item key, a kept file that does not match the
+  trace, a `ract.yaml` whose providers cannot be built, or a
+  trace that cannot be read whole is refused (exit 2). The
+  planner, the steps and the tools do not run. The replay
+  writes a run trace of its own, with start and end events,
+  and prints the `ract eval compare` command for the pair. A
+  run that keeps its request bodies now keeps each reply
+  too, masked as a kept body is, with its HTTP status, the
+  wait its `Retry-After` header asked for, and a keyed digest
+  under the run's item key of the run id, the request event
+  it answers, its status, failure, asked wait and the
+  trace's digest of its text, so none of them can change and
+  the file cannot be moved to another request or run; it is
+  named by the id of the request event it answers. A replay
+  serves the asked wait again and sleeps for none, and reads
+  a stream as the harness does, stopping at its first error.
 - `ract eval compare <run_a> <run_b>` prints two runs side
   by side: tool calls, requests by purpose, tokens in and
   out, gate denials, halt cause, step verdicts,

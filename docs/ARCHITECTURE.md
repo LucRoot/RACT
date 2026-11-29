@@ -354,6 +354,36 @@ denials count `tool.invocation.refused`, `tool.refused` and
 bypassed call fails the checklist's gate check. A rejected handshake is
 not counted as a denial.
 
+`ract eval replay <run> [--json]` (`ract.trace.replay_run`) reads a
+recorded run through the same loader, refuses it when a line was
+refused, the last line is torn or the hash chain does not hold, and
+builds each recorded completion request again with the current provider
+code: the kept body gives the messages, temperature, output cap,
+streaming choice and reasoning effort (set for that call, and the
+session's own effort given back after), and the provider slot of the
+current `ract.yaml` whose adapter, provider name and model match the
+record sends it, with its retries and no wait between them. The
+provider's HTTP client is replaced first by one with no network code
+that digests each request once, as at record time (under the item key
+of the project the recorded trace is filed under), and answers it with
+the reply the run kept for it, checked against the reply's `mac` and the
+trace's response digest; the offline switch is on for the rest of the
+process. A divergence (exit 1) is the first request not in the
+recording, a recorded request the current code does not ask (a refusal
+before sending included), or a reply the current code reads differently
+(another finish reason or token counts, or a call that ends in an error
+where the recorded one did not, or the reverse), named by its request
+number and step in RACT's own words and never asked of a model. The
+planner, the steps and the tools do not run, so nothing is approved and
+nothing in a recorded reply is acted on or shown. A run with no kept
+bodies or replies, a plain digest in a keyed run, a missing item key, a
+kept file that does not match the trace, a non-completion request or a
+non-chat adapter, or a `ract.yaml` whose providers cannot be built, is
+refused (exit 2). The replay writes a run trace of its own, with a
+start event naming the recorded run and an end event whose reason says
+how it ended, so `ract eval compare` reads the recorded run and the
+replay side by side.
+
 See ADR-0015 for the design rationale and rejected alternatives, and
 `docs/RACT_v0.4.0_SUBSTRATE_SPEC.md` §6 (Substrate Layer 5) plus §11
 signals 9, 10, 11 for the master-spec source.

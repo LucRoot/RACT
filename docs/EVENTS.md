@@ -139,6 +139,15 @@ Emitted at run close when the acceptance gate is satisfied.
 Fields: `final_decision` (string), `duration_ns` (int), `event_count`
 (int).
 
+A replay (`ract eval replay`) writes these two kinds into its own trace:
+`run.started` with `reason` (`"replay"`) and `run_id` (the recorded run's
+id), and, when the replay's trace has not failed, `run.completed` with
+the outcome in its `final_decision` and `reason`, with or without a
+divergence (a replay never writes `run.aborted`). Its fields:
+`reason` (`"replay: no divergence"` or `"replay: divergence"`, the halt
+cause `ract eval compare` shows), `run_id`, `final_decision`
+(`"no divergence"` or `"divergence"`), `duration_ns` and `event_count`.
+
 #### `run.aborted`
 
 Emitted at run close when the loop halts before the gate is satisfied.
@@ -1282,12 +1291,34 @@ counts are null, never zero)), `response_digest` (hex; the keyed digest,
 under the key of its request, of the response body bytes as the HTTP
 client hands them over: after it removes a `gzip` or `deflate` transfer
 encoding, so the digest covers the decoded reply, not the compressed bytes
-on the wire), `response_digest_alg`. Nothing checks a response digest
-against a reply: no reply body is kept.
+on the wire), `response_digest_alg`. A run that keeps its request bodies
+keeps each reply too, in the same body store folder, as
+`<request event id>.reply.json` (schema `ract.reply_body/1`: the reply
+text, masked by the redactor as a kept body is, whether it was masked,
+the HTTP status, null when no reply came, the name of the exception
+that ended the attempt, or null, `retry_after`, the seconds the reply's
+`Retry-After` header asked for, or null, `omitted`, `over_cap` when the
+reply was over the 1 MiB cap and its text is not kept, else null, and
+`mac`, the keyed digest under the run's item key of the canonical JSON of
+the run id, the id of the `model.request` event the reply answers, the
+status, the failure, `retry_after`, `omitted` and this
+`response_digest`). The file is named by the id of the `model.request`
+event it answers, never by a digest. No event changes: `ract eval replay`
+uses a kept reply only when its `mac` holds and its text digests to this
+`response_digest`, so a reply masked when kept, one whose text, status,
+failure or asked wait changed since, and one moved to another request or
+copied to another run, are refused; so is one whose status disagrees
+with this `finish_reason` (a failure, no reply or a status of 400 or more
+is recorded as `error`). A replay serves a kept `retry_after` as the
+reply's `Retry-After` header and waits for nothing: a wait at or under
+the retry cap is retried at once and one over it stops the retries, as
+it did when recorded.
 
-In this build `ract eval` makes no model request of its own, so an eval run
-records no `model.*` events and keeps no bodies; ADR-0051 D4's "always on in
-`ract eval`" has no code to apply to yet.
+`ract eval compare` makes no model request. `ract eval replay` makes
+none either: it builds a recorded run's requests again with the current
+provider code and answers them from the recording, in a run trace of its
+own that always keeps its bodies and replies; its `model.*` events are
+recorded as a live run's are.
 
 ```json
 {

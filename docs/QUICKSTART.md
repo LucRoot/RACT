@@ -399,6 +399,16 @@ Tool calls count every call asked for, a refused one and one that ran without th
 
 It exits 1 when either run fails a check, and names that run. A tool that ran without the tool gate fails the replay checklist's gate check. An unavailable check (nothing to check, such as a run with no retrieval) is never counted as a pass and never makes it exit 1. A run that cannot be read is refused with exit 2. Add `--json` to print one JSON document instead.
 
+## Replay a run without a model
+
+A run recorded with `--keep-prompts` (or `keep_prompts: true` under `trace:`) keeps each request body and each reply. `ract eval replay` builds that run's model requests again with the current provider code and the providers in your current `ract.yaml`, and answers each one from the recording, matched by its request digest. Nothing is sent to a model, and the offline switch is on while it runs.
+
+```bash
+ract eval replay <run_id>
+```
+
+It covers the provider side of a request: how the payload is built, the output cap, the reasoning effort, the secret scan and the reply parsing. The planner, the steps and the tools do not run, so no tool is called and nothing is approved. The first request that is not in the recording is a divergence: the screen names its request number and step, and it exits 1. A recorded request the current code no longer makes (a retry it skips, a request it refuses before sending, a provider no longer in `ract.yaml`) is a divergence too, and so is a reply the current code reads differently. A run that kept no bodies or replies, whose project item key is missing, or whose kept files no longer match the trace, is refused with exit 2, as is a `ract.yaml` whose providers cannot be built. The replay writes a run trace of its own, keeps a copy of the bodies and replies under its run id, and prints the `ract eval compare` command that reads the two side by side. Add `--json` to print one JSON document instead.
+
 ## Check your project before you ship
 
 `ract ship` runs the gates listed in `ract.ship.yaml` at the project root.
