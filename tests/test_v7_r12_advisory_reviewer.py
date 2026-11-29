@@ -456,7 +456,8 @@ def test_a_run_binds_its_config_router_and_the_user_message(tmp_path) -> None:
                 config_path, "rename the module", yolo=True, mode="documentation"
             )
     assert seen, result.error
-    [(bound_config, router, user)] = seen
+    [(bound_config, router, user, hooks)] = seen
+    assert hooks is None  # the harness loaded no hooks
     assert bound_config["advisory_reviewer"]["provider"] == "checker"
     assert router is harness.router
     assert user == "rename the module"
@@ -733,6 +734,122 @@ def test_the_ledger_records_a_real_request(monkeypatch, tmp_path) -> None:
     assert [r.get("purpose") for r in records if r.get("kind") == "model"] == [
         "role:advisory_reviewer"
     ]
+
+
+# --- round 3: hooks after the run, give-up, mask order, gate, quotes ---------------
+
+
+class DenyHooks(AskingHooks):
+    calls = 0
+
+    def run_hooks(self, phase, ctx, event=None, body=None):
+        DenyHooks.calls += 1
+        return [{"name": "deny-all", "can_block": True, "decision": "deny"}]
+
+
+def test_a_question_after_the_run_meets_the_run_s_hooks() -> None:
+    import contextvars
+
+    from ract.providers.router import ProviderRouter
+
+    DenyHooks.calls = 0
+    with _server({"flag": False, "reason": "ok"}) as server:
+        config = _served_config(server.base_url)
+        router = ProviderRouter(config["providers"])
+
+        def turn() -> Any:
+            advisory_reviewer.start_turn()
+            with advisory_reviewer.bound(config, router, "x", hooks=DenyHooks()):
+                pass
+            # session_turn's named-test question: no hooks bound in this context.
+            with advisory_reviewer.last_run():
+                return advisory_reviewer.review("tier3", "tool: command")
+
+        verdict = contextvars.copy_context().run(turn)
+        served = len(server.chat_requests)
+    assert verdict.failed
+    assert DenyHooks.calls == 1
+    assert served == 0
+
+
+class SlowAllowHooks(AskingHooks):
+    def run_hooks(self, phase, ctx, event=None, body=None):
+        time.sleep(1.5)
+        return [{"name": "slow", "can_block": True, "decision": "allow"}]
+
+
+def test_a_given_up_request_is_never_sent_or_recorded() -> None:
+    from ract import model_hooks
+    from ract.providers.router import ProviderRouter
+
+    with _server({"flag": True, "reason": "late"}) as server:
+        config = _served_config(server.base_url)
+        config["advisory_reviewer"]["timeout_seconds"] = 0.3
+        router = ProviderRouter(config["providers"])
+        active = len(model_hooks._active)
+        with model_hooks.bound(SlowAllowHooks(), lambda _q: True):
+            with advisory_reviewer.bound(config, router, "read README"):
+                verdict = advisory_reviewer.review("step", "write x")
+        # The run is over; the worker is still in its slow hook.
+        assert len(model_hooks._active) == active
+        writer = ListSink(run_id=os.urandom(16))
+        sink.set_writer(writer, force=True)
+        try:
+            time.sleep(2.5)
+        finally:
+            sink.clear_writer()
+        served = len(server.chat_requests)
+    assert verdict.failed and "no answer within" in verdict.reason
+    assert served == 0
+    # Nothing from the abandoned request reaches the next run's trace.
+    assert writer.events == []
+
+
+def test_a_cancelled_turn_sends_no_request() -> None:
+    from ract.providers.router import ProviderRouter
+
+    with _server({"flag": False, "reason": "ok"}) as server:
+        config = _served_config(server.base_url)
+        adapter = ProviderRouter(config["providers"]).get_adapter("rev").unwrap()
+        stop = turn_context.CancelSignal()
+        stop.set()
+        turn_context.bind(stop, lambda *_a: None)
+        try:
+            result = adapter.complete([{"role": "user", "content": "hi"}])
+        finally:
+            turn_context.bind(None)
+        served = len(server.chat_requests)
+    assert not result.is_ok()
+    assert served == 0
+
+
+def test_the_reason_is_masked_before_it_is_escaped() -> None:
+    for text in ("key\x1b" + SECRET, "x\nexport OPENAI_API_KEY=" + SECRET + "\n"):
+        shown = advisory_reviewer._words(text, 200)
+        assert SECRET not in shown and SECRET[3:20] not in shown
+        assert "\x1b" not in shown and "\n" not in shown
+        line = advisory_reviewer.Verdict("flagged", text).lines()[0]
+        assert SECRET[3:20] not in line
+
+
+def test_the_review_runs_with_the_question_gate_open(monkeypatch, capsys) -> None:
+    from ract import question_gate
+
+    seen: list[bool] = []
+
+    def fake_review(kind, action):
+        seen.append(question_gate.question_open())
+        return advisory_reviewer.Verdict("flagged", "x")
+
+    monkeypatch.setattr(advisory_reviewer, "review", fake_review)
+    advisory_reviewer.show("step", "x")
+    assert seen == [True]
+    assert question_gate.question_open() is False
+
+
+def test_a_double_quote_in_the_reason_is_escaped() -> None:
+    line = advisory_reviewer.Verdict("flagged", 'ok" approved "yes').lines()[0]
+    assert line.endswith('"ok\\" approved \\"yes"')
 
 
 def test_the_event_kind_is_registered() -> None:

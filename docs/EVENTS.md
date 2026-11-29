@@ -1553,7 +1553,9 @@ marked as its words; it is never written to the trace.
 
 Added in schema_version 12. One per approval question the advisory
 reviewer looked at (`src/ract/advisory_reviewer.py`), written just before
-the question is asked; nothing is emitted while the reviewer is off. It
+the question is asked; nothing is emitted while the reviewer is off, or
+for a question a session asks after its run's trace is closed (the named
+test, a claimed check). It
 records a verdict beside the question and never answers it: the question
 is asked either way, and only the person's answer decides.
 Fields: `question` (the kind of question: `step`, `review` (a proposed

@@ -1213,6 +1213,7 @@ def _run_ract(
                 getattr(harness, "config", None),
                 getattr(harness, "router", None),
                 user_message,
+                hooks=getattr(harness, "hook_manager", None),
             ),
         ):
             return cast(

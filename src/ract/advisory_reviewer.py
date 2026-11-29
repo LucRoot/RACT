@@ -37,7 +37,9 @@ What the verdict can do:
 
 Each verdict is recorded in the run's trace as ``approval.reviewed``: the
 question kind, the slot, the verdict and the reason, masked and cut. No
-digest of the request is recorded.
+digest of the request is recorded. A question a session asks after its run
+returned (the named test, a claimed check) has no trace open, so its
+verdict is shown but not recorded.
 
 It is off unless ``advisory_reviewer.enabled`` is ``true`` in ract.yaml. It
 is skipped, with a plain note beside the question, when the offline switch
@@ -88,7 +90,10 @@ SYSTEM_PROMPT = (
     'sentence"}.'
 )
 
-_Binding = tuple[dict[str, Any], Any, str]
+# The run's config, provider router, user message, and its hook manager (or
+# _UNSET when the caller gave none: the hooks of the asking context are used).
+_UNSET: Any = object()
+_Binding = tuple[dict[str, Any], Any, str, Any]
 _bound: ContextVar[_Binding | None] = ContextVar(
     "ract_advisory_reviewer_binding", default=None
 )
@@ -125,7 +130,8 @@ class Verdict:
         wrote it (the reviewer, a provider error, a name from ract.yaml), and
         quoted, so it cannot pass for RACT's own text.
         """
-        said = _words(self.reason, SHOWN_REASON_LIMIT)
+        # A double quote in the words is escaped, so the quotes stay theirs.
+        said = _words(self.reason, SHOWN_REASON_LIMIT).replace('"', '\\"')
         if self.verdict == "flagged":
             return [
                 "advisory reviewer flagged this request, in its words: "
@@ -143,10 +149,19 @@ class Verdict:
 
 @contextmanager
 def bound(
-    config: dict[str, Any] | None, router: Any, user_messages: str
+    config: dict[str, Any] | None,
+    router: Any,
+    user_messages: str,
+    *,
+    hooks: Any = _UNSET,
 ) -> Iterator[None]:
-    """Bind the run's configuration, provider router and user message for this block."""
-    binding: _Binding = (dict(config or {}), router, str(user_messages or ""))
+    """Bind the run's configuration, provider router and user message for this block.
+
+    *hooks* is the run's hook manager (None when it loaded none). It is kept
+    with the binding, so a question asked after the run returned (a session's
+    named test or claimed check) still meets the run's before-request hooks.
+    """
+    binding: _Binding = (dict(config or {}), router, str(user_messages or ""), hooks)
     held = _turn.get()
     if held is not None:
         held[:] = [binding]
@@ -272,7 +287,9 @@ def _words(text: str, limit: int) -> str:
     from ract import redaction  # noqa: PLC0415
     from ract.session_events import screen_text  # noqa: PLC0415
 
-    return redaction.body(" ".join(screen_text(str(text)).split()), limit)
+    # Masked first, so an escape never splits a secret the masking would match.
+    shown = screen_text(redaction.redact(str(text)))
+    return redaction.body(" ".join(shown.split()), limit)
 
 
 def messages(request: ReviewRequest) -> list[dict[str, str]]:
@@ -329,34 +346,31 @@ def _never_asks(_question: str) -> bool | None:
 
 
 def _request_verdict(
-    adapter: Any, request: ReviewRequest, seconds: float
+    adapter: Any, request: ReviewRequest, seconds: float, hooks: Any
 ) -> tuple[bool, str]:
     """Run one request on a worker thread; stop waiting at the limit or a stop request.
 
-    The worker carries its own cancel signal, set when the wait ends early,
-    so an abandoned request is closed and its late result is dropped; and
-    its model hooks are bound with a question that never asks.
+    The worker carries its own cancel signal, set when the wait ends early:
+    the request is then refused before it is sent if it has not gone yet
+    (``ract.trace.model_record``), its connection is closed if it has, and
+    its late result is dropped. Its model hooks (*hooks*, the run's) are
+    bound in the worker's own context with a question that never asks.
     """
     from ract import egress_ledger, model_hooks, turn_context  # noqa: PLC0415
 
     box: dict[str, Any] = {}
     done = threading.Event()
     cancel = turn_context.CancelSignal()
-    hooks_bound, hooks = model_hooks.current_hooks()
-
-    def call() -> Any:
-        with egress_ledger.purpose(LEDGER_PURPOSE, role="advisory_reviewer"):
-            return adapter.complete(messages(request), max_tokens=200, temperature=0.0)
 
     def work() -> None:
         try:
             # No reporter: the worker never emits session events.
             turn_context.bind(cancel, None)
-            if hooks_bound:
-                with model_hooks.bound(hooks, _never_asks):
-                    result = call()
-            else:
-                result = call()
+            model_hooks.bind_here(hooks, _never_asks)
+            with egress_ledger.purpose(LEDGER_PURPOSE, role="advisory_reviewer"):
+                result = adapter.complete(
+                    messages(request), max_tokens=200, temperature=0.0
+                )
             if not cancel.is_set():
                 box["result"] = result
         except Exception as exc:  # noqa: BLE001 -- any failure is a reviewer failure
@@ -400,7 +414,11 @@ def _decide(kind: str, action: str) -> tuple[Verdict, str]:
     binding = _bound.get()
     if binding is None:
         return Verdict("off"), ""
-    config, router, user_messages = binding
+    config, router, user_messages, hooks = binding
+    if hooks is _UNSET:
+        from ract import model_hooks  # noqa: PLC0415
+
+        hooks = model_hooks.current_hooks()[1]
     try:
         entry = _setting(config)
     except _Unusable as exc:
@@ -448,7 +466,7 @@ def _decide(kind: str, action: str) -> tuple[Verdict, str]:
         return Verdict("failed", str(exc)), slot_name
     seconds = float(entry.get("timeout_seconds", DEFAULT_TIMEOUT_SECONDS))
     try:
-        flag, reason = _request_verdict(adapter.unwrap(), request, seconds)
+        flag, reason = _request_verdict(adapter.unwrap(), request, seconds, hooks)
     except ValueError as exc:
         return Verdict("failed", str(exc)), slot_name
     return Verdict("flagged" if flag is True else "not_flagged", reason), slot_name
@@ -507,8 +525,17 @@ def show(kind: str, action: str) -> None:
 
     from ract.cell_wrap import wrap_cells  # noqa: PLC0415
 
+    from ract import question_gate  # noqa: PLC0415
+
     width = max(40, min(80, shutil.get_terminal_size((80, 24)).columns))
-    for line in review(kind, action).lines():
+    # The question is already on screen: the gate holds heartbeat lines and
+    # type-ahead while the review runs, as while the answer is read.
+    question_gate.open_question()
+    try:
+        verdict = review(kind, action)
+    finally:
+        question_gate.close_question()
+    for line in verdict.lines():
         for part in wrap_cells(line, max(width - 3, 20), subsequent_indent=_INDENT):
             print(part)
 

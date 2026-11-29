@@ -191,8 +191,9 @@ person is about to answer them at the terminal:
 
 These questions are not reviewed: the offer to run `git init`, a policy
 hook's or a model hook's ask, the allow-once question after an extension
-failed, the questions about a changed MCP server or an MCP tool call, and
-the question before resuming a run.
+failed, the questions about a changed MCP server or an MCP tool call, the
+question before resuming a run, and the per-hunk review of `ract promote`,
+which runs outside a run.
 
 The request holds the user's message for the run (as typed, before any
 summary, project document or memory is added) and the proposed action as
@@ -205,9 +206,10 @@ than 4000 characters after masking is not sent at all: the review fails
 without its end. The request goes through the slot's own adapter, as every
 model request does: an HTTP request is recorded in the egress ledger
 (purpose `role:advisory_reviewer`) and counts against the run's token
-budget. It runs on a worker thread of its own. A model hook that asks, or
-that fails, denies the reviewer's request without asking anyone, which is
-a reviewer failure.
+budget. It runs on a worker thread of its own, under the run's
+before-request hooks, also for a question a session asks after its run
+returned. A model hook that denies, asks or fails denies the reviewer's
+request without asking anyone, which is a reviewer failure.
 
 The reply is read as exactly one JSON object, `{"flag": true or false,
 "reason": "..."}` with a reason of at most 300 characters. Anything else is
@@ -215,8 +217,9 @@ a reviewer failure: another key, a key given twice, a wrong type, a longer
 reason, text around the object, a tool call, an error, or no answer within
 `timeout_seconds`. A stop request ends the wait the same way. A Ctrl-C
 ends it too, and is then passed on as at the question itself: the action
-is not run. When the wait ends early the request's connection is closed
-and its late reply is dropped.
+is not run. When the wait ends early, a request not yet sent is refused
+before it is sent (its hooks' verdicts are not recorded either), one
+already sent has its connection closed, and a late reply is dropped.
 
 - A flag adds one line beside the question with the reviewer's reason in
   quotes, marked as its words.
@@ -224,15 +227,18 @@ and its late reply is dropped.
   should be treated as flagged.
 - No flag adds nothing.
 
-Every reason is shown with control and hidden characters escaped, on one
-line, and lines after the first are indented, so it cannot pass for the
-question's own text.
+Every reason is masked for secrets, then shown with control and hidden
+characters escaped, on one line, with any double quote in it escaped, and
+lines after the first are indented, so it cannot pass for the question's
+own text.
 
 The question is asked in every case, and only the person's answer counts.
 The reviewer never approves, never removes or adds a question and never
 changes a tier. A headless run asks no question, so the reviewer does not
 run there, and an action that needs approval is still a recorded denial.
-Each verdict is recorded in the run's trace as `approval.reviewed`.
+Each verdict is recorded in the run's trace as `approval.reviewed`. The
+named-test and claimed-check questions come after the run's trace is
+closed, so their verdicts are shown but not recorded in a trace.
 `ract trust` lists the reviewer as a second recipient when `ract.yaml`
 turns it on: "advisory reviewer: sends your message and each action to
 slot X (host)".
