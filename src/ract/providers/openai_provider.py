@@ -942,16 +942,24 @@ class OpenAICompatibleProvider(ProviderAdapter):
                                 # parse (a bad shape, a deep nest) is
                                 # skipped, never a traceback (V7-11).
                                 continue
+                            if not isinstance(chunk, dict):
+                                # A chunk that parses but is not an object
+                                # (a list, a number, null) is skipped too.
+                                continue
                             streamed = True
-                            if chunk.get("usage"):
-                                usage = chunk["usage"]
-                            for choice in chunk.get("choices") or []:
+                            chunk_usage = chunk.get("usage")
+                            if not isinstance(chunk_usage, dict):
+                                chunk_usage = None
+                            if chunk_usage:
+                                usage = chunk_usage
+                            choices = chunk.get("choices")
+                            for choice in choices if isinstance(choices, list) else []:
                                 if isinstance(choice, dict) and choice.get(
                                     "finish_reason"
                                 ):
                                     finish = choice["finish_reason"]
-                            if budget is not None and chunk.get("usage"):
-                                budget.add_usage(chunk["usage"], self.name)
+                            if budget is not None and chunk_usage:
+                                budget.add_usage(chunk_usage, self.name)
                             yield Rooted(
                                 value=chunk,
                                 assumption="The provider returned a valid streaming chunk.",

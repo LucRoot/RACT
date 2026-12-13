@@ -1267,6 +1267,18 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   the run starts, while the first press is handled or as
   the result comes back. Before, a press in one of those
   moments could end the command with a raw interrupt.
+- The trace writer measures its 1 MiB line cap in UTF-8
+  bytes, as the loader reads it. Before, it counted
+  characters, so an event with text outside ASCII could be
+  written over the cap and then refused by the loader,
+  which made the run's trace read as tampered.
+- A streamed reply chunk that is not a JSON object, or whose
+  `choices` or `usage` has the wrong type, is skipped
+  instead of stopping the request with an error.
+- The trace screens measure width in terminal columns, so a
+  line with wide East Asian characters folds within 80, 60
+  or 40 columns, and the `reason:` line of `ract trace
+  verify` and the header of `ract trace replay` fold too.
 
 ## [0.6.0] - 2026-11-04
 

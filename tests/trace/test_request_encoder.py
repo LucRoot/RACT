@@ -164,6 +164,41 @@ def test_the_stream_path_skips_hostile_chunks_without_raising() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "data",
+    [
+        "[1]",
+        "5",
+        "null",
+        '"text"',
+        "true",
+        '{"choices": 5}',
+        '{"choices": "abc"}',
+        '{"usage": 7, "choices": []}',
+        '{"usage": [1, 2]}',
+    ],
+)
+def test_the_stream_path_skips_a_chunk_that_is_not_an_object(data: str) -> None:
+    good = 'data: {"choices": [{"delta": {"content": "ok"}}]}'
+    sse = ("\n\n".join([f"data: {data}", good]) + "\n\n").encode("utf-8")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=sse, request=request)
+
+    provider = _provider(handler)
+    chunks = list(provider.complete_stream([{"role": "user", "content": "hi"}]))
+    assert any(_says_ok(item.value) for item in chunks if item.is_ok())
+
+
+def _says_ok(value: object) -> bool:
+    """The good chunk, found without trusting the shape of the others."""
+    if not isinstance(value, dict) or not isinstance(value.get("choices"), list):
+        return False
+    first = value["choices"][0] if value["choices"] else None
+    delta = first.get("delta") if isinstance(first, dict) else None
+    return isinstance(delta, dict) and delta.get("content") == "ok"
+
+
 def test_probe_requests_go_through_the_encoder(tmp_path: Path) -> None:
     """The doctor probe's chat, streaming and tool requests are recorded
     like any other request when a run writer is bound; its models
