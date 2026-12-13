@@ -227,7 +227,7 @@ def test_allowlist_mode_still_asks_before_a_fetch(world, monkeypatch) -> None:
 def test_a_fetch_offers_no_session_answer_and_asks_every_time(
     world, monkeypatch
 ) -> None:
-    """D-144 under V7-R09: a fetch's result sets the session's external-content
+    """A fetch asks in every mode, and under V7-R09 its result sets the session's external-content
     flag, so a "for this session" answer could never be used; it is not
     offered, and the same URL asks again."""
     from ract.policy.allowlist import SessionApprovals

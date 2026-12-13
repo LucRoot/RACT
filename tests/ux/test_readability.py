@@ -119,7 +119,12 @@ def test_every_string_is_scored_and_the_report_is_written() -> None:
     ]
     for value, text in rows:
         lines.append(f"| {value:.1f} | {text.replace('|', '/')} |")
-    REPORT.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    # Written only when it changed, with the repository's line endings, so a
+    # test run leaves the tracked report as it is unless the strings moved.
+    text = "\n".join(lines) + "\n"
+    old = REPORT.read_bytes() if REPORT.exists() else b""
+    if old.replace(b"\r\n", b"\n") != text.encode("utf-8"):
+        REPORT.write_bytes(text.encode("utf-8"))
     assert len(rows) == len(STRINGS)
 
 
