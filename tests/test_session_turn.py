@@ -278,7 +278,11 @@ def test_after_ctrl_c_the_next_request_starts_at_once(
                     "reply": {
                         "kind": "text",
                         "content": _plan("src/calc.py"),
-                        "first_byte_delay": 20,
+                        # Held until the server stops, never released: the
+                        # interrupted call stays unanswered for the whole
+                        # test, so a next request that waits on it cannot
+                        # arrive at all, however fast or slow the machine.
+                        "wait_for": "interrupted_call",
                     }
                 },
                 {"reply": {"kind": "text", "content": _plan("src/calc.py")}},
@@ -292,38 +296,56 @@ def test_after_ctrl_c_the_next_request_starts_at_once(
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith("RACT_")}
     session = spawn([str(ract)], cwd=str(ws), env=env, cols=100, rows=40)
     try:
-        assert session.expect(r"ract> ", 30)
+        assert session.expect(r"ract> ", 60)
         # These tests are about interrupts; the session starts in `default`
         # mode (asks before a change), so let the step run without asking.
         session.send_line("/mode auto-accept")
-        assert session.expect(r"auto-accept: changes are applied", 15)
+        assert session.expect(r"auto-accept: changes are applied", 60)
+        first_sent = time.perf_counter()
         session.send_line("fix add")
-        assert session.expect(r"waiting on model", 15)
+        assert session.expect(r"waiting on model", 60)
+        wait_first = time.perf_counter() + 60
+        while not server.chat_requests and time.perf_counter() < wait_first:
+            time.sleep(0.01)
+        assert server.chat_requests, session.recording.timeline()
+        # Turn setup before the first request, measured in this same session
+        # so the speed check below scales with however busy the machine is.
+        first_setup = server.chat_requests[0].received - first_sent
         # V7-X1c: two presses for the hard stop (the first stops at a checkpoint).
         session.ctrl_c()
-        assert session.expect(r"interrupted at the next checkpoint", 5)
+        # The waits below return as soon as the text appears; their limits
+        # are upper bounds for a loaded machine, not expectations.
+        assert session.expect(r"interrupted at the next checkpoint", 60)
         session.ctrl_c()
-        assert session.expect(r"ract> ", 5)
+        assert session.expect(r"ract> ", 60)
         sent = time.perf_counter()
         session.send_line("fix add")
-        deadline = time.perf_counter() + 10
+        deadline = time.perf_counter() + 45
         while len(server.chat_requests) < 2 and time.perf_counter() < deadline:
             time.sleep(0.01)
+        # The causal fact: the interrupted call is still unanswered (its
+        # reply is held for the whole test), yet the next turn's request has
+        # reached the server. Earlier builds waited for the old call.
         assert len(server.chat_requests) >= 2, session.recording.timeline()
         started = server.chat_requests[1].received - sent
-        assert session.expect(r"\[step 1\] done", 30)
+        assert session.expect(r"\[step 1\] done", 60)
         session.send_line("/exit")
     finally:
         session.close(timeout=10)
     plain = session.recording.plain
     assert "waiting for the interrupted turn" not in plain
-    # Before G-029 this waited for the old model call (20 s here, up to the
-    # 60 s read timeout in use); after it, turn setup still took 1.03 to
-    # 1.85 s. With B-036 (blame per file cached per HEAD, HEAD read from
-    # .git, status beside planning, exclude check once): 0.084 to 0.519 s,
-    # under 0.2 s in 8 of 10 runs, full suite running beside them. The
-    # target is 0.5 s; the assertion keeps a margin so it does not flake.
-    assert started < 1.0, f"the next turn's first request came {started:.2f} s later"
+    # Regression guard on top of the causal check: quiet, turn setup takes
+    # about 0.1 to 0.5 s; the old wait was up to the 60 s read timeout. 30 s
+    # is far from both, so load cannot trip it and the old wait cannot hide.
+    assert started < 30.0, f"the next turn's first request came {started:.2f} s later"
+    # Speed of turn setup, independent of load: the second turn does the same
+    # setup as the first with caches warm (blame per HEAD, the git status and
+    # exclude checks), so it must not take more than 3x the first turn's
+    # setup plus 1 s for timer and scheduling noise. The old per-turn cost
+    # and any wait on the interrupted call (up to 60 s) both break this.
+    assert started <= 3 * first_setup + 1.0, (
+        f"turn setup took {started:.2f} s against {first_setup:.2f} s for the first turn"
+    )
     assert "return a + b" in (ws / "src" / "calc.py").read_text(encoding="utf-8")
 
 

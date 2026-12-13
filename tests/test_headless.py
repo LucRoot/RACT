@@ -239,29 +239,37 @@ def _when_requested(server: Any, action: Any) -> threading.Thread:
 def test_exit_5_on_sigint(
     tmp_path: Path, fake_model_server: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import _thread
+    from tests.ctrl_c import CtrlC, wait_for
 
     ws, server = _held_run(tmp_path, fake_model_server, monkeypatch)
     out, err = io.StringIO(), io.StringIO()
+    ctrl_c = CtrlC()
 
     def two_presses() -> None:
         # V7-X1c: the first Ctrl-C waits for the call in hand (held here for
-        # good); the second is the hard stop this test checks.
-        _thread.interrupt_main()
-        deadline = time.monotonic() + 10
-        while "interrupted at the next checkpoint" not in err.getvalue():
-            assert time.monotonic() < deadline, "the first press was not acknowledged"
-            time.sleep(0.01)
-        _thread.interrupt_main()
+        # good); the second is the hard stop this test checks. Each press
+        # waits for an event (the request arrived; the first press was
+        # acknowledged), never a fixed delay, so load only slows it down.
+        wait_for(lambda: bool(server.chat_requests), "the model request")
+        ctrl_c.press()
+        wait_for(
+            lambda: "interrupted at the next checkpoint" in err.getvalue(),
+            "the first press to be acknowledged",
+        )
+        ctrl_c.press()
 
-    _when_requested(server, two_presses)
-
-    code = run_headless(
-        ["-p", "--accept-edits", "fix add", "--output-format", "json"],
-        stdin=io.StringIO(""),
-        stdout=out,
-        stderr=err,
-    )
+    # The guard waits for both presses to be sent and catches any that lands
+    # after the run returned, so none can reach pytest itself.
+    with ctrl_c:
+        # If a press step fails, free the held reply so the run ends at once
+        # and the failure is reported, instead of waiting out a read timeout.
+        ctrl_c.start(two_presses, on_failure=lambda: server.release("plan"))
+        code = run_headless(
+            ["-p", "--accept-edits", "fix add", "--output-format", "json"],
+            stdin=io.StringIO(""),
+            stdout=out,
+            stderr=err,
+        )
 
     assert code == 5
     obj = json.loads(out.getvalue())

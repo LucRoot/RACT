@@ -679,32 +679,46 @@ def test_a_key_given_twice_is_a_failure() -> None:
 
 
 def test_ctrl_c_is_recorded_then_raised(monkeypatch, events) -> None:
-    import _thread
+    from tests.ctrl_c import CtrlC, wait_for
 
     seen: list[bool] = []
+    entered = threading.Event()
 
     class Slow(FakeAdapter):
         def complete(self, messages, **kwargs):
-            time.sleep(1.0)
+            # The request stays in hand until the Ctrl-C has stopped it (an
+            # upper limit, not a delay), so the press cannot arrive before
+            # the request is made nor after the review has finished.
+            entered.set()
+            deadline = time.monotonic() + 60
+            while not turn_context.cancelled() and time.monotonic() < deadline:
+                time.sleep(0.01)
             seen.append(turn_context.cancelled())
             return _reply({"flag": False, "reason": ""})
 
     asked = _answers(monkeypatch, "y")
-    threading.Timer(0.2, _thread.interrupt_main).start()
-    with advisory_reviewer.bound(_config(), FakeRouter(Slow()), "x"):
-        with pytest.raises(KeyboardInterrupt):
-            console_tier_2_choice("write_file", _tier2_args())
+    ctrl_c = CtrlC()
+
+    def press() -> None:
+        wait_for(entered.is_set, "the review request")
+        ctrl_c.press()
+
+    # The guard sits outside pytest.raises: the one press is raised inside
+    # it, and anything extra is caught by the guard, not by pytest.
+    with ctrl_c:
+        ctrl_c.start(press)
+        with advisory_reviewer.bound(_config(), FakeRouter(Slow()), "x"):
+            with pytest.raises(KeyboardInterrupt):
+                console_tier_2_choice("write_file", _tier2_args())
     # The question was never answered, so nothing was allowed.
     assert asked == []
     [payload] = _reviewed(events)
     assert payload["verdict"] == "failed" and "Ctrl-C" in payload["reason"]
-    deadline = time.monotonic() + 10
-    while not seen and time.monotonic() < deadline:
-        time.sleep(0.05)
-    # Under load the Ctrl-C can land before the worker reaches the request,
-    # and then nothing is asked at all; what must never happen is a worker
-    # that goes on as if the review had not been stopped.
-    assert seen in ([], [True])
+    wait_for(lambda: bool(seen), "the worker to finish", timeout=60)
+    # The press came while the request was in hand, so the worker must have
+    # seen the stop; one that goes on as if the review had not been stopped
+    # is the failure this test exists for.
+    assert seen == [True]
 
 
 def test_trust_lists_the_reviewer_as_a_second_recipient(tmp_path) -> None:

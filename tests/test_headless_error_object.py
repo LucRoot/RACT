@@ -18,7 +18,7 @@ from typing import Any
 
 from ract.headless import ERROR_KINDS, error_object, result_object
 from ract.session_events import SessionEvent
-from tests.test_headless import _held_run, _ract, _scenario, _when_requested
+from tests.test_headless import _held_run, _ract, _scenario
 from tests.test_session_turn import _plan, _repo
 
 # The keys and their types before B-083b: a reader written then still works.
@@ -187,31 +187,38 @@ def test_kind_budget(tmp_path: Path, fake_model_server: Any) -> None:
 def test_kind_cancelled(
     tmp_path: Path, fake_model_server: Any, monkeypatch: Any
 ) -> None:
-    import _thread
     import io
 
     from ract.headless import run_headless
+    from tests.ctrl_c import CtrlC, wait_for
 
     ws, server = _held_run(tmp_path, fake_model_server, monkeypatch)
     out, err = io.StringIO(), io.StringIO()
+    ctrl_c = CtrlC()
 
     def two_presses() -> None:
         # The reply is held for good, so the first Ctrl-C (stop at the next
-        # checkpoint) would wait forever; the second is the hard stop checked here.
-        _thread.interrupt_main()
-        deadline = time.monotonic() + 10
-        while "interrupted at the next checkpoint" not in err.getvalue():
-            assert time.monotonic() < deadline, "the first press was not acknowledged"
-            time.sleep(0.01)
-        _thread.interrupt_main()
+        # checkpoint) would wait forever; the second is the hard stop checked
+        # here. Event-based waits only; the guard sees both presses sent and
+        # catches a late one so it cannot reach pytest.
+        wait_for(lambda: bool(server.chat_requests), "the model request")
+        ctrl_c.press()
+        wait_for(
+            lambda: "interrupted at the next checkpoint" in err.getvalue(),
+            "the first press to be acknowledged",
+        )
+        ctrl_c.press()
 
-    _when_requested(server, two_presses)
-    code = run_headless(
-        ["-p", "--accept-edits", "fix add", "--output-format", "json"],
-        stdin=io.StringIO(""),
-        stdout=out,
-        stderr=err,
-    )
+    with ctrl_c:
+        # If a press step fails, free the held reply so the run ends at once
+        # and the failure is reported, instead of waiting out a read timeout.
+        ctrl_c.start(two_presses, on_failure=lambda: server.release("plan"))
+        code = run_headless(
+            ["-p", "--accept-edits", "fix add", "--output-format", "json"],
+            stdin=io.StringIO(""),
+            stdout=out,
+            stderr=err,
+        )
     error = json.loads(out.getvalue())["error"]
     assert code == 5 and (error["kind"], error["exit_code"]) == ("cancelled", 5)
 
