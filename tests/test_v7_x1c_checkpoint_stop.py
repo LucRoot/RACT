@@ -15,6 +15,28 @@ from ract import turn_context
 from ract.executor.steps import unfinished_step_outcome
 
 
+def _main_waits_in_interruptible() -> bool:
+    """True while the main thread sits inside ``cli._interruptible``'s wait.
+
+    ``_interruptible`` starts its worker and only then enters the ``try``
+    that turns Ctrl-C into a stop request; a press landing in those few
+    bytecodes (or between catching the first press and entering the second
+    ``try``) escapes as a raw ``KeyboardInterrupt``. Real presses are far too
+    slow to hit that, but a test press sent the moment the worker starts can,
+    on a loaded machine. The test therefore presses only once the main thread
+    is seen waiting inside the handled region.
+    """
+    import sys
+    import threading
+
+    frame = sys._current_frames().get(threading.main_thread().ident)
+    names: list[str] = []
+    while frame is not None and len(names) < 6:
+        names.append(frame.f_code.co_name)
+        frame = frame.f_back
+    return bool(names) and names[0] == "wait" and "_interruptible" in names[:4]
+
+
 def test_a_stop_request_aborts_nothing_in_flight() -> None:
     signal = turn_context.CancelSignal()
     aborted: list[str] = []
@@ -210,15 +232,17 @@ def test_ract_p_one_press_before_a_step_exits_5_with_outcome_interrupted(
     tmp_path, fake_model_server, monkeypatch
 ) -> None:  # noqa: ANN001
     """the turn finished "failed", and headless ignored the turn's own result."""
-    import _thread
     import io
     import json
-    import threading
 
     from ract.headless import run_headless
+    from tests.ctrl_c import CtrlC, wait_for
     from tests.fixtures.fake_model_server import Scenario
     from tests.test_session_turn import _plan, _repo
 
+    # The reply is held at a gate until the press has been acknowledged, so
+    # the press always arrives while the model call is in hand, however slow
+    # the machine is (a fixed reply delay raced with the pressing thread).
     server = fake_model_server(
         Scenario.from_dict(
             {
@@ -227,7 +251,7 @@ def test_ract_p_one_press_before_a_step_exits_5_with_outcome_interrupted(
                         "reply": {
                             "kind": "text",
                             "content": _plan("src/calc.py"),
-                            "first_byte_delay": 2,
+                            "wait_for": "press",
                         },
                         "repeat": True,
                     }
@@ -237,21 +261,28 @@ def test_ract_p_one_press_before_a_step_exits_5_with_outcome_interrupted(
     )
     ws = _repo(tmp_path, server.base_url)
     monkeypatch.chdir(ws)
+    out, err = io.StringIO(), io.StringIO()
+    ctrl_c = CtrlC()
 
     def press() -> None:
-        deadline = time.monotonic() + 60
-        while not server.chat_requests and time.monotonic() < deadline:
-            time.sleep(0.01)
-        _thread.interrupt_main()
+        wait_for(lambda: bool(server.chat_requests), "the model request")
+        ctrl_c.press()
+        wait_for(
+            lambda: "interrupted at the next checkpoint" in err.getvalue(),
+            "the press to be acknowledged",
+        )
+        server.release("press")
 
-    threading.Thread(target=press, daemon=True).start()
-    out, err = io.StringIO(), io.StringIO()
-    code = run_headless(
-        ["-p", "--accept-edits", "fix add", "--output-format", "json"],
-        stdin=io.StringIO(""),
-        stdout=out,
-        stderr=err,
-    )
+    with ctrl_c:
+        # If the press steps fail, free the held reply so the run ends at
+        # once and the failure is reported, instead of waiting out a timeout.
+        ctrl_c.start(press, on_failure=lambda: server.release("press"))
+        code = run_headless(
+            ["-p", "--accept-edits", "fix add", "--output-format", "json"],
+            stdin=io.StringIO(""),
+            stdout=out,
+            stderr=err,
+        )
     obj = json.loads(out.getvalue())
     assert (code, obj["exit_code"], obj["outcome"]) == (5, 5, "interrupted"), obj
     assert len(server.chat_requests) == 1
@@ -425,18 +456,18 @@ def test_plain_ract_run_stops_at_the_checkpoint_on_one_press(
     monkeypatch, tmp_path
 ) -> None:
     """Plain `ract run` has the same two-stage Ctrl-C: one press, exit 5, no traceback."""
-    import _thread
     import threading
 
     from ract import cli
     from ract.rooted import Rooted
+    from tests.ctrl_c import CtrlC, wait_for
 
     started = threading.Event()
     seen: list[str] = []
 
     def fake_run(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
         started.set()
-        deadline = time.monotonic() + 20
+        deadline = time.monotonic() + 60
         while not turn_context.stop_requested() and time.monotonic() < deadline:
             time.sleep(0.01)
         seen.append("stop request" if turn_context.stop_requested() else "none")
@@ -450,30 +481,42 @@ def test_plain_ract_run_stops_at_the_checkpoint_on_one_press(
         )
 
     monkeypatch.setattr(cli, "run_ract", fake_run)
+    ctrl_c = CtrlC()
 
     def press() -> None:
-        started.wait(20)
-        _thread.interrupt_main()
+        wait_for(started.is_set, "the run to start")
+        wait_for(_main_waits_in_interruptible, "the main thread to be waiting")
+        ctrl_c.press()
 
     (tmp_path / "ract.yaml").write_text("project:\n  name: t\n", encoding="utf-8")
-    threading.Thread(target=press, daemon=True).start()
-    code = cli.main(["--config", str(tmp_path / "ract.yaml"), "--yolo", "do it"])
+    with ctrl_c:
+        ctrl_c.start(press)
+        code = cli.main(["--config", str(tmp_path / "ract.yaml"), "--yolo", "do it"])
     assert code == 5
     assert seen == ["stop request"]  # the run saw a stop request, not an exception
 
 
 def test_plain_ract_run_second_press_stops_at_once(monkeypatch, tmp_path) -> None:
-    import _thread
     import threading
 
     from ract import cli
+    from tests.ctrl_c import CtrlC, wait_for
 
     started = threading.Event()
     seen: list[str] = []
 
+    bound: list[
+        turn_context.CancelSignal
+    ] = []  # the run's own cancel signal, readable from any thread
+
     def stuck(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+        # turn_context state lives in ContextVars, so the pressing thread
+        # cannot ask turn_context; it polls the run's signal object instead.
+        signal = turn_context._cancel.get()
+        assert signal is not None, "the run was started with no cancel signal bound"
+        bound.append(signal)
         started.set()
-        deadline = time.monotonic() + 20
+        deadline = time.monotonic() + 60
         while not turn_context.cancelled() and time.monotonic() < deadline:
             time.sleep(0.01)
         seen.append("cancelled" if turn_context.cancelled() else "none")
@@ -481,18 +524,28 @@ def test_plain_ract_run_second_press_stops_at_once(monkeypatch, tmp_path) -> Non
 
     monkeypatch.setattr(cli, "run_ract", stuck)
 
+    ctrl_c = CtrlC()
+
     def press_twice() -> None:
-        started.wait(20)
-        _thread.interrupt_main()
-        time.sleep(0.5)
-        _thread.interrupt_main()
+        wait_for(started.is_set, "the run to start")
+        wait_for(_main_waits_in_interruptible, "the main thread to be waiting")
+        ctrl_c.press()
+        # The second press follows the run's own sign that the first was
+        # taken (a stop request) and the main thread being back in its
+        # handled wait, not a fixed pause.
+        wait_for(lambda: bound[0].stop_requested(), "the first press to be taken")
+        wait_for(_main_waits_in_interruptible, "the main thread to be waiting again")
+        ctrl_c.press()
 
     (tmp_path / "ract.yaml").write_text("project:\n  name: t\n", encoding="utf-8")
-    threading.Thread(target=press_twice, daemon=True).start()
     t0 = time.monotonic()
-    code = cli.main(["--config", str(tmp_path / "ract.yaml"), "--yolo", "do it"])
-    assert code == 5 and time.monotonic() - t0 < 15
-    deadline = time.monotonic() + 5
+    with ctrl_c:
+        ctrl_c.start(press_twice)
+        code = cli.main(["--config", str(tmp_path / "ract.yaml"), "--yolo", "do it"])
+    # The stuck run would wait out its 60 s limit if the hard stop did not
+    # reach it; 30 s is far from both that and any scheduling delay.
+    assert code == 5 and time.monotonic() - t0 < 30
+    deadline = time.monotonic() + 30
     while not seen and time.monotonic() < deadline:
         time.sleep(0.05)
     assert seen == ["cancelled"]  # the second press reached the run as the hard stop
