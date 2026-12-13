@@ -22,6 +22,15 @@ def test_wheel_builds_and_entry_points_work(tmp_path: Path):
     repo_dir = Path(__file__).parent.parent.resolve()
     wheelhouse = tmp_path / "wheelhouse"
     wheelhouse.mkdir()
+    # pip's own cache stays in the test's folder: where pip puts it by default
+    # depends on the environment, and under some it lands in the checkout.
+    # The environment carries it too, for the second pip that --python starts.
+    cache = ["--cache-dir", str(tmp_path / "pip-cache")]
+    pip_env = {
+        **os.environ,
+        "PIP_CACHE_DIR": str(tmp_path / "pip-cache"),
+        "PIP_DISABLE_PIP_VERSION_CHECK": "1",
+    }
 
     # Build the wheel. With the build backend already installed, pip builds it
     # in place of a new isolated environment it would fill from the package
@@ -37,12 +46,14 @@ def test_wheel_builds_and_entry_points_work(tmp_path: Path):
             "-m",
             "pip",
             "wheel",
+            *cache,
             "--no-deps",
             *isolation,
             "-w",
             str(wheelhouse),
             str(repo_dir),
         ],
+        env=pip_env,
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -83,11 +94,13 @@ def test_wheel_builds_and_entry_points_work(tmp_path: Path):
             "--python",
             str(venv_python),
             "install",
+            *cache,
             "--quiet",
             "--no-deps",
             "--no-index",
             str(wheel),
         ],
+        env=pip_env,
         capture_output=True,
         text=True,
         encoding="utf-8",
