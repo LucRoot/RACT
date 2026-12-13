@@ -33,3 +33,7 @@ Each refusal names the action, the reason, the tier, and relevant details (path,
 - `src/ract/core/threat_model.py`
 - `docs/THREAT_MODEL.md`
 - `tests/security/test_refuse_list.py`
+
+## Note, 2026-12-13
+
+The text above names a `--allow-tier-3` flag. No such flag exists. Tier 3 opens only with an operator-signed grant, and `RACT_TIER_3_ENABLED` stays off. A registry publish needs that grant and an operator-signed handshake.

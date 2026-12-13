@@ -58,6 +58,8 @@ tool's output for its test.
 - The tests check both definitions against output built by hand from
   each tool's documented format, not against a recorded run. Their live
   tests run only where the tool is installed.
+  Neither definition has been tested against the real tool for this
+  release. The claim is one adapter plus the contract-test fixture.
 
 ### zizmor
 

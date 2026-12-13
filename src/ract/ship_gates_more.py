@@ -117,7 +117,7 @@ def trust_inventory(root: Path) -> Any:
 
 
 def provenance(root: Path) -> Any:
-    """Rootknot sidecars in the repository: invalid fails, unsigned warns.
+    """Rootknot sidecars in the repository: an invalid or an unsigned one fails.
 
     A sidecar is ``.<name>.rootknot.json`` beside the artifact it signs. The
     artifact's digest and the signature are checked by the provenance

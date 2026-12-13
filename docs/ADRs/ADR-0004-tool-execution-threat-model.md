@@ -48,3 +48,7 @@ T1 writes are constrained to the workspace root. T2 actions queue an operator ha
 - `src/ract/core/threat_model.py`
 - `docs/THREAT_MODEL.md`
 - `tests/security/test_refuse_list.py`
+
+## Note, 2026-12-13
+
+The decision text above names a `--allow-tier-3` flag. No such flag exists. Tier 3 opens only with an operator-signed grant, and `RACT_TIER_3_ENABLED` stays off. Each tier-3 action still needs a handshake.

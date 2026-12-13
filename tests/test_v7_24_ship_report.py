@@ -328,6 +328,17 @@ def test_verify_exit_0_with_a_signed_approval(tmp_path: Path, monkeypatch) -> No
     assert result.returncode == 0
 
 
+def test_verify_does_not_read_the_working_tree(tmp_path: Path) -> None:
+    """A change made after the checks, and not committed, still gives exit 0."""
+    root = _repo(tmp_path)
+    state = _state(tmp_path)
+    path = _run_report(root, state)
+    (root / "tracked.txt").write_text("changed after the checks", encoding="utf-8")
+    (root / "new_untracked.txt").write_text("also new", encoding="utf-8")
+    result = ship_report.verify(root, path, require_approval=False, state_dir=state)
+    assert result.returncode == 0
+
+
 def test_verify_names_a_stale_commit(tmp_path: Path) -> None:
     root = _repo(tmp_path)
     state = _state(tmp_path)
