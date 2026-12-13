@@ -384,7 +384,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   and the anchor are what show a trace changed that way.
 - `ract trace export <run> --otel <file>` writes a run's
   model requests and tool calls to a local file in the OTLP
-  JSON form, with the generative-AI attributes: model,
+  JSON form, with the OTLP generative-model attributes: model,
   provider, input and output tokens (only when the provider
   reported them), finish reason and tool name. Nothing else
   from the trace is written: no digest, no key id, no tool
@@ -530,8 +530,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   not checked.
 
 - `ract mcp serve`: a read-only evidence server over stdio for the MCP
-  revision `2026-07-28`. An `initialize` request with any version is
-  answered with the earlier revision `2025-11-25`, and `ping` is
+  revision `2026-07-28`. An `initialize` request that names any
+  `protocolVersion` is answered with the earlier revision `2025-11-25`, and `ping` is
   answered. It has three
   tools: `ract_ship_status` (the newest ship report: digest, commit,
   gates; HEAD and approval are not checked), `ract_trace_inspect` and
