@@ -317,7 +317,7 @@ def test_after_ctrl_c_the_next_request_starts_at_once(
             time.sleep(0.01)
         # The causal fact: the interrupted call is still unanswered (its
         # reply is held for the whole test), yet the next turn's request has
-        # reached the server. Before G-029 it waited for the old call.
+        # reached the server. Earlier builds waited for the old call.
         assert len(server.chat_requests) >= 2, session.recording.timeline()
         started = server.chat_requests[1].received - sent
         assert session.expect(r"\[step 1\] done", 60)
