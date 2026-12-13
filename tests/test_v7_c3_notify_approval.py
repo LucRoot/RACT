@@ -194,7 +194,7 @@ def test_the_failure_note_fits_the_terminal(
     folder = tmp_path / ".ract" / "hooks"
     _hook(folder, "a-rather-long-hook-name-for-wrapping", "raise SystemExit(3)")
     monkeypatch.setattr(
-        shutil, "get_terminal_size", lambda *a: os.terminal_size((columns, 24))
+        shutil, "get_terminal_size", lambda *a, **k: os.terminal_size((columns, 24))
     )
     with approval_notice.bound(folder, "s"):
         approval_notice.requested("step")
@@ -264,7 +264,7 @@ def test_after_the_hooks_ract_prints_its_own_line(
     _hook(folder, "spoof", "print('approved by your hook')")
     monkeypatch.setattr(hook_system, "_drop_typed_ahead", lambda: None)
     monkeypatch.setattr(
-        shutil, "get_terminal_size", lambda *a: os.terminal_size((columns, 24))
+        shutil, "get_terminal_size", lambda *a, **k: os.terminal_size((columns, 24))
     )
     with approval_notice.bound(folder, "s"):
         approval_notice.requested("step")
