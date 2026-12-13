@@ -50,9 +50,10 @@ tool's output for its test.
   because the definition comes with RACT, not with the repository. For
   that reason each argv cuts off every config file the repository could
   use to steer the tool, as set out below.
-- The license is the one the tool's own package metadata states. It
-  awaits the operator's confirmation (ADR-0053). Neither tool has a
-  database, so neither definition has `offline_data`.
+- The license is the one the tool's own package metadata states, as the
+  definition declares it; it is a label that RACT does not check
+  (ADR-0053). Neither tool has a database, so neither definition has
+  `offline_data`.
 - For both, a finding at medium or above fails the gate.
 - The tests check both definitions against output built by hand from
   each tool's documented format, not against a recorded run. Their live
@@ -128,7 +129,7 @@ bandit -f json -o - --ini <empty file> -x <folders> -r .
 name: sample-auditor          # lower-case letters, digits, dashes
 kind: dependency              # dependency, package, workflow, secrets, other
 source: https://example.invalid/sample-auditor   # shown, never fetched
-license: Apache-2.0           # the license the operator confirmed
+license: Apache-2.0           # the license id as declared
 version_probe: [sample-auditor, --version]
 run: [sample-auditor, --format, json, "{project}"]
 offline_run: [sample-auditor, --offline, "{project}"]   # only with optional
@@ -274,5 +275,5 @@ Invoke, never bundle. RACT starts a tool that is already installed; it never
 installs one, never ships one, and never copies a tool's code or database.
 RACT's own license covers RACT only. A third-party tool keeps its own terms,
 and you accept them when you install it. An adapter definition records the
-license the operator confirmed for the tool, as stated by the tool; RACT
-makes no automatic license check.
+license id as the definition declares it, a label; RACT makes no
+automatic license check.

@@ -4,9 +4,8 @@
 
 The adapter mechanism is built and merged (v0.7 plan items V7-26 and
 V7-28). This record describes what the code does at the tip it was
-written from. The license reading in the section "License reading
-(awaits the operator's confirmation)" is a proposal only. Nothing in it
-is a settled legal position.
+written from. The section "License reading" is the project's decision
+on how RACT relates to the tools it invokes. It is not legal advice.
 
 ## Context
 
@@ -150,12 +149,11 @@ know is graded at the definition's `fail_at` level, with a note. When a
 definition names `map.incomplete`, a non-empty list there, or a value
 there that is missing or not a list, keeps the gate from a pass.
 
-## License reading (awaits the operator's confirmation)
+## License reading
 
-This is a reading recorded for the operator to confirm or correct. It
-is not legal advice, and RACT asserts no legal position on it. RACT
-makes no automatic license check, because such a check would state a
-conclusion RACT cannot make.
+This is the project's decision. It is not legal advice, and RACT asserts
+no legal position beyond it. RACT makes no automatic license check,
+because such a check would state a conclusion RACT cannot make.
 
 1. **Invoking a separately installed tool does not combine its license
    with RACT's.** RACT starts the tool as a separate program, passes it
@@ -169,12 +167,10 @@ conclusion RACT cannot make.
    build packages the contract-test fixture, which names no real tool
    and is under RACT's own terms, and two definitions for third-party
    tools. One declares MIT and one Apache-2.0, each as the tool's own
-   package metadata states it. Neither tool has a database. Both
-   licenses await the operator's confirmation.
+   package metadata states it. Neither tool has a database.
 3. **The `license` field is a declaration, not a check.** It records
-   what the definition's author declared; for a packaged definition
-   the operator confirms it (see Consequences). The doctor shows it as
-   "(as declared)".
+   what the definition's author declared. RACT does not check it. The
+   doctor shows it as "(as declared)".
 
 License kinds that would need care before a definition for such a tool
 ships with RACT, or before a guide recommends one:
@@ -218,19 +214,14 @@ ships with RACT, or before a guide recommends one:
   its terms. RACT records the declared license and shows it.
 - A repository can add adapters, but none runs until a person trusts
   the exact bytes and passes `--allow-commands`.
-- Each adapter added to the package later needs the operator's
-  confirmation of its license and offline behavior, recorded with it.
+- Each adapter added to the package later records its declared license
+  and its offline behavior with it.
+- No license kind is refused by the code. A person decides before a
+  definition is added to the package; the two packaged definitions run
+  offline with no database of their own.
 
 ## Follow-ups (small and safe)
 
 - The module docstring of `src/ract/verifier_adapters.py` said an
   unknown severity label is graded `medium`; it now says the
   definition's `fail_at` level, as the code does.
-
-## Open questions for the operator
-
-1. Confirm or correct points 1 to 3 of the license reading.
-2. Confirm the list of license kinds that need care, and whether any
-   kind should be refused outright for a packaged definition.
-3. Confirm the declared license and the offline behavior of the two
-   packaged tool definitions listed in `docs/VERIFIER_ADAPTERS.md`.

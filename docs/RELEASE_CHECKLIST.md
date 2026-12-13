@@ -1,7 +1,32 @@
 # Release checklist
 
 Work through this list before a release is cut. Each item names the command
-or the file that shows the result.
+or the file that shows the result. No step of this list tags, pushes or
+publishes. The owner does that, after the last item below.
+
+## Version and changelog
+
+- Set the version to the release number in `VERSION`, `pyproject.toml` and
+  `src/ract/__init__.py`. Two tests in `tests/test_release_surface.py`
+  (`test_version_matches_across_files` and
+  `test_ract_version_cli_reports_aligned_identity`) hold the number they
+  expect; change them with these.
+- Change the version text a reader of the release sees: in `README.md` the
+  version badge (line 7), the section "What 0.6.0 is" (lines 11 to 25,
+  rewritten for the release, not only its heading), and the CHANGELOG and
+  release-notes links (lines 27 to 29); in `SECURITY.md` the sentence at
+  line 35 that names 0.6.0 and "Unreleased"; in `docs/SECURITY.md` the
+  sentence at line 22 that names 0.6.0 and "Unreleased"; and in
+  `docs/SHIP.md` the sample `RACT version:` line (line 307).
+  `tests/test_readme_version.py` checks the README number.
+- These keep the old number on purpose: the 0.6.0 section of `CHANGELOG.md`,
+  `docs/release/RELEASE_NOTES_0.6.0.md` and other history, and the dates in
+  `LICENSE`. The stamp line `RACT v0.6.0 - Interactive Session` in comment
+  footers, in `README.md` line 347 and in the `.ract-version` files is
+  not read by any code or test; change it only if you want it to name the new
+  release.
+- In `CHANGELOG.md`, turn the `[Unreleased]` section into a section with the
+  release number and the date.
 
 ## Release gate
 
@@ -21,12 +46,14 @@ only when every severity-1 row has one of these statuses:
 - `fixed (<commit subject or card id>)`, with the commit or card that fixed it
 - `accepted (OPERATOR)`, when the OPERATOR accepts the defect for this release
 
-Every other status holds the gate. These are `open`, `blocked (<card id>, gated)`
-and `not testable today (<card id>)`. A table with a missing or unknown status
-also fails the gate, and the message names the row.
+Every other status holds the gate. These are `open`,
+`blocked (<card id>, gated)` and `not testable today (<card id>)`. A table
+with a missing or unknown status also fails the gate, and the message names
+the row.
 
-A `fixed` status needs evidence. Name a commit or a card that has a test for
-the defect. Do not mark a row fixed without a test.
+The script checks only that the parentheses of a `fixed` status name
+something. Before you accept it, check that the commit or card named has a
+test for the defect.
 
 The gate reads files only. Pass `--root <path>` to check another tree.
 
@@ -38,13 +65,42 @@ what the release claims about ship checks and run traces. The ship steps need a
 checks did not run here, and do not claim a pass.
 
 - `ract ship check --trust-project` (needs `ract.ship.yaml`): the built-in gates
-  run and the result line says `result: pass (exit 0)`. Record any gate that says `not_run` and why.
+  run and the result line says `result: pass (exit 0)`. Command, coverage and
+  mutation gates and a repository's adapters run only with `--allow-commands`;
+  without it a blocking one is `not_run` and the result is `fail (exit 1)`.
+  Record any gate that says `not_run`, and why.
 - `ract ship report --trust-project`, then `ract ship verify` (both need
   `ract.ship.yaml`): the report holds and the exit code is 0.
-- `ract ship verify --require-approval` (needs the report from the step
-  above): exits 3 when no signed approval exists. This is the expected
-  result for an unsigned release.
+- `ract ship verify --require-approval` (needs `ract.ship.yaml` and the report
+  from the step above): exits 3 when the report holds but no signed approval
+  exists. That is the expected result for an unsigned release. A stale report,
+  a dirty tree or a blocking failure exits 1 before the approval is checked.
 - `ract verify --run <run_id>` on a run made against a local model: prints
   `trace: valid`, and exits 0.
 - `ract doctor --extensions`: lists each repository extension, or says that
   there are none.
+
+## Last steps
+
+Do these in this order, after every check above has passed.
+
+- Lock the source digest once, last: `ract source-digest --lock`. Any change
+  under `src/ract` after this needs the lock again.
+- Add any new files to git, then run the closed-term tests and see them
+  pass (they fail on any hit in a tracked file):
+
+  ```bash
+  python -m pytest tests/test_closed_terms_hashed.py -q
+  python -m pytest tests/test_release_surface.py -q \
+    -k test_no_closed_ip_terms_in_tracked_files
+  ```
+
+- Commit the lock if it changed `src/ract/source_digest.py`. Then run
+  `git status` and see a clean tree.
+- Before any push, make an archive snapshot clone of the repository in a
+  folder outside it (`git clone <repository> <archive folder>`).
+- The owner pushes, tags and publishes. `ract release create` and
+  `scripts/github_release.py` are there for the owner to run; no step above
+  runs them.
+  Nothing in this list needs the owner's signing key; an unsigned artifact is
+  labelled unsigned.

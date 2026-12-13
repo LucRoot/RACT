@@ -1,39 +1,45 @@
 # Release notes for RACT 0.7.0
 
-Draft. This draft describes the release branch as it stood when the ship checks,
-the trace folder and the interrupt changes had landed. It is final only after
-the last feature lands and the claims check is run again on the final tip.
+These notes were checked against the code at the release tip. Re-check them if
+a feature changes before the release is cut.
 
 ## What is new
 
 - **Ship checks.** `ract ship check` runs the gates listed in `ract.ship.yaml`
-  at the project root. The built-in gates are `workflow-pins`, `lockfile`,
-  `hidden-text`, `secrets`, `trust-inventory`, `provenance`, `unverified`,
-  `coverage` and `mutation`. Each gate ends `pass`, `fail`, `warn` or `not_run`.
+  at the project root (the folder with `ract.yaml`). The built-in gates are
+  `workflow-pins`, `lockfile`, `hidden-text`, `secrets`, `trust-inventory`,
+  `provenance`, `unverified`, `coverage` and `mutation`. Each gate ends `pass`,
+  `fail`, `warn` or `not_run`.
   A gate that could not run is never a pass. `ract ship check` exits 0 when
   every blocking gate passes. It exits 1 when a blocking gate fails, does not
   run or warns, and 2 when the manifest is invalid, missing or untrusted.
 - **Verifier adapters.** A ship gate of kind `adapter` runs an outside
   checking tool from a data-only definition. A repository's adapter runs
-  only with `--allow-commands`.
+  only with `--allow-commands`. RACT never installs the tool: when it is not
+  on `PATH`, the gate is `not_run`. A definition records the tool's own
+  licence as a label, and RACT does not check it.
 - **Ship report, approval and verify.** `ract ship report` writes a report with
   the commit, the gate results and a digest. `ract ship approve` records a
   person's approval at a terminal. `ract ship verify` checks the report against
   its commit. See "Reading a ship report" below.
 - **Command gates.** A gate can run a command from the manifest, given as an
-  argument list. It runs only with `--allow-commands`, inside the project, with
-  a five-minute limit and a 1 MiB output cap.
+  argument list. It runs only with `--allow-commands`. It starts in the project
+  folder and is not put in a sandbox. It has a five-minute limit and a 1 MiB
+  output cap. It does not run when the network is switched off.
 - **A trace for every run.** Each run writes a trace of its events under your
   user state folder. The trace holds digests and counts of the model requests
-  and replies, not their text. `ract verify --run <run_id>` checks a trace.
-  See "Where a run's trace is kept" below.
+  and replies, not their text. Request text is kept only when you pass
+  `--keep-prompts` or set `trace.keep_prompts`; the kept body is redacted and
+  sits in the user state folder, not in the trace. `ract verify --run <run_id>`
+  checks a trace. See "Where a run's trace is kept" below.
 - **Stopping a turn with Ctrl-C.** The first Ctrl-C stops a session turn at its
-  next checkpoint, and the screen says so at once. The second Ctrl-C stops it
-  at once.
-- **Shell escape records.** Each `!<command>` you type in a session leaves one
+  next checkpoint, and the screen says so at once. The model call or tool
+  already running finishes and its result is kept. The second Ctrl-C stops
+  writing now, and a model reply still on its way is discarded.
+- **Shell escape records.** Each `!<command>` that a session starts leaves one
   record in the project's command file, in your user state folder. The record
-  holds the command as typed, the folder, the exit code and the times. It does
-  not hold the output.
+  holds the command as typed with known secrets masked, the folder, the exit
+  code and the start time and duration. It does not hold the output.
 - **Session approvals say what they cover.** `s` for this session covers the
   exact path or the exact command asked, and nothing longer. `/permissions`
   lists the session's choices, and `/permissions drop <n>` removes one.
@@ -41,18 +47,21 @@ the last feature lands and the claims check is run again on the final tip.
   it needs. `ract doctor --extensions` lists each extension and what this
   machine can enforce. Beyond a safe base and RACT's own context, only the
   declared environment names are passed to an extension. A hook or MCP
-  server with no declaration is not run. RACT does not start them in a
-  sandbox.
+  server with no declaration is not run. RACT does not put a declared hook or
+  server in a sandbox. A command RACT runs under a signed grant is confined
+  only where a sandbox backend proves that it confines (on Linux, the
+  bubblewrap tool); on Windows nothing confines a command.
 - **Trace tools.** `ract trace replay`, `fork`, `diff`, `to-test`, `repair` and
-  `verify` read a run's trace. Each prints one JSON document with `--json`.
+  `verify` work on a run's trace. Each prints one JSON document with `--json`.
   `ract trace repair` shows what it would change, and `--apply` makes the
   change. `ract trace inspect` prints one run's timeline; `--model-view`
   checks a kept request body against its digest.
 - **A minimal profile.** `--profile minimal` on `ract run` and `ract -p` loads
   no hook, no MCP server and no retrieval adapter. The safety checks stay on.
 - **A wall-clock limit.** `--max-minutes N`, or `limits.wall_clock_minutes` in
-  `ract.yaml`, stops a run when its time is up. A running subprocess is not
-  interrupted when the limit is reached.
+  `ract.yaml`, stops a run when its time is up. The time is checked before each
+  model request and each tool call of the step agent, not between them. A
+  running subprocess is not interrupted when the limit is reached.
 - **Resumed runs check what they started on.** A resumed run is refused when the
   RACT minor or major version changed, unless you pass
   `--accept-version-change`. A patch version change resumes with a notice. A
@@ -74,16 +83,37 @@ A ship report is unsigned. Its digest identifies it. An approval is the signed
 object: it is signed with the operator's key when that key is set up. Without
 the key, an approval is a note, and a note is not proof. `ract ship verify
 --require-approval` accepts only a signed approval that verifies against the
-operator's public key, and it exits 3 when there is none.
+operator's public key. It exits 3 when the report holds but no signed approval
+exists, or the approval does not verify. It exits 1 first when the report's
+digest changed, the report is stale, the tree was dirty when the checks ran, or
+a blocking gate did not pass.
 
 ## What is declared but not enforced
 
 - A repository extension's declared permissions are enforced for the
-  environment only. Files, hosts and programs are not confined.
+  environment and for model request text only. Files, hosts and programs are
+  not confined.
 - A wall-clock limit does not interrupt a running subprocess.
 - The executor's write-run tool gate and MCP `tool_call` steps are not covered
   by the wall-clock limit yet.
 - `--profile minimal` cannot be combined with `--loop` yet.
+
+## Not in this release
+
+- `ract ship report` does not build a bill of materials or a provenance
+  statement. Its report says that no build artifacts are collected.
+
+## Platforms, licence and the release
+
+- Tests run on Windows ARM64. Linux and macOS are type-checked only so far.
+- RACT is licensed under the PolyForm Noncommercial License 1.0.0. Commercial
+  use needs a separate agreement; see `COMMERCIAL.md`.
+- `ract ship` never deploys, publishes, pushes, tags or merges, and no step of
+  the release checklist does. The owner tags, pushes and publishes;
+  `ract release create` and `scripts/github_release.py` are there for the
+  owner to run.
+- Nothing in this release needs the owner's signing key. An approval is signed
+  where an operator key exists, and an unsigned one is labelled unsigned.
 
 ## Upgrade notes
 
@@ -94,4 +124,13 @@ operator's public key, and it exits 3 when there is none.
   run `ract trust` again.
 - Nothing in `ract ship` deploys, publishes, pushes, tags or merges.
 - A hook or MCP server that declares no `permissions` no longer runs. Add a
-  declaration to keep it.
+  declaration to keep it. A notify hook in `.ract/hooks/notify_notes.json`
+  that reads Markdown files and runs a program looks like this (a notify
+  hook's file is named `notify_<name>.json`, where `<name>` is the `name` inside
+  the file):
+
+  ```json
+  {"phase": "notify", "name": "notes", "on": "approval.requested",
+   "command": ["python", "scripts/notes.py"],
+   "permissions": {"read": ["**/*.md"], "executes": true}}
+  ```
