@@ -1,8 +1,7 @@
 # Release notes for RACT 0.7.0
 
-Draft. This draft describes the release branch as it stood when the ship checks,
-the trace folder and the interrupt changes had landed. It is final only after
-the last feature lands and the claims check is run again on the final tip.
+Draft, written from the release tip 3d73e55. Re-check it after the last feature
+lands and before the release is cut.
 
 ## What is new
 
@@ -41,8 +40,9 @@ the last feature lands and the claims check is run again on the final tip.
   it needs. `ract doctor --extensions` lists each extension and what this
   machine can enforce. Beyond a safe base and RACT's own context, only the
   declared environment names are passed to an extension. A hook or MCP
-  server with no declaration is not run. RACT does not start them in a
-  sandbox.
+  server with no declaration is not run. RACT does not put a declared hook in
+  a sandbox; a subprocess is confined only by a sandbox backend that enforces
+  (on Linux, bubblewrap).
 - **Trace tools.** `ract trace replay`, `fork`, `diff`, `to-test`, `repair` and
   `verify` read a run's trace. Each prints one JSON document with `--json`.
   `ract trace repair` shows what it would change, and `--apply` makes the
@@ -74,7 +74,9 @@ A ship report is unsigned. Its digest identifies it. An approval is the signed
 object: it is signed with the operator's key when that key is set up. Without
 the key, an approval is a note, and a note is not proof. `ract ship verify
 --require-approval` accepts only a signed approval that verifies against the
-operator's public key, and it exits 3 when there is none.
+operator's public key. It exits 3 when the report holds but no signed approval
+exists. It exits 1 first when the report is stale, the tree was dirty when the
+checks ran, or a blocking gate did not pass.
 
 ## What is declared but not enforced
 
@@ -94,4 +96,11 @@ operator's public key, and it exits 3 when there is none.
   run `ract trust` again.
 - Nothing in `ract ship` deploys, publishes, pushes, tags or merges.
 - A hook or MCP server that declares no `permissions` no longer runs. Add a
-  declaration to keep it.
+  declaration to keep it. A notify hook in `.ract/hooks/notes.json` that reads
+  Markdown files and runs a program looks like this:
+
+  ```json
+  {"phase": "notify", "name": "notes", "on": "approval.requested",
+   "command": ["python", "scripts/notes.py"],
+   "permissions": {"read": ["**/*.md"], "executes": true}}
+  ```

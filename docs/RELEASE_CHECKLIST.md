@@ -38,12 +38,14 @@ what the release claims about ship checks and run traces. The ship steps need a
 checks did not run here, and do not claim a pass.
 
 - `ract ship check --trust-project` (needs `ract.ship.yaml`): the built-in gates
-  run and the result line says `result: pass (exit 0)`. Record any gate that says `not_run` and why.
+  run and the result line says `result: pass (exit 0)`. Record any gate that
+  says `not_run`, and why.
 - `ract ship report --trust-project`, then `ract ship verify` (both need
   `ract.ship.yaml`): the report holds and the exit code is 0.
-- `ract ship verify --require-approval` (needs the report from the step
-  above): exits 3 when no signed approval exists. This is the expected
-  result for an unsigned release.
+- `ract ship verify --require-approval` (needs `ract.ship.yaml` and the report
+  from the step above): exits 3 when the report holds but no signed approval
+  exists. That is the expected result for an unsigned release. A stale report,
+  a dirty tree or a blocking failure exits 1 before the approval is checked.
 - `ract verify --run <run_id>` on a run made against a local model: prints
   `trace: valid`, and exits 0.
 - `ract doctor --extensions`: lists each repository extension, or says that
