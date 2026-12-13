@@ -222,6 +222,38 @@ def _asked_wait(response: Any) -> float | None:
         return None
 
 
+def _chunk_shape_ok(chunk: object) -> bool:
+    """Whether a parsed stream chunk has the shape every reader of it takes.
+
+    An object; ``choices``, when present, a list of objects; each choice's
+    ``delta``, when present, an object whose ``tool_calls``, when present, is
+    a list and whose ``content``, when present, is text. ``usage`` of another
+    type is ignored where it is read.
+    """
+    if not isinstance(chunk, dict):
+        return False
+    choices = chunk.get("choices")
+    if choices is None:
+        return True
+    if not isinstance(choices, list):
+        return False
+    for choice in choices:
+        if not isinstance(choice, dict):
+            return False
+        delta = choice.get("delta")
+        if delta is None:
+            continue
+        if not isinstance(delta, dict):
+            return False
+        calls = delta.get("tool_calls")
+        if calls is not None and not isinstance(calls, list):
+            return False
+        content = delta.get("content")
+        if content is not None and not isinstance(content, str):
+            return False
+    return True
+
+
 def _recorded_lines(response: Any, received: bytearray) -> Iterator[str]:
     """The response's lines, as ``iter_lines`` gives them, keeping every byte in *received*.
 
@@ -942,9 +974,12 @@ class OpenAICompatibleProvider(ProviderAdapter):
                                 # parse (a bad shape, a deep nest) is
                                 # skipped, never a traceback (V7-11).
                                 continue
-                            if not isinstance(chunk, dict):
-                                # A chunk that parses but is not an object
-                                # (a list, a number, null) is skipped too.
+                            if not _chunk_shape_ok(chunk):
+                                # A chunk that parses but has a shape the
+                                # readers of a stream do not take (not an
+                                # object; choices, a choice, its delta or
+                                # its tool calls of the wrong type) is
+                                # skipped too, never passed on.
                                 continue
                             streamed = True
                             chunk_usage = chunk.get("usage")

@@ -244,7 +244,8 @@ it at its close, and writes its trace to
 state folder, never in the workspace. The writer redacts every string
 of every payload before the event is hashed, stops at the 64 MiB
 whole-file cap and refuses an event whose line would pass the 1 MiB
-line cap (measured in UTF-8 bytes, as the loader reads it), and a write that fails marks the trace failed so the run
+line cap (measured in UTF-8 bytes, as the loader reads it), and a
+write that fails marks the trace failed so the run
 stops before its next model request or tool call. Each model request
 is recorded as `context.assembled`, `model.request` and
 `model.response` (digests and counts, never prompt or response text)
