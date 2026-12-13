@@ -3,7 +3,8 @@
 RACT's design enforces safety at the operating-system layer via a per-run
 **capability manifest** and a per-step OS-enforced sandbox. In this build
 a sandbox runs only tier-3 commands, only on Linux, and only where the
-bubblewrap self-test passes; the production run path carries no manifest: read "What the code enforces today" below before relying on
+bubblewrap self-test passes; the production run path carries no
+manifest: read "What the code enforces today" below before relying on
 any statement here. This document is the operator-facing overview; ADR-0012
 carries the design rationale.
 
@@ -72,7 +73,7 @@ below.
 - **Windows:** No shipped OS-enforced sandbox in this module (see
   ADR-0012 "Negative / follow-ups"). ``resolve_backend`` refuses to
   start unless the operator sets ``--allow-unenforced-sandbox`` (designed;
-  the flag does not exist yet, and nothing calls ``resolve_backend``). The
+  the flag does not exist yet). The
   flag is loud in the event log and stamped into the run report.
 
 The sandbox derives its policy from the manifest: filesystem
@@ -348,7 +349,9 @@ Read this before relying on any statement above.
   runs inside a bubblewrap command, and only when `bwrap` is on `PATH` and
   a self-test run inside it, once per process, shows that it confines (a
   write into a read-only system folder fails, a file outside the workspace
-  is not visible, and only the loopback interface exists). When `bwrap` is
+  is not visible, only the loopback interface exists, only a handful of
+  processes are visible, and the host's `/etc/shadow` is not bound in).
+  When `bwrap` is
   missing or the self-test shows otherwise, the command runs without that
   confinement and the grant must say `sandbox: best_effort`; with
   `sandbox.strict` on in the user configuration it is refused instead. The
@@ -368,9 +371,10 @@ Read this before relying on any statement above.
   the substrate loop has a manifest and a Linux or macOS backend, which the
   `ract run` path never passes, so they inherit the full environment, as
   do the test and lint commands of loop mode. `ract doctor` says so.
-- `resolve_backend` is called only to find the Linux backend for the
-  tier-3 command check above, and `--allow-unenforced-sandbox` does not
-  exist as a flag.
+- `resolve_backend` is reached only through `enforcing_backend`, which the
+  tier-3 command check above, `ract doctor --sandbox` and the sandbox
+  report call to find the Linux backend; `--allow-unenforced-sandbox` does
+  not exist as a flag.
 - The production substrate loop runs without a manifest, a sandbox backend
   or a handshake registry.
 - A tier-2 action is treated as allowed and creates no handshake.

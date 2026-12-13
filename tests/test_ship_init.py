@@ -402,7 +402,12 @@ def test_a_project_found_above_a_link_that_check_would_not_find(
     outside = tmp_path / "elsewhere" / "deep"
     outside.mkdir(parents=True)
     _junction(project / "go", outside.parent)
-    monkeypatch.chdir(project / "go" / "deep")
+    inside = project / "go" / "deep"
+    monkeypatch.chdir(inside)
+    # On Linux and macOS the system reports the physical folder as the current
+    # one after a change through a link; the shell's logical path is what a
+    # person stands in, so the test names it the way ship_cli reads it.
+    monkeypatch.setattr(Path, "cwd", classmethod(lambda cls: inside))
     assert main(["ship", "init"]) == 2
     assert "different project folder" in capsys.readouterr().err
     assert not (project / "ract.ship.yaml").exists()
