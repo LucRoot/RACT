@@ -378,6 +378,8 @@ case below (each names its test; the exit code:
 - the report is for another commit, or the working tree is dirty (tests:
   `tests/test_v7_24_ship_report.py::test_approve_refuses_a_stale_commit`,
   `tests/test_v7_24_ship_report.py::test_approve_refuses_a_dirty_tree`);
+- the report was made on a dirty tree, even when the tree is clean now (test:
+  `tests/test_v7_24_ship_report.py::test_approve_refuses_a_report_made_on_a_dirty_tree`);
 - the report's digest does not hold (test:
   `tests/test_v7_24_ship_report.py::test_approve_refuses_a_report_whose_digest_does_not_hold`);
 - the reason is empty. Nothing is recorded then (test:

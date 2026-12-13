@@ -3679,9 +3679,17 @@ def _release_approval_gate(
         return None, root, commit
     if code not in _RELEASE_CAUSES:
         code = 2
+    cause = _RELEASE_CAUSES[code]
+    if code == 1 and "blocking gate that did not pass" in " ".join(
+        buffer.getvalue().split()
+    ):
+        cause = (
+            "the ship report shows a blocking gate that did not pass; fix "
+            "it, then run `ract ship report` again"
+        )
     _release_say(
         "release refused: release.require_approval is on and "
-        f"{_RELEASE_CAUSES[code]} (exit {code}); nothing was sent."
+        f"{cause} (exit {code}); nothing was sent."
     )
     return code, root, None
 
