@@ -20,15 +20,21 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   does: each gate with its phase and "blocking" or "not blocking",
   a count of the gates that cannot fail a check, and the argv of
   every command gate, repository adapter, and coverage or mutation
-  command. A manifest that does not load is shown as not readable.
-  The lines are escaped and capped, and the trust digest is
-  unchanged, so earlier trust records stay valid.
+  command that ract.yaml enables. A manifest that cannot be loaded
+  is shown as not readable. The lines are escaped and fit 40
+  columns, and words with a space or a quote are shown in double
+  quotes. A manifest with more than 40 gates, or an argv over 240
+  characters, is refused instead of being cut. The trust digest
+  is unchanged, so earlier trust records stay valid.
 - A command the model proposes that runs `ract trust`,
   `ract release` or `ract ship approve` is now refused, like the
-  other governance verbs, whatever the option spelling
-  (`--no-network`, `--plain`, `--no-color`), `python -m ract` or
-  executable path form. A repository's allow rule cannot lift
-  the refusal.
+  other governance verbs. The refusal covers `ract run <verb>`,
+  the switches `--no-color`, `--no-network` and `--plain` in any
+  place, `ract` by path or with `.exe`, `python -m ract.cli` and
+  the `py` launcher after any interpreter options, and the
+  runners `uv`, `uvx`, `pipx`, `pipenv` and `poetry` when they
+  start `ract`. A repository's allow rule cannot lift the
+  refusal.
 - The request context no longer sends git-ignored files or
   credentials files. In a git repository git lists the
   files (`git ls-files --cached --others

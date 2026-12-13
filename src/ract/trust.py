@@ -678,7 +678,16 @@ def _ship_items(root: Path) -> list[TrustItem]:
     if data is None:
         return []
     item = ship_item(manifest_digest(data))
-    shown, hostile = _ship_gate_lines(root, data)
+    shown, hostile, too_big = _ship_gate_lines(root, data)
+    if too_big is not None:
+        return [
+            TrustItem(
+                item.kind,
+                item.name,
+                f"{item.detail} (refused: {too_big})",
+                refused=True,
+            )
+        ]
     refusal = _refusal_words(hostile)
     if refusal is not None:
         return [
@@ -693,30 +702,47 @@ def _ship_items(root: Path) -> list[TrustItem]:
     return [TrustItem(item.kind, item.name, item.detail, shown=shown)]
 
 
-# Most gates the trust prompt lists one by one, and the longest argv it shows.
+# Most gates a manifest may have for the trust prompt to list them all, the
+# longest argv it shows whole, and the width of a line (the prompt indents it
+# by six, so it fits 40 columns). A manifest over either limit is refused,
+# never cut: nothing the operator is asked to trust is hidden.
 _SHIP_SHOWN_GATES = 40
 _SHIP_ARGV_CHARS = 240
 _SHIP_LINE = 34
 
 
-def _ship_argv_lines(label: str, argv: Any) -> list[str]:
-    """One argv as plain wrapped lines: every word escaped, the whole capped."""
+def _quoted(word: str) -> str:
+    """One argv word as shown: escaped, and in double quotes when it is empty or
+    holds a space or a quote (a quote inside as ``\\"``), so ``["echo", "a b"]``
+    and ``["echo", "a", "b"]`` read differently."""
+    text = visible(word)
+    if not text or " " in text or '"' in text or "'" in text:
+        return '"' + text.replace('"', '\\"') + '"'
+    return text
+
+
+def _wrapped(text: str) -> list[str]:
     from ract.ship_cli import _wrap  # noqa: PLC0415
 
-    text = " ".join(visible(str(word)) for word in argv)
-    if len(text) > _SHIP_ARGV_CHARS:
-        text = text[:_SHIP_ARGV_CHARS] + " ... (cut)"
-    return _wrap(f"{label} {text}", _SHIP_LINE, indent="  ")
+    return _wrap(text, _SHIP_LINE, indent="  ")
 
 
-def _ship_gate_lines(root: Path, data: bytes) -> tuple[tuple[str, ...], str]:
+def _ship_argv_text(argv: Any) -> str:
+    return " ".join(_quoted(str(word)) for word in argv)
+
+
+def _ship_gate_lines(
+    root: Path, data: bytes
+) -> tuple[tuple[str, ...], str, str | None]:
     """What the manifest's gates are, for the trust prompt, and their raw text.
 
     The manifest is read once, by the loader that ``ract ship check`` uses; a
     manifest that does not load is shown as unreadable. The lines are never
     part of the digest (the digest covers the manifest's bytes). The second
     value is the raw text of the ids and argv, so the caller can refuse
-    direction and tag characters, which an escape would hide.
+    direction and tag characters, which an escape would hide. The third is a
+    plain reason when the manifest is too big to show whole (too many gates,
+    or an argv over the cap): it is refused, never cut.
     """
     from ract.ship_check import builtin_ids  # noqa: PLC0415
     from ract.ship_manifest import MANIFEST_NAME, ManifestError, parse_manifest
@@ -725,18 +751,31 @@ def _ship_gate_lines(root: Path, data: bytes) -> tuple[tuple[str, ...], str]:
         manifest = parse_manifest(data, root / MANIFEST_NAME, builtin_ids())
     except ManifestError as exc:
         reason = visible(str(exc))[:200]
-        return (f"not readable: {reason}", "ract ship check will refuse it"), ""
+        lines = [
+            *_wrapped(f"not readable: {reason}"),
+            "ract ship check refuses it",
+        ]
+        return tuple(lines), "", None
     gates = manifest.ordered()
+    if len(gates) > _SHIP_SHOWN_GATES:
+        return (
+            (),
+            "",
+            (
+                f"{len(gates)} gates are too many gates to show "
+                f"(at most {_SHIP_SHOWN_GATES}); split the manifest"
+            ),
+        )
     loose = [gate for gate in gates if not gate.blocking]
     lines = [f"{len(gates)} gates, {len(loose)} not blocking"]
     if len(loose) == len(gates):
-        lines.append("no gate blocks: a check can never fail")
+        lines.append("no gate blocks: never fails")
     raw: list[str] = []
     configured = _ship_config_commands(root, gates)
     adapters = _ship_adapter_argv(root, gates)
-    for gate in gates[:_SHIP_SHOWN_GATES]:
+    for gate in gates:
         mode = "blocking" if gate.blocking else "not blocking"
-        lines.append(f"{visible(gate.id)} ({gate.phase}): {mode}")
+        lines.extend(_wrapped(f"{visible(gate.id)} ({gate.phase}): {mode}"))
         raw.append(gate.id)
         argv: Any = None
         label = "runs"
@@ -745,16 +784,24 @@ def _ship_gate_lines(root: Path, data: bytes) -> tuple[tuple[str, ...], str]:
         elif gate.kind == "adapter":
             argv = adapters.get(gate.id)
             if argv is None:
-                lines.append("  built-in adapter, or none of this name")
+                lines.extend(_wrapped("no repository adapter by this name"))
         elif gate.id in configured:
             argv = configured[gate.id]
-            label = "runs (from ract.yaml)"
+            label = "runs (ract.yaml)"
         if argv:
+            text = _ship_argv_text(argv)
+            if len(text) > _SHIP_ARGV_CHARS:
+                return (
+                    (),
+                    "",
+                    (
+                        f"the argv of gate {visible(gate.id)} is too long to show "
+                        f"(over {_SHIP_ARGV_CHARS} characters)"
+                    ),
+                )
             raw.extend(str(word) for word in argv)
-            lines.extend(_ship_argv_lines(label, argv))
-    if len(gates) > _SHIP_SHOWN_GATES:
-        lines.append(f"{len(gates) - _SHIP_SHOWN_GATES} more gates not listed")
-    return tuple(lines), "\n".join(raw)
+            lines.extend(_wrapped(f"{label} {text}"))
+    return tuple(lines), "\n".join(raw), None
 
 
 def _ship_config_commands(root: Path, gates: list[Any]) -> dict[str, list[str]]:
@@ -768,10 +815,19 @@ def _ship_config_commands(root: Path, gates: list[Any]) -> dict[str, list[str]]:
         ("coverage", "coverage_gate"),
         ("mutation", "mutation_gate"),
     ):
+        # The gate's own test (ship_gates_more._configured_command): enabled,
+        # and an argv list of non-empty strings; anything else runs nothing.
         value = config.get(section)
-        command = value.get("command") if isinstance(value, dict) else None
-        if gate_id in wanted and isinstance(command, (list, tuple)) and command:
-            found[gate_id] = [str(part) for part in command]
+        if not isinstance(value, dict) or not value.get("enabled"):
+            continue
+        command = value.get("command")
+        if (
+            gate_id in wanted
+            and isinstance(command, list)
+            and command
+            and all(isinstance(part, str) and part for part in command)
+        ):
+            found[gate_id] = list(command)
     return found
 
 

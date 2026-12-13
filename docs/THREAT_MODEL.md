@@ -466,7 +466,10 @@ manifest still cannot lift its own ban. See ADR-0048 D1 to D3.
     every invocation.
 11. RACT governance verbs (`policy`, `handshakes`, `intent`,
     `operator-queue`, `config`, `provider`, `trust`, `release` and
-    `ship approve`) run from inside a run.
+    `ship approve`) run from inside a run, as `ract`, `ract run`,
+    `python -m ract.cli` (after any interpreter options) or through
+    `uv`, `uvx`, `pipx`, `pipenv` or `poetry`. Other ways to start
+    RACT are not recognised.
 12. Allow rules that name a bare interpreter or runner.
 13. Approval from any source other than the operator's terminal or a signed
     record (Invariant A-1).

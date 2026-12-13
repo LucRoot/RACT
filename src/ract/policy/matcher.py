@@ -413,6 +413,9 @@ def _is_governance(ract_args: list[str]) -> bool:
     must never trust a repository, approve a ship report or cut a release.
     """
     words = [a for a in ract_args if a not in _DROPPED_SWITCHES]
+    # ``ract run <verb>`` is ``ract <verb>``: the CLI drops a leading ``run``.
+    while words and words[0] == "run":
+        words = words[1:]
     if not words:
         return False
     if words[0] in _GOVERNANCE or words[0] in _GOVERNANCE_VERBS:
@@ -421,6 +424,57 @@ def _is_governance(ract_args: list[str]) -> bool:
         sub = next((w for w in words[1:] if not w.startswith("-")), None)
         return sub == "approve"
     return False
+
+
+_RACT_MODULES = {"ract", "ract.cli", "ract.__main__"}
+# Runners that start another program by name (``uv run ract trust``).
+_RUNNERS = {"uv", "uvx", "pipx", "pipenv", "poetry"}
+_PY_LAUNCHER_VERSION = re.compile(r"^-(3(\.\d+)?|2(\.\d+)?|V:.*)$")
+
+
+def ract_arguments(name: str, args: list[str], depth: int = 0) -> list[str] | None:
+    """The arguments RACT would get when program *name* with *args* starts RACT.
+
+    None when it does not. Covers ``ract`` itself, ``python -m ract.cli`` after
+    any interpreter options (and the ``py`` launcher's version option), and a
+    runner (uv, uvx, pipx, pipenv, poetry, ``python -m uv``) whose target
+    is RACT, however deep the runner's own options and words go.
+    """
+    if depth > 4:
+        return None
+    if name == "ract":
+        return args
+    if name in _RUNNERS:
+        for index in range(len(args)):
+            inner = ract_arguments(_name(args[index]), args[index + 1 :], depth + 1)
+            if inner is not None:
+                return inner
+        return None
+    if name not in {"python", "py"}:
+        return None
+    words = args
+    if name == "py" and words and _PY_LAUNCHER_VERSION.match(words[0]):
+        words = words[1:]
+    split = _split_interpreter_options(words)
+    index = 0
+    while index < len(split):
+        word = split[index]
+        if word == "-m":
+            if index + 1 >= len(split):
+                return None
+            module, rest = split[index + 1], split[index + 2 :]
+            if module in _RACT_MODULES:
+                return rest
+            if module == "uv":
+                return ract_arguments("uv", rest, depth + 1)
+            return None
+        if word in {"-X", "-W", "-Q"}:
+            index += 2
+        elif word.startswith("-") and word != "-":
+            index += 1
+        else:
+            return None
+    return None
 
 
 def classify(
@@ -489,13 +543,8 @@ def classify(
         return Match(
             "refused", "find with -exec, -ok or -delete never matches", original
         )
-    is_ract = (
-        name == "ract"
-        or (name in {"python", "py"} and args[:2] == ["-m", "ract"])
-        or (name in {"python", "py"} and args[:2] == ["-m", "ract.cli"])
-    )
-    ract_args = args[2:] if name != "ract" else args
-    if is_ract and _is_governance(ract_args):
+    ract_args = ract_arguments(name, args)
+    if ract_args is not None and _is_governance(ract_args):
         return Match(
             "refused", "RACT's own governance is not run from inside a run", original
         )
