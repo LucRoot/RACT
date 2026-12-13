@@ -169,12 +169,16 @@ def test_a_stdio_mcp_timeout_stops_the_whole_tree(
 ) -> None:
     pid_file = tmp_path / "grandchild.pid"
     client = StdioMcpClient(sys.executable, ["-c", _grandchild(pid_file)])
-    client.timeout_seconds = 3
+    # The server must start two interpreters and write the pid before the
+    # timeout; on a loaded machine that took over 3 s, so the margin is wide.
+    # The server never answers, so the call still ends by the timeout.
+    client.timeout_seconds = 15
     registry = McpToolRegistry()
     registry.register("srv", client)
     started = time.monotonic()
     result = registry.call_tool("srv/echo", {})
-    assert time.monotonic() - started < 15
+    assert time.monotonic() - started < 45
+    assert pid_file.exists(), "the server did not start its child within the timeout"
     assert not result.is_ok() and "timed out" in (result.error or "")
     assert len(_of(events, "extension.denied")) == 1
     grandchild = int(pid_file.read_text())
