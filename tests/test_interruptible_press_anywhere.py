@@ -108,22 +108,64 @@ def test_a_second_press_while_the_first_is_handled_is_the_hard_stop(
     assert seen == ["cancelled"]  # the hard stop reached the work
 
 
-def test_presses_as_the_result_arrives_never_escape() -> None:
+def test_a_press_as_the_result_arrives_keeps_the_result() -> None:
     def work() -> str:
-        _thread.interrupt_main()
-        _thread.interrupt_main()
+        _thread.interrupt_main()  # one press, then the work is done
         return "done"
 
-    # Whether the presses are read before or after the result, the call
-    # returns (the result or the hard stop) and raises nothing.
-    assert cli._interruptible(work) in ("done", None)
+    # A first press asks for a stop at the next checkpoint; the work is
+    # already finished, so its result comes back whenever the press is read.
+    assert cli._interruptible(work) == "done"
 
 
-def test_the_previous_ctrl_c_handler_is_restored() -> None:
+def test_the_previous_ctrl_c_handler_is_restored_on_every_way_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     before = signal.getsignal(signal.SIGINT)
 
     assert cli._interruptible(lambda: "done") == "done"
     assert signal.getsignal(signal.SIGINT) is before
+
+    def broken() -> None:
+        raise ValueError("bad")
+
+    with pytest.raises(ValueError, match="bad"):
+        cli._interruptible(broken)
+    assert signal.getsignal(signal.SIGINT) is before
+
+    def stuck() -> None:
+        # Two presses sent back to back can merge into one signal, as two
+        # fast real presses can; the second waits until the first was read.
+        _thread.interrupt_main()
+        deadline = time.monotonic() + 30
+        while not turn_context.stop_requested() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        _thread.interrupt_main()
+        while not turn_context.cancelled() and time.monotonic() < deadline:
+            time.sleep(0.01)
+
+    assert cli._interruptible(stuck) is None  # the hard stop
+    assert signal.getsignal(signal.SIGINT) is before
+
+
+def test_a_handler_not_set_from_python_is_restored_as_the_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    real = signal.signal
+    swaps: list[Any] = []
+
+    def report_none_first(signum: int, handler: Any) -> Any:
+        previous = real(signum, handler)
+        swaps.append(handler)
+        return None if len(swaps) == 1 else previous
+
+    monkeypatch.setattr(signal, "signal", report_none_first)
+    before = signal.getsignal(signal.SIGINT)
+    try:
+        assert cli._interruptible(lambda: "done") == "done"
+        assert signal.getsignal(signal.SIGINT) is signal.default_int_handler
+    finally:
+        real(signal.SIGINT, before)
 
 
 def test_no_press_returns_the_result_and_an_error_is_raised_again() -> None:

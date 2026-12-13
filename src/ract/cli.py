@@ -5431,10 +5431,13 @@ def _interruptible(call: Any, *args: Any, **kwargs: Any) -> Any:
     def on_press(signum: int, frame: Any) -> None:
         presses[0] += 1
 
+    installed = False
+    previous: Any = None
     try:
         previous = signal.signal(signal.SIGINT, on_press)
+        installed = True
     except ValueError:
-        previous = on_press  # not the main thread: nothing to restore
+        pass  # not the main thread: nothing installed, nothing to restore
     try:
         worker.start()
         told = False
@@ -5453,7 +5456,7 @@ def _interruptible(call: Any, *args: Any, **kwargs: Any) -> Any:
                     flush=True,
                 )
     finally:
-        if previous is not on_press:
+        if installed:
             signal.signal(
                 signal.SIGINT,
                 previous if previous is not None else signal.default_int_handler,
