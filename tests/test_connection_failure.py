@@ -32,7 +32,7 @@ def _closed_port() -> int:
 
 
 @pytest.mark.parametrize("host", ["127.0.0.1", "localhost"])
-def test_a_refused_local_server_fails_in_under_3_s(
+def test_a_refused_local_server_fails_fast_with_one_quick_retry(
     host: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     url = f"http://{host}:{_closed_port()}/v1"
@@ -42,13 +42,24 @@ def test_a_refused_local_server_fails_in_under_3_s(
         lambda *a: retries.append(a),
     )
     provider = LocalHttpProvider({"url": url, "model": "m"})
+    # The product property: a loopback connect gives up after a short
+    # connect timeout of its own (well under the 60 s read timeout), and a
+    # connection nothing answered gets exactly one quick retry (checked
+    # below). Those two facts are what make the failure fast; they do not
+    # depend on how busy the machine is.
+    assert provider.client.timeout.connect == 0.5
+    assert provider.client.timeout.read >= 60.0  # only the connect is short
 
     started = time.perf_counter()
     result = provider.complete([{"role": "user", "content": "hi"}])
     elapsed = time.perf_counter() - started
 
     assert not result.is_ok()
-    assert elapsed < 3.0, elapsed
+    # Regression guard only: two attempts at 0.5 s (plus Windows' own
+    # reporting delay) take about 1 to 3 s on a quiet machine, and the old
+    # bug took 16 s. 10 s leaves room for a loaded machine and is still well
+    # under the old failure.
+    assert elapsed < 10.0, elapsed
     # Windows reports a refused loopback connect late (as a connect timeout),
     # so the wording is either the labeled refusal or the unlabeled
     # nothing-is-answering line — never OS error text (B-043, row 17).
