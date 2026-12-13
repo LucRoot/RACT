@@ -198,6 +198,23 @@ def test_approve_refuses_a_dirty_tree(tmp_path: Path) -> None:
     assert result.returncode == 2
 
 
+def test_approve_refuses_a_report_made_on_a_dirty_tree(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    state = _state(tmp_path)
+    (root / MANIFEST_NAME).write_text(
+        _CLEAN_MANIFEST + "# edited\n", encoding="utf-8", newline="\n"
+    )
+    path = _run_report(root, state)
+    assert json.loads(path.read_text(encoding="utf-8"))["dirty"] is True
+    subprocess.run(["git", "checkout", "--", MANIFEST_NAME], cwd=root, check=True)
+    result = ship_report.approve(
+        root, path, reason="ok", state_dir=state, interactive=True
+    )
+    assert result.returncode == 2
+    assert "dirty tree" in result.message
+    assert not ship_report.approval_path(path).exists()
+
+
 def test_approve_is_refused_headless(tmp_path: Path) -> None:
     root = _repo(tmp_path)
     state = _state(tmp_path)

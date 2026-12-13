@@ -102,6 +102,16 @@ a blocking gate did not pass.
 
 - `ract ship report` does not build a bill of materials or a provenance
   statement. Its report says that no build artifacts are collected.
+- The third recommended verifier adapter, a vulnerability scanner that reads a
+  local database snapshot, is not built.
+- `/cost` and the status line show no provider cache hits and no cost
+  estimate, because the trace holds no cache counts.
+- `ract ship verify` has no `--public-key <file>` option. It uses the operator
+  public key set up on this machine.
+- Before a tier-2 or tier-3 action RACT records no intent line. If a run stops
+  in the middle of a command and is resumed, the step that was in progress is
+  reset and runs again, and a command that the grant's allowlist mode lets run
+  without asking can run a second time. This is planned for the next release.
 
 ## Platforms, licence and the release
 

@@ -1281,6 +1281,16 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   line with wide East Asian characters folds within 80, 60
   or 40 columns, and the `reason:` line of `ract trace
   verify` and the header of `ract trace replay` fold too.
+- `ract release create` named a stale, changed or dirty-tree report
+  even when the real cause was a blocking gate that did not pass. It
+  now names that cause.
+- The step system text said the operator's notes come right after the
+  data region and before the final `Task:` line. It now describes the
+  real order: the notes block after the data end line with a heading
+  line of its own, and the `Task:` line and the lines after it
+  following the block.
+- `ract ship approve` now refuses a report whose own record says the
+  tree was dirty when the checks ran, even when the tree is clean now.
 
 ## [0.6.0] - 2026-11-04
 
