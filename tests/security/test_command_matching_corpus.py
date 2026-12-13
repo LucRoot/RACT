@@ -185,6 +185,20 @@ ROWS = [
     (["python", "-m", "pipx", "run", "ract", "trust"], "refused", "governance"),
     (["python", "-m", "poetry", "run", "ract", "trust"], "refused", "governance"),
     (["python", "-m", "pipenv", "run", "ract", "trust"], "refused", "governance"),
+    # A runner's program word may carry a version or extras; it is still ract.
+    (["uvx", "ract@1.0", "trust"], "refused", "governance"),
+    (["uvx", "ract@latest", "trust"], "refused", "governance"),
+    (["uvx", "ract==0.7", "trust"], "refused", "governance"),
+    (["uvx", "ract>=0.7", "trust"], "refused", "governance"),
+    (["uvx", "ract[extra]", "trust"], "refused", "governance"),
+    (["uv", "tool", "run", "ract@1", "ship", "approve"], "refused", "governance"),
+    (["uvx", "--with", "x", "ract@1", "release"], "refused", "governance"),
+    (["python", "-m", "pipx", "run", "ract==0.7", "trust"], "refused", "governance"),
+    (
+        ["python", "-m", "uv", "tool", "run", "ract@1.0", "ship", "check"],
+        "asks",
+        "no rule",
+    ),
     (
         [
             "python",
@@ -250,3 +264,16 @@ def test_a_cmd_target_with_an_unplain_argument_is_refused(world, arg: str) -> No
     project, policy, path_env = world
     result = classify(["npm", "test", arg], policy, project, path_env=path_env)
     assert result.outcome == "refused" and "cmd.exe" in result.reason
+
+
+def test_a_long_chain_of_runner_words_is_judged_quickly() -> None:
+    # A model-written command of many runner words must not stall the check:
+    # the runner words are read in one pass, never a word per word per runner.
+    import time
+
+    from ract.policy.matcher import ract_argument_readings
+
+    started = time.perf_counter()
+    readings = ract_argument_readings("uv", ["uv"] * 2000 + ["ract", "trust"])
+    assert readings == [["trust"]]
+    assert time.perf_counter() - started < 5.0

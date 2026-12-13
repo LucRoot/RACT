@@ -256,3 +256,31 @@ def test_odd_spaces_and_backslashes_never_read_like_something_else(
     assert '"a  b"' in double  # two spaces stay two
     assert "a\\u0009b" in tab and "a\\\\tb" in typed_tab
     assert '"a b\\\\"' in trailing  # a trailing backslash never reads as \"
+
+
+def test_a_long_word_cut_across_lines_never_reads_like_two_words(
+    tmp_path: Path,
+) -> None:
+    def shown(command: str) -> str:
+        _write(
+            tmp_path,
+            "gates:\n"
+            + _gate("g", "static", "command", "true", f"    command: {command}\n"),
+        )
+        return trust.listing([_ship(tmp_path)])
+
+    one = shown('["echo", "' + "a" * 64 + '"]')
+    two = shown('["echo", "' + "a" * 32 + '", "' + "a" * 32 + '"]')
+    assert one != two
+    # The cut is marked by one backslash at the line's end, never inside an
+    # escape, and every line still fits 40 columns.
+    escaped = shown('["echo", "' + "\\u00a0" * 20 + '"]')
+    for text in (one, escaped):
+        # The shown lines (under the item's own line, which names the digest).
+        lines = [line for line in text.splitlines() if line.startswith("      ")]
+        assert all(len(line) <= 40 for line in lines), lines
+        cut = [
+            line for line in lines if line.endswith("\\") and not line.endswith("\\\\")
+        ]
+        assert cut, lines
+    assert "\\u00a0" * 3 in escaped

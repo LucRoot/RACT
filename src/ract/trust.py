@@ -22,6 +22,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -732,11 +733,30 @@ def _quoted(word: str) -> str:
     return text
 
 
+_ESCAPE_UNIT = re.compile(
+    r"\\U[0-9a-fA-F]{8}|\\u[0-9a-fA-F]{4}|\\x[0-9a-fA-F]{2}|\\.|.", re.DOTALL
+)
+
+
+def _escape_safe_cut(text: str, room: int) -> int:
+    """How many characters of *text* fit in *room* without splitting an escape."""
+    used = 0
+    for unit in _ESCAPE_UNIT.finditer(text):
+        if used + len(unit.group()) > room:
+            break
+        used += len(unit.group())
+    return max(used, 1)
+
+
 def _wrapped_argv(label: str, argv: Any) -> list[str]:
     """``label`` and the argv words, wrapped by whole words to the ship line.
 
     Unlike :func:`_wrapped`, a quoted word keeps its spaces exactly (two
-    spaces stay two); a word longer than a line is broken at the line's end.
+    spaces stay two). A word longer than a line is broken at the line's end
+    and the break is marked with one ``\\`` there: every backslash in a word
+    is shown doubled, so a single one at a line's end only ever means "this
+    word goes on", and a cut word never reads like two words. A break never
+    falls inside an escape (``\\\\`` or ``\\uXXXX``).
     """
     tokens = [label, *(_quoted(str(word)) for word in argv)]
     lines: list[str] = []
@@ -748,8 +768,9 @@ def _wrapped_argv(label: str, argv: Any) -> list[str]:
                 lines.append(line)
                 line = ""
                 room = _SHIP_LINE - 2
-            lines.append(token[:room])
-            token = token[room:]
+            take = _escape_safe_cut(token, room - 1)
+            lines.append(token[:take] + "\\")
+            token = token[take:]
         if not line:
             line = token
         elif len(line) + 1 + len(token) <= room:

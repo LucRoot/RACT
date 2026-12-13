@@ -429,6 +429,8 @@ def _is_governance(ract_args: list[str]) -> bool:
 _RACT_MODULES = {"ract", "ract.cli", "ract.__main__"}
 # Runners that start another program by name (``uv run ract trust``).
 _RUNNERS = {"uv", "uvx", "pipx", "pipenv", "poetry"}
+# Where a runner's package spec ends and its version or extras begin.
+_RUNNER_PACKAGE_SPEC = re.compile(r"[@=<>~!\[;]")
 _PY_LAUNCHER_VERSION = re.compile(r"^-(3(\.\d+)?|2(\.\d+)?|V:.*)$")
 
 
@@ -462,11 +464,19 @@ def ract_argument_readings(
     if name == "ract":
         return [args]
     if name in _RUNNERS:
+        # One pass over the words (never a word per word per runner, which
+        # grows without bound on a long command): each word that names ract
+        # gives a reading, and each that names python reads on from there.
+        # A runner's program word may carry a version or extras
+        # (``ract@1.0``, ``ract==0.7``, ``ract[x]``); that is still ract.
         found: list[list[str]] = []
-        for index in range(len(args)):
-            found.extend(
-                ract_argument_readings(_name(args[index]), args[index + 1 :], depth + 1)
-            )
+        for index, word in enumerate(args):
+            program = _name(_RUNNER_PACKAGE_SPEC.split(word, maxsplit=1)[0])
+            rest = args[index + 1 :]
+            if program == "ract":
+                found.append(rest)
+            elif program in {"python", "py"}:
+                found.extend(_python_ract_arguments(program, rest, depth + 1) or [])
         return found
     single = _python_ract_arguments(name, args, depth)
     return [] if single is None else single
