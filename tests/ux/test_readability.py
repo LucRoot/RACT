@@ -3,7 +3,7 @@
 The strings are read from the wizard's source (ast), so the test does not hand-copy them: every io.say and
 io.ask argument, and every module-level text constant the wizard prints. An f-string keeps its literal
 parts and puts "x" where a value goes. The score is Flesch-Kincaid grade, computed here (no dependency).
-Report: docs/ux/readability_report.md (written on every run). The target is about grade 6; a string above
+Report: docs/ux/readability_report.md (written when its content changes). The target is about grade 6; a string above
 FAIL_ABOVE is a failure to be carded, not hidden.
 """
 
@@ -121,10 +121,10 @@ def test_every_string_is_scored_and_the_report_is_written() -> None:
         lines.append(f"| {value:.1f} | {text.replace('|', '/')} |")
     # Written only when it changed, with the repository's line endings, so a
     # test run leaves the tracked report as it is unless the strings moved.
-    text = "\n".join(lines) + "\n"
+    body = ("\n".join(lines) + "\n").encode("utf-8")
     old = REPORT.read_bytes() if REPORT.exists() else b""
-    if old.replace(b"\r\n", b"\n") != text.encode("utf-8"):
-        REPORT.write_bytes(text.encode("utf-8"))
+    if old.replace(b"\r\n", b"\n") != body:
+        REPORT.write_bytes(body)
     assert len(rows) == len(STRINGS)
 
 

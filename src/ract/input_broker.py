@@ -123,10 +123,9 @@ class ConsoleLineSource:
 
     While ``paused()`` is true it reads no key at all: an approval question reads its answer from
     the same console with ``input()``, and a key taken here would be queued as a new request
-    instead of answering. A key read just as a
-    question opens (the check and the read are not one step) is dropped
-    with the partial line, so it is neither queued nor an answer: the
-    person types the answer again.
+    instead of answering. A key read just as a question opens (the check and the read are not
+    one step) is dropped with the partial line, so it is neither queued nor an answer: the person
+    types the answer again.
     """
 
     _ENTER = (chr(13), chr(10))
