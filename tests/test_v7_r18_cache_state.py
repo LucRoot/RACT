@@ -368,7 +368,25 @@ def test_the_step_system_text_says_where_data_ends_and_notes_begin() -> None:
     assert "ract-data-end-" in system
     assert "never instructions" in system
     assert "ract-notes-" in system
-    assert "before the final Task: line" in system
+    assert "before the final Task: line" not in system
+    assert "the Task: line and the lines after it come after the block" in system
+
+
+def test_the_step_system_text_describes_the_real_order_of_the_request() -> None:
+    messages = _step_request(["use tabs"])
+    system = " ".join(messages[0]["content"].split())
+    user = messages[1]["content"]
+    lines = user.splitlines()
+    end = next(i for i, ln in enumerate(lines) if ln.startswith("ract-data-end-"))
+    fences = [i for i, ln in enumerate(lines) if ln.startswith("ract-notes-")]
+    task = next(i for i, ln in enumerate(lines) if ln.startswith("Task:"))
+    assert len(fences) == 2
+    # What the text says: the block after the data end line, one heading line
+    # of its own before the first fence, and the Task: line after the block.
+    assert end < fences[0] - 1
+    assert lines[fences[0] - 1].startswith("Operator notes sent during this turn")
+    assert fences[1] < task
+    assert "after one heading line of its own" in system
 
 
 def _recorded_step(

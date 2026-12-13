@@ -110,7 +110,8 @@ of that fails, the release stops before any GitHub call:
 
 - exit 2: there is no ship report that can be read, or the check
   itself failed;
-- exit 1: the report is stale, changed or made from a dirty tree;
+- exit 1: the report is stale, changed or made from a dirty tree, or it
+  shows a blocking gate that did not pass (the refusal names which);
 - exit 3: there is no signed approval that verifies.
 
 GitHub keeps the commit of a tag that already exists, so the

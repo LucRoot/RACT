@@ -14,7 +14,7 @@ Three facts shape the design:
 - RACT already has the pieces: the workspace-reader rules (a checked file name, a size cap checked before parsing, `safe_load`, a closed key set; the playbook loader is the model), the trust store with item kinds (`hook`, `mcp`, `command`, `network` today), the unattended refusal of untrusted items without `--trust-project`, the operator key (encrypted, its passphrase typed at a terminal, the signer of grants), and the outbound secret patterns of S-022.
 - A passed check is easy to read as "safe". The report must say what ran and must never claim more.
 
-## Decision (proposed)
+## Decision
 
 ### D1. The manifest is hostile input and a trust item
 
@@ -117,3 +117,11 @@ same boundary as the tier-3 user rules
 2. **D2:** `warn` as a fourth gate word for a non-blocking finding, or only `pass`, `fail`, `not_run`? Default: keep `warn`, shown and never counted as a pass of a blocking gate.
 3. **D3:** exit 2 for an untrusted manifest (a usage problem), or exit 1 (a failed check)? Default: 2, so CI tells "not configured" from "failed".
 4. **D5:** a CI job gets the operator's public key as a file named with `--public-key <file>` (a new flag, so an ESCALATE before V7-24 builds it), or from the repository's `ract policy` public key file? Default: `--public-key <file>`, so a repository cannot supply the key that checks its own approvals.
+
+## Amendment at the 0.7.0 release (2026-12-13)
+
+The decision above stands. Three points were built differently, or not built. Nothing above was rewritten.
+
+- **Headless check.** The decision says a headless check records in its report that commands ran with no person present. The report holds no such field. A check with no person at a terminal is refused on an untrusted project unless `--trust-project` is given, and command gates need `--allow-commands`; neither is written into the report.
+- **Provenance gate.** The decision says an unsigned artifact warns. The gate has no such case: a sidecar that does not verify, including an unsigned one, makes the gate fail. `docs/SHIP.md` says so.
+- **Public key file.** The approved `--public-key <file>` flag for `ract ship verify` was not built. Verify checks an approval against the operator public key set up on the machine that runs it, so a CI job needs that key there. The flag is not in this release.
