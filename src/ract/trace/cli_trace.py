@@ -238,7 +238,7 @@ def cmd_replay(args: argparse.Namespace) -> int:
     if args.json_output:
         print_machine({"summary": summary, "reel": reel, "checklist": rows(checklist)})
     else:
-        print(f"[ract] replayed {len(events)} events for run {run_id}")
+        _say(f"[ract] replayed {len(events)} events for run {run_id}")
         if warnings:
             for w in warnings:
                 print(f"[ract] warning: {w}", file=sys.stderr)
@@ -723,7 +723,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
             print(f"  events tampered: {result.events_tampered}")
             if result.tamper_details:
                 print(f"  tamper offset: {result.tamper_details.get('offset')}")
-        print(f"  reason: {result.reason}")
+        _say(f"reason: {result.reason}", first="  ", rest="    ")
         _print_kept_bodies(body_problems, body_not_checked)
         _print_checklist(checklist)
         if anchor_data is not None:

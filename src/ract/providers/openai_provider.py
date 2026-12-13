@@ -222,6 +222,40 @@ def _asked_wait(response: Any) -> float | None:
         return None
 
 
+def _chunk_shape_ok(chunk: object) -> bool:
+    """Whether a parsed stream chunk has the shape every reader of it takes.
+
+    An object; ``choices``, when present, a list of objects; each choice's
+    ``delta``, when present, an object whose ``tool_calls``, when present, is
+    a list and whose ``content`` and ``reasoning_content``, when present, are
+    text. ``usage`` of another type is ignored where it is read; a skipped
+    chunk's usage and finish reason are not counted.
+    """
+    if not isinstance(chunk, dict):
+        return False
+    choices = chunk.get("choices")
+    if choices is None:
+        return True
+    if not isinstance(choices, list):
+        return False
+    for choice in choices:
+        if not isinstance(choice, dict):
+            return False
+        delta = choice.get("delta")
+        if delta is None:
+            continue
+        if not isinstance(delta, dict):
+            return False
+        calls = delta.get("tool_calls")
+        if calls is not None and not isinstance(calls, list):
+            return False
+        for text_field in ("content", "reasoning_content"):
+            text = delta.get(text_field)
+            if text is not None and not isinstance(text, str):
+                return False
+    return True
+
+
 def _recorded_lines(response: Any, received: bytearray) -> Iterator[str]:
     """The response's lines, as ``iter_lines`` gives them, keeping every byte in *received*.
 
@@ -942,16 +976,27 @@ class OpenAICompatibleProvider(ProviderAdapter):
                                 # parse (a bad shape, a deep nest) is
                                 # skipped, never a traceback (V7-11).
                                 continue
+                            if not _chunk_shape_ok(chunk):
+                                # A chunk that parses but has a shape the
+                                # readers of a stream do not take (not an
+                                # object; choices, a choice, its delta or
+                                # its tool calls of the wrong type) is
+                                # skipped too, never passed on.
+                                continue
                             streamed = True
-                            if chunk.get("usage"):
-                                usage = chunk["usage"]
-                            for choice in chunk.get("choices") or []:
+                            chunk_usage = chunk.get("usage")
+                            if not isinstance(chunk_usage, dict):
+                                chunk_usage = None
+                            if chunk_usage:
+                                usage = chunk_usage
+                            choices = chunk.get("choices")
+                            for choice in choices if isinstance(choices, list) else []:
                                 if isinstance(choice, dict) and choice.get(
                                     "finish_reason"
                                 ):
                                     finish = choice["finish_reason"]
-                            if budget is not None and chunk.get("usage"):
-                                budget.add_usage(chunk["usage"], self.name)
+                            if budget is not None and chunk_usage:
+                                budget.add_usage(chunk_usage, self.name)
                             yield Rooted(
                                 value=chunk,
                                 assumption="The provider returned a valid streaming chunk.",
