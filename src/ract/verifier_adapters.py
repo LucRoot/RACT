@@ -1,7 +1,7 @@
 """Verifier adapters: an outside checking tool run as a ship gate, described by data (v0.7 WP7, V7-26).
 
 An adapter is a definition, never code. The schema is closed: ``name``, ``kind``, ``source``
-(informational, never fetched), ``license`` (the license the operator confirmed), ``version_probe``
+(informational, never fetched), ``license`` (the license id as the definition declares it; a label RACT does not check), ``version_probe``
 (an argv), ``run`` (an argv template whose placeholders are ``{project}``, the project root, and
 ``{empty_file}``, an empty file RACT writes outside the project for that run), ``offline_run`` (the
 argv that keeps the tool off the network, for an adapter whose network need is ``optional``),

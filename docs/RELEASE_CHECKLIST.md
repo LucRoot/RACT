@@ -1,15 +1,27 @@
 # Release checklist
 
 Work through this list before a release is cut. Each item names the command
-or the file that shows the result. RACT does not tag, push or publish the
-release. The owner does that, after the last item below.
+or the file that shows the result. No step of this list tags, pushes or
+publishes. The owner does that, after the last item below.
 
 ## Version and changelog
 
 - Set the version to the release number in `VERSION`, `pyproject.toml` and
-  `src/ract/__init__.py`. `test_version_matches_across_files` in
-  `tests/test_release_surface.py` holds the number it expects; change it with
-  them.
+  `src/ract/__init__.py`. Two tests in `tests/test_release_surface.py`
+  (`test_version_matches_across_files` and
+  `test_ract_version_cli_reports_aligned_identity`) hold the number they
+  expect; change them with these.
+- Change the version text a reader of the release sees: in `README.md` the
+  version badge (line 7), the heading and first paragraph of "What 0.6.0 is"
+  (lines 11 and 13), and the CHANGELOG and release-notes links (lines 26 to
+  28); in `SECURITY.md` the sentence at line 35 that names 0.6.0 and
+  "Unreleased".
+- These keep the old number on purpose: the 0.6.0 section of `CHANGELOG.md`,
+  `docs/release/RELEASE_NOTES_0.6.0.md` and other history, and the dates in
+  `LICENSE`. The stamp line `RACT v0.6.0 - Interactive Session` in comment
+  footers, in `README.md` line 347 and in the `.ract-version` files is
+  not read by any code or test; change it only if you want it to name the new
+  release.
 - In `CHANGELOG.md`, turn the `[Unreleased]` section into a section with the
   release number and the date.
 
@@ -50,8 +62,10 @@ what the release claims about ship checks and run traces. The ship steps need a
 checks did not run here, and do not claim a pass.
 
 - `ract ship check --trust-project` (needs `ract.ship.yaml`): the built-in gates
-  run and the result line says `result: pass (exit 0)`. Record any gate that
-  says `not_run`, and why.
+  run and the result line says `result: pass (exit 0)`. Command, coverage and
+  mutation gates and a repository's adapters run only with `--allow-commands`;
+  without it a blocking one is `not_run` and the result is `fail (exit 1)`.
+  Record any gate that says `not_run`, and why.
 - `ract ship report --trust-project`, then `ract ship verify` (both need
   `ract.ship.yaml`): the report holds and the exit code is 0.
 - `ract ship verify --require-approval` (needs `ract.ship.yaml` and the report
@@ -69,7 +83,8 @@ Do these in this order, after every check above has passed.
 
 - Lock the source digest once, last: `ract source-digest --lock`. Any change
   under `src/ract` after this needs the lock again.
-- Run the closed-term tests and see zero hits (they fail on any hit):
+- Add any new files to git, then run the closed-term tests and see them
+  pass (they fail on any hit in a tracked file):
 
   ```bash
   python -m pytest tests/test_closed_terms_hashed.py -q
@@ -77,10 +92,11 @@ Do these in this order, after every check above has passed.
     -k test_no_closed_ip_terms_in_tracked_files
   ```
 
-- Run `git status` and see a clean tree. Commit the lock if it changed
-  `src/ract/source_digest.py`.
+- Commit the lock if it changed `src/ract/source_digest.py`. Then run
+  `git status` and see a clean tree.
 - Before any push, make an archive snapshot clone of the repository in a
   folder outside it (`git clone <repository> <archive folder>`).
-- The owner pushes, tags and publishes. RACT does none of these. Nothing in
-  this list needs the owner's signing key; an unsigned artifact is labelled
-  unsigned.
+- The owner pushes, tags and publishes. `ract release create` and the
+  release script are there for the owner to run; no step above runs them.
+  Nothing in this list needs the owner's signing key; an unsigned artifact is
+  labelled unsigned.
