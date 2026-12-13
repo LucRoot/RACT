@@ -15,6 +15,28 @@ from ract import turn_context
 from ract.executor.steps import unfinished_step_outcome
 
 
+def _main_waits_in_interruptible() -> bool:
+    """True while the main thread sits inside ``cli._interruptible``'s wait.
+
+    ``_interruptible`` starts its worker and only then enters the ``try``
+    that turns Ctrl-C into a stop request; a press landing in those few
+    bytecodes (or between catching the first press and entering the second
+    ``try``) escapes as a raw ``KeyboardInterrupt``. Real presses are far too
+    slow to hit that, but a test press sent the moment the worker starts can,
+    on a loaded machine. The test therefore presses only once the main thread
+    is seen waiting inside the handled region.
+    """
+    import sys
+    import threading
+
+    frame = sys._current_frames().get(threading.main_thread().ident)
+    names: list[str] = []
+    while frame is not None and len(names) < 6:
+        names.append(frame.f_code.co_name)
+        frame = frame.f_back
+    return bool(names) and names[0] == "wait" and "_interruptible" in names[:4]
+
+
 def test_a_stop_request_aborts_nothing_in_flight() -> None:
     signal = turn_context.CancelSignal()
     aborted: list[str] = []
@@ -463,6 +485,7 @@ def test_plain_ract_run_stops_at_the_checkpoint_on_one_press(
 
     def press() -> None:
         wait_for(started.is_set, "the run to start")
+        wait_for(_main_waits_in_interruptible, "the main thread to be waiting")
         ctrl_c.press()
 
     (tmp_path / "ract.yaml").write_text("project:\n  name: t\n", encoding="utf-8")
@@ -505,10 +528,13 @@ def test_plain_ract_run_second_press_stops_at_once(monkeypatch, tmp_path) -> Non
 
     def press_twice() -> None:
         wait_for(started.is_set, "the run to start")
+        wait_for(_main_waits_in_interruptible, "the main thread to be waiting")
         ctrl_c.press()
         # The second press follows the run's own sign that the first was
-        # taken (a stop request), not a fixed pause.
+        # taken (a stop request) and the main thread being back in its
+        # handled wait, not a fixed pause.
         wait_for(lambda: bound[0].stop_requested(), "the first press to be taken")
+        wait_for(_main_waits_in_interruptible, "the main thread to be waiting again")
         ctrl_c.press()
 
     (tmp_path / "ract.yaml").write_text("project:\n  name: t\n", encoding="utf-8")
