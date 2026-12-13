@@ -206,7 +206,7 @@ module_10, Lens A M8 closure).
 - `ract trust`: Trust this repository's own commands and endpoints (hooks, MCP servers, gates), or list and remove trust.
 - `ract policy`: The operator key and the signed tier-3 grant: keygen, init --guided, add-rule, sign, status, revoke.
 - `ract setup`: Check this machine, choose a local or cloud model, and write a working ract.yaml.
-- `ract ship`: Run the gates in ract.ship.yaml (`check`), write the evidence `report`, record a person's `approve` at a terminal, and `verify` a report with or without its approval; never deploys, publishes or pushes.
+- `ract ship`: Write a starter ract.ship.yaml (`init`), run the gates in it (`check`), write the evidence `report`, record a person's `approve` at a terminal, and `verify` a report with or without its approval; never deploys, publishes or pushes.
 - `ract sketch`: Make a change as a sketch: held, not applied, and labelled unverified until it is promoted.
 - `ract promote`: Run the built-in ship gates on a held sketch and its base, then apply what passes through the review; --accept-unverified --reason works at a terminal only.
 - `ract undo`: Reverse the last RACT turn: restore the files it replaced, remove the files it created.

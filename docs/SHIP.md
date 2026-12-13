@@ -2,8 +2,8 @@
 
 `ract ship` runs the checks your project lists before you ship it, writes a
 report of what they found, records a person's approval of that report, and
-checks a report later. It has four commands: `check`, `report`, `approve` and
-`verify`. Each takes `--json` and then prints one JSON document.
+checks a report later. It has five commands: `init`, `check`, `report`,
+`approve` and `verify`. Each takes `--json` and then prints one JSON document.
 
 RACT's own ship code never deploys, publishes, pushes, tags or merges, and
 opens no network client (test:
@@ -105,6 +105,30 @@ network is off (tests:
 `tests/test_trace_docs_claims.py::test_the_coverage_gate_runs_only_with_allow_commands_and_the_network_on`,
 `tests/test_ship_repository_commands.py::test_without_allow_commands_no_configured_command_runs`,
 `tests/test_ship_repository_commands.py::test_a_repository_adapter_does_not_start_with_the_network_off`).
+
+## `ract ship init`
+
+```bash
+ract ship init
+```
+
+Writes a starter `ract.ship.yaml` in the project folder, the nearest folder
+that holds a `ract.yaml`, else the current folder. The starter lists the
+built-in gates that need no outside tool, each with a comment saying what it
+checks, and only those (test:
+`tests/test_ship_init.py::test_the_starter_is_a_valid_manifest_of_builtin_gates`).
+A `command`, `coverage` or `mutation` gate or an adapter starts a program, and
+needs `--allow-commands`. If a file, a folder or a link is already named
+`ract.ship.yaml`, nothing is written and the exit code is 2 (tests:
+`tests/test_ship_init.py::test_it_never_overwrites_a_file`,
+`tests/test_ship_init.py::test_it_refuses_a_folder_at_the_name`). A project
+folder that is itself a link is refused the same way (test:
+`tests/test_ship_init.py::test_it_refuses_a_project_folder_that_is_a_link`).
+The file is not trusted and nothing is written outside the project: read it,
+then run `ract trust` (or pass `--trust-project` for one run), then
+`ract ship check`, which says the manifest is untrusted until then (test:
+`tests/test_ship_init.py::test_the_verb_is_wired_and_check_then_says_untrusted`).
+With `--json` it prints one JSON document.
 
 ## `ract ship check`
 
