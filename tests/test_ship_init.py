@@ -383,3 +383,27 @@ def test_the_file_follows_the_umask_on_posix(tmp_path: Path) -> None:
     finally:
         os.umask(old)
     assert (root / "ract.ship.yaml").stat().st_mode & 0o777 == 0o644
+
+
+def test_the_starter_says_an_unsigned_provenance_file_fails_the_gate() -> None:
+    text = " ".join(line.lstrip("# ").strip() for line in starter_text().splitlines())
+    assert "an unsigned one fails the gate" in text
+    assert "warning" not in text.lower()
+
+
+def test_a_project_found_above_a_link_that_check_would_not_find(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    # ract.yaml sits above a link that leads out of the project. Walking up
+    # without following links finds that project; `ship check` follows the
+    # link first and reads another folder. No folder on the way up from the
+    # project is a link, so only the agreement check refuses here.
+    project = _project(tmp_path)
+    outside = tmp_path / "elsewhere" / "deep"
+    outside.mkdir(parents=True)
+    _junction(project / "go", outside.parent)
+    monkeypatch.chdir(project / "go" / "deep")
+    assert main(["ship", "init"]) == 2
+    assert "different project folder" in capsys.readouterr().err
+    assert not (project / "ract.ship.yaml").exists()
+    assert not list(outside.iterdir())

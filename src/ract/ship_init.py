@@ -65,7 +65,7 @@ _GATES: tuple[tuple[str, str, bool, str], ...] = (
         "provenance",
         "provenance",
         False,
-        "signed provenance files verify; an unsigned one is a warning.",
+        "signed provenance files verify; an unsigned one fails the gate.",
     ),
     (
         "unverified",

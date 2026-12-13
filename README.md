@@ -82,7 +82,7 @@ Or from source:
 git clone https://github.com/LucRoot/RACT.git RACT
 cd RACT
 ./scripts/install.sh --local --venv
-source .venv/bin/activate      # Linux and macOS; on Windows: .venv\Scriptsctivate
+source .venv/bin/activate      # Linux and macOS; on Windows: .venv\Scripts\activate
 ```
 
 See [`docs/QUICKSTART.md`](docs/QUICKSTART.md) for a step-by-step tutorial.
@@ -299,6 +299,7 @@ ract eval compare <run_a> <run_b>         # two runs side by side; exit 1 when e
 ract eval replay <run_id>                 # rebuild a run's model requests, answered from the recording
 ract trace to-test <run_id> --out tests/test_run.py   # turn a run into a pytest regression test
 ract doctor --extensions                 # each repository extension and what this machine can enforce
+ract ship init                           # write a starter ract.ship.yaml (never overwrites, never trusts)
 ract ship check                          # run the gates in ract.ship.yaml
 pytest -q                                # full suite (includes tests/test_release_surface.py)
 ```

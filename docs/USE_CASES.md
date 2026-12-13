@@ -75,6 +75,7 @@ from the jsonl when the catalog changes.
 | `undo` | Reverse the last RACT turn: restore the files it replaced, remove the files it created. | The turn summary named the previous versions and nothing used them (B-049). |
 | `redo` | Reverse the last undo. | An undo can itself be a mistake; it is reversible once (B-049). |
 | `verify` | Check a commit range and/or a run: every changed line attributed to a signed step, each Rootknot verified, the trace chain when the run has one. | One offline provenance check (ADR-0050 D4, D-174). |
+| `ship` | Write a starter ract.ship.yaml (`init`; never over a file, never trusted), run the gates in it (`check`), write the evidence `report`, record a person's `approve` at a terminal, and `verify` a report with or without its approval. Never deploys, publishes, pushes, tags or merges. | Release evidence on this machine (ADR-0052, D6). |
 
 ## Refused non-goals
 
