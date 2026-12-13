@@ -1273,10 +1273,11 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   written over the cap and then refused by the loader,
   which made the run's trace read as tampered.
 - A streamed reply chunk of the wrong shape (not a JSON
-  object, or `choices`, a choice, its `delta`, its tool calls
-  or its text of the wrong type) is skipped and never passed
-  on, instead of stopping the request with an error. A
-  `usage` of the wrong type is ignored.
+  object, or `choices`, a choice, its `delta`, its tool calls,
+  its text or its reasoning text of the wrong type) is
+  skipped and never passed on, instead of stopping the
+  request with an error. A `usage` of the wrong type is
+  ignored.
 - The trace screens measure width in terminal columns, so a
   line with wide East Asian characters folds within 80, 60
   or 40 columns, and the `reason:` line of `ract trace

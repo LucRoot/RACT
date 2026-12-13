@@ -227,8 +227,9 @@ def _chunk_shape_ok(chunk: object) -> bool:
 
     An object; ``choices``, when present, a list of objects; each choice's
     ``delta``, when present, an object whose ``tool_calls``, when present, is
-    a list and whose ``content``, when present, is text. ``usage`` of another
-    type is ignored where it is read.
+    a list and whose ``content`` and ``reasoning_content``, when present, are
+    text. ``usage`` of another type is ignored where it is read; a skipped
+    chunk's usage and finish reason are not counted.
     """
     if not isinstance(chunk, dict):
         return False
@@ -248,9 +249,10 @@ def _chunk_shape_ok(chunk: object) -> bool:
         calls = delta.get("tool_calls")
         if calls is not None and not isinstance(calls, list):
             return False
-        content = delta.get("content")
-        if content is not None and not isinstance(content, str):
-            return False
+        for text_field in ("content", "reasoning_content"):
+            text = delta.get(text_field)
+            if text is not None and not isinstance(text, str):
+                return False
     return True
 
 

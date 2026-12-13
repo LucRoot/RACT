@@ -179,6 +179,9 @@ def test_the_stream_path_skips_hostile_chunks_without_raising() -> None:
         '{"choices": [{"delta": 5}]}',
         '{"choices": [{"delta": {"tool_calls": 5}}]}',
         '{"choices": [{"delta": {"content": 5}}]}',
+        '{"choices": [{"delta": {"reasoning_content": 5}}]}',
+        '{"choices": [{"delta": {"reasoning_content": ["a"]}}]}',
+        '{"choices": [{"delta": {"reasoning_content": {"a": 1}}}]}',
     ],
 )
 def test_the_stream_path_skips_a_chunk_of_the_wrong_shape(data: str) -> None:
