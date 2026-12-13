@@ -301,7 +301,11 @@ def test_only_the_new_file_appears_in_the_whole_tree(
     import tempfile
 
     root = _project(tmp_path)
-    scratch = Path(tempfile.gettempdir())
+    # The temp folder this run would use is a private one, so other programs
+    # writing to the system temp folder at the same time cannot change it.
+    scratch = tmp_path.parent / f"{tmp_path.name}-temp"
+    scratch.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(scratch))
     before = _tree(tmp_path)
     state_before = _state_listing()
     temp_before = sorted(os.listdir(scratch))
