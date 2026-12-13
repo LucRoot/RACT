@@ -122,7 +122,7 @@ needs `--allow-commands`. If a file, a folder or a link is already named
 `ract.ship.yaml`, nothing is written and the exit code is 2 (tests:
 `tests/test_ship_init.py::test_it_never_overwrites_a_file`,
 `tests/test_ship_init.py::test_it_refuses_a_folder_at_the_name`). A project
-folder that is itself a link is refused the same way (test:
+folder that is a link, or is below a link, is refused the same way (test:
 `tests/test_ship_init.py::test_it_refuses_a_project_folder_that_is_a_link`).
 The file is not trusted and nothing is written outside the project: read it,
 then run `ract trust` (or pass `--trust-project` for one run), then
