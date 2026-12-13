@@ -124,8 +124,8 @@ def test_wheel_builds_and_entry_points_work(tmp_path: Path):
         where.stdout
     )
 
-    # Verify both entry points report the expected version.
-    for entry_point in ("ract", "ract"):
+    # Verify the entry point reports the expected version.
+    for entry_point in ("ract",):  # the one script in [project.scripts]
         result = subprocess.run(
             [str(venv_dir / "Scripts" / f"{entry_point}.exe"), "--version"],
             env=clean_env,
