@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-13
+
+The record of what the model saw, replay and comparison of runs, ship
+gates with outside verifiers, the extension seam and a round of
+hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
+
 ### Security
 
 - The request context no longer sends git-ignored files or
