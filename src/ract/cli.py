@@ -5396,17 +5396,16 @@ def _interruptible(call: Any, *args: Any, **kwargs: Any) -> Any:
     the work in flight is aborted and None comes back (exit 5).
     """
     import contextvars
+    import signal
     import threading
 
     from ract import turn_context
 
     cancel = turn_context.CancelSignal()
     done = threading.Event()
-    begun = threading.Event()
     box: dict[str, Any] = {}
 
     def work() -> None:
-        begun.set()
         turn_context.bind(cancel)
         try:
             box["result"] = call(*args, **kwargs)
@@ -5420,45 +5419,45 @@ def _interruptible(call: Any, *args: Any, **kwargs: Any) -> Any:
     worker = threading.Thread(
         target=context.run, args=(work,), name="ract-run", daemon=True
     )
-    # A Ctrl-C can land between any two lines below, also while the worker
-    # starts or while the first press is being handled. Every step can be
-    # repeated, so a press is counted wherever it lands and none escapes as a
-    # raw KeyboardInterrupt: the first asks for a stop at the next checkpoint,
-    # the second stops at once.
-    presses = 0
-    launch = "not tried"
-    told = False
-    while True:
-        try:
-            if launch == "not tried":
-                launch = "trying"
-                worker.start()
-                launch = "done"
-            elif launch == "trying":
-                # A press landed inside start(): the thread may not run. It is
-                # never started twice; if it has not begun, nothing ran.
-                if not begun.wait(2.0):
-                    print("stopped before the run began", file=sys.stderr, flush=True)
-                    return None
-                launch = "done"
-            if presses >= 2:
+    # While the run works, Ctrl-C only counts a press: the handler cannot
+    # raise, so no press escapes as a raw KeyboardInterrupt, wherever it lands
+    # (while the worker starts, while a press is handled, as the result
+    # arrives). The loop reads the count: the first press asks for a stop at
+    # the next checkpoint, the second stops at once. Only the main thread can
+    # take the handler; called from another thread, Ctrl-C does not reach this
+    # thread at all, so the loop just waits.
+    presses = [0]
+
+    def on_press(signum: int, frame: Any) -> None:
+        presses[0] += 1
+
+    try:
+        previous = signal.signal(signal.SIGINT, on_press)
+    except ValueError:
+        previous = on_press  # not the main thread: nothing to restore
+    try:
+        worker.start()
+        told = False
+        while not done.wait(0.05):
+            if presses[0] >= 2:
                 cancel.set()
                 done.wait(0.3)
                 print("stopped; nothing more is written", file=sys.stderr, flush=True)
                 return None
-            if presses == 1 and not told:
-                cancel.request_stop()
+            if presses[0] == 1 and not told:
                 told = True
+                cancel.request_stop()
                 print(
                     "interrupted at the next checkpoint (Ctrl-C again stops at once)",
                     file=sys.stderr,
                     flush=True,
                 )
-            while not done.wait(0.05):
-                pass
-            break
-        except KeyboardInterrupt:
-            presses += 1
+    finally:
+        if previous is not on_press:
+            signal.signal(
+                signal.SIGINT,
+                previous if previous is not None else signal.default_int_handler,
+            )
     if "error" in box:
         raise box["error"]
     return box.get("result")

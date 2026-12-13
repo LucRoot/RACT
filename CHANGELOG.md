@@ -1255,11 +1255,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A secret-shaped key in recorded data is masked as well as
   its value, and two keys that mask to the same placeholder
   keep both entries with a counter.
-- A Ctrl-C in a one-shot `ract run` is handled wherever it
-  lands, also while the run is starting or while the first
-  press is being handled; it no longer ends the command
-  with a raw interrupt. A press before the run began stops
-  it with "stopped before the run began".
+- While a one-shot `ract run` works, Ctrl-C only counts a
+  press: the first asks for a stop at the next checkpoint
+  and the second stops at once, also when a press lands as
+  the run starts, while the first press is handled or as
+  the result comes back. Before, a press in one of those
+  moments could end the command with a raw interrupt.
 
 ## [0.6.0] - 2026-11-04
 
