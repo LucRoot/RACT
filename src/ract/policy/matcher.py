@@ -74,6 +74,11 @@ _VALUE_OPTIONS = {
 # Programs whose argument is itself code, whatever its options.
 _ALWAYS_CODE = {"awk", "gawk", "mawk", "nawk", "sed"}
 _GOVERNANCE = {"policy", "handshakes", "intent", "operator-queue", "config", "provider"}
+# Verbs a person runs and the model never does: trusting a repository and
+# cutting a release (``ship approve`` is checked by ``_is_governance``).
+_GOVERNANCE_VERBS = {"trust", "release"}
+# Switches ``ract`` removes from its arguments wherever they stand.
+_DROPPED_SWITCHES = {"--no-color", "--no-network", "--plain"}
 _PUBLISH = [
     ("twine", "upload"),
     ("npm", "publish"),
@@ -399,6 +404,130 @@ def _split_interpreter_options(words: list[str]) -> list[str]:
     return out
 
 
+def _is_governance(ract_args: list[str]) -> bool:
+    """True when these arguments to ``ract`` are a step only a person takes.
+
+    The switches ``ract`` drops wherever they stand (``--no-color``,
+    ``--no-network``, ``--plain``) do not hide the verb. ``ract trust``,
+    ``ract release`` and ``ract ship approve`` are governance too: a model
+    must never trust a repository, approve a ship report or cut a release.
+    """
+    words = [a for a in ract_args if a not in _DROPPED_SWITCHES]
+    # ``ract run <verb>`` is ``ract <verb>``: the CLI drops a leading ``run``.
+    while words and words[0] == "run":
+        words = words[1:]
+    if not words:
+        return False
+    if words[0] in _GOVERNANCE or words[0] in _GOVERNANCE_VERBS:
+        return True
+    if words[0] == "ship":
+        sub = next((w for w in words[1:] if not w.startswith("-")), None)
+        return sub == "approve"
+    return False
+
+
+_RACT_MODULES = {"ract", "ract.cli", "ract.__main__"}
+# Runners that start another program by name (``uv run ract trust``).
+_RUNNERS = {"uv", "uvx", "pipx", "pipenv", "poetry"}
+# Where a runner's package spec ends and its version or extras begin.
+_RUNNER_PACKAGE_SPEC = re.compile(r"[@=<>~!\[;]")
+_PY_LAUNCHER_VERSION = re.compile(r"^-(3(\.\d+)?|2(\.\d+)?|V:.*)$")
+
+
+def ract_arguments(name: str, args: list[str], depth: int = 0) -> list[str] | None:
+    """The arguments RACT would get when program *name* with *args* starts RACT.
+
+    None when it does not. Covers ``ract`` itself, ``python -m ract.cli`` after
+    any interpreter options (and the ``py`` launcher's version option), and a
+    runner (uv, uvx, pipx, pipenv, poetry, or one of them as ``python -m``)
+    whose target is RACT, however deep the runner's own options and words go.
+    For a runner this is the first reading; :func:`ract_argument_readings`
+    gives every reading, which the governance check uses.
+    """
+    readings = ract_argument_readings(name, args, depth)
+    return readings[0] if readings else None
+
+
+def ract_argument_readings(
+    name: str, args: list[str], depth: int = 0
+) -> list[list[str]]:
+    """Every way program *name* with *args* could start RACT, as RACT's arguments.
+
+    A runner's option values are not told apart from its program here: in
+    ``uvx --from ract ract trust`` the word ``ract`` after ``--from`` is a
+    package name, and the program is the second ``ract``. Each word that
+    could be the program gives a reading, so a check that refuses when ANY
+    reading is refused cannot be steered by an option value.
+    """
+    if depth > 4:
+        # Not reachable through a runner: its one pass reads every later word
+        # at depth one, so no reading hides behind this limit.
+        return []
+    if name == "ract":
+        return [args]
+    if name in _RUNNERS:
+        # One pass over the words (never a word per word per runner, which
+        # grows without bound on a long command): each word that names ract
+        # gives a reading, and each that names python reads on from there.
+        # A runner's program word may carry a version or extras
+        # (``ract@1.0``, ``ract==0.7``, ``ract[x]``); that is still ract.
+        found: list[list[str]] = []
+        for index, word in enumerate(args):
+            program = _name(_RUNNER_PACKAGE_SPEC.split(word, maxsplit=1)[0])
+            rest = args[index + 1 :]
+            if program == "ract":
+                found.append(rest)
+            elif program in {"python", "py"}:
+                found.extend(
+                    _python_ract_arguments(program, rest, depth + 1, in_runner=True)
+                    or []
+                )
+        return found
+    single = _python_ract_arguments(name, args, depth)
+    return [] if single is None else single
+
+
+def _python_ract_arguments(
+    name: str, args: list[str], depth: int, *, in_runner: bool = False
+) -> list[list[str]] | None:
+    """The readings when *name* is python or the py launcher; None otherwise.
+
+    With *in_runner* (a python word met inside a runner's one-pass scan), a
+    ``-m <runner>`` gives no reading of its own: the scan already reads
+    every later word as a possible program, so reading the rest again would
+    only repeat it, and repeating it once per python word is what made a long
+    hostile command slow.
+    """
+    if name not in {"python", "py"}:
+        return None
+    words = args
+    if name == "py" and words and _PY_LAUNCHER_VERSION.match(words[0]):
+        words = words[1:]
+    split = _split_interpreter_options(words)
+    index = 0
+    while index < len(split):
+        word = split[index]
+        if word == "-m":
+            if index + 1 >= len(split):
+                return None
+            module, rest = split[index + 1], split[index + 2 :]
+            if module in _RACT_MODULES:
+                return [rest]
+            if module in _RUNNERS:
+                # ``python -m uv run ract ...``, and pipx, poetry, pipenv the same.
+                if in_runner:
+                    return []
+                return ract_argument_readings(module, rest, depth + 1)
+            return None
+        if word in {"-X", "-W", "-Q"}:
+            index += 2
+        elif word.startswith("-") and word != "-":
+            index += 1
+        else:
+            return None
+    return None
+
+
 def classify(
     argv: list[str] | tuple[str, ...],
     policy: Policy | None,
@@ -465,13 +594,9 @@ def classify(
         return Match(
             "refused", "find with -exec, -ok or -delete never matches", original
         )
-    is_ract = (
-        name == "ract"
-        or (name in {"python", "py"} and args[:2] == ["-m", "ract"])
-        or (name in {"python", "py"} and args[:2] == ["-m", "ract.cli"])
-    )
-    ract_args = args[2:] if name != "ract" else args
-    if is_ract and ract_args and ract_args[0] in _GOVERNANCE:
+    # Every reading counts: an option value that names ract cannot stand in
+    # for the program and hide a governance verb behind it.
+    if any(_is_governance(reading) for reading in ract_argument_readings(name, args)):
         return Match(
             "refused", "RACT's own governance is not run from inside a run", original
         )

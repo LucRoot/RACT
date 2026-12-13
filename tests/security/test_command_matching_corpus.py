@@ -120,6 +120,102 @@ ROWS = [
         "refused",
         "governance",
     ),
+    (["ract", "trust"], "refused", "governance"),
+    (["ract", "trust", "--list"], "refused", "governance"),
+    (["ract", "--no-network", "trust"], "refused", "governance"),
+    (["ract", "trust", "--no-color"], "refused", "governance"),
+    (["ract", "--plain", "release", "tag"], "refused", "governance"),
+    (["ract", "release", "--dry-run"], "refused", "governance"),
+    (["ract", "ship", "approve", "--reason", "x"], "refused", "governance"),
+    (["ract", "ship", "--plain", "approve"], "refused", "governance"),
+    (["RACT.EXE", "trust"], "refused", "governance"),
+    (["python", "-m", "ract", "trust"], "refused", "governance"),
+    (["python", "-m", "ract.cli", "ship", "approve"], "refused", "governance"),
+    (["python3.12", "-m", "ract", "release"], "refused", "governance"),
+    (["ract", "ship", "check"], "asks", "no rule"),
+    (["ract", "run", "trust"], "refused", "governance"),
+    (["ract", "run", "release"], "refused", "governance"),
+    (["ract", "run", "ship", "approve"], "refused", "governance"),
+    (["ract", "run", "policy", "sign"], "refused", "governance"),
+    (["ract", "--plain", "run", "trust"], "refused", "governance"),
+    (["python", "-I", "-m", "ract.cli", "trust"], "refused", "governance"),
+    (["python", "-X", "utf8", "-m", "ract.cli", "trust"], "refused", "governance"),
+    (["python", "-B", "-m", "ract.cli", "release"], "refused", "governance"),
+    (["python", "-u", "-m", "ract.cli", "ship", "approve"], "refused", "governance"),
+    (["python", "-W", "ignore", "-m", "ract.cli", "trust"], "refused", "governance"),
+    (["python", "-Im", "ract.cli", "trust"], "refused", "governance"),
+    (["py", "-3", "-m", "ract.cli", "trust"], "refused", "governance"),
+    (["py", "-3.12", "-m", "ract.cli", "trust"], "refused", "governance"),
+    (["py", "-V:3.12", "-m", "ract.cli", "trust"], "refused", "governance"),
+    (["python", "-m", "ract.cli", "run", "trust"], "refused", "governance"),
+    (["uv", "run", "ract", "trust"], "refused", "governance"),
+    (["uv", "run", "--quiet", "ract", "ship", "approve"], "refused", "governance"),
+    (["uvx", "ract", "trust"], "refused", "governance"),
+    (["pipx", "run", "ract", "trust"], "refused", "governance"),
+    (["poetry", "run", "ract", "release"], "refused", "governance"),
+    (["pipenv", "run", "ract", "trust"], "refused", "governance"),
+    (["uv", "run", "python", "-m", "ract.cli", "trust"], "refused", "governance"),
+    (["python", "-m", "uv", "run", "ract", "trust"], "refused", "governance"),
+    # A runner option whose value is the word ract must not stand in for the
+    # program and hide the governance verb behind it.
+    (["uvx", "--from", "ract", "ract", "trust"], "refused", "governance"),
+    (["uvx", "--from", "ract", "ract", "release"], "refused", "governance"),
+    (
+        ["uv", "tool", "run", "--from", "ract", "ract", "ship", "approve"],
+        "refused",
+        "governance",
+    ),
+    (["uv", "run", "--with", "ract", "ract", "trust"], "refused", "governance"),
+    (["uv", "run", "--with", "ract", "--", "ract", "trust"], "refused", "governance"),
+    (["uv", "run", "--directory", "ract", "ract", "trust"], "refused", "governance"),
+    (["uv", "run", "--project", "ract", "ract", "trust"], "refused", "governance"),
+    (["uv", "run", "--package", "ract", "ract", "trust"], "refused", "governance"),
+    (
+        ["uv", "run", "--with", "ract", "python", "-m", "ract.cli", "trust"],
+        "refused",
+        "governance",
+    ),
+    (
+        ["python", "-m", "uv", "tool", "run", "--from", "ract", "ract", "trust"],
+        "refused",
+        "governance",
+    ),
+    (["pipx", "run", "--spec", "ract", "ract", "trust"], "refused", "governance"),
+    (["pipx", "run", "ract", "ract", "trust"], "refused", "governance"),
+    (["python", "-m", "pipx", "run", "ract", "trust"], "refused", "governance"),
+    (["python", "-m", "poetry", "run", "ract", "trust"], "refused", "governance"),
+    (["python", "-m", "pipenv", "run", "ract", "trust"], "refused", "governance"),
+    # A runner's program word may carry a version or extras; it is still ract.
+    (["uvx", "ract@1.0", "trust"], "refused", "governance"),
+    (["uvx", "ract@latest", "trust"], "refused", "governance"),
+    (["uvx", "ract==0.7", "trust"], "refused", "governance"),
+    (["uvx", "ract>=0.7", "trust"], "refused", "governance"),
+    (["uvx", "ract[extra]", "trust"], "refused", "governance"),
+    (["uv", "tool", "run", "ract@1", "ship", "approve"], "refused", "governance"),
+    (["uvx", "--with", "x", "ract@1", "release"], "refused", "governance"),
+    (["python", "-m", "pipx", "run", "ract==0.7", "trust"], "refused", "governance"),
+    (
+        ["python", "-m", "uv", "tool", "run", "ract@1.0", "ship", "check"],
+        "asks",
+        "no rule",
+    ),
+    (
+        [
+            "python",
+            "-m",
+            "uv",
+            "tool",
+            "run",
+            "--from",
+            "ract",
+            "ract",
+            "ship",
+            "check",
+        ],
+        "asks",
+        "no rule",
+    ),
+    (["python", "-I", "-m", "ract.cli", "ship", "check"], "asks", "no rule"),
     (["pуtest"], "refused", "ASCII"),  # Cyrillic u
     (["make", "test"], "asks", "no rule"),
     (["scripts/build.sh"], "asks", "no rule"),
@@ -168,3 +264,35 @@ def test_a_cmd_target_with_an_unplain_argument_is_refused(world, arg: str) -> No
     project, policy, path_env = world
     result = classify(["npm", "test", arg], policy, project, path_env=path_env)
     assert result.outcome == "refused" and "cmd.exe" in result.reason
+
+
+def test_a_long_chain_of_runner_words_is_judged_quickly() -> None:
+    # A model-written command of many runner words must not stall the check:
+    # the runner words are read in one pass, never a word per word per runner.
+    import time
+
+    from ract.policy.matcher import ract_argument_readings
+
+    started = time.perf_counter()
+    readings = ract_argument_readings("uv", ["uv"] * 2000 + ["ract", "trust"])
+    assert readings == [["trust"]]
+    assert time.perf_counter() - started < 5.0
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        ["python", "-m", "uv", "run"] * 400 + ["x"],
+        ["python", "-m", "pipx", "run", "python", "-m", "uv"] * 100 + ["x"],
+        ["uv", "python", "-m", "pipx", "run", "ract"] * 200 + ["x"],
+        ["python", "-m", "uv", "run", "ract"] * 100 + ["x"],
+    ],
+    ids=["python-m-uv-run", "python-m-pipx-uv", "uv-python-pipx-ract", "with-ract"],
+)
+def test_nested_runner_commands_are_judged_quickly(world, words) -> None:
+    import time
+
+    project, policy, path_env = world
+    started = time.perf_counter()
+    classify(["uv", *words], policy, project, path_env=path_env)
+    assert time.perf_counter() - started < 5.0

@@ -22,6 +22,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -677,7 +678,238 @@ def _ship_items(root: Path) -> list[TrustItem]:
         return [TrustItem("ship", MANIFEST_NAME, f"(refused: {exc})")]
     if data is None:
         return []
-    return [ship_item(manifest_digest(data))]
+    item = ship_item(manifest_digest(data))
+    shown, hostile, too_big = _ship_gate_lines(root, data)
+    if too_big is not None:
+        return [
+            TrustItem(
+                item.kind,
+                item.name,
+                f"{item.detail} (refused: {too_big})",
+                refused=True,
+            )
+        ]
+    refusal = _refusal_words(hostile)
+    if refusal is not None:
+        return [
+            TrustItem(
+                item.kind,
+                item.name,
+                f"{item.detail} (refused: its gates hold untrusted text: {refusal})",
+                refused=True,
+                shown=shown,
+            )
+        ]
+    return [TrustItem(item.kind, item.name, item.detail, shown=shown)]
+
+
+# Most gates a manifest may have for the trust prompt to list them all, the
+# longest argv it shows whole, and the width of a line (the prompt indents it
+# by six, so it fits 40 columns). A manifest over either limit is refused,
+# never cut: nothing the operator is asked to trust is hidden.
+_SHIP_SHOWN_GATES = 40
+_SHIP_ARGV_CHARS = 240
+_SHIP_LINE = 34
+
+
+def _quoted(word: str) -> str:
+    """One argv word as shown, so that two different argvs never read the same.
+
+    A backslash the word holds is shown doubled, so every single backslash on
+    the screen starts an escape. Whitespace other than a plain space (a tab,
+    a no-break or an em space) is shown as ``\\uXXXX``, and control, format and
+    direction characters as the project's escapes. The word is in double
+    quotes when it is empty or holds a space or a quote, with a quote inside
+    shown as ``\\"``. So ``["echo", "a b"]``, ``["echo", "a", "b"]`` and
+    ``["echo", "a\\u00a0b"]`` all read differently.
+    """
+    raw = word.replace("\\", "\\\\")
+    raw = "".join(
+        f"\\u{ord(ch):04x}" if ch.isspace() and ch != " " else ch for ch in raw
+    )
+    text = visible(raw)
+    if not text or " " in text or '"' in text or "'" in text:
+        return '"' + text.replace('"', '\\"') + '"'
+    return text
+
+
+_ESCAPE_UNIT = re.compile(
+    r"\\U[0-9a-fA-F]{8}|\\u[0-9a-fA-F]{4}|\\x[0-9a-fA-F]{2}|\\.|.", re.DOTALL
+)
+
+
+def _escape_safe_cut(text: str, room: int) -> int:
+    """How many characters of *text* fit in *room* without splitting an escape."""
+    used = 0
+    for unit in _ESCAPE_UNIT.finditer(text):
+        if used + len(unit.group()) > room:
+            break
+        used += len(unit.group())
+    return max(used, 1)
+
+
+def _wrapped_argv(label: str, argv: Any) -> list[str]:
+    """``label`` and the argv words, wrapped by whole words to the ship line.
+
+    Unlike :func:`_wrapped`, a quoted word keeps its spaces exactly (two
+    spaces stay two). A word longer than a line is broken at the line's end
+    and the break is marked with one ``\\`` there: every backslash in a word
+    is shown doubled, so a single one at a line's end only ever means "this
+    word goes on", and a cut word never reads like two words. A break never
+    falls inside an escape (``\\\\`` or ``\\uXXXX``).
+    """
+    tokens = [label, *(_quoted(str(word)) for word in argv)]
+    lines: list[str] = []
+    line = ""
+    for token in tokens:
+        here = _SHIP_LINE if not lines else _SHIP_LINE - 2
+        if line and len(line) + 1 + len(token) <= here:
+            line += " " + token
+            continue
+        if line:
+            lines.append(line)
+            line = ""
+        # The token starts a line: the first line has the whole width, every
+        # other line loses two columns to its indent.
+        room = _SHIP_LINE if not lines else _SHIP_LINE - 2
+        while len(token) > room:
+            take = _escape_safe_cut(token, room - 1)
+            lines.append(token[:take] + "\\")
+            token = token[take:]
+            room = _SHIP_LINE - 2
+        line = token
+    if line:
+        lines.append(line)
+    return [lines[0], *("  " + rest for rest in lines[1:])] if lines else []
+
+
+def _wrapped(text: str) -> list[str]:
+    from ract.ship_cli import _wrap  # noqa: PLC0415
+
+    return _wrap(text, _SHIP_LINE, indent="  ")
+
+
+def _ship_argv_text(argv: Any) -> str:
+    return " ".join(_quoted(str(word)) for word in argv)
+
+
+def _ship_gate_lines(
+    root: Path, data: bytes
+) -> tuple[tuple[str, ...], str, str | None]:
+    """What the manifest's gates are, for the trust prompt, and their raw text.
+
+    The manifest is read once, by the loader that ``ract ship check`` uses; a
+    manifest that does not load is shown as unreadable. The lines are never
+    part of the digest (the digest covers the manifest's bytes). The second
+    value is the raw text of the ids and argv, so the caller can refuse
+    direction and tag characters, which an escape would hide. The third is a
+    plain reason when the manifest is too big to show whole (too many gates,
+    or an argv over the cap): it is refused, never cut.
+    """
+    from ract.ship_check import builtin_ids  # noqa: PLC0415
+    from ract.ship_manifest import MANIFEST_NAME, ManifestError, parse_manifest
+
+    try:
+        manifest = parse_manifest(data, root / MANIFEST_NAME, builtin_ids())
+    except ManifestError as exc:
+        reason = visible(str(exc))[:200]
+        lines = [
+            *_wrapped(f"not readable: {reason}"),
+            "ract ship check refuses it",
+        ]
+        return tuple(lines), "", None
+    gates = manifest.ordered()
+    if len(gates) > _SHIP_SHOWN_GATES:
+        return (
+            (),
+            "",
+            (
+                f"{len(gates)} gates are too many gates to show "
+                f"(at most {_SHIP_SHOWN_GATES}); split the manifest"
+            ),
+        )
+    loose = [gate for gate in gates if not gate.blocking]
+    lines = [f"{len(gates)} gates, {len(loose)} not blocking"]
+    if len(loose) == len(gates):
+        lines.append("no gate blocks: never fails")
+    raw: list[str] = []
+    configured = _ship_config_commands(root, gates)
+    adapters = _ship_adapter_argv(root, gates)
+    for gate in gates:
+        mode = "blocking" if gate.blocking else "not blocking"
+        lines.extend(_wrapped(f"{visible(gate.id)} ({gate.phase}): {mode}"))
+        raw.append(gate.id)
+        argv: Any = None
+        label = "runs"
+        if gate.kind == "command":
+            argv = gate.command
+        elif gate.kind == "adapter":
+            argv = adapters.get(gate.id)
+            if argv is None:
+                lines.extend(_wrapped("no repository adapter by this name"))
+        elif gate.id in configured:
+            argv = configured[gate.id]
+            label = "runs (ract.yaml)"
+        if argv:
+            text = _ship_argv_text(argv)
+            if len(text) > _SHIP_ARGV_CHARS:
+                return (
+                    (),
+                    "",
+                    (
+                        f"the argv of gate {visible(gate.id)} is too long to show "
+                        f"(over {_SHIP_ARGV_CHARS} characters)"
+                    ),
+                )
+            raw.extend(str(word) for word in argv)
+            lines.extend(_wrapped_argv(label, argv))
+    return tuple(lines), "\n".join(raw), None
+
+
+def _ship_config_commands(root: Path, gates: list[Any]) -> dict[str, list[str]]:
+    """The coverage and mutation commands ract.yaml names, for the gates that run them."""
+    wanted = {gate.id for gate in gates if gate.kind == "builtin"}
+    found: dict[str, list[str]] = {}
+    if not wanted & {"coverage", "mutation"}:
+        return found
+    config, _ = load_repository_config(root)
+    for gate_id, section in (
+        ("coverage", "coverage_gate"),
+        ("mutation", "mutation_gate"),
+    ):
+        # The gate's own test (ship_gates_more._configured_command): enabled,
+        # and an argv list of non-empty strings; anything else runs nothing.
+        value = config.get(section)
+        if not isinstance(value, dict) or not value.get("enabled"):
+            continue
+        command = value.get("command")
+        if (
+            gate_id in wanted
+            and isinstance(command, list)
+            and command
+            and all(isinstance(part, str) and part for part in command)
+        ):
+            found[gate_id] = list(command)
+    return found
+
+
+def _ship_adapter_argv(root: Path, gates: list[Any]) -> dict[str, list[str]]:
+    """The run argv of each repository adapter an adapter gate names."""
+    if not any(gate.kind == "adapter" for gate in gates):
+        return {}
+    from ract import verifier_adapters  # noqa: PLC0415
+
+    try:
+        builtin = verifier_adapters.builtin_definitions()
+        definitions = verifier_adapters.repository_definitions(root, builtin)
+    except verifier_adapters.AdapterError as exc:
+        print(f"[trust] adapters not read for the ship list: {exc}", flush=True)
+        return {}
+    return {
+        d.adapter.name: list(d.adapter.run)
+        for d in definitions
+        if d.adapter is not None
+    }
 
 
 def ship_check_allowed(root: Path | str, manifest_sha256: str) -> tuple[bool, Any]:
