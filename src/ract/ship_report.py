@@ -545,6 +545,12 @@ def approve(
             EXIT_REFUSED,
             message="the report is for another commit; run the checks again on this one",
         )
+    if body.get("dirty"):
+        return ReportOutcome(
+            EXIT_REFUSED,
+            message="the report was made on a dirty tree; commit your changes "
+            "and run the checks again",
+        )
     if _tree_dirty(root):
         return ReportOutcome(
             EXIT_REFUSED, message="the working tree is dirty; commit or stash first"

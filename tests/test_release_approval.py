@@ -643,6 +643,27 @@ def test_a_report_from_a_dirty_tree_is_refused(
     assert "stale, changed or made from a dirty tree" in _said(capsys)
 
 
+def test_a_blocking_gate_that_did_not_pass_is_named_as_the_cause(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root = _repo(tmp_path, _ON)
+    path = _report(root)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["gates"][0]["word"] = "fail"
+    data["report_digest"] = ship_report._report_digest(data)
+    path.write_text(json.dumps(data), encoding="utf-8")
+    monkeypatch.chdir(root)
+    watch = _Watch(monkeypatch)
+    assert _create() == ship_report.EXIT_FAILED
+    watch.client_cls.assert_not_called()
+    said = " ".join(_said(capsys).split())
+    assert "release refused" in said
+    assert "a blocking gate that did not pass" in said.split("release refused")[-1]
+    assert "stale, changed or made from a dirty tree" not in said
+
+
 def test_a_missing_approval_is_named(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
