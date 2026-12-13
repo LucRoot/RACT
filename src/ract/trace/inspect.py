@@ -52,6 +52,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from rich.cells import cell_len
+
 RESULT_OK = "MODEL_VIEW_OK"
 RESULT_MISMATCH = "MODEL_VIEW_MISMATCH"
 RESULT_UNAVAILABLE = "MODEL_VIEW_UNAVAILABLE"
@@ -496,14 +498,26 @@ def screen_width(columns: int | None = None) -> int:
     return max(_MIN_WIDTH, min(_MAX_WIDTH, columns))
 
 
-def _wrap(text: str, width: int, first: str = "", rest: str | None = None) -> list[str]:
-    """Words to lines of at most *width* characters; nothing is cut.
+def _head(word: str, room: int) -> int:
+    """How many characters of *word* fit in *room* terminal columns (at least one)."""
+    used = 0
+    for i, ch in enumerate(word):
+        used += cell_len(ch)
+        if used > room:
+            return max(1, i)
+    return len(word)
 
-    The first line starts with *first*, the others with *rest* (default the
-    same). A single word longer than the room is split, never dropped.
+
+def _wrap(text: str, width: int, first: str = "", rest: str | None = None) -> list[str]:
+    """Words to lines of at most *width* terminal columns; nothing is cut.
+
+    Widths are measured in columns, as the screen shows them: a wide (East
+    Asian) character takes two. The first line starts with *first*, the
+    others with *rest* (default the same). A single word longer than the
+    room is split, never dropped.
     """
     rest = first if rest is None else rest
-    if len(first) + len(text) <= width:
+    if cell_len(first) + cell_len(text) <= width:
         # It fits: keep the text as given (column padding included).
         return [(first + text).rstrip()]
     lines: list[str] = []
@@ -513,16 +527,16 @@ def _wrap(text: str, width: int, first: str = "", rest: str | None = None) -> li
         if not word:
             continue
         joined = f"{current} {word}" if current.strip() else f"{lead}{word}"
-        if len(joined) <= width:
+        if cell_len(joined) <= width:
             current = joined
             continue
         if current.strip():
             lines.append(current)
         lead = rest
-        while len(rest) + len(word) > width:
-            room = max(1, width - len(rest))
-            lines.append(rest + word[:room])
-            word = word[room:]
+        while cell_len(rest) + cell_len(word) > width:
+            take = _head(word, max(1, width - cell_len(rest)))
+            lines.append(rest + word[:take])
+            word = word[take:]
         current = f"{rest}{word}"
     if current.strip() or not lines:
         lines.append(current)
@@ -530,18 +544,23 @@ def _wrap(text: str, width: int, first: str = "", rest: str | None = None) -> li
 
 
 def _columns(rows: list[list[str]]) -> list[int]:
-    """Each column's padded width: the longest cell (at least 5) plus two."""
+    """Each column's padded width in columns: the widest cell (at least 5) plus two."""
     widths: list[int] = []
     for row in rows:
         for i, cell in enumerate(row):
             if i == len(widths):
                 widths.append(0)
-            widths[i] = max(widths[i], len(cell))
+            widths[i] = max(widths[i], cell_len(cell))
     return [max(w, _MIN_COLUMN) + 2 for w in widths]
 
 
+def _pad(cell: str, width: int) -> str:
+    """*cell* padded with spaces to *width* terminal columns."""
+    return cell + " " * max(0, width - cell_len(cell))
+
+
 def _row(cells: list[str], widths: list[int]) -> str:
-    return "".join(cell.ljust(w) for cell, w in zip(cells, widths)).rstrip()
+    return "".join(_pad(cell, w) for cell, w in zip(cells, widths)).rstrip()
 
 
 def _noun(count: int, one: str, many: str) -> str:
@@ -607,11 +626,11 @@ def _prefix_lines(view: RunView, width: int) -> list[str]:
         under = " " * len(lead)
         if width >= 80:
             cells = [where, purpose, digest]
-            line = "".join(c.ljust(w) for c, w in zip(cells, widths)) + state
+            line = "".join(_pad(c, w) for c, w in zip(cells, widths)) + state
             out += _wrap(line, width, lead, under)
         elif width >= 60:
             cells = [where, purpose]
-            line = "".join(c.ljust(w) for c, w in zip(cells, widths)) + digest
+            line = "".join(_pad(c, w) for c, w in zip(cells, widths)) + digest
             out += _wrap(line, width, lead, under)
             out += _wrap(state, width, under)
         else:
@@ -671,7 +690,7 @@ def render_timeline(view: RunView, width: int) -> list[str]:
         under = " " * len(lead)
         if wide:
             if n_requests:
-                line = "".join(c.ljust(w) for c, w in zip(cells, widths)) + tokens
+                line = "".join(_pad(c, w) for c, w in zip(cells, widths)) + tokens
             else:
                 line = _row(cells[:2], widths[:2])
             out += _wrap(line, width, lead, under)
@@ -711,7 +730,7 @@ def render_timeline(view: RunView, width: int) -> list[str]:
     for cells, tokens, tokens_short in purpose_rows:
         if width >= 60:
             out += _wrap(
-                "".join(c.ljust(w) for c, w in zip(cells, widths)) + tokens,
+                "".join(_pad(c, w) for c, w in zip(cells, widths)) + tokens,
                 width,
                 "  ",
                 "    ",
@@ -743,10 +762,10 @@ def render_timeline(view: RunView, width: int) -> list[str]:
         verdict = ", ".join(part for part in (tier, decision) if part)
         if wide:
             cells = [where, tool, target, tier] if tier else [where, tool, target]
-            line = "".join(c.ljust(w) for c, w in zip(cells, widths)) + decision
+            line = "".join(_pad(c, w) for c, w in zip(cells, widths)) + decision
             out += _wrap(line, width, "  ", "    ")
         elif mid:
-            head = "".join(c.ljust(w) for c, w in zip([where, tool], widths)) + target
+            head = "".join(_pad(c, w) for c, w in zip([where, tool], widths)) + target
             out += _wrap(head, width, "  ", "    ")
             under = " " * (2 + widths[0])
             out += _wrap(verdict, width, under)

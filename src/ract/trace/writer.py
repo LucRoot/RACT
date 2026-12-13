@@ -454,10 +454,12 @@ class JsonlEventWriter:
         # V7-11: a line the run writes must be a line the loader reads.
         # The loader refuses any line over TRACE_LINE_MAX_BYTES, so the
         # event is refused HERE, in words naming the cap, before
-        # anything is written.
-        if len(line) + 1 > TRACE_LINE_MAX_BYTES:
+        # anything is written. The cap is in bytes, as the loader reads
+        # them: the line is written as UTF-8, so it is measured that way.
+        size = len(line.encode("utf-8")) + 1
+        if size > TRACE_LINE_MAX_BYTES:
             raise TraceLineTooLong(
-                f"the {event.kind} event's line would be {len(line) + 1} "
+                f"the {event.kind} event's line would be {size} "
                 f"bytes, over the 1 MiB line cap ({TRACE_LINE_MAX_BYTES} "
                 "bytes); nothing was written"
             )

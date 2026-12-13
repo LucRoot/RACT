@@ -75,3 +75,35 @@ def test_an_event_just_under_the_cap_is_written(tmp_path: Path) -> None:
     writer.emit("prompt.sent", {"pad": "x" * (TRACE_LINE_MAX_BYTES - 4096)})
     writer.close()
     assert EventReader.read_all_events(path)
+
+
+# The cap is in bytes. A character outside ASCII takes more than one byte,
+# so a line under the cap in characters can be over it in bytes; the writer
+# measures what it writes, the way the loader measures what it reads.
+WIDE = "中"  # three bytes in UTF-8
+
+
+def test_a_non_ascii_event_over_the_cap_in_bytes_is_refused(tmp_path: Path) -> None:
+    path = tmp_path / "events.jsonl"
+    writer = JsonlEventWriter(path, run_id=bytes.fromhex(RUN))
+    pad = WIDE * 400_000  # 400,000 characters, 1,200,000 bytes
+    assert len(pad) < TRACE_LINE_MAX_BYTES < len(pad.encode("utf-8"))
+    with pytest.raises(TraceLineTooLong, match="1 MiB line cap"):
+        writer.emit("prompt.sent", {"pad": pad})
+    assert not path.exists()  # nothing was written
+
+
+def test_a_non_ascii_event_just_under_the_cap_in_bytes_reads_back_and_verifies(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "events.jsonl"
+    writer = JsonlEventWriter(path, run_id=bytes.fromhex(RUN))
+    pad = WIDE * ((TRACE_LINE_MAX_BYTES - 4096) // 3)
+    writer.emit("prompt.sent", {"pad": pad})
+    writer.close()
+    assert max(len(line) for line in path.read_bytes().splitlines()) < (
+        TRACE_LINE_MAX_BYTES
+    )
+    events = EventReader.read_all_events(path)
+    assert [event.kind for event in events] == ["prompt.sent"]
+    assert cold_verify(path).status == "VALID"
