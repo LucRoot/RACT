@@ -252,7 +252,9 @@ def test_ract_p_one_press_before_a_step_exits_5_with_outcome_interrupted(
         server.release("press")
 
     with ctrl_c:
-        ctrl_c.start(press)
+        # If the press steps fail, free the held reply so the run ends at
+        # once and the failure is reported, instead of waiting out a timeout.
+        ctrl_c.start(press, on_failure=lambda: server.release("press"))
         code = run_headless(
             ["-p", "--accept-edits", "fix add", "--output-format", "json"],
             stdin=io.StringIO(""),
@@ -487,7 +489,9 @@ def test_plain_ract_run_second_press_stops_at_once(monkeypatch, tmp_path) -> Non
     def stuck(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
         # turn_context state lives in ContextVars, so the pressing thread
         # cannot ask turn_context; it polls the run's signal object instead.
-        bound.append(turn_context._cancel.get())
+        signal = turn_context._cancel.get()
+        assert signal is not None, "the run was started with no cancel signal bound"
+        bound.append(signal)
         started.set()
         deadline = time.monotonic() + 60
         while not turn_context.cancelled() and time.monotonic() < deadline:

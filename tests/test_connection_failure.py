@@ -57,9 +57,11 @@ def test_a_refused_local_server_fails_fast_with_one_quick_retry(
     assert not result.is_ok()
     # Regression guard only: two attempts at 0.5 s (plus Windows' own
     # reporting delay) take about 1 to 3 s on a quiet machine, and the old
-    # bug took 16 s. 10 s leaves room for a loaded machine and is still well
-    # under the old failure.
-    assert elapsed < 10.0, elapsed
+    # bug took 16 s. 8 s leaves room for a loaded machine and is half the old
+    # failure. The proof is the structural pins above and below (0.5 s
+    # connect timeout, exactly one quick retry); this bound only catches a
+    # return to the old slow behaviour.
+    assert elapsed < 8.0, elapsed
     # Windows reports a refused loopback connect late (as a connect timeout),
     # so the wording is either the labeled refusal or the unlabeled
     # nothing-is-answering line — never OS error text (B-043, row 17).

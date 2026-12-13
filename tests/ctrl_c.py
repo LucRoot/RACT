@@ -40,20 +40,46 @@ class CtrlC:
         self._join_timeout = join_timeout
         self._threads: list[threading.Thread] = []
         self._errors: list[BaseException] = []
+        self._stray = 0
+        # One lock covers "is the guard still open" and the interrupt_main
+        # call, so a presser that outlives the guard can never interrupt a
+        # later test or pytest itself.
+        self._lock = threading.Lock()
+        self._closed = False
 
     def press(self) -> None:
-        """One Ctrl-C into the main thread (call from the pressing thread)."""
-        self.presses += 1
-        _thread.interrupt_main()
+        """One Ctrl-C into the main thread (call from the pressing thread).
 
-    def start(self, presser: Callable[[], None]) -> None:
-        """Run ``presser`` in a thread the guard waits for before it closes."""
+        Does nothing once the guard has closed.
+        """
+        with self._lock:
+            if self._closed:
+                return
+            self.presses += 1
+            _thread.interrupt_main()
+
+    def start(
+        self,
+        presser: Callable[[], None],
+        on_failure: Callable[[], None] | None = None,
+    ) -> None:
+        """Run ``presser`` in a thread the guard waits for before it closes.
+
+        ``on_failure`` runs if the presser raises (for example a wait timed
+        out), so a held model reply can be released and the call under test
+        ends promptly instead of waiting out a provider timeout.
+        """
 
         def run() -> None:
             try:
                 presser()
             except BaseException as exc:  # noqa: BLE001 -- reported at close
                 self._errors.append(exc)
+                if on_failure is not None:
+                    try:
+                        on_failure()
+                    except Exception as hook_exc:  # noqa: BLE001
+                        self._errors.append(hook_exc)
 
         thread = threading.Thread(target=run, daemon=True)
         self._threads.append(thread)
@@ -62,24 +88,29 @@ class CtrlC:
     def __enter__(self) -> "CtrlC":
         return self
 
-    def _settle(self) -> int:
-        """Wait for the pressers, then let any pending interrupt fire here."""
-        stray = 0
+    def _settle(self) -> None:
+        """Wait for the pressers, close the guard, drain pending interrupts.
+
+        Every step is restartable: a ``KeyboardInterrupt`` raised anywhere in
+        here (between any two bytecodes) is counted as a stray and the step
+        is begun again, so none can escape the guard.
+        """
         deadline = time.monotonic() + self._join_timeout
-        for thread in self._threads:
-            while thread.is_alive() and time.monotonic() < deadline:
-                try:
-                    thread.join(0.05)
-                except KeyboardInterrupt:
-                    stray += 1
-        # interrupt_main has returned for every press by now; a flag still
-        # pending is raised at the next bytecode, so give it that chance.
-        for _ in range(20):
+        while True:
             try:
-                time.sleep(0.01)
+                for thread in self._threads:
+                    while thread.is_alive() and time.monotonic() < deadline:
+                        thread.join(0.05)
+                with self._lock:
+                    self._closed = True  # a late presser is now inert
+                # Every press has returned from interrupt_main by now; a flag
+                # still pending is raised at the next bytecode, so give it
+                # that chance here, inside the guard.
+                for _ in range(20):
+                    time.sleep(0.01)
+                return
             except KeyboardInterrupt:
-                stray += 1
-        return stray
+                self._stray += 1
 
     def __exit__(
         self,
@@ -87,8 +118,19 @@ class CtrlC:
         exc: BaseException | None,
         tb: TracebackType | None,
     ) -> bool:
+        # The whole body is restartable, so an interrupt between any two of
+        # its bytecodes (even before ``_settle`` is entered) is counted and
+        # the close simply begins again.
+        while True:
+            try:
+                return self._finish(exc_type)
+            except KeyboardInterrupt:
+                self._stray += 1
+
+    def _finish(self, exc_type: type[BaseException] | None) -> bool:
         escaped = exc_type is not None and issubclass(exc_type, KeyboardInterrupt)
-        stray = self._settle()
+        self._settle()
+        stray = self._stray
         alive = [t for t in self._threads if t.is_alive()]
         if escaped:
             raise AssertionError(

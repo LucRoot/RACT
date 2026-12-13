@@ -364,8 +364,10 @@ def test_a_real_ctrl_c_at_the_confirmation_keeps_the_session(tmp_path: Path) -> 
         try:
             assert session.expect(r"(ract|plan)> ", timeout=60), "no prompt at startup"
             session.send_line("!echo a; echo b")
-            # Upper limits for a loaded machine; each wait returns the moment
-            # its text appears.
+            # Upper limits for a loaded machine. `expect` returns the moment
+            # its text appears, so a long limit never slows or weakens the
+            # test: it fails only if the text never appears (the property
+            # checked), and a slow machine no longer fails it by mistake.
             assert session.expect("Run it as you", timeout=60)
             session.ctrl_c()
             assert session.expect("not run", timeout=60)

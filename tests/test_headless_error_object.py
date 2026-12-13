@@ -210,7 +210,9 @@ def test_kind_cancelled(
         ctrl_c.press()
 
     with ctrl_c:
-        ctrl_c.start(two_presses)
+        # If a press step fails, free the held reply so the run ends at once
+        # and the failure is reported, instead of waiting out a read timeout.
+        ctrl_c.start(two_presses, on_failure=lambda: server.release("plan"))
         code = run_headless(
             ["-p", "--accept-edits", "fix add", "--output-format", "json"],
             stdin=io.StringIO(""),
