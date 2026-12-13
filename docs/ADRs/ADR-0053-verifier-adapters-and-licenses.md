@@ -216,6 +216,9 @@ ships with RACT, or before a guide recommends one:
   the exact bytes and passes `--allow-commands`.
 - Each adapter added to the package later records its declared license
   and its offline behavior with it.
+- No license kind is refused by the code. A person decides before a
+  definition is added to the package; the two packaged definitions run
+  offline with no database of their own.
 
 ## Follow-ups (small and safe)
 

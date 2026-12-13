@@ -12,10 +12,13 @@ publishes. The owner does that, after the last item below.
   `test_ract_version_cli_reports_aligned_identity`) hold the number they
   expect; change them with these.
 - Change the version text a reader of the release sees: in `README.md` the
-  version badge (line 7), the heading and first paragraph of "What 0.6.0 is"
-  (lines 11 and 13), and the CHANGELOG and release-notes links (lines 26 to
-  28); in `SECURITY.md` the sentence at line 35 that names 0.6.0 and
-  "Unreleased".
+  version badge (line 7), the section "What 0.6.0 is" (lines 11 to 25,
+  rewritten for the release, not only its heading), and the CHANGELOG and
+  release-notes links (lines 27 to 29); in `SECURITY.md` the sentence at
+  line 35 that names 0.6.0 and "Unreleased"; in `docs/SECURITY.md` the
+  sentence at line 22 that names 0.6.0 and "Unreleased"; and in
+  `docs/SHIP.md` the sample `RACT version:` line (line 307).
+  `tests/test_readme_version.py` checks the README number.
 - These keep the old number on purpose: the 0.6.0 section of `CHANGELOG.md`,
   `docs/release/RELEASE_NOTES_0.6.0.md` and other history, and the dates in
   `LICENSE`. The stamp line `RACT v0.6.0 - Interactive Session` in comment
@@ -96,7 +99,8 @@ Do these in this order, after every check above has passed.
   `git status` and see a clean tree.
 - Before any push, make an archive snapshot clone of the repository in a
   folder outside it (`git clone <repository> <archive folder>`).
-- The owner pushes, tags and publishes. `ract release create` and the
-  release script are there for the owner to run; no step above runs them.
+- The owner pushes, tags and publishes. `ract release create` and
+  `scripts/github_release.py` are there for the owner to run; no step above
+  runs them.
   Nothing in this list needs the owner's signing key; an unsigned artifact is
   labelled unsigned.

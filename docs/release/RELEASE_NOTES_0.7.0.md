@@ -110,8 +110,8 @@ a blocking gate did not pass.
   use needs a separate agreement; see `COMMERCIAL.md`.
 - `ract ship` never deploys, publishes, pushes, tags or merges, and no step of
   the release checklist does. The owner tags, pushes and publishes;
-  `ract release create` and the release script are there for the owner to
-  run.
+  `ract release create` and `scripts/github_release.py` are there for the
+  owner to run.
 - Nothing in this release needs the owner's signing key. An approval is signed
   where an operator key exists, and an unsigned one is labelled unsigned.
 
