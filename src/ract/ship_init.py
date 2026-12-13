@@ -11,6 +11,7 @@ trust store or the user state folder.
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import stat
@@ -20,6 +21,7 @@ import textwrap
 from pathlib import Path
 from typing import TextIO
 
+from ract.atomic_write import _mode_for
 from ract.ship_manifest import MANIFEST_NAME
 
 EXIT_WRITTEN = 0
@@ -32,8 +34,8 @@ _GATES: tuple[tuple[str, str, bool, str], ...] = (
         "hidden-text",
         "static",
         True,
-        "invisible or direction-changing characters in tracked text, and\n"
-        "  # phrases aimed at coding agents (a heuristic).",
+        "invisible or direction-changing characters in tracked text, and "
+        "phrases aimed at coding agents (a heuristic).",
     ),
     (
         "workflow-pins",
@@ -104,32 +106,92 @@ def starter_text() -> str:
     return "".join(parts)
 
 
+_REPARSE_SYMLINK = 0xA000000C
+_REPARSE_MOUNT_POINT = 0xA0000003
+# Errors that mean "this folder cannot hold hard links" (a FAT drive, a share):
+# only these fall back to a create that refuses an existing name.
+_NO_LINKS_ERRNO = frozenset(
+    code
+    for code in (
+        errno.EPERM,
+        errno.EXDEV,
+        getattr(errno, "ENOTSUP", None),
+        getattr(errno, "EOPNOTSUPP", None),
+    )
+    if code is not None
+)
+_NO_LINKS_WINERROR = frozenset({1, 50})  # invalid function, not supported
+
+
 def _is_link(path: Path) -> bool:
-    """A symbolic link, or on Windows any reparse point (a junction needs no privilege)."""
+    """A symbolic link or a junction; other reparse points (cloud folders) are not links."""
     try:
         info = os.lstat(path)
     except OSError:
         return False
     if stat.S_ISLNK(info.st_mode):
         return True
-    return bool(getattr(info, "st_file_attributes", 0) & 0x400)
+    if getattr(info, "st_file_attributes", 0) & 0x400:
+        tag = getattr(info, "st_reparse_tag", 0)
+        return tag in (_REPARSE_SYMLINK, _REPARSE_MOUNT_POINT)
+    return False
 
 
-def project_folder(here: Path) -> Path:
-    """The nearest folder with a ract.yaml, else *here*; links are not resolved."""
-    here = Path(os.path.abspath(here))
-    return next((p for p in (here, *here.parents) if (p / "ract.yaml").is_file()), here)
+def _link_reason(folder: Path) -> str | None:
+    """Why *folder* may not be written to: it, or a folder above it, is a link."""
+    for part in (folder, *folder.parents):
+        if _is_link(part):
+            return (
+                f"the folder {part} is a link, so the project folder is not "
+                "the one it seems to be; go to the real folder and run it there"
+            )
+    return None
+
+
+def _links_unavailable(exc: OSError) -> bool:
+    return exc.errno in _NO_LINKS_ERRNO or getattr(exc, "winerror", 0) in (
+        _NO_LINKS_WINERROR
+    )
+
+
+def _exists_reason(folder: Path) -> str:
+    return f"{MANIFEST_NAME} already exists in {folder}; nothing was changed"
 
 
 def _refusal_reason(folder: Path, target: Path) -> str | None:
-    if _is_link(folder):
-        return (
-            f"the project folder {folder} is a link; "
-            "go to the real folder and run it there"
-        )
+    reason = _link_reason(folder)
+    if reason is not None:
+        return reason
     if os.path.lexists(target):
-        return f"{MANIFEST_NAME} already exists in {folder}; nothing was changed"
+        return _exists_reason(folder)
     return None
+
+
+def _create_exclusive(target: Path, data: bytes) -> None:
+    """Create *target* with *data*, refusing any name that exists (a link included).
+
+    Raises FileExistsError when something is there. The file is removed again
+    when the write fails.
+    """
+    flags = (
+        os.O_WRONLY
+        | os.O_CREAT
+        | os.O_EXCL
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_BINARY", 0)
+    )
+    handle = os.open(target, flags, 0o666)
+    try:
+        with os.fdopen(handle, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+    except BaseException:
+        try:
+            target.unlink(missing_ok=True)
+        except OSError as exc:
+            print(f"[ship init] {target} stays: {exc}", file=sys.stderr)
+        raise
 
 
 def _write_new(folder: Path, target: Path, data: bytes) -> str | None:
@@ -141,23 +203,30 @@ def _write_new(folder: Path, target: Path, data: bytes) -> str | None:
         )
         temp = Path(name)
         with os.fdopen(handle, "wb") as stream:
+            if os.name != "nt":
+                os.fchmod(stream.fileno(), _mode_for(target))
             stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
+        # The folder may have been swapped for a link since the first check.
+        reason = _link_reason(folder)
+        if reason is not None:
+            return reason
         try:
             os.link(temp, target)  # fails when anything is at the name
         except FileExistsError:
-            return f"{MANIFEST_NAME} already exists in {folder}; nothing was changed"
+            return _exists_reason(folder)
         except OSError as exc:
-            # No hard links here: check again, then rename into place.
-            print(f"[ship init] no hard link, renaming: {exc}", file=sys.stderr)
-            if os.path.lexists(target):
-                return (
-                    f"{MANIFEST_NAME} already exists in {folder}; nothing was changed"
-                )
-            os.replace(temp, target)
-            temp = None
+            if not _links_unavailable(exc):
+                raise
+            if os.name == "nt":
+                os.rename(temp, target)  # refuses an existing name
+                temp = None
+            else:
+                _create_exclusive(target, data)
         return None
+    except FileExistsError:
+        return _exists_reason(folder)
     except OSError as exc:
         return (
             f"{MANIFEST_NAME} could not be written in {folder} ({exc.strerror or exc})"
@@ -179,13 +248,28 @@ def init_project(
     out: TextIO,
     json_output: bool = False,
     width: int | None = None,
+    agree_with: Path | None = None,
 ) -> int:
-    """``ract ship init`` for the project at *folder*; the exit code."""
+    """``ract ship init`` for the project at *folder*; the exit code.
+
+    *agree_with* is the folder ``ract ship check`` reads (the resolved root):
+    when *folder* leads somewhere else through a link, nothing is written.
+    """
     from ract.ship_cli import _screen_width, _shown, _wrap
 
     width = width or _screen_width()
     target = folder / MANIFEST_NAME
     reason = _refusal_reason(folder, target)
+    if (
+        reason is None
+        and agree_with is not None
+        and os.path.normcase(os.path.realpath(folder))
+        != os.path.normcase(str(agree_with))
+    ):
+        reason = (
+            f"the folder {folder} leads to a different project folder "
+            "through a link; go to the real folder and run it there"
+        )
     if reason is None:
         reason = _write_new(folder, target, starter_text().encode("utf-8"))
     if reason is not None:
@@ -231,6 +315,5 @@ __all__ = [
     "EXIT_REFUSED",
     "EXIT_WRITTEN",
     "init_project",
-    "project_folder",
     "starter_text",
 ]

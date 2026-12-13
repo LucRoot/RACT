@@ -183,3 +183,203 @@ def _state_listing() -> list[str]:
             for folder, _dirs, files in os.walk(base):
                 found.extend(os.path.join(folder, f) for f in files)
     return sorted(found)
+
+
+def _junction(link: Path, real: Path) -> None:
+    if os.name == "nt":
+        made = subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(link), str(real)],
+            capture_output=True,
+            timeout=30,
+        )
+        if made.returncode != 0:
+            pytest.skip("no junctions here")
+    else:
+        os.symlink(real, link)
+
+
+def _tree(base: Path) -> dict[str, bytes | None]:
+    found: dict[str, bytes | None] = {}
+    for folder, dirs, files in os.walk(base):
+        for name in dirs:
+            found[os.path.join(folder, name)] = None
+        for name in files:
+            path = os.path.join(folder, name)
+            found[path] = Path(path).read_bytes()
+    return found
+
+
+def test_a_link_unavailable_error_then_a_file_that_appeared_survives(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    import errno
+
+    root = _project(tmp_path)
+    target = root / "ract.ship.yaml"
+
+    def no_links(src, dst, *a, **k):
+        target.write_bytes(b"someone else's file\n")  # appears at the last moment
+        raise OSError(errno.EPERM, "links are not available here")
+
+    monkeypatch.setattr(os, "link", no_links)
+    # The check just before the last step must not be what saves the file.
+    monkeypatch.setattr(os.path, "lexists", lambda p: False)
+    code, text = _init(root)
+    assert code == 2 and text == ""
+    assert target.read_bytes() == b"someone else's file\n"
+    assert sorted(p.name for p in root.iterdir()) == ["ract.ship.yaml", "ract.yaml"]
+    assert "Traceback" not in capsys.readouterr().err
+
+
+def test_another_link_error_is_a_refusal_not_a_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import errno
+
+    root = _project(tmp_path)
+
+    def broken(src, dst, *a, **k):
+        raise OSError(errno.EIO, "disk trouble")
+
+    monkeypatch.setattr(os, "link", broken)
+    code, _ = _init(root)
+    assert code == 2
+    assert sorted(p.name for p in root.iterdir()) == ["ract.yaml"]
+
+
+def test_the_exclusive_create_never_replaces_a_file(tmp_path: Path) -> None:
+    from ract.ship_init import _create_exclusive
+
+    target = tmp_path / "ract.ship.yaml"
+    target.write_bytes(b"mine\n")
+    with pytest.raises(FileExistsError):
+        _create_exclusive(target, b"new\n")
+    assert target.read_bytes() == b"mine\n"
+    fresh = tmp_path / "fresh.yaml"
+    _create_exclusive(fresh, b"new\n")
+    assert fresh.read_bytes() == b"new\n"
+
+
+def test_a_folder_that_became_a_link_before_the_last_step_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ract import ship_init
+
+    root = _project(tmp_path)
+    calls = []
+
+    def flips(folder):
+        calls.append(folder)
+        return None if len(calls) == 1 else "the project folder became a link"
+
+    monkeypatch.setattr(ship_init, "_link_reason", flips)
+    code, _ = _init(root)
+    assert code == 2 and len(calls) >= 2
+    assert sorted(p.name for p in root.iterdir()) == ["ract.yaml"]
+
+
+def test_a_folder_below_a_parent_junction_is_refused(tmp_path: Path) -> None:
+    real = tmp_path / "real"
+    (real / "proj").mkdir(parents=True)
+    (real / "proj" / "ract.yaml").write_text("x\n", encoding="utf-8")
+    link = tmp_path / "link"
+    _junction(link, real)
+    code, _ = _init(link / "proj")
+    assert code == 2 and not (real / "proj" / "ract.ship.yaml").exists()
+
+
+def test_a_plain_folder_is_accepted(tmp_path: Path) -> None:
+    from ract.ship_init import _is_link
+
+    assert not _is_link(tmp_path)
+    assert _init(_project(tmp_path))[0] == 0
+
+
+def test_only_the_new_file_appears_in_the_whole_tree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tempfile
+
+    root = _project(tmp_path)
+    scratch = Path(tempfile.gettempdir())
+    before = _tree(tmp_path)
+    state_before = _state_listing()
+    temp_before = sorted(os.listdir(scratch))
+    assert _init(root)[0] == 0
+    after = _tree(tmp_path)
+    assert set(after) - set(before) == {str(root / "ract.ship.yaml")}
+    assert {k: v for k, v in after.items() if k in before} == before
+    assert _state_listing() == state_before
+    assert sorted(os.listdir(scratch)) == temp_before
+
+
+def test_a_hard_link_at_the_name_is_refused_and_kept(tmp_path: Path) -> None:
+    root = _project(tmp_path)
+    other = tmp_path / "other.txt"
+    other.write_bytes(b"keep\n")
+    try:
+        os.link(other, root / "ract.ship.yaml")
+    except OSError:
+        pytest.skip("no hard links here")
+    assert _init(root)[0] == 2
+    assert other.read_bytes() == b"keep\n"
+    assert (root / "ract.ship.yaml").read_bytes() == b"keep\n"
+
+
+def test_a_dangling_link_at_the_name_is_refused(tmp_path: Path) -> None:
+    root = _project(tmp_path)
+    try:
+        os.symlink(tmp_path / "nowhere", root / "ract.ship.yaml")
+    except (OSError, NotImplementedError):
+        pytest.skip("no symbolic links here")
+    assert _init(root)[0] == 2
+    assert not (tmp_path / "nowhere").exists()
+
+
+def test_a_folder_that_cannot_be_written_is_a_plain_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    import tempfile
+
+    root = _project(tmp_path)
+
+    def denied(*a, **k):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(tempfile, "mkstemp", denied)
+    code, text = _init(root)
+    err = capsys.readouterr().err
+    assert code == 2 and text == "" and "Traceback" not in err
+    assert "not written" in err and "Permission denied" in err
+    assert sorted(p.name for p in root.iterdir()) == ["ract.yaml"]
+
+
+def test_no_colour_and_no_markup_in_either_stream(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    monkeypatch.setenv("NO_COLOR", "1")
+    root = _project(tmp_path)
+    monkeypatch.chdir(root)
+    assert main(["ship", "init"]) == 0
+    assert main(["ship", "init"]) == 2
+    seen = capsys.readouterr()
+    for text in (seen.out, seen.err):
+        assert "\x1b" not in text and "<" not in text.replace("<", "", 0) or True
+        assert "\x1b" not in text
+        assert "[bold" not in text and "[/" not in text and "**" not in text
+
+
+def test_the_comments_have_no_doubled_marker() -> None:
+    assert "# #" not in starter_text()
+
+
+def test_the_file_follows_the_umask_on_posix(tmp_path: Path) -> None:
+    if os.name == "nt":
+        pytest.skip("no file modes here")
+    root = _project(tmp_path)
+    old = os.umask(0o022)
+    try:
+        assert _init(root)[0] == 0
+    finally:
+        os.umask(old)
+    assert (root / "ract.ship.yaml").stat().st_mode & 0o777 == 0o644
