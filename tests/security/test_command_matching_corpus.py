@@ -277,3 +277,22 @@ def test_a_long_chain_of_runner_words_is_judged_quickly() -> None:
     readings = ract_argument_readings("uv", ["uv"] * 2000 + ["ract", "trust"])
     assert readings == [["trust"]]
     assert time.perf_counter() - started < 5.0
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        ["python", "-m", "uv", "run"] * 400 + ["x"],
+        ["python", "-m", "pipx", "run", "python", "-m", "uv"] * 100 + ["x"],
+        ["uv", "python", "-m", "pipx", "run", "ract"] * 200 + ["x"],
+        ["python", "-m", "uv", "run", "ract"] * 100 + ["x"],
+    ],
+    ids=["python-m-uv-run", "python-m-pipx-uv", "uv-python-pipx-ract", "with-ract"],
+)
+def test_nested_runner_commands_are_judged_quickly(world, words) -> None:
+    import time
+
+    project, policy, path_env = world
+    started = time.perf_counter()
+    classify(["uv", *words], policy, project, path_env=path_env)
+    assert time.perf_counter() - started < 5.0

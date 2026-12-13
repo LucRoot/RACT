@@ -284,3 +284,23 @@ def test_a_long_word_cut_across_lines_never_reads_like_two_words(
         ]
         assert cut, lines
     assert "\\u00a0" * 3 in escaped
+
+
+def test_every_shown_line_fits_40_columns_for_words_near_the_line_width(
+    tmp_path: Path,
+) -> None:
+    for size in range(28, 41):
+        _write(
+            tmp_path,
+            "gates:\n"
+            + _gate(
+                "g",
+                "static",
+                "command",
+                "true",
+                f'    command: ["echo", "{"a" * size}", "b"]\n',
+            ),
+        )
+        text = trust.listing([_ship(tmp_path)])
+        lines = [line for line in text.splitlines() if line.startswith("      ")]
+        assert all(len(line) <= 40 for line in lines), (size, lines)

@@ -762,22 +762,22 @@ def _wrapped_argv(label: str, argv: Any) -> list[str]:
     lines: list[str] = []
     line = ""
     for token in tokens:
+        here = _SHIP_LINE if not lines else _SHIP_LINE - 2
+        if line and len(line) + 1 + len(token) <= here:
+            line += " " + token
+            continue
+        if line:
+            lines.append(line)
+            line = ""
+        # The token starts a line: the first line has the whole width, every
+        # other line loses two columns to its indent.
         room = _SHIP_LINE if not lines else _SHIP_LINE - 2
         while len(token) > room:
-            if line:
-                lines.append(line)
-                line = ""
-                room = _SHIP_LINE - 2
             take = _escape_safe_cut(token, room - 1)
             lines.append(token[:take] + "\\")
             token = token[take:]
-        if not line:
-            line = token
-        elif len(line) + 1 + len(token) <= room:
-            line += " " + token
-        else:
-            lines.append(line)
-            line = token
+            room = _SHIP_LINE - 2
+        line = token
     if line:
         lines.append(line)
     return [lines[0], *("  " + rest for rest in lines[1:])] if lines else []

@@ -460,6 +460,8 @@ def ract_argument_readings(
     reading is refused cannot be steered by an option value.
     """
     if depth > 4:
+        # Not reachable through a runner: its one pass reads every later word
+        # at depth one, so no reading hides behind this limit.
         return []
     if name == "ract":
         return [args]
@@ -476,16 +478,26 @@ def ract_argument_readings(
             if program == "ract":
                 found.append(rest)
             elif program in {"python", "py"}:
-                found.extend(_python_ract_arguments(program, rest, depth + 1) or [])
+                found.extend(
+                    _python_ract_arguments(program, rest, depth + 1, in_runner=True)
+                    or []
+                )
         return found
     single = _python_ract_arguments(name, args, depth)
     return [] if single is None else single
 
 
 def _python_ract_arguments(
-    name: str, args: list[str], depth: int
+    name: str, args: list[str], depth: int, *, in_runner: bool = False
 ) -> list[list[str]] | None:
-    """The readings when *name* is python or the py launcher; None otherwise."""
+    """The readings when *name* is python or the py launcher; None otherwise.
+
+    With *in_runner* (a python word met inside a runner's one-pass scan), a
+    ``-m <runner>`` gives no reading of its own: the scan already reads
+    every later word as a possible program, so reading the rest again would
+    only repeat it, and repeating it once per python word is what made a long
+    hostile command slow.
+    """
     if name not in {"python", "py"}:
         return None
     words = args
@@ -503,6 +515,8 @@ def _python_ract_arguments(
                 return [rest]
             if module in _RUNNERS:
                 # ``python -m uv run ract ...``, and pipx, poetry, pipenv the same.
+                if in_runner:
+                    return []
                 return ract_argument_readings(module, rest, depth + 1)
             return None
         if word in {"-X", "-W", "-Q"}:
