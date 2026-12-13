@@ -145,6 +145,12 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
 
 ### Added
 
+- `ract ship init` writes a starter `ract.ship.yaml` of the built-in
+  gates that need no outside tool, each with a comment saying what
+  it checks. It never writes over a file, folder or link at that
+  name, refuses a project folder that is a link, and never marks
+  the file trusted: it prints how to review and trust it, then
+  to run `ract ship check`. `--json` prints one document.
 - An optional advisory reviewer (`advisory_reviewer:` in
   `ract.yaml`, off by default). When it is turned on, each
   plan, step, file-change, tier-2 and tier-3 question a

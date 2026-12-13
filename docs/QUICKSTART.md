@@ -451,6 +451,7 @@ It covers the provider side of a request: how the payload is built, the output c
 `ract ship` runs the gates listed in `ract.ship.yaml` at the project root.
 
 ```bash
+ract ship init
 ract ship check
 ract ship report
 ract ship verify

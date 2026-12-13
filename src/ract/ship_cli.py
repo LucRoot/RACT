@@ -1,7 +1,7 @@
 """``ract ship``: the ship gates on the command line (v0.7 WP6, ADR-0052, V7-22).
 
-This build has ``ract ship check``, ``report``, ``approve`` and ``verify``. ``check`` reads
-``ract.ship.yaml`` (hostile input, D1), refuses it
+This build has ``ract ship init``, ``check``, ``report``, ``approve`` and
+``verify``. ``check`` reads ``ract.ship.yaml`` (hostile input, D1), refuses it
 until the project is trusted (an unattended run refuses it without ``--trust-project``), runs the
 gates in phase order (D2) and prints one line per gate in the words of SCREEN_SPEC_SHIP.md, then
 ``result: pass (exit 0)``, ``result: fail (exit 1)`` or ``manifest: ... (exit 2)``. No ``ract ship``
@@ -11,6 +11,7 @@ command deploys, publishes, pushes, tags or merges (D6), and no model turn can s
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 import json
 import sys
@@ -87,6 +88,17 @@ def ship_command(
         ),
     )
     verbs = parser.add_subparsers(dest="verb")
+    init_verb = verbs.add_parser(
+        "init",
+        help="Write a starter ract.ship.yaml of the built-in gates; never "
+        "overwrites and never trusts it.",
+    )
+    init_verb.add_argument(
+        "--json",
+        dest="json_output",
+        action="store_true",
+        help="one JSON document with the path written and the next steps",
+    )
     check = verbs.add_parser("check", help="Run the declared gates on this commit.")
     check.add_argument(
         "--trust-project",
@@ -204,6 +216,19 @@ def ship_command(
         args = parser.parse_args(argv)
     except SystemExit as exc:
         return EXIT_INVALID if exc.code else 0
+    if args.verb == "init":
+        from ract.ship_init import init_project
+
+        if root is None:
+            # The same rule `ship check` uses; the unresolved folder is what
+            # init inspects for links, the resolved one is what check reads.
+            folder = _project_root(Path.cwd(), resolve=False)
+            agree = _project_root(Path.cwd())
+        else:
+            folder, agree = Path(root), Path(root).resolve()
+        return init_project(
+            folder, out=stream, json_output=args.json_output, agree_with=agree
+        )
     root = _project_root(Path.cwd()) if root is None else Path(root).resolve()
     if args.verb == "check":
         if args.json_output:
@@ -300,9 +325,12 @@ def ship_command(
     return EXIT_INVALID
 
 
-def _project_root(here: Path) -> Path:
-    """The nearest folder with a ract.yaml (where ract.ship.yaml sits, D1), else *here*."""
-    here = here.resolve()
+def _project_root(here: Path, *, resolve: bool = True) -> Path:
+    """The nearest folder with a ract.yaml (where ract.ship.yaml sits, D1), else *here*.
+
+    Links are resolved unless *resolve* is False (``ship init`` looks at them).
+    """
+    here = here.resolve() if resolve else Path(os.path.abspath(here))
     return next((p for p in (here, *here.parents) if (p / "ract.yaml").is_file()), here)
 
 
