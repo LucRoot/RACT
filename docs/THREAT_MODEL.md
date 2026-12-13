@@ -453,7 +453,8 @@ manifest still cannot lift its own ban. See ADR-0048 D1 to D3.
 10. Shells and inline-code interpreters in argv mode. Shell mode asks for
     every invocation.
 11. RACT governance verbs (`policy`, `handshakes`, `intent`,
-    `operator-queue`, `config`, `provider`) run from inside a run.
+    `operator-queue`, `config`, `provider`, `trust`, `release` and
+    `ship approve`) run from inside a run.
 12. Allow rules that name a bare interpreter or runner.
 13. Approval from any source other than the operator's terminal or a signed
     record (Invariant A-1).

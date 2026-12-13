@@ -16,6 +16,19 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
 
 ### Security
 
+- The trust list for `ract.ship.yaml` now shows what the manifest
+  does: each gate with its phase and "blocking" or "not blocking",
+  a count of the gates that cannot fail a check, and the argv of
+  every command gate, repository adapter, and coverage or mutation
+  command. A manifest that does not load is shown as not readable.
+  The lines are escaped and capped, and the trust digest is
+  unchanged, so earlier trust records stay valid.
+- A command the model proposes that runs `ract trust`,
+  `ract release` or `ract ship approve` is now refused, like the
+  other governance verbs, whatever the option spelling
+  (`--no-network`, `--plain`, `--no-color`), `python -m ract` or
+  executable path form. A repository's allow rule cannot lift
+  the refusal.
 - The request context no longer sends git-ignored files or
   credentials files. In a git repository git lists the
   files (`git ls-files --cached --others

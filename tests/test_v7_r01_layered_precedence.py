@@ -320,3 +320,21 @@ def test_the_user_ceiling_caps_the_mode_a_session_gets(
     assert (
         tier3.for_project(tmp_path, approve=None, mode="allowlist").mode == "allowlist"
     )
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["ract", "trust"],
+        ["ract", "release", "tag"],
+        ["ract", "ship", "approve", "--reason", "x"],
+    ],
+)
+def test_a_project_allow_never_lifts_a_governance_refusal(
+    tmp_path: Path, argv: list[str]
+) -> None:
+    """The model never approves: a repository's allow rule cannot unlock these."""
+    policy = Policy(Commands(allow=[Allow("gov", argv), Allow("any", ["ract"])]))
+    match = classify(argv, policy, tmp_path, path_env=PATH, user=UserRules())
+    assert match.outcome == "refused"
+    assert "governance" in match.reason

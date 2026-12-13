@@ -74,6 +74,11 @@ _VALUE_OPTIONS = {
 # Programs whose argument is itself code, whatever its options.
 _ALWAYS_CODE = {"awk", "gawk", "mawk", "nawk", "sed"}
 _GOVERNANCE = {"policy", "handshakes", "intent", "operator-queue", "config", "provider"}
+# Verbs a person runs and the model never does: trusting a repository and
+# cutting a release (``ship approve`` is checked by ``_is_governance``).
+_GOVERNANCE_VERBS = {"trust", "release"}
+# Switches ``ract`` removes from its arguments wherever they stand.
+_DROPPED_SWITCHES = {"--no-color", "--no-network", "--plain"}
 _PUBLISH = [
     ("twine", "upload"),
     ("npm", "publish"),
@@ -399,6 +404,25 @@ def _split_interpreter_options(words: list[str]) -> list[str]:
     return out
 
 
+def _is_governance(ract_args: list[str]) -> bool:
+    """True when these arguments to ``ract`` are a step only a person takes.
+
+    The switches ``ract`` drops wherever they stand (``--no-color``,
+    ``--no-network``, ``--plain``) do not hide the verb. ``ract trust``,
+    ``ract release`` and ``ract ship approve`` are governance too: a model
+    must never trust a repository, approve a ship report or cut a release.
+    """
+    words = [a for a in ract_args if a not in _DROPPED_SWITCHES]
+    if not words:
+        return False
+    if words[0] in _GOVERNANCE or words[0] in _GOVERNANCE_VERBS:
+        return True
+    if words[0] == "ship":
+        sub = next((w for w in words[1:] if not w.startswith("-")), None)
+        return sub == "approve"
+    return False
+
+
 def classify(
     argv: list[str] | tuple[str, ...],
     policy: Policy | None,
@@ -471,7 +495,7 @@ def classify(
         or (name in {"python", "py"} and args[:2] == ["-m", "ract.cli"])
     )
     ract_args = args[2:] if name != "ract" else args
-    if is_ract and ract_args and ract_args[0] in _GOVERNANCE:
+    if is_ract and _is_governance(ract_args):
         return Match(
             "refused", "RACT's own governance is not run from inside a run", original
         )

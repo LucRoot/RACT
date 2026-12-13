@@ -97,6 +97,16 @@ for this run
 manifest: untrusted (exit 2)
 ```
 
+The trust list shows what you are trusting: how many gates there are and how
+many are not blocking, each gate with its phase and "blocking" or "not
+blocking", and the argv of each command gate, each repository adapter and the
+coverage and mutation commands from `ract.yaml`. A manifest in which no gate
+blocks says so, because such a check can never fail. A manifest that cannot
+be loaded is shown as not readable. These lines are escaped and capped, and they are
+not part of the digest: the digest still covers the manifest's bytes (tests:
+`tests/test_ship_trust_prompt.py::test_gates_that_never_block_are_shown_as_not_blocking`,
+`tests/test_ship_trust_prompt.py::test_the_shown_lines_do_not_change_the_trust_digest`).
+
 Trusting the manifest is the first yes. Every gate that starts a program the
 repository names (a `command` gate, the `coverage` and `mutation` gates, and an
 adapter gate whose definition is the repository's own, under `.ract/verifiers/`)

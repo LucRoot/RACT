@@ -677,7 +677,121 @@ def _ship_items(root: Path) -> list[TrustItem]:
         return [TrustItem("ship", MANIFEST_NAME, f"(refused: {exc})")]
     if data is None:
         return []
-    return [ship_item(manifest_digest(data))]
+    item = ship_item(manifest_digest(data))
+    shown, hostile = _ship_gate_lines(root, data)
+    refusal = _refusal_words(hostile)
+    if refusal is not None:
+        return [
+            TrustItem(
+                item.kind,
+                item.name,
+                f"{item.detail} (refused: its gates hold untrusted text: {refusal})",
+                refused=True,
+                shown=shown,
+            )
+        ]
+    return [TrustItem(item.kind, item.name, item.detail, shown=shown)]
+
+
+# Most gates the trust prompt lists one by one, and the longest argv it shows.
+_SHIP_SHOWN_GATES = 40
+_SHIP_ARGV_CHARS = 240
+_SHIP_LINE = 34
+
+
+def _ship_argv_lines(label: str, argv: Any) -> list[str]:
+    """One argv as plain wrapped lines: every word escaped, the whole capped."""
+    from ract.ship_cli import _wrap  # noqa: PLC0415
+
+    text = " ".join(visible(str(word)) for word in argv)
+    if len(text) > _SHIP_ARGV_CHARS:
+        text = text[:_SHIP_ARGV_CHARS] + " ... (cut)"
+    return _wrap(f"{label} {text}", _SHIP_LINE, indent="  ")
+
+
+def _ship_gate_lines(root: Path, data: bytes) -> tuple[tuple[str, ...], str]:
+    """What the manifest's gates are, for the trust prompt, and their raw text.
+
+    The manifest is read once, by the loader that ``ract ship check`` uses; a
+    manifest that does not load is shown as unreadable. The lines are never
+    part of the digest (the digest covers the manifest's bytes). The second
+    value is the raw text of the ids and argv, so the caller can refuse
+    direction and tag characters, which an escape would hide.
+    """
+    from ract.ship_check import builtin_ids  # noqa: PLC0415
+    from ract.ship_manifest import MANIFEST_NAME, ManifestError, parse_manifest
+
+    try:
+        manifest = parse_manifest(data, root / MANIFEST_NAME, builtin_ids())
+    except ManifestError as exc:
+        reason = visible(str(exc))[:200]
+        return (f"not readable: {reason}", "ract ship check will refuse it"), ""
+    gates = manifest.ordered()
+    loose = [gate for gate in gates if not gate.blocking]
+    lines = [f"{len(gates)} gates, {len(loose)} not blocking"]
+    if len(loose) == len(gates):
+        lines.append("no gate blocks: a check can never fail")
+    raw: list[str] = []
+    configured = _ship_config_commands(root, gates)
+    adapters = _ship_adapter_argv(root, gates)
+    for gate in gates[:_SHIP_SHOWN_GATES]:
+        mode = "blocking" if gate.blocking else "not blocking"
+        lines.append(f"{visible(gate.id)} ({gate.phase}): {mode}")
+        raw.append(gate.id)
+        argv: Any = None
+        label = "runs"
+        if gate.kind == "command":
+            argv = gate.command
+        elif gate.kind == "adapter":
+            argv = adapters.get(gate.id)
+            if argv is None:
+                lines.append("  built-in adapter, or none of this name")
+        elif gate.id in configured:
+            argv = configured[gate.id]
+            label = "runs (from ract.yaml)"
+        if argv:
+            raw.extend(str(word) for word in argv)
+            lines.extend(_ship_argv_lines(label, argv))
+    if len(gates) > _SHIP_SHOWN_GATES:
+        lines.append(f"{len(gates) - _SHIP_SHOWN_GATES} more gates not listed")
+    return tuple(lines), "\n".join(raw)
+
+
+def _ship_config_commands(root: Path, gates: list[Any]) -> dict[str, list[str]]:
+    """The coverage and mutation commands ract.yaml names, for the gates that run them."""
+    wanted = {gate.id for gate in gates if gate.kind == "builtin"}
+    found: dict[str, list[str]] = {}
+    if not wanted & {"coverage", "mutation"}:
+        return found
+    config, _ = load_repository_config(root)
+    for gate_id, section in (
+        ("coverage", "coverage_gate"),
+        ("mutation", "mutation_gate"),
+    ):
+        value = config.get(section)
+        command = value.get("command") if isinstance(value, dict) else None
+        if gate_id in wanted and isinstance(command, (list, tuple)) and command:
+            found[gate_id] = [str(part) for part in command]
+    return found
+
+
+def _ship_adapter_argv(root: Path, gates: list[Any]) -> dict[str, list[str]]:
+    """The run argv of each repository adapter an adapter gate names."""
+    if not any(gate.kind == "adapter" for gate in gates):
+        return {}
+    from ract import verifier_adapters  # noqa: PLC0415
+
+    try:
+        builtin = verifier_adapters.builtin_definitions()
+        definitions = verifier_adapters.repository_definitions(root, builtin)
+    except verifier_adapters.AdapterError as exc:
+        print(f"[trust] adapters not read for the ship list: {exc}", flush=True)
+        return {}
+    return {
+        d.adapter.name: list(d.adapter.run)
+        for d in definitions
+        if d.adapter is not None
+    }
 
 
 def ship_check_allowed(root: Path | str, manifest_sha256: str) -> tuple[bool, Any]:
