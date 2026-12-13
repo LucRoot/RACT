@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 from ract import redaction
+from ract import run_token_budget
 from ract.providers.capability_probe import probe_provider
 from ract.providers.openai_provider import OpenAICompatibleProvider
 from ract.trace import run_trace, sink
@@ -32,6 +33,7 @@ RUN = "ef" * 16
 URL = "http://127.0.0.1:9/v1"
 MODEL = "m"
 KEY = "sk-test" + "0" * 24
+BLANK = "\n\n"
 
 
 @pytest.fixture(autouse=True)
@@ -162,6 +164,29 @@ def test_the_stream_path_skips_hostile_chunks_without_raising() -> None:
         and item.value.get("choices", [{}])[0].get("delta", {}).get("content") == "ok"
         for item in ok
     )
+
+
+@pytest.mark.parametrize("usage", ["[1, 2]", "5", '"many"', "null"])
+def test_a_chunk_usage_that_is_not_an_object_is_not_counted(usage: str) -> None:
+    first = 'data: {"choices": [{"delta": {"content": "a"}}], "usage": %s}' % usage
+    last = (
+        'data: {"choices": [{"delta": {}, "finish_reason": "stop"}], '
+        '"usage": {"prompt_tokens": 3, "completion_tokens": 4}}'
+    )
+    sse = (BLANK.join([first, last]) + BLANK).encode("utf-8")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=sse, request=request)
+
+    provider = _provider(handler)
+    with run_token_budget.run_budget(1000) as budget:
+        assert budget is not None
+        chunks = list(provider.complete_stream([{"role": "user", "content": "hi"}]))
+        assert all(item.is_ok() for item in chunks)
+        # Only the real usage object counts; the odd one is skipped, so the
+        # provider is not even noted as one that reports no counts.
+        assert budget.used == 7
+        assert budget.unreported == set()
 
 
 @pytest.mark.parametrize(

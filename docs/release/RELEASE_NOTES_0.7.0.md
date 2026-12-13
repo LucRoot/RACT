@@ -13,11 +13,17 @@ a feature changes before the release is cut.
   A gate that could not run is never a pass. `ract ship check` exits 0 when
   every blocking gate passes. It exits 1 when a blocking gate fails, does not
   run or warns, and 2 when the manifest is invalid, missing or untrusted.
+  `ract ship init` writes a starter `ract.ship.yaml` of built-in gates. It
+  never writes over a file and never trusts what it wrote; you read the
+  file, then run `ract trust`.
 - **Verifier adapters.** A ship gate of kind `adapter` runs an outside
   checking tool from a data-only definition. A repository's adapter runs
   only with `--allow-commands`. RACT never installs the tool: when it is not
   on `PATH`, the gate is `not_run`. A definition records the tool's own
   licence as a label, and RACT does not check it.
+  The bundled definitions were tested only on output samples built by hand
+  from each tool's documented format, never against the real tools. The
+  claim here is one adapter plus the contract-test fixture.
 - **Ship report, approval and verify.** `ract ship report` writes a report with
   the commit, the gate results and a digest. `ract ship approve` records a
   person's approval at a terminal. `ract ship verify` checks the report against

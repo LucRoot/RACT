@@ -295,9 +295,10 @@ installs it and no `ract.yaml` key names an endpoint (EVENTS.md,
 `RunReporter` reads only the event log and derives its summary from
 it. The report is derived data; the log is the source of truth.
 
-Six CLI verbs operate on the log. A run id finds its trace in the
-state folder first, then `evals/runs/<run_id>/events.jsonl`; a path to
-an events file or a run folder is read as given:
+Nine CLI verbs operate on the log: `export`, above, and the eight below.
+A run id finds its trace in the state folder first, then
+`evals/runs/<run_id>/events.jsonl`; a path to an events file or a run
+folder is read as given:
 
 - `ract trace replay <run_id> [--until step:<step_id>]`: reconstruct
   workspace state from cached responses.

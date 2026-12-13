@@ -419,6 +419,14 @@ passed. With `--require-approval` it also checks that an approval of that
 digest exists, signed with the operator key, and verifies against the
 operator's public key.
 
+`ship verify` checks the report, not today's tree. It reads the commit that
+HEAD names and the report file; it does not look at the files in the working
+folder and it does not run any gate again. A change made after the checks
+ran, and not committed, still gives exit 0 when the report is otherwise
+good (test:
+`tests/test_v7_24_ship_report.py::test_verify_does_not_read_the_working_tree`).
+To check the tree you mean to ship, run `ract ship check` again.
+
 ```text
 $ ract ship verify --require-approval
 ship verify: report xxxxxxxxxxxx...
