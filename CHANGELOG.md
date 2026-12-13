@@ -32,9 +32,11 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   the switches `--no-color`, `--no-network` and `--plain` in any
   place, `ract` by path or with `.exe`, `python -m ract.cli` and
   the `py` launcher after any interpreter options, and the
-  runners `uv`, `uvx`, `pipx`, `pipenv` and `poetry` when they
-  start `ract`. A repository's allow rule cannot lift the
-  refusal.
+  runners `uv`, `uvx`, `pipx`, `pipenv` and `poetry` (also as
+  `python -m`) when they start `ract`, whatever options come
+  first, even an option value that is the word `ract`. Other
+  launchers are not recognised. A repository's allow rule
+  cannot lift the refusal.
 - The request context no longer sends git-ignored files or
   credentials files. In a git repository git lists the
   files (`git ls-files --cached --others

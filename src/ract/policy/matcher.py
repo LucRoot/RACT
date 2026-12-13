@@ -437,19 +437,45 @@ def ract_arguments(name: str, args: list[str], depth: int = 0) -> list[str] | No
 
     None when it does not. Covers ``ract`` itself, ``python -m ract.cli`` after
     any interpreter options (and the ``py`` launcher's version option), and a
-    runner (uv, uvx, pipx, pipenv, poetry, ``python -m uv``) whose target
-    is RACT, however deep the runner's own options and words go.
+    runner (uv, uvx, pipx, pipenv, poetry, or one of them as ``python -m``)
+    whose target is RACT, however deep the runner's own options and words go.
+    For a runner this is the first reading; :func:`ract_argument_readings`
+    gives every reading, which the governance check uses.
+    """
+    readings = ract_argument_readings(name, args, depth)
+    return readings[0] if readings else None
+
+
+def ract_argument_readings(
+    name: str, args: list[str], depth: int = 0
+) -> list[list[str]]:
+    """Every way program *name* with *args* could start RACT, as RACT's arguments.
+
+    A runner's option values are not told apart from its program here: in
+    ``uvx --from ract ract trust`` the word ``ract`` after ``--from`` is a
+    package name, and the program is the second ``ract``. Each word that
+    could be the program gives a reading, so a check that refuses when ANY
+    reading is refused cannot be steered by an option value.
     """
     if depth > 4:
-        return None
+        return []
     if name == "ract":
-        return args
+        return [args]
     if name in _RUNNERS:
+        found: list[list[str]] = []
         for index in range(len(args)):
-            inner = ract_arguments(_name(args[index]), args[index + 1 :], depth + 1)
-            if inner is not None:
-                return inner
-        return None
+            found.extend(
+                ract_argument_readings(_name(args[index]), args[index + 1 :], depth + 1)
+            )
+        return found
+    single = _python_ract_arguments(name, args, depth)
+    return [] if single is None else single
+
+
+def _python_ract_arguments(
+    name: str, args: list[str], depth: int
+) -> list[list[str]] | None:
+    """The readings when *name* is python or the py launcher; None otherwise."""
     if name not in {"python", "py"}:
         return None
     words = args
@@ -464,9 +490,10 @@ def ract_arguments(name: str, args: list[str], depth: int = 0) -> list[str] | No
                 return None
             module, rest = split[index + 1], split[index + 2 :]
             if module in _RACT_MODULES:
-                return rest
-            if module == "uv":
-                return ract_arguments("uv", rest, depth + 1)
+                return [rest]
+            if module in _RUNNERS:
+                # ``python -m uv run ract ...``, and pipx, poetry, pipenv the same.
+                return ract_argument_readings(module, rest, depth + 1)
             return None
         if word in {"-X", "-W", "-Q"}:
             index += 2
@@ -543,8 +570,9 @@ def classify(
         return Match(
             "refused", "find with -exec, -ok or -delete never matches", original
         )
-    ract_args = ract_arguments(name, args)
-    if ract_args is not None and _is_governance(ract_args):
+    # Every reading counts: an option value that names ract cannot stand in
+    # for the program and hide a governance verb behind it.
+    if any(_is_governance(reading) for reading in ract_argument_readings(name, args)):
         return Match(
             "refused", "RACT's own governance is not run from inside a run", original
         )

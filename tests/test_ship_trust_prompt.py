@@ -229,3 +229,30 @@ def test_argv_words_with_spaces_read_differently_from_separate_words(
     assert "echo a b" in split and '"a b"' not in split
     assert 'echo "it\'s"' in quoted
     assert joined != split
+
+
+def test_odd_spaces_and_backslashes_never_read_like_something_else(
+    tmp_path: Path,
+) -> None:
+    def shown(command: str) -> str:
+        _write(
+            tmp_path,
+            "gates:\n"
+            + _gate("g", "static", "command", "true", f"    command: {command}\n"),
+        )
+        return trust.listing([_ship(tmp_path)])
+
+    plain = shown('["echo", "a", "b"]')
+    nbsp = shown('["echo", "a\\u00a0b"]')
+    em = shown('["echo", "a\\u2003b"]')
+    double = shown('["echo", "a  b"]')
+    single = shown('["echo", "a b"]')
+    tab = shown('["echo", "a\\tb"]')
+    typed_tab = shown('["echo", "a\\\\tb"]')
+    trailing = shown('["echo", "a b\\\\"]')
+    # No two of these argvs read the same.
+    assert len({plain, nbsp, em, double, single, tab, typed_tab}) == 7
+    assert "a\\u00a0b" in nbsp and "a\\u2003b" in em
+    assert '"a  b"' in double  # two spaces stay two
+    assert "a\\u0009b" in tab and "a\\\\tb" in typed_tab
+    assert '"a b\\\\"' in trailing  # a trailing backslash never reads as \"

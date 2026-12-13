@@ -712,13 +712,54 @@ _SHIP_LINE = 34
 
 
 def _quoted(word: str) -> str:
-    """One argv word as shown: escaped, and in double quotes when it is empty or
-    holds a space or a quote (a quote inside as ``\\"``), so ``["echo", "a b"]``
-    and ``["echo", "a", "b"]`` read differently."""
-    text = visible(word)
+    """One argv word as shown, so that two different argvs never read the same.
+
+    A backslash the word holds is shown doubled, so every single backslash on
+    the screen starts an escape. Whitespace other than a plain space (a tab,
+    a no-break or an em space) is shown as ``\\uXXXX``, and control, format and
+    direction characters as the project's escapes. The word is in double
+    quotes when it is empty or holds a space or a quote, with a quote inside
+    shown as ``\\"``. So ``["echo", "a b"]``, ``["echo", "a", "b"]`` and
+    ``["echo", "a\\u00a0b"]`` all read differently.
+    """
+    raw = word.replace("\\", "\\\\")
+    raw = "".join(
+        f"\\u{ord(ch):04x}" if ch.isspace() and ch != " " else ch for ch in raw
+    )
+    text = visible(raw)
     if not text or " " in text or '"' in text or "'" in text:
         return '"' + text.replace('"', '\\"') + '"'
     return text
+
+
+def _wrapped_argv(label: str, argv: Any) -> list[str]:
+    """``label`` and the argv words, wrapped by whole words to the ship line.
+
+    Unlike :func:`_wrapped`, a quoted word keeps its spaces exactly (two
+    spaces stay two); a word longer than a line is broken at the line's end.
+    """
+    tokens = [label, *(_quoted(str(word)) for word in argv)]
+    lines: list[str] = []
+    line = ""
+    for token in tokens:
+        room = _SHIP_LINE if not lines else _SHIP_LINE - 2
+        while len(token) > room:
+            if line:
+                lines.append(line)
+                line = ""
+                room = _SHIP_LINE - 2
+            lines.append(token[:room])
+            token = token[room:]
+        if not line:
+            line = token
+        elif len(line) + 1 + len(token) <= room:
+            line += " " + token
+        else:
+            lines.append(line)
+            line = token
+    if line:
+        lines.append(line)
+    return [lines[0], *("  " + rest for rest in lines[1:])] if lines else []
 
 
 def _wrapped(text: str) -> list[str]:
@@ -800,7 +841,7 @@ def _ship_gate_lines(
                     ),
                 )
             raw.extend(str(word) for word in argv)
-            lines.extend(_wrapped(f"{label} {text}"))
+            lines.extend(_wrapped_argv(label, argv))
     return tuple(lines), "\n".join(raw), None
 
 
