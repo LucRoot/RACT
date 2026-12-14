@@ -1381,12 +1381,10 @@ def _refactor_command(args: list[str]) -> int:
 
     if not person_at_terminal():
         # No person to answer for it: protected files are left alone.
-        for rel in result.files_changed:
-            problem = output_problem(
-                project_dir / rel, [project_dir], "a refactor of"
-            )
-            if problem:
-                print(f"[ract] {problem}; nothing was written.", file=sys.stderr)
+        for name in result.files_changed:
+            blocked = output_problem(project_dir / name, [project_dir], "a refactor of")
+            if blocked:
+                print(f"[ract] {blocked}; nothing was written.", file=sys.stderr)
                 return 2
 
     renamer.apply(result)

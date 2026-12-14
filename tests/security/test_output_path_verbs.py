@@ -123,7 +123,9 @@ def test_rename_refuses_a_new_name_that_is_not_an_identifier(
     from ract.cli import main
 
     source = _source(repo)
-    code = main(["rename", "preview", "--old", "old_fn", "--new", new, "--file", "m.py"])
+    code = main(
+        ["rename", "preview", "--old", "old_fn", "--new", new, "--file", "m.py"]
+    )
     assert code == 2
     assert capsys.readouterr().err.startswith("[ract]")
     assert source.read_text(encoding="utf-8").startswith("def old_fn")
