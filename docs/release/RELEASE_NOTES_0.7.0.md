@@ -154,9 +154,9 @@ together with an enforcing sandbox.
 ## Platforms, licence and the release
 
 - Tests run on Windows ARM64. The full suite, all shards, was also run on
-  Linux (Ubuntu 24.04, arm64, Python 3.12). Its result is not recorded here
-  yet. The release tag check and the source digest wait for the release.
-  macOS is type-checked only.
+  Linux (Ubuntu 24.04, arm64, Python 3.12, as a user without admin rights):
+  12,527 passed and 2 failed. The two are the release tag check and the
+  source digest, which wait for the release. macOS is type-checked only.
 - RACT is licensed under the PolyForm Noncommercial License 1.0.0. Commercial
   use needs a separate agreement; see `COMMERCIAL.md`.
 - `ract ship` never deploys, publishes, pushes, tags or merges, and no step of
