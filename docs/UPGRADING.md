@@ -12,19 +12,32 @@ What you must change, from the 0.7.0 section of CHANGELOG.md:
   `ract consolidate apply` and the others the CHANGELOG lists. Run them
   yourself at a terminal. The per-run flags such as `--trust-project` and
   `--allow-commands` still work without a terminal.
-- `RACT_RUN_ID` is now set for every command RACT starts. With it set, the
-  terminal test says no. If you set it by hand, unset it.
-- Without a person at a terminal, an `--output` path (and `--out`,
-  `--otel`, `--output-dir` and similar flags) must stay inside the current
-  folder, and never names `.git`, `.ract`, a settings file or another
-  protected name. Give a path inside the project, or run the command at a
-  terminal.
+- `RACT_RUN_ID` is now set for every command a model proposes and for the
+  repository code RACT starts (ship gates, hooks, tool servers). With it
+  set, the terminal test says no. If you set it by hand, unset it.
+- The `--output` or `--out` of `report`, `openapi`, `plan export`,
+  `coverage badge`, `auction html-report`, `rot baseline`, `session export`,
+  `calibrate` and `repro-manifest`, and `trace to-test --out`, never write
+  into `.git` or `.ract`, over the settings, or to a protected name, for a
+  person at a terminal as well. Without a person at a terminal they also
+  stay inside the current folder. `ract ship report --out` writes only
+  inside the project folder or this repository's ship folder in the user
+  state folder. `--otel`, `--backup-dir` and `--catalog` are not confined by
+  the code; only the command check stops a model from using them.
+- Without a person at a terminal, `ract docs generate` checks every file it
+  would write against the project folder and refuses the whole run when a
+  module sits in a protected folder such as `.venv` or `.github`; run it at
+  a terminal. `ract refactor` and `ract rename` refuse a change to a
+  protected file without a person at a terminal, and need a new name that is
+  one plain identifier.
 - A hook or MCP server that declares no `permissions` no longer runs. Add a
   declaration to keep it.
 - Adding or changing `ract.ship.yaml` makes the repository untrusted until
   you run `ract trust` again.
-- Traces are new. A run from 0.6 has no trace, and a resumed run says there
-  is nothing to compare.
+- A resumed run now checks what it started on (RACT's version, the provider
+  and model, the platform). A checkpoint written by 0.6 still resumes, with
+  a notice that there is nothing to compare. A resume across another minor
+  version needs `--accept-version-change`.
 
 ## From 0.5.2
 

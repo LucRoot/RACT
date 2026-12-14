@@ -24,7 +24,8 @@ was run and passes.
   step's own check runs in a copy the tools cannot write.
 - Not covered: this is an approval, not a ban. A person can approve the edit.
   The write tools are the gate; a command the model runs is judged by the
-  command rules instead, not by the test-file list.
+  command rules instead, not by the test-file list. A step with no declared
+  target is not judged by the diff-scope rule.
 - Code: `src/ract/tools/write.py:path_tier` and `is_test_path`.
 - Test: `tests/test_v7_r13_protected_files.py::`
   `test_editing_a_test_file_during_a_fix_step_needs_approval`.
@@ -36,10 +37,13 @@ was run and passes.
   backed only by a passing receipt of RACT's own run, made after the last
   change. Without one the claim is marked not verified, and a failed re-run
   keeps the turn from "done". At the end of a step that used the tools, RACT
-  runs the grant's test rule itself in a copy of the result.
+  runs the grant's test rule itself in a copy of the result, but only when
+  tier 3 is on and the grant holds, and it is asked like any tier 3 command:
+  the person approves it unless an allow rule covers it.
 - Not covered: RACT does not force the model to run tests. It checks what the
-  model claims. With no test rule in the grant, nothing is run, and the claim
-  stays unverified.
+  model claims. The check is not run with tier 3 off, when the person
+  declines, when there is nobody to ask, when no copy can be made, or when
+  the grant has no test rule. The claim then stays unverified.
 - Code: `src/ract/claim_check.py:evaluate` and `check_step`.
 - Test: `tests/test_v7_r11_evidence_receipts.py::`
   `test_a_claim_of_passing_tests_without_a_receipt_is_marked_unverified`.
@@ -50,7 +54,7 @@ was run and passes.
 - RACT does: the loop detector stops the step and asks the person when one
   call returns the same result three times, when two calls alternate with
   unchanged results, when many calls return the same output, or when one file
-  is edited more than eight times. A denial breaker stops the run after three
+  is edited more than eight times. A denial breaker stops the step after three
   denials in a row (or three of the same action), or twenty in a run.
 - Not covered: an ordinary failure that is not a repeat is not counted. A
   test that fails a new way each time does not trip the detector. The breaker
@@ -73,6 +77,11 @@ was run and passes.
   name a place must be a plain path inside the workspace. The verbs that
   record consent or trust (`ract trust`, `ract promote` and others) refuse
   unless a person is at a terminal, so a model's command cannot answer them.
+  A command that a signed allow rule covers runs without a question. A push
+  is stricter: the git push tool is tier 3 and needs tier 3 on, a signed
+  allow rule for `git push`, no transport or credential program in the
+  repository's git configuration, and a signed approval for each push, bound
+  to the resolved address, branch and commit.
 - Not covered: the guard reads command words only. A script the model writes
   and then runs does what its code says. Without an enforcing sandbox (Windows
   has none) a command a model proposes shares the person's console. The
@@ -93,9 +102,12 @@ was run and passes.
 - RACT does: every request to a provider is scanned just before it leaves,
   and secret-shaped values are replaced with `[redacted]`. The notice names
   the pattern and the count, never the value. A provider key RACT has resolved
-  is also masked by its exact value. Every request that leaves the machine is
-  recorded in the egress ledger: purpose, host, port, status, time, bytes and
-  tokens, never the content.
+  is also masked by its exact value. Every HTTP request that RACT itself makes
+  is recorded in the egress ledger: purpose, host, port, status, time, bytes
+  and tokens, never the content.
+- Not in the ledger: a command a model runs (for example `curl`) and the git
+  push tool do not pass through it, because the ledger wraps RACT's own HTTP
+  clients only.
 - Not covered: the scan matches known secret shapes. A secret with no
   telltale shape, and no registered value, can pass. A file the model is
   told to rewrite that holds a secret is refused before the request, because
@@ -119,9 +131,10 @@ was run and passes.
   step: it reads the project and writes only the plan, as a file in `plans/`.
   A person who wants fewer questions chooses a flag such as `--accept-edits`
   or a signed grant; the model cannot.
-- Not covered: RACT has no unattended-run profile yet (see below). The
-  wall-clock limit is checked before each request and tool call; this page
-  does not claim how it counts time spent waiting on a question.
+- Not covered: RACT has no unattended-run profile yet (see below). A step
+  has its own deadline of 1800 seconds (`agent.max_wall_seconds`), and it
+  counts the time a question waits for an answer. A step whose question sat
+  longer than that stops after the answer.
 - Code: `src/ract/plan_gate.py:headless_refusal`,
   `src/ract/approval_callback.py:_read` and
   `src/ract/plan_mode.py:allowed`.
@@ -152,8 +165,11 @@ was run and passes.
 - Not covered: the trace is not a notes file the model reads back, and it
   holds no model-written reasoning.
 - Code: `src/ract/trace/writer.py:JsonlEventWriter`.
-- Test: `tests/test_trace_docs_claims.py::`
-  `test_a_run_writes_its_trace_in_the_state_folder_and_none_in_the_project`.
+- Tests: `tests/test_trace_docs_claims.py::`
+  `test_a_run_writes_its_trace_in_the_state_folder_and_none_in_the_project`
+  shows where the file is written, and `tests/trace/test_hash_chain.py::`
+  `test_tampered_middle_event_detected_on_load` shows that a changed event
+  breaks the chain.
 
 ## What RACT does not do yet
 

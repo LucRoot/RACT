@@ -14,7 +14,8 @@ publishes. The owner does that, after the last item below.
 - Change the version text a reader of the release sees: in `README.md` the
   version badge (line 7), the section "What 0.6.0 is" (lines 11 to 28,
   rewritten for the release, not only its heading), and the CHANGELOG,
-  release-notes, migration and instruction-file links (lines 30 to 35); in `SECURITY.md` the
+  release-notes, migration and instruction-file links (lines 30 to 35); in
+  `SECURITY.md` the
   sentence at line 35 that says the audit records do not cover "the later
   part of 0.6.0 and everything listed under 0.7.0"; in `docs/SECURITY.md`
   the sentence at line 22 that says the same; and in `docs/SHIP.md` the
