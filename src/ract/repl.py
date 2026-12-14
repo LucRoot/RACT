@@ -521,6 +521,11 @@ class ReplSession:
                     "the rest of the pasted lines was dropped; none of it ran",
                     markup=False,
                 )
+            # A key that arrived after the check above must not answer the
+            # question either: drop again right before the prompt.
+            from ract.hook_system import _drop_typed_ahead
+
+            _drop_typed_ahead()
             try:
                 answer = self._read_line(
                     "This line looks pasted, or is more than a plain command. "

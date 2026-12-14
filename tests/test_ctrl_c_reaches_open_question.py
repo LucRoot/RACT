@@ -190,3 +190,19 @@ def test_read_passphrase_drops_typed_ahead_only_when_allowed(
         with pytest.raises(operator_key.PassphraseNeedsTerminal):
             operator_key.read_passphrase()
         assert order == []
+
+
+def test_setup_questions_drop_typed_ahead_before_reading(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ract.setup import wizard
+
+    order: list[str] = []
+    monkeypatch.setattr(hook_system, "_drop_typed_ahead", lambda: order.append("drop"))
+    monkeypatch.setattr(
+        wizard, "read_line", lambda prompt="": order.append("read") or "n"
+    )
+    # The default reader every setup question uses, the guided grant's
+    # "write this policy and sign it?" included.
+    assert wizard.Io().ask("Let RACT run your tests? [Y/n] ") == "n"
+    assert order == ["drop", "read"]
