@@ -238,6 +238,11 @@ def test_ract_auction_reports_zero_dead_modules():
     allowlist.add("config_validation.py")
     # ADR-0049 WP3 (V7-13): ModelReply has no caller until the adapters return it (the V7-13 tests show it).
     allowlist.add("model_reply.py")
+    # Constant-only modules: the command matcher imports PERSON_ONLY_FLAGS and
+    # the write tool, the jail and the output check import the protected
+    # lists, but the symbol graph counts uses of functions and classes only.
+    allowlist.add("person_flags.py")
+    allowlist.add("protected_paths.py")
     items = DeadCodeAuction(
         project_root,
         config={"min_age_days": 0, "allowlist": allowlist},

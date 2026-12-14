@@ -598,6 +598,9 @@ def test_the_resume_and_hook_questions_are_never_answered_by_the_first_press(
     monkeypatch.setattr(console_interrupt, "read_line", read_line)
     monkeypatch.setattr(_sys.stdin, "isatty", lambda: True, raising=False)
     monkeypatch.setattr(_sys.stdout, "isatty", lambda: True, raising=False)
+    # Under capture the streams are files, not a console; a person's are.
+    monkeypatch.setattr("ract.terminal_gate.stream_is_console", lambda s: True)
+    monkeypatch.delenv("RACT_RUN_ID", raising=False)
     monkeypatch.setattr(hook_system, "_drop_typed_ahead", lambda: None)
     turn_context.bind(signal)
     try:

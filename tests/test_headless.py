@@ -374,7 +374,10 @@ def test_the_same_hook_runs_on_the_interactive_run_path(
             stdin=subprocess.DEVNULL,
         )
 
-    assert run("trust").returncode == 0
+    # Trusting is a person's act at a terminal; the run itself is not.
+    from tests.person_terminal import run_as_person
+
+    assert run_as_person(ws, env, "trust").returncode == 0
     result = run("--config", "ract.yaml", "--yolo", "fix add")
 
     assert result.returncode == 0, result.stdout + result.stderr

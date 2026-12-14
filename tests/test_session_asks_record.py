@@ -415,6 +415,9 @@ def test_a_thread_with_no_binding_while_a_run_is_open_is_not_asked(
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True, raising=False)
     monkeypatch.setattr(sys.stdout, "isatty", lambda: True, raising=False)
     monkeypatch.setattr(sys.stderr, "isatty", lambda: True, raising=False)
+    # Under capture the streams are files, not a console; a person's are.
+    monkeypatch.setattr("ract.terminal_gate.stream_is_console", lambda s: True)
+    monkeypatch.delenv("RACT_RUN_ID", raising=False)
     opened = threading.Event()
     done = threading.Event()
 

@@ -484,6 +484,9 @@ def test_the_paste_flag_is_cleared_by_a_policy_hook_flush(
     monkeypatch.setattr(hook_system, "_drop_typed_ahead", drop_and_note)
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True, raising=False)
     monkeypatch.setattr(sys.stdout, "isatty", lambda: True, raising=False)
+    # Under capture the streams are files, not a console; a person's are.
+    monkeypatch.setattr("ract.terminal_gate.stream_is_console", lambda s: True)
+    monkeypatch.delenv("RACT_RUN_ID", raising=False)
     replies = iter(["y"])
     monkeypatch.setattr(console_interrupt, "read_line", lambda prompt="": next(replies))
     assert hook_system.ask_operator("Allow? [y/N]: ", kind="policy_ask") is True
