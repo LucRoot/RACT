@@ -16,6 +16,7 @@ from typing import Any
 import pytest
 
 from ract import trust
+from tests.person_terminal import run_as_person
 from tests.test_session_turn import _repo
 
 
@@ -80,7 +81,7 @@ def test_an_untrusted_hook_is_skipped_and_runs_after_trust(
     assert "this repository is not trusted" in first.stderr
     assert "hook pre_audit:" in first.stderr  # the exact command is shown
 
-    trusted = _ract(ws, state, "trust")
+    trusted = run_as_person(ws, state, "trust")
     assert trusted.returncode == 0
     assert "hook pre_audit:" in trusted.stdout
 
@@ -198,7 +199,7 @@ def test_headless_honors_trust_but_bare_never_loads(
     ws = _repo(tmp_path, server.base_url)
     marker = tmp_path / "hook.ran"
     _plant_hook(ws, marker)
-    assert _ract(ws, state, "trust").returncode == 0
+    assert run_as_person(ws, state, "trust").returncode == 0
 
     bare = _ract(ws, state, "-p", "--accept-edits", "fix add", "--bare")
     assert bare.returncode == 0, bare.stderr
@@ -225,7 +226,7 @@ def test_list_and_remove(tmp_path: Path, state: dict[str, str]) -> None:
     ws.mkdir()
     (ws / "ract.yaml").write_text("project:\n  name: x\n", encoding="utf-8")
     _plant_hook(ws, tmp_path / "m")
-    assert _ract(ws, state, "trust").returncode == 0
+    assert run_as_person(ws, state, "trust").returncode == 0
     listed = _ract(ws, state, "trust", "--list")
     assert trust.repository_key(ws) in listed.stdout
     removed = _ract(ws, state, "trust", "--remove")
@@ -368,7 +369,7 @@ def test_trust_on_a_repository_without_items_covers_loop(
     ws = tmp_path / "ws"
     ws.mkdir()
     (ws / "ract.yaml").write_text("project:\n  name: x\n", encoding="utf-8")
-    result = _ract(ws, state, "trust")
+    result = run_as_person(ws, state, "trust")
     assert result.returncode == 0
     assert trust.has_trust_record(ws)
 

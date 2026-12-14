@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 
+import os
 import subprocess
 import sys
+
+from tests.person_terminal import run_as_person
 
 
 def test_cli_skills_install_dry_run_does_not_write(tmp_path):
@@ -30,19 +33,8 @@ def test_cli_skills_install_dry_run_does_not_write(tmp_path):
 
 
 def test_cli_skills_install_without_dry_run_writes_file(tmp_path):
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "ract.cli",
-            "skills",
-            "install",
-            "library-refactor",
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-        cwd=str(tmp_path),
+    result = run_as_person(
+        tmp_path, dict(os.environ), "skills", "install", "library-refactor"
     )
     assert result.returncode == 0, result.stderr
     # B-10skills: the install must land where the harness reads,

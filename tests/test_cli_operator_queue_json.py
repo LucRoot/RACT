@@ -8,6 +8,8 @@ import os
 import subprocess
 import sys
 
+from tests.person_terminal import run_as_person
+
 
 def test_cli_operator_queue_list_json_reports_pending_request(tmp_path):
     queue_path = tmp_path / "queue.jsonl"
@@ -72,23 +74,16 @@ def test_cli_operator_queue_answer_json_reports_recorded_answer(tmp_path):
     assert raise_result.returncode == 0, raise_result.stderr
     request_id = raise_result.stdout.split(":")[-1].strip()
 
-    answer_result = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "ract.cli",
-            "operator-queue",
-            "answer",
-            "--id",
-            request_id,
-            "--response",
-            "Yes, after the tests pass.",
-            "--json",
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-        env=env,
+    answer_result = run_as_person(
+        tmp_path,
+        env,
+        "operator-queue",
+        "answer",
+        "--id",
+        request_id,
+        "--response",
+        "Yes, after the tests pass.",
+        "--json",
     )
     assert answer_result.returncode == 0, answer_result.stderr
     data = json.loads(answer_result.stdout)

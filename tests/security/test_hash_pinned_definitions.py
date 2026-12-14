@@ -23,6 +23,7 @@ from ract import mcp_tool_pins, trust, turn_context
 from ract.mcp_adapter import McpToolRegistry
 from ract.mcp_tool_pins import ToolPins
 from ract.trace import sink
+from tests.person_terminal import run_as_person
 
 
 @pytest.fixture
@@ -497,7 +498,7 @@ def test_nothing_in_a_cloned_repo_runs_before_trust(
     assert "LEGACY-SKILL-MARKER fix add" not in bodies
     assert not (ws / ".ract" / "skills" / "helper.json").exists()
     # After trust, the same repository's items do run.
-    assert _ract(ws, state, "trust").returncode == 0
+    assert run_as_person(ws, state, "trust").returncode == 0
     _ract(ws, state, "mcp", "list")
     assert "mcp" in [p.name for p in ran.iterdir()]
 

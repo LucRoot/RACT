@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -9,6 +10,7 @@ import pytest
 
 from ract.consolidate import ConsolidationScanner, MergeProposal
 from ract.handshake_registry import HandshakeRegistry
+from tests.person_terminal import run_as_person
 
 
 def _write_module(path: Path, content: str) -> None:
@@ -304,21 +306,15 @@ def test_cli_consolidate_apply_and_rollback(tmp_path: Path) -> None:
         "acceptance text",
     )
 
-    apply_result = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "ract.cli",
-            "consolidate",
-            "apply",
-            "--project-dir",
-            str(tmp_path),
-            "--id",
-            "consolidate-0000",
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
+    apply_result = run_as_person(
+        tmp_path,
+        dict(os.environ),
+        "consolidate",
+        "apply",
+        "--project-dir",
+        str(tmp_path),
+        "--id",
+        "consolidate-0000",
     )
     assert apply_result.returncode == 0, apply_result.stderr
     assert "Applied consolidate-0000" in apply_result.stdout
@@ -373,21 +369,15 @@ def test_cli_consolidate_scan_apply_rollback_round_trip(tmp_path: Path) -> None:
     assert scan_result.returncode == 0, scan_result.stderr
     assert "Enqueued 1 proposal" in scan_result.stdout
 
-    apply_result = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "ract.cli",
-            "consolidate",
-            "apply",
-            "--project-dir",
-            str(tmp_path),
-            "--id",
-            "consolidate-0000",
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
+    apply_result = run_as_person(
+        tmp_path,
+        dict(os.environ),
+        "consolidate",
+        "apply",
+        "--project-dir",
+        str(tmp_path),
+        "--id",
+        "consolidate-0000",
     )
     assert apply_result.returncode == 0, apply_result.stderr
     assert "Applied consolidate-0000" in apply_result.stdout
