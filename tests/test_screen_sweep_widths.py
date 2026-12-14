@@ -77,7 +77,8 @@ def test_the_anchor_screens_fit(
 ) -> None:
     _trace(tmp_path, monkeypatch)
     monkeypatch.setenv("COLUMNS", str(width))
-    anchor = tmp_path / "anchor.json"
+    # Without a person at a terminal the anchor stays in the current folder.
+    anchor = Path.cwd() / "anchor.json"
     assert _trace_command(["anchor", RUN, str(anchor)]) == 0
     written = capsys.readouterr()
     assert "unsigned" in written.out and "same disk" in " ".join(written.out.split())
