@@ -254,6 +254,64 @@ def test_off_the_main_thread_a_terminal_read_polls(
     assert box == {"line": "n"}
 
 
+def test_an_eof_from_readline_never_comes_back_as_an_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    term = _FakeTerminal(monkeypatch)
+    term.lines.append("")  # readline() at end of input returns ''
+    box, thread = _read_in_thread("q? ")
+    thread.join(5)
+    assert box == {"eof": True}
+
+
+def test_a_closed_stdin_ends_the_question_as_eof(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import select
+
+    _FakeTerminal(monkeypatch)
+
+    def closed(r: list, w: list, x: list, timeout: float):  # noqa: ANN202
+        raise ValueError("I/O operation on closed file")
+
+    monkeypatch.setattr(select, "select", closed)
+    box, thread = _read_in_thread("q? ")
+    thread.join(5)
+    assert box == {"eof": True}
+
+
+def test_a_hard_stop_ends_an_open_read_and_read_answer_does_not_ask_again(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import threading
+
+    from ract import turn_context
+
+    term = _FakeTerminal(monkeypatch)
+    signal = turn_context.CancelSignal()
+    signal.request_stop()
+    box: dict[str, object] = {}
+
+    def run() -> None:
+        turn_context.bind(signal)
+        try:
+            box["answer"] = console_interrupt.read_answer("q? ")
+        except EOFError:
+            box["eof"] = True
+
+    thread = threading.Thread(target=run)
+    try:
+        thread.start()
+        _wait_open()
+        signal.set()  # the turn's hard stop; no cancel_open_read needed
+        thread.join(5)
+        assert not thread.is_alive()
+        assert box == {"eof": True}
+        assert "still needs your answer" not in capsys.readouterr().out
+    finally:
+        term.close()
+
+
 def test_cancel_with_no_open_read_does_nothing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

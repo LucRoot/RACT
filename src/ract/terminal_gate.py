@@ -112,7 +112,10 @@ def read_consent_line(prompt: str = "", out: Any = None) -> str:
     if not console_read_allowed(out):
         raise EOFError("no person at a terminal")
     from ract.console_interrupt import read_line
+    from ract.hook_system import _drop_typed_ahead
 
+    # Keys typed before the question was shown never answer it.
+    _drop_typed_ahead()
     return read_line(prompt)
 
 
