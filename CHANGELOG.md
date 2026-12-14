@@ -100,7 +100,9 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   protected name or a colon.
 - `ract docs generate` checks every file it would write against the
   project folder when no person is at a terminal, and one refusal stops
-  it before anything is written.
+  it before anything is written. A project whose modules include one
+  inside a protected folder (such as `.venv` or `.github`) is refused
+  whole there; run it yourself at a terminal.
 - `ract refactor` and `ract rename` need a new name that is one plain
   identifier (not a keyword, unchanged by compatibility
   normalisation), and without a person at a terminal a refactor that

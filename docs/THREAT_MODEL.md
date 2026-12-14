@@ -647,6 +647,8 @@ manifest still cannot lift its own ban. See ADR-0048 D1 to D3.
     one, every file it would write, in `docs/api` or in
     `--output-dir`, goes through the same check against the project
     folder, and one refusal stops the command before anything is written.
+    So a project with a documented module inside a protected folder
+    (`.venv`, `.github`) is refused whole without a person.
 
 ### Trust labels
 
