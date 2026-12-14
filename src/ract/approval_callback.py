@@ -551,7 +551,7 @@ def _edit_step(steps: list, n: int, plan_gate):
     With no project root at the console, a path the new text names must already be in the plan:
     any other path is refused.
     """
-    # The question gate silences the heartbeat while the operator answers (BUILDER's package 2 handoff).
+    # The question gate silences the heartbeat while the operator answers.
     question_gate.open_question()
     try:
         text = _read(f"new text for step {n}: ")

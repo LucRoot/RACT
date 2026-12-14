@@ -3,7 +3,7 @@
 Pure: no import from the event layer, no input read, no event emitted. The screen
 shows the plan as checklist lines with one question under them; the answer parser
 reads one short line (`a`, `s <n>`, `e <n>`, `c`, with plain-words aliases); the
-edited plan is plain data. The BUILDER wires the prompt and the events (ADR-0049 D12).
+edited plan is plain data. The prompt and the events are wired elsewhere (ADR-0049).
 
 Shape assumed beside this module (see the note in docs/ux/plan_approval_shape.md):
   plan.approval_requested  {plan_hash, steps}

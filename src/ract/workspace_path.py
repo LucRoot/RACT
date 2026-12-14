@@ -201,7 +201,7 @@ class WorkspacePathRefused(ValueError):
 
 
 # MAX_PATH counts the terminating NUL, so 259 characters is the longest
-# path Windows opens without long-path support (BUILDER review of H1).
+# path Windows opens without long-path support.
 _WINDOWS_MAX_PATH = 260
 
 

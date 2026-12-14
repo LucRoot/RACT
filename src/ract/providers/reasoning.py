@@ -6,8 +6,8 @@ reasoning field. With a value set, a provider that has a documented setting
 for it gets that field on each request; any other provider gets its request
 unchanged and one line that says the setting is ignored.
 
-The config key ``reasoning_effort`` waits for the BUILDER's approval (B-057
-ESCALATE), so only the session setting exists here.
+The config key ``reasoning_effort`` is not read from the configuration
+yet, so only the session setting exists here.
 
 Mapping status: the OpenAI-style ``reasoning_effort`` field is sent only to
 the OpenAI endpoint. The repository docs do not describe that field, so the

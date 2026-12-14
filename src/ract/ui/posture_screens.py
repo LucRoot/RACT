@@ -4,7 +4,7 @@ enforced, best effort and none, at 80, 60 and 40 columns.
 
 Pure: plain data in, text out. Nothing here probes the machine, runs a command or reads a file.
 The honest wording is fixed here: a backend that does not enforce says "not enforced on this
-machine"; "none" says that no sandbox applies at all. The BUILDER wires these with B-025.
+machine"; "none" says that no sandbox applies at all.
 Control characters in backend names and paths are shown escaped.
 """
 

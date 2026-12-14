@@ -1,9 +1,9 @@
 """The report of `ract doctor --tier3` as text (B-147, the screen half).
 
-Pure: a dataclass in, lines out. The BUILDER's doctor collects the facts (the grant, the key, the
+Pure: a dataclass in, lines out. The doctor collects the facts (the grant, the key, the
 window, the sandbox) and passes them here; this module says them in words, one line each, and ends
 with the next command for each problem. Every name and path from the project or the grant is escaped.
-The text fits 80, 60 and 40 columns. ``--json`` carries the same fields (the BUILDER's, not here).
+The text fits 80, 60 and 40 columns. ``--json`` carries the same fields (built by the doctor, not here).
 """
 
 from __future__ import annotations

@@ -27,7 +27,7 @@ from ract.review.findings import Finding, ReviewRequest, describe, validate
 from ract.review.reviewer import review_step
 
 MODES = ("off", "advisory", "retry")
-MIN_TOKENS_TO_START = 20_000  # the MANAGER's default (D-093), reversible
+MIN_TOKENS_TO_START = 20_000  # the default
 # ADR-0049 D5: at most two retries per step; a review retry counts (B-061d).
 MAX_STEP_RETRIES = 2
 SAME_MODEL = "reviewed by the same model"

@@ -1,7 +1,7 @@
 """The guided grant flow and the /permissions view as text (B-111, ADR-0048 D13 and D3).
 
 Pure: plain data in, text out. No key is created, no passphrase is read, no policy is written or
-signed here: the BUILDER's guided flow does those and passes the results in. Each step of
+signed here: the guided flow does those and passes the results in. Each step of
 ``ract policy init --guided`` is one screen. Every name, argv and path that comes from a repository
 or a model is escaped before it is shown (control and bidirectional characters as ``\\xNN`` or
 ``\\uNNNN``). Text folds by terminal columns (``ract.cell_wrap``), so 80, 60 and 40 columns are one

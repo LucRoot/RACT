@@ -30,6 +30,7 @@ USER_DOCS = (
     "docs/cli_json_cheat_sheet.md",
     "docs/TRACE.md",
     "docs/SHIP.md",
+    "docs/INSTRUCTION_FILES.md",
     "docs/ux/v07/J12_TRACE_INSPECT_AND_COMPARE.md",
 )
 

@@ -2,7 +2,7 @@
 restore listings, the preparing line and the not-a-git-repository offer (B-110, ADR-0047 D6).
 
 Pure: plain data in, text out. No event is emitted, no file is read, no worktree is made.
-The BUILDER wires these screens into the step loop (slice (a)). Every path, name and
+The step loop calls these screens. Every path, name and
 argv that comes from a repository or a model goes through ``safe_text`` before it is
 shown. Text is folded by terminal columns (``ract.cell_wrap``), so 80, 60 and 40 columns
 are one code path. Rich output adds bold markup on the hunk headers and the offer's
@@ -195,7 +195,7 @@ def preparing_line(seconds: float, width: int) -> str:
 
 
 def ready_line(seconds: float, width: int) -> str:
-    """The line printed once the worktree is ready, with the measured seconds (B-110, the BUILDER's note)."""
+    """The line printed once the worktree is ready, with the measured seconds."""
     return _fold(f"workspace ready ({seconds:.1f} s)", width, indent="  ")[0]
 
 

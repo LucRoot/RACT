@@ -27,7 +27,7 @@ def _artifact_name(raw: object) -> str:
     A trailing space is kept on purpose: it is a name Windows drops, and the path check
     refuses it with a sentence rather than writing a different file. Leading spaces are
     removed as the old strip did (a kept one wrote into a new folder whose name starts
-    with a space), and a name of only spaces is no file, as before (BUILDER review).
+    with a space), and a name of only spaces is no file, as before.
     """
     if raw is None:
         return ""

@@ -1,7 +1,7 @@
 """The queue of lines typed during a turn, as data and text (B-033a and B-033b, PREPARED).
 
 Pure: no import from the input handling and no event kinds. Nothing here reads a key
-or emits an event; the BUILDER wires it when B-033s lands. Each function takes data and
+or emits an event; the caller wires it. Each function takes data and
 returns data or text. Text is folded by terminal columns (`ract.cell_wrap`), so 80, 60
 and 40 columns are the same code path.
 

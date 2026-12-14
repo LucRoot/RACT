@@ -12,21 +12,23 @@ publishes. The owner does that, after the last item below.
   `test_ract_version_cli_reports_aligned_identity`) hold the number they
   expect; change them with these.
 - Change the version text a reader of the release sees: in `README.md` the
-  version badge (line 7), the section "What 0.6.0 is" (lines 11 to 25,
-  rewritten for the release, not only its heading), and the CHANGELOG and
-  release-notes links (lines 27 to 29); in `SECURITY.md` the sentence at
-  line 35 that names 0.6.0 and "Unreleased"; in `docs/SECURITY.md` the
-  sentence at line 22 that names 0.6.0 and "Unreleased"; and in
-  `docs/SHIP.md` the sample `RACT version:` line (line 307).
+  version badge (line 7), the section "What 0.6.0 is" (lines 11 to 28,
+  rewritten for the release, not only its heading), and the CHANGELOG,
+  release-notes, migration and instruction-file links (lines 30 to 35); in
+  `SECURITY.md` the
+  sentence at line 35 that says the audit records do not cover "the later
+  part of 0.6.0 and everything listed under 0.7.0"; in `docs/SECURITY.md`
+  the sentence at line 22 that says the same; and in `docs/SHIP.md` the
+  sample `RACT version:` line (line 341).
   `tests/test_readme_version.py` checks the README number.
 - These keep the old number on purpose: the 0.6.0 section of `CHANGELOG.md`,
   `docs/release/RELEASE_NOTES_0.6.0.md` and other history, and the dates in
   `LICENSE`. The stamp line `RACT v0.6.0 - Interactive Session` in comment
-  footers, in `README.md` line 347 and in the `.ract-version` files is
+  footers, in `README.md` line 353 and in the `.ract-version` files is
   not read by any code or test; change it only if you want it to name the new
   release.
-- In `CHANGELOG.md`, turn the `[Unreleased]` section into a section with the
-  release number and the date.
+- In `CHANGELOG.md`, the section for the release already has its number and
+  date; check both, and keep an empty `[Unreleased]` section above it.
 
 ## Release gate
 

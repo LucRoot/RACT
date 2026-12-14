@@ -2,8 +2,8 @@
 secret-scan result, the branch and worktree prompts, and the tier-3 push prompt that names the
 handshake.
 
-Pure: plain data in, text out. Nothing here stages, commits, scans or pushes. The BUILDER wires
-these with B-115. A commit message is the model's text and is labeled as such; every path,
+Pure: plain data in, text out. Nothing here stages, commits, scans or pushes. The approval prompt
+calls these. A commit message is the model's text and is labeled as such; every path,
 branch name and message is escaped so a control character is visible, never printed raw.
 """
 
