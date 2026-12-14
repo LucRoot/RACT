@@ -450,9 +450,12 @@ def test_a_hooks_time_is_not_spent_waiting_for_the_snapshot(tmp_path: Path) -> N
         f"pathlib.Path({str(done)!r}).write_text('x')"
     )
     hooks.register("pre", "slowish", [sys.executable, "-c", code])
-    pending = _pending_for(1.5)
+    # The snapshot still runs longer than the hook's whole budget, so a budget
+    # spent waiting for it would leave the hook no time at all. The budget is
+    # wide enough for a loaded machine to start Python and run the hook.
+    pending = _pending_for(8.0)
     try:
-        [result] = hooks.run_hooks("pre", {}, budget=1.0)
+        [result] = hooks.run_hooks("pre", {}, budget=6.0)
     finally:
         tree_snapshot.finish_turn_snapshot(pending)
     assert result["returncode"] == 0, result
