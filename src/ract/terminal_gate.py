@@ -40,20 +40,36 @@ def stream_is_console(stream: Any) -> bool:
     if os.name != "nt":
         return True
     import ctypes
+    import io
     import msvcrt
     from ctypes import wintypes
 
     try:
-        handle = msvcrt.get_osfhandle(stream.fileno())  # type: ignore[attr-defined]
-    except (OSError, ValueError, AttributeError):
-        return True
+        descriptor = stream.fileno()
+    except (AttributeError, io.UnsupportedOperation):
+        return True  # a stand-in stream with no file number: taken at its word
+    except (OSError, ValueError):
+        return False
+    try:
+        handle = msvcrt.get_osfhandle(descriptor)  # type: ignore[attr-defined]
+    except (OSError, ValueError):
+        return False
     mode = wintypes.DWORD()
     get_mode = ctypes.windll.kernel32.GetConsoleMode  # type: ignore[attr-defined]
     return bool(get_mode(wintypes.HANDLE(handle), ctypes.byref(mode)))
 
 
 def person_at_terminal() -> bool:
-    """True when stdin and stdout are both a terminal and no session drives this turn."""
+    """True when stdin and stdout are both a terminal and no session drives this turn.
+
+    False whenever ``RACT_RUN_ID`` is in the environment: every command a model
+    proposes, and everything that command starts, carries it (see
+    ``ract.tools.command.command_env``), and such a process may share the
+    person's console without being the person. The harness's own process and a
+    person's shell never carry it, so the person's ``!`` escape is unchanged.
+    """
+    if "RACT_RUN_ID" in os.environ:
+        return False
     return (
         stream_is_console(sys.stdin)
         and stream_is_console(sys.stdout)

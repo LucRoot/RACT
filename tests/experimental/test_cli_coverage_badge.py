@@ -45,6 +45,7 @@ def test_cli_coverage_badge_writes_shields_json(tmp_path):
         capture_output=True,
         text=True,
         check=False,
+        cwd=str(tmp_path),  # not the project: its own ract folder would shadow ours
     )
     assert result.returncode == 0, result.stderr
     assert badge.is_file()

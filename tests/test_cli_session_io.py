@@ -39,6 +39,7 @@ def test_cli_session_export_import_roundtrip(tmp_path):
         capture_output=True,
         text=True,
         check=False,
+        cwd=str(tmp_path),
     )
     assert export_result.returncode == 0, export_result.stderr
     exported = json.loads(export_path.read_text(encoding="utf-8"))

@@ -32,7 +32,31 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   and `ract intent recompile`. The verbs that already ask a
   person (`ract handshakes approve`, the `ract policy` commands that
   sign, `ract mcp import`, `ract ship approve`) keep their own test.
-  On Windows the null device counts as no terminal.
+  On Windows the null device counts as no terminal. `ract release
+  create` joins the guarded verbs, and `ract consolidate apply
+  --dry-run` needs no terminal because it changes nothing. Every
+  command a model proposes now carries `RACT_RUN_ID`, and the
+  terminal test answers no whenever that variable is set, so a
+  command that shares the person's console is refused too. The
+  test stops commands a model proposes, and code a model writes,
+  only as far as it keeps the run's environment: code under a
+  granted runner can still open the console or write the trust
+  store directly until an enforcing sandbox exists (Windows has
+  none), the same boundary as before. The per-run consent flags
+  (`--trust-project`, `--allow-commands`, `--accept-edits`,
+  `--yolo`, `--accept-unverified`) are honoured without a terminal
+  by design, for CI, and are stopped only by the command
+  classifier. Without a terminal, `ract setup` with an answers file
+  refuses a local address that is not a loopback address.
+- `--output` joins the flags only a person may choose, and the
+  `--output` of `report`, `openapi`, `plan export`, `coverage badge`,
+  `auction html-report`, `rot baseline`, `session export`,
+  `calibrate` and `repro-manifest` is confined the way `ship report
+  --out` is (the current folder, not `.git` or `.ract`, not over the
+  settings, not a hard link). `ship report --out` now allows only
+  this repository's ship folder in the state folder, writes by a
+  temporary file and a rename, and checks the target again before
+  writing.
 - `ract ship report --out PATH` writes its copy only inside the
   project folder or the user state folder, and never into `.git`,
   `.ract`, or over `ract.yaml`, `ract.ship.yaml` or `policy.yaml`;
@@ -53,7 +77,8 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   Both give a hint that names the fix.
 - A single word that holds a space or a quote (`go test -exec "ract
   trust"`, `wsl "ract trust"`) is not split by the matcher. Such a
-  command is stopped by the terminal test above, not by the matcher.
+  command is stopped by the terminal test above, not by the matcher,
+  and only for the verbs that test guards.
 - The trust list for `ract.ship.yaml` now shows what the manifest
   does: each gate with its phase and "blocking" or "not blocking",
   a count of the gates that cannot fail a check, and the argv of

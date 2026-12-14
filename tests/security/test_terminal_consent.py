@@ -262,7 +262,11 @@ def test_ship_report_out_stays_inside_the_project_or_the_state_folder(
 
     assert copy_target_problem(project / "report.json", project, state) == ""
     assert copy_target_problem(project / "build" / "r.json", project, state) == ""
-    assert copy_target_problem(state / "ship" / "copy.json", project, state) == ""
+    from ract.ship_report import _state_folder
+
+    ship = _state_folder(state, project)
+    assert copy_target_problem(ship / "copy.json", project, state) == ""
+    assert copy_target_problem(state / "trust.json", project, state) != ""
     for bad in (
         outside,
         project / ".." / "up.json",

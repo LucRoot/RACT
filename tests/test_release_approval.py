@@ -37,6 +37,13 @@ _GITHUB = "github:\n  owner: example\n  repo: example\n"
 
 
 @pytest.fixture(autouse=True)
+def _a_person_at_a_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Creating a release needs a person at a terminal; these tests are about
+    the approval check that follows (the refusal is in tests/security)."""
+    monkeypatch.setattr("ract.terminal_gate.person_at_terminal", lambda: True)
+
+
+@pytest.fixture(autouse=True)
 def _private_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Every user folder points into the test's own folder."""
     home = tmp_path / "home"

@@ -901,6 +901,36 @@ def _add_provider(directory: Path, answers: Answers, interactive: bool, io: Io) 
     return EXIT_PROVIDER
 
 
+def non_loopback_problem(url: str) -> str:
+    """Why a local URL from an answers file may not be used without a terminal; else empty.
+
+    Only this machine's own address counts: 127.0.0.0/8, ::1 and ``localhost``.
+    An empty URL means the default, which is local.
+    """
+    import ipaddress
+    from urllib.parse import urlparse
+
+    if not url:
+        return ""
+    try:
+        host = urlparse(url).hostname or ""
+    except ValueError:
+        host = ""
+    if host.lower() == "localhost":
+        return ""
+    try:
+        if ipaddress.ip_address(host).is_loopback:
+            return ""
+    except ValueError:
+        pass
+    return (
+        "the answers file names a local address that is not a loopback address "
+        "(127.0.0.0/8, ::1 or localhost); without a terminal setup only uses "
+        "this machine's own address. hint: run ract setup at a terminal, or use "
+        "a loopback address"
+    )
+
+
 def main(argv: list[str]) -> int:
     """`ract setup [--answers FILE | --yolo | --print-defaults] [--reconfigure]`."""
     import argparse
@@ -969,6 +999,15 @@ def main(argv: list[str]) -> int:
                 file=sys.stderr,
             )
             return EXIT_USAGE
+        # Without a terminal nobody has looked at the file's address, and setup
+        # probes it (and may write it into ract.yaml): only this machine's own.
+        from ract.terminal_gate import person_at_terminal
+
+        if not person_at_terminal():
+            problem = non_loopback_problem(answers.local_url or "")
+            if problem:
+                print(f"error: {problem}", file=sys.stderr)
+                return EXIT_USAGE
     if args.reconfigure:
         answers.reconfigure = True
     if args.add_provider:

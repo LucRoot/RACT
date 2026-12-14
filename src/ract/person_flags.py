@@ -45,6 +45,7 @@ PERSON_ONLY_FLAGS: dict[str, str] = {
     "--add-provider": "adds a provider to ract.yaml",
     "--reconfigure": "writes a new ract.yaml draft over the setup",
     "--init-provider": "writes a starter ract.yaml",
+    "--output": "writes a file at a path the caller names",
     "--out": "writes a copy of a report or a test file at a path the caller names",
     "--otel": "writes a trace export at a path the caller names",
     "--output-dir": "writes generated files into a folder the caller names",

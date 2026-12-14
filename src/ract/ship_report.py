@@ -28,7 +28,10 @@ from __future__ import annotations
 import datetime as _dt
 import hashlib
 import json
+import os
+import shutil
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TextIO
@@ -116,46 +119,51 @@ def _assumptions(root: Path) -> list[dict[str, Any]]:
     return []
 
 
-_PROTECTED_NAMES = frozenset({"ract.yaml", "ract.ship.yaml", "policy.yaml"})
-_PROTECTED_FOLDERS = frozenset({".git", ".ract"})
-
-
 def copy_target_problem(target: Path, root: Path, state_dir: Path) -> str:
     """Why ``--out`` may not write *target*, in plain words; empty when it may.
 
-    The copy goes inside the project folder or the user state folder and
-    nowhere else. Inside the project it never goes into ``.git`` or ``.ract``
-    (hooks and RACT's own state) and never over the configuration or the
-    ship manifest, which a model's command could otherwise rewrite.
+    The copy goes inside the project folder or this repository's ship folder
+    in the user state folder (its reports, not the approvals, the trust store
+    or anything else there) and nowhere else. Inside the project it never goes
+    into ``.git`` or ``.ract`` and never over the configuration or the ship
+    manifest, and a file with other names (a hard link) is refused.
     """
-    from ract.ship_cli import _shown
+    from ract.output_path import output_problem
 
+    ship_folder = _state_folder(Path(state_dir), Path(root))
+    problem = output_problem(Path(target), [Path(root), ship_folder], "--out")
+    if problem:
+        return problem
     try:
-        resolved = target.resolve()
-        folders = [Path(root).resolve(), Path(state_dir).resolve()]
+        resolved = Path(target).resolve()
+        relative = resolved.relative_to(ship_folder.resolve())
     except (OSError, RuntimeError, ValueError):
-        return f"--out {_shown(str(target))} cannot be read as a path"
-    home = next((f for f in folders if _inside(resolved, f)), None)
-    if home is None:
+        return ""  # inside the project, not the state folder
+    if "approvals" in {part.lower() for part in relative.parts}:
+        from ract.ship_cli import _shown
+
         return (
-            f"--out {_shown(str(target))} is outside this project and the RACT "
-            "state folder; name a file inside the project"
-        )
-    parts = {part.lower() for part in resolved.relative_to(home).parts}
-    if parts & _PROTECTED_FOLDERS or resolved.name.lower() in _PROTECTED_NAMES:
-        return (
-            f"--out {_shown(str(target))} would write RACT's own settings or "
-            "the repository's hooks; name another file"
+            f"--out {_shown(str(target))} would write the approvals; name another file"
         )
     return ""
 
 
-def _inside(path: Path, folder: Path) -> bool:
+def _write_copy(source: Path, target: Path) -> None:
+    """Copy by a temporary file in the target's folder, then rename over it."""
+    import tempfile
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    handle, name = tempfile.mkstemp(dir=target.parent, prefix=".ract-copy-")
+    os.close(handle)
     try:
-        path.relative_to(folder)
-    except ValueError:
-        return False
-    return True
+        shutil.copyfile(source, name)
+        os.replace(name, target)
+    except BaseException:
+        try:
+            os.unlink(name)
+        except OSError as exc:
+            print(f"[ract] temporary copy not removed: {exc}", file=sys.stderr)
+        raise
 
 
 def report(
@@ -266,12 +274,14 @@ def report(
 
     copy_failed = ""
     if copy_to is not None:
-        import shutil
-
         copy_to = Path(copy_to)
         try:
-            copy_to.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(path, copy_to)
+            # Checked again right before the write: the folder may have changed
+            # while the gates ran.
+            late = copy_target_problem(copy_to, root, Path(state_dir))
+            if late:
+                raise OSError(0, late)
+            _write_copy(path, copy_to)
         except OSError as exc:
             # The report itself was written; the screen names it, and the
             # copy that was not written is said on stderr, never a traceback.

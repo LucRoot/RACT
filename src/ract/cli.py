@@ -170,6 +170,13 @@ CLI_VERBS: tuple[str, ...] = (
 )
 
 
+def _refuse_output_path(target: Path | None) -> int | None:
+    """Exit 2 with a plain line when ``--output`` names a path a file may not go to."""
+    from ract.output_path import refuse_output
+
+    return refuse_output(target, "--output")
+
+
 def _trust_command(args: list[str]) -> int:
     """Handle 'ract trust [--list | --remove] [--config PATH]' (S-025)."""
     from ract import trust
@@ -914,6 +921,9 @@ def _report_command(args: list[str]) -> int:
     )
     parser.add_argument("--config", type=Path, default=Path("ract.yaml"))
     parsed = parser.parse_args(args)
+    refused = _refuse_output_path(parsed.output)
+    if refused is not None:
+        return refused
 
     reporter = RunReporter(parsed.config.parent)
     if parsed.last:
@@ -1510,6 +1520,9 @@ def _openapi_command(args: list[str]) -> int:
         "--base-url", help="Override the base URL from the spec (client only)."
     )
     parsed = parser.parse_args(args)
+    refused = _refuse_output_path(parsed.output)
+    if refused is not None:
+        return refused
 
     result: Any = None
     try:
@@ -1657,6 +1670,10 @@ def _plan_command(args: list[str]) -> int:
     )
 
     parsed = parser.parse_args(args)
+    if parsed.action == "export":
+        refused = _refuse_output_path(parsed.output)
+        if refused is not None:
+            return refused
     if parsed.action is None:
         # v0.5.1 wiring module_10 (Lens A M7): bare ``ract plan``
         # exits 0 after printing help.
@@ -2789,6 +2806,10 @@ def _coverage_command(args: list[str]) -> int:
     )
     parser.add_argument("--config", type=Path, default=Path("ract.yaml"))
     parsed = parser.parse_args(args)
+    if parsed.action == "badge":
+        refused = _refuse_output_path(parsed.output)
+        if refused is not None:
+            return refused
 
     from ract.coverage_delta import (
         compute_delta,
@@ -3123,6 +3144,10 @@ def _auction_command(args: list[str]) -> int:
     )
     parser.add_argument("--config", type=Path, default=Path("ract.yaml"))
     parsed = parser.parse_args(args)
+    if parsed.action == "html-report":
+        refused = _refuse_output_path(parsed.output)
+        if refused is not None:
+            return refused
 
     if not parsed.config.is_file():
         _config_not_found(parsed.config)
@@ -3513,19 +3538,28 @@ def _consolidate_apply(parsed: argparse.Namespace) -> int:
     from ract.consolidate import ConsolidationApplier
     from ract.terminal_gate import refuse_without_terminal
 
-    # Applying marks the proposal approved and then changes and deletes files:
-    # a person's act, so it needs a terminal (before anything is read or written).
-    refused = refuse_without_terminal("applying a consolidation proposal")
-    if refused is not None:
-        return refused
     registry = HandshakeRegistry(parsed.project_dir)
-    try:
-        # Applying is the operator's act here; the approval it records is
-        # unsigned and unlocks nothing else (R2).
-        item = registry.update_status(parsed.id, "approved")
-    except KeyError:
-        print(f"[ract] proposal not found: {parsed.id}", file=sys.stderr)
-        return 1
+    if parsed.dry_run:
+        # A dry run changes nothing (it marks nothing approved), so it needs no terminal.
+        found = next((e for e in registry.entries() if e.id == parsed.id), None)
+        if found is None:
+            print(f"[ract] proposal not found: {parsed.id}", file=sys.stderr)
+            return 1
+        item = found
+    else:
+        # Applying marks the proposal approved and then changes and deletes
+        # files: a person's act, so it needs a terminal (before anything is
+        # read or written).
+        refused = refuse_without_terminal("applying a consolidation proposal")
+        if refused is not None:
+            return refused
+        try:
+            # Applying is the operator's act here; the approval it records is
+            # unsigned and unlocks nothing else (R2).
+            item = registry.update_status(parsed.id, "approved")
+        except KeyError:
+            print(f"[ract] proposal not found: {parsed.id}", file=sys.stderr)
+            return 1
 
     # Reconstruct the proposal from structured metadata when available; fall back
     # to parsing the human-readable description for legacy handshakes.
@@ -3804,6 +3838,14 @@ def _release_command(args: list[str]) -> int:
     parsed = parser.parse_args(args)
     if not parsed.action:
         parser.error("action is required: list|create")
+    if parsed.action == "create":
+        # A person runs a release, whatever the release rules say (the
+        # approval check below is a second, separate gate).
+        from ract.terminal_gate import refuse_without_terminal
+
+        refused = refuse_without_terminal("creating a release")
+        if refused is not None:
+            return refused
 
     token = os.environ.get("GITHUB_TOKEN")
     if not token:
@@ -4046,6 +4088,9 @@ def _rot_command(args: list[str]) -> int:
         "--output", type=Path, help="Write output to this file instead of stdout."
     )
     parsed = parser.parse_args(args)
+    refused = _refuse_output_path(getattr(parsed, "output", None))
+    if refused is not None:
+        return refused
 
     if parsed.action == "baseline":
         if parsed.plot:
@@ -5084,6 +5129,10 @@ def _session_command(args: list[str]) -> int:
     )
 
     parsed = parser.parse_args(args)
+    if parsed.action == "export":
+        refused = _refuse_output_path(parsed.output)
+        if refused is not None:
+            return refused
     if parsed.action in {"ls", "diff"}:
         return _session_substrate_command(parsed)
     store = SessionStore(_session_store_dir(parsed.store))

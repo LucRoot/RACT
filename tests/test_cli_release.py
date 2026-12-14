@@ -9,6 +9,12 @@ import pytest
 from ract.cli import _release_command
 
 
+@pytest.fixture(autouse=True)
+def _a_person_at_a_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Creating a release needs a person at a terminal (refusal: tests/security)."""
+    monkeypatch.setattr("ract.terminal_gate.person_at_terminal", lambda: True)
+
+
 @pytest.fixture
 def config_file(tmp_path: Path) -> Path:
     config = tmp_path / "ract.yaml"

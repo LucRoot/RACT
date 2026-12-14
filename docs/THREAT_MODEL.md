@@ -490,10 +490,16 @@ manifest still cannot lift its own ban. See ADR-0048 D1 to D3.
     `git rebase -x 'ract trust'`, `wsl 'ract trust'`), which is not split,
     because splitting every quoted word would refuse ordinary commit
     messages and search words that mention RACT. Those cases are stopped
-    by item 14, the terminal test, not by the matcher. The flags
-    `--out`, `--otel`, `--output-dir`, `--backup-dir`, `--catalog` and
-    `--rollback` are in the set because each writes, fetches or restores
-    at a place the caller names. `--auto` is in it although it only asks
+    by item 14, the terminal test, and only for the verbs it guards. The
+    per-run consent flags (`--trust-project`, `--allow-commands`,
+    `--accept-edits`, `--yolo`, `--accept-unverified`) are honoured without
+    a terminal by design, for CI, so in a single word with a space they are
+    stopped by the command classifier alone. The flags
+    `--out`, `--output`, `--otel`, `--output-dir`, `--backup-dir`,
+    `--catalog` and `--rollback` are in the set because each writes,
+    fetches or restores at a place the caller names; that also covers
+    `marketplace list --catalog URL`, which fetches an address the caller
+    names. `--auto` is in it although it only asks
     more: a model's command is refused instead of started to wait for an
     answer nobody gives.
 12. Allow rules that name a bare interpreter, shell, launcher or runner,
@@ -518,13 +524,25 @@ manifest still cannot lift its own ban. See ADR-0048 D1 to D3.
     --add-provider`, `ract skills install` and `install-all` (not
     `--dry-run`), `ract skills marketplace install`, `ract consolidate
     apply`, `ract promote` (also with `--yolo`; `--drop` only discards),
-    `ract operator-queue answer` and `ract intent recompile`.
-    `ract ship approve` uses the same shared test. Already guarded in
+    `ract operator-queue answer`, `ract intent recompile` and
+    `ract release create`. `ract consolidate apply --dry-run` changes
+    nothing and needs no terminal.
+    `ract ship approve` uses the same shared test. Every command a model
+    proposes carries `RACT_RUN_ID` in its environment (set in
+    `command_env`, bound run or not), and the test answers no whenever that
+    variable is present, so a command that shares the person's console or
+    a pty is still refused. Boundary, stated plainly: the test stops commands
+    a model proposes, and code a model writes, only as far as that code keeps
+    the run's environment. Code run under a granted runner can still open
+    the console itself, remove the variable, or write the trust store
+    directly, until an enforcing sandbox exists (Windows has none). That is
+    the same boundary as before this test. Without a terminal, `ract setup`
+    with an answers file also refuses a local address that is not a
+    loopback address (127.0.0.0/8, ::1, localhost). Already guarded in
     their own way: `ract handshakes approve` and the `ract policy`
-    commands that sign or make a key read a passphrase at a terminal,
+    commands that sign or make a key read a passphrase at a terminal, and
     `ract mcp import` writes only after a typed confirmation and refuses
-    without a terminal, and `ract release create` runs the same approval
-    check as `ract ship verify --require-approval` when it is on. Not
+    without a terminal. Not
     consent, so not guarded: the read-only and narrowing verbs
     (`trust --list`, `trust --remove`, `policy status`, `policy revoke`,
     `handshakes reject` and `defer`, `memory apply-narrowings`, which only
@@ -536,9 +554,15 @@ manifest still cannot lift its own ban. See ADR-0048 D1 to D3.
     or `--yolo`, which only creates a `ract.yaml` where none exists, names
     a provider, trusts nothing and grants nothing.
 15. `ract ship report --out PATH` copies the report only inside the project
-    folder or the user state folder, never into `.git` or `.ract`, and never
-    over `ract.yaml`, `ract.ship.yaml` or `policy.yaml`. Another path is
-    refused in plain words with exit 2.
+    folder or this repository's ship folder in the user state folder (not the
+    approvals, the trust store or anything else there), never into `.git` or
+    `.ract`, never over `ract.yaml`, `ract.ship.yaml` or `policy.yaml`, and
+    never onto a file with other names (a hard link). The copy is made by a
+    temporary file and a rename, and the target is checked again just before
+    it. Another path is refused in plain words with exit 2. The same
+    confinement applies to `--output` of `report`, `openapi`, `plan export`,
+    `coverage badge`, `auction html-report`, `rot baseline`, `session export`,
+    `calibrate` and `repro-manifest`, taking the current folder as the project.
 
 ### Trust labels
 
