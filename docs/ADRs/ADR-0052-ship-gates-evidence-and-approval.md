@@ -70,8 +70,12 @@ A clean tree is not a gate: `ract ship approve` refuses a dirty tree (D5).
 
 ### D6. What ship never does
 
-No `ract ship` command deploys, publishes, pushes, tags or
-merges. RACT itself opens no network connection during a check
+Nothing in a run, a ship or a session publishes, pushes, tags,
+deploys or merges. The owner's release command (`ract release
+create`, and `scripts/github_release.py`) does so only when the
+owner runs it, and only with a person at a terminal. No `ract
+ship` command deploys, publishes, pushes, tags or merges. RACT
+itself opens no network connection during a check
 except for an adapter gate that declares it and runs with
 `--allow-network <adapter>` (never under `--no-network`). A
 `command` gate is a program the operator allowed; RACT does not

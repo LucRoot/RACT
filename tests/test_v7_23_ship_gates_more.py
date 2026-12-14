@@ -238,12 +238,19 @@ def test_a_blocking_not_run_gate_fails_the_check(tmp_path: Path) -> None:
 
 
 def test_ship_never_runs_git_push_or_a_network_call_by_default(tmp_path: Path) -> None:
-    """Construction-site test: the ship modules open no network client and push nothing.
+    """Construction-site test: nothing in a run, a ship or a session publishes.
+
+    Nothing in a run, a ship or a session publishes, pushes, tags, deploys or
+    merges. The owner's release command (``ract release create``, and
+    ``scripts/github_release.py``) does so only when the owner runs it, and
+    only with a person at a terminal.
 
     The scan covers every module the ship verbs run through (ship_*, and the
     trust and bounded-parse helpers they lean on), matches an import of a
     network client anywhere in the file, and matches a git push through any
-    wrapper shape ("push" as a git argument).
+    wrapper shape ("push" as a git argument). The companion tests below scan
+    the session and run code the same way, hold the release command to be the
+    only publisher in src/ract, and hold it behind the terminal test.
     """
     import re
 
@@ -275,6 +282,98 @@ def test_ship_never_runs_git_push_or_a_network_call_by_default(tmp_path: Path) -
                 raise AssertionError(
                     f"{path}:{n} looks like a git push in the ship path: {line.strip()}"
                 )
+
+
+_PUBLISH_WORD = r"[\"'](push|tag|merge|publish|deploy)[\"']"
+
+
+def _run_and_session_paths() -> list[Path]:
+    """The ship, session and run code: no publishing call may appear in any."""
+    src = Path(__file__).resolve().parents[1] / "src" / "ract"
+    paths: set[Path] = set()
+    for pattern in (
+        "ship*.py",
+        "session*.py",
+        "run_*.py",
+        "turn_*.py",
+        "loop_*.py",
+        "executor/*.py",
+    ):
+        paths.update(src.glob(pattern))
+    paths.update(
+        src / name
+        for name in ("ract_runner.py", "runtime.py", "headless.py", "repl.py")
+    )
+    return sorted(paths)
+
+
+def test_no_ship_session_or_run_code_publishes_pushes_tags_deploys_or_merges() -> None:
+    """The ship, session and run paths name no push, tag, merge, publish or deploy."""
+    import re
+
+    banned = re.compile(_PUBLISH_WORD)
+    paths = _run_and_session_paths()
+    # A path that moved would make the scan pass on nothing.
+    assert len(paths) >= 30 and all(path.is_file() for path in paths), paths
+    for path in paths:
+        text = path.read_text(encoding="utf-8")
+        for n, line in enumerate(text.splitlines(), start=1):
+            if banned.search(line) and "git" in line.lower():
+                raise AssertionError(
+                    f"{path}:{n} looks like a git publish in a run, ship or "
+                    f"session path: {line.strip()}"
+                )
+        assert "github_release" not in text, f"{path} reaches the release client"
+        assert "GitHubReleaseClient" not in text, f"{path} reaches the release client"
+
+
+def test_the_release_command_is_the_only_publisher_in_src() -> None:
+    """Only the release command reaches the release client; git push stays gated."""
+    src = Path(__file__).resolve().parents[1] / "src" / "ract"
+    reaching = {
+        path.relative_to(src).as_posix()
+        for path in src.rglob("*.py")
+        if "GitHubReleaseClient" in path.read_text(encoding="utf-8")
+    }
+    assert reaching == {"cli.py", "github_release.py"}, reaching
+    # No other module sends to the release endpoints.
+    posting = {
+        path.relative_to(src).as_posix()
+        for path in src.rglob("*.py")
+        if "/releases" in path.read_text(encoding="utf-8")
+        and ".post(" in path.read_text(encoding="utf-8")
+    }
+    assert posting <= {"github_release.py"}, posting
+    # The release script exists for the owner to run.
+    assert (src.parents[1] / "scripts" / "github_release.py").is_file()
+    # The one other module that can run a git push is the tier-3 tool, which
+    # needs a grant, a rule for it and a person's signed approval per push.
+    pushing = {
+        path.relative_to(src).as_posix()
+        for path in src.rglob("*.py")
+        if '"git", *hardening, "push"' in path.read_text(encoding="utf-8")
+    }
+    assert pushing <= {"tools/git_tools.py"}, pushing
+
+
+def test_the_release_command_refuses_without_a_person_at_a_terminal() -> None:
+    """``ract release create`` meets the terminal test before it does anything."""
+    import inspect
+
+    from ract import cli
+
+    text = inspect.getsource(cli._release_command)
+    gate = text.index("refuse_without_terminal(")
+    assert 'parsed.action == "create"' in text[:gate]
+    for later in (
+        "GITHUB_TOKEN",
+        "GitHubReleaseClient(",
+        "_release_approval_gate(",
+        "config.get(",
+    ):
+        assert later in text[gate:], later
+        assert later not in text[:gate].split('"""')[-1], later
+    assert "refused is not None" in text[gate : gate + 400]
 
 
 def test_the_six_new_gates_are_builtin_ids() -> None:

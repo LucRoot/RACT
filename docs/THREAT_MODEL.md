@@ -99,6 +99,14 @@ not pre-declare could be widened. An unresolved handshake blocks the
 step's *commit* at the git layer (see ADR-0011 and module_02), 
 handshakes are enforcement, not opinion.
 
+## What no run, ship or session does
+
+Nothing in a run, a ship or a session publishes, pushes, tags, deploys or
+merges. The owner's release command (`ract release create`, and
+`scripts/github_release.py`) does so only when the owner runs it, and only
+with a person at a terminal: `ract release create` refuses without one before
+it reads a token or makes a call.
+
 ## Refuse-list (default manifest instantiation)
 
 The default manifest instantiation refuses:

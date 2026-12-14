@@ -5,6 +5,15 @@ report of what they found, records a person's approval of that report, and
 checks a report later. It has five commands: `init`, `check`, `report`,
 `approve` and `verify`. Each takes `--json` and then prints one JSON document.
 
+Nothing in a run, a ship or a session publishes, pushes, tags, deploys or
+merges. The owner's release command (`ract release create`, and
+`scripts/github_release.py`) does so only when the owner runs it, and only with
+a person at a terminal (tests:
+`tests/test_v7_23_ship_gates_more.py::test_no_ship_session_or_run_code_publishes_pushes_tags_deploys_or_merges`,
+`tests/test_v7_23_ship_gates_more.py::test_the_release_command_is_the_only_publisher_in_src`
+and
+`tests/test_v7_23_ship_gates_more.py::test_the_release_command_refuses_without_a_person_at_a_terminal`).
+
 RACT's own ship code never deploys, publishes, pushes, tags or merges, and
 opens no network client (test:
 `tests/test_v7_23_ship_gates_more.py::test_ship_never_runs_git_push_or_a_network_call_by_default`).
