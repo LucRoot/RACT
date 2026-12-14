@@ -477,8 +477,21 @@ def _is_ract_name(name: str) -> bool:
 
 
 def _is_ract_script(text: str) -> bool:
-    """True when the last two path parts are ``ract/cli.py`` or ``ract/__main__.py``."""
-    text = text.replace("\\", "/")
+    """True when the last two path parts are ``ract/cli.py`` or ``ract/__main__.py``.
+
+    The path is read the way the system opens it: doubled separators and
+    ``.`` parts are dropped, trailing dots and spaces leave a part (Windows
+    drops them), and ``.pyw``/``.pyc`` count as ``.py``.
+    """
+    parts = [
+        part.rstrip(". ")
+        for part in text.replace("\\", "/").split("/")
+        if part not in {"", "."}
+    ]
+    parts = [part for part in parts if part]
+    if parts and re.search(r"\.py[wc]$", parts[-1]):
+        parts[-1] = parts[-1][:-1]
+    text = "/".join(parts)
     for tail in _RACT_SCRIPTS:
         if text.endswith(tail) and (
             len(text) == len(tail) or text[-len(tail) - 1] == "/"

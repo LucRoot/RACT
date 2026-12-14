@@ -312,6 +312,14 @@ GOVERNANCE = [
     _w("python ./Ract/CLI.py trust"),
     _w("python ract-script trust"),
     _w("py -3.12-arm64 site-packages/ract/__main__.py ship check --trust-project"),
+    # The path as the system opens it: doubled separators, `.` parts,
+    # trailing dots and the .pyw and .pyc forms still name the script.
+    _w("python src/ract//cli.py trust"),
+    ["python", "src\\ract\\\\cli.py", "release"],
+    _w("python ./ract/./cli.py trust"),
+    _w("python ract/cli.py. trust"),
+    _w("pythonw ract/cli.pyw trust"),
+    _w("python ract/__main__.pyc ship approve"),
     # The flags that delete, discard or write the configuration.
     _w("ract doctor --prune-step-branches 14"),
     _w("ract promote --drop"),
