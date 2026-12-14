@@ -547,8 +547,15 @@ def test_progress_lines_only_after_two_seconds(tmp_path: Path) -> None:
         "snapshotting your working tree: 6 of 6 untracked files"
     )
     quiet: list[str] = []
-    wt.take_snapshot(ws, progress=quiet.append)
-    assert quiet == []  # a fast snapshot says nothing
+    # A snapshot under the threshold says nothing. The threshold is set well
+    # above the run time so a loaded machine cannot cross it.
+    mp.setattr(wt, "_UNTRACKED_BATCH", 2)
+    mp.setattr(wt, "_PROGRESS_AFTER_SECONDS", 3600.0)
+    try:
+        wt.take_snapshot(ws, progress=quiet.append)
+    finally:
+        mp.undo()
+    assert quiet == []
 
 
 def test_run_prints_the_left_out_notice(tmp_path: Path, fake_model_server: Any) -> None:
