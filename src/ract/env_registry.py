@@ -141,7 +141,9 @@ ENV_VARS: tuple[EnvVar, ...] = (
         "RACT_RUN_ID",
         "diagnostic",
         "unset (a new id per run)",
-        "ract.runtime: the run id, passed to child processes; the sandbox keeps it",
+        "ract.runtime: the run id, passed to child processes; the sandbox "
+        "keeps it. Set, it marks a process RACT started: consent verbs and "
+        "ract repl refuse",
         "README.md",
     ),
     EnvVar(

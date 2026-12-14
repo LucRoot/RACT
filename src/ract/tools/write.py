@@ -38,10 +38,15 @@ from pydantic import BaseModel, ConfigDict, Field
 from ract import turn_context
 from ract.core.threat_model import CapabilityTier
 from ract.external_content import NONE
+from ract.protected_paths import (
+    EXECUTABLE_CONFIG_DIRS,
+    EXECUTABLE_CONFIG_NAMES,
+    INSTRUCTION_FILES,
+    RUNNER_CONFIG_FILES,
+)
 from ract.tools import ToolRefused, ToolResult, ToolSpec
 from ract.workspace_path import (
     AGENT_CONFIG_DIRS,
-    INSTRUCTION_FILES,
     require_workspace_path,
     WorkspacePathRefused,
 )
@@ -58,24 +63,9 @@ _BOM = b"\xef\xbb\xbf"
 # by the path resolver):
 GUIDANCE_FILES = INSTRUCTION_FILES
 # D3: files some program acts on by itself.
-EXECUTABLE_CONFIG_GLOBS = (
-    ".github/*",
-    ".envrc",
-    ".vscode/*",
-    ".idea/*",
-    ".devcontainer/*",
-    ".pre-commit-config.yaml",
-    ".husky/*",
-    ".githooks/*",
-    ".venv/*",
-    "venv/*",
-    # Continuous integration configuration beyond GitHub's workflows.
-    ".gitlab-ci.yml",
-    "azure-pipelines.yml",
-    ".circleci/*",
-    "jenkinsfile",
-    ".travis.yml",
-    "bitbucket-pipelines.yml",
+# (The folders and names are the shared list in ``ract.protected_paths``.)
+EXECUTABLE_CONFIG_GLOBS = tuple(f"{d}/*" for d in EXECUTABLE_CONFIG_DIRS) + tuple(
+    EXECUTABLE_CONFIG_NAMES
 )
 # Test folders and files: changing one that exists is tier 2 (``path_tier``).
 TEST_DIRS = frozenset({"tests", "test", "__tests__"})
@@ -93,21 +83,6 @@ TEST_FILE_GLOBS = (
 )
 # Files that decide how tests, builds and packages run: tier 2 at any depth,
 # even when new, so a step cannot add one that changes what the check does.
-RUNNER_CONFIG_FILES = frozenset(
-    {
-        "conftest.py",
-        "pytest.ini",
-        "tox.ini",
-        "noxfile.py",
-        "setup.cfg",
-        "setup.py",
-        "pyproject.toml",
-        "package.json",
-        "makefile",
-        "gnumakefile",
-        "ract.yaml",
-    }
-)
 RUNNER_CONFIG_GLOBS = (
     "jest.config.*",
     "vitest.config.*",

@@ -499,7 +499,12 @@ manifest still cannot lift its own ban. See ADR-0048 D1 to D3.
     `--catalog` and `--rollback` are in the set because each writes,
     fetches or restores at a place the caller names; that also covers
     `marketplace list --catalog URL`, which fetches an address the caller
-    names. `--auto` is in it although it only asks
+    names. Only this command check stops a model from using `docs
+    generate --output-dir`, `session backup --backup-dir`, `trace export
+    --otel` and `--catalog`: the code does not confine those four to the
+    project (unlike `--out` and `--output`, item 15), so a command that
+    reaches them by a spelling the check does not read is not stopped by
+    the verb. `--auto` is in it although it only asks
     more: a model's command is refused instead of started to wait for an
     answer nobody gives.
 12. Allow rules that name a bare interpreter, shell, launcher or runner,
@@ -525,7 +530,11 @@ manifest still cannot lift its own ban. See ADR-0048 D1 to D3.
     `--dry-run`), `ract skills marketplace install`, `ract consolidate
     apply`, `ract promote` (also with `--yolo`; `--drop` only discards),
     `ract operator-queue answer`, `ract intent recompile` and
-    `ract release create`. `ract consolidate apply --dry-run` changes
+    `ract release create`. Two verbs that overwrite or pin files are
+    guarded too: `ract source-digest --lock` (it rewrites the pinned
+    source digest that the release check compares against) and `ract
+    consolidate rollback` (it writes backed-up files back over the
+    project's files). `ract consolidate apply --dry-run` changes
     nothing and needs no terminal.
     `ract ship approve` uses the same shared test. Every command a model
     proposes carries `RACT_RUN_ID` in its environment (set in
@@ -540,21 +549,54 @@ manifest still cannot lift its own ban. See ADR-0048 D1 to D3.
     directly, until an enforcing sandbox exists (Windows has none). That is
     the same boundary as before this test. Without a terminal, `ract setup`
     with an answers file also refuses a local address that is not a
-    loopback address (127.0.0.0/8, ::1, localhost). Already guarded in
-    their own way: `ract handshakes approve` and the `ract policy`
-    commands that sign or make a key read a passphrase at a terminal, and
-    `ract mcp import` writes only after a typed confirmation and refuses
-    without a terminal. Not
-    consent, so not guarded: the read-only and narrowing verbs
+    loopback address (127.0.0.0/8, ::1, localhost).
+    One gate for the consent reads named here: the passphrase reads and
+    the typed y/N answers of `ract handshakes approve`, `ract policy
+    keygen`, `init --guided`, `add-rule` and `sign`, `ract trace anchor`
+    (when an operator key exists) and `ract mcp import`, and the
+    repository trust prompts of `ract run`, `--loop` and the MCP start,
+    all go through the same check (`console_read_allowed`, used inside
+    `read_passphrase` and the consent question reader). It answers no
+    when the run marker is set, and when stdin or the stream the question
+    is shown on is not a console. The policy-hook and tool-pin questions
+    use it too, a step approval is never read with the marker set, and
+    `ract repl` (or bare `ract`) never opens a session with the marker
+    set; a session turn's own terminal test refuses the marker as well.
+    `ract promote` uses the shared test too.
+    Verbs with no gate, on purpose, one reason each:
+    `undo` and `redo` put back a snapshot RACT took of the project's own
+    files, the way any edit does; `run --rollback` does the same for one
+    run and is a person-only flag for the command matcher; `session
+    restore` and `session import` bring back a session's history, which
+    holds no approval; `diff apply` and `refactor` and `rename` write a
+    working copy of the project's own files the way an edit does, behind
+    the write tools' own paths and the review; `docs` writes generated
+    documentation and never replaces an existing file; `init` and
+    `config init-provider` create a file only where none exists and trust
+    and grant nothing; `memory apply-narrowings` only narrows budgets;
+    `trace anchor FILE` writes one small new record (the output path is
+    confined without a person, and signing it needs the passphrase, which
+    is gated above). A first `ract setup` with `--answers` or `--yolo` only
+    creates a `ract.yaml` where none exists, names a provider, trusts
+    nothing and grants nothing. The read-only and narrowing verbs
     (`trust --list`, `trust --remove`, `policy status`, `policy revoke`,
-    `handshakes reject` and `defer`, `memory apply-narrowings`, which only
-    narrows budgets), the verbs that write a working copy of the project's
-    own files the way any edit does (`undo`, `redo`, `refactor`, `rename`,
-    `diff apply`, `docs`, `init`, `config init-provider`, which never
-    replace an existing file), `session restore` and `session import`
-    (a session's history, which holds no approval), and a first `ract setup` with `--answers`
-    or `--yolo`, which only creates a `ract.yaml` where none exists, names
-    a provider, trusts nothing and grants nothing.
+    `handshakes reject` and `defer`) need none.
+    What the terminal test does not do. On Windows a model's command
+    shares the person's console, and a program in it can type into that
+    console (for example with `WriteConsoleInput`), so a line it types
+    can be read as the person's. The terminal test stops commands a model
+    proposes while no sandbox exists; the real boundary is the person
+    watching the console. The planned fix is a detached console together
+    with an enforcing sandbox. On POSIX the test is `isatty` plus the run
+    marker, and a child running as the same user can open a pty of its own.
+    Two more limits. `git_env` removes the run marker (and every other
+    `RACT_` variable) from the environment of the git commands RACT runs,
+    so a program git starts (a filter, a `textconv` program, a credential
+    helper) runs without it. And the session's `!` escape starts the
+    command with its output piped, so a person's own `!ract trust` is
+    refused (the test fails closed there); the same holds for a shell
+    that is not a real console (Git Bash under mintty, redirected output,
+    the PowerShell ISE). Type `ract trust` in a normal terminal tab.
 15. `ract ship report --out PATH` copies the report only inside the project
     folder or this repository's ship folder in the user state folder (not the
     approvals, the trust store or anything else there), never into `.git` or
@@ -566,8 +608,15 @@ manifest still cannot lift its own ban. See ADR-0048 D1 to D3.
     html-report`, `rot baseline`, `session export`, `calibrate` and
     `repro-manifest`, and `trace to-test --out`, never write into `.git` or
     `.ract`, over those settings, through a hard link, or to a stream or
-    device name. Without a person at a terminal they also stay inside the
-    current folder; a person at a terminal may name a file anywhere else.
+    device name. They also never write a place the write tools protect (one
+    shared list, `ract.protected_paths`): `AGENTS.md` and the
+    other agent instruction files, the agent
+    configuration folders, `.githooks`, `.github`, `.vscode`, `.envrc`,
+    `.pre-commit-config.yaml`, `conftest.py`, `pyproject.toml` and the other
+    test and build configuration files, for a person at a terminal as well.
+    Without a person at a terminal they also stay inside the
+    current folder; a person at a terminal may name a plain file anywhere
+    else.
 
 ### Trust labels
 

@@ -125,10 +125,10 @@ def _project(config: str | None) -> Path | None:
 
 def _confirm(question: str) -> bool:
     """A y at the terminal; anything else, or the end of input, is a no."""
-    from ract.console_interrupt import read_line
+    from ract.terminal_gate import read_consent_line
 
     try:
-        answer = read_line(question)
+        answer = read_consent_line(question)
     except EOFError:
         return False
     return answer.strip().lower() in {"y", "yes"}
@@ -311,21 +311,18 @@ def _status(project: Path) -> int:
 
 def _init(project: Path, guided: bool) -> int:
     import shutil
-    import sys
 
     from ract.cell_wrap import wrap_cells
-    from ract.console_interrupt import read_line
     from ract.policy.guided import guided_init
+    from ract.terminal_gate import console_read_allowed, read_consent_line
 
     if not guided:
         print("error: `ract policy init` asks its questions with --guided")
         print("hint: run `ract policy init --guided` at a terminal")
         return 2
-    from ract.terminal_gate import stream_is_console
-
-    if not stream_is_console(sys.stdin):
+    if not console_read_allowed():
         print(
-            "error: the guided grant asks you at a terminal, and this stdin is not one"
+            "error: the guided grant asks a person at a terminal, and this is not one"
         )
         print(
             "hint: run it in a terminal; the signing passphrase is never read from a pipe"
@@ -339,7 +336,7 @@ def _init(project: Path, guided: bool) -> int:
 
     def ask(question: str) -> str | None:
         try:
-            return read_line(question)
+            return read_consent_line(question)
         except EOFError:
             return None
 
@@ -354,16 +351,13 @@ def _init(project: Path, guided: bool) -> int:
 def _add_rule(project: Path, rule_id: str, argv: list[str]) -> int:
     """B-142: one rule more in the grant, at a terminal (the passphrase is never piped)."""
     import shutil
-    import sys
 
     from ract.cell_wrap import wrap_cells
-    from ract.console_interrupt import read_line
     from ract.policy.guided import add_rule
+    from ract.terminal_gate import console_read_allowed, read_consent_line
 
-    from ract.terminal_gate import stream_is_console
-
-    if not stream_is_console(sys.stdin):
-        print("error: add-rule asks you at a terminal, and this stdin is not one")
+    if not console_read_allowed():
+        print("error: add-rule asks a person at a terminal, and this is not one")
         print(
             "hint: run it in a terminal; the signing passphrase is never read from a pipe"
         )
@@ -376,7 +370,7 @@ def _add_rule(project: Path, rule_id: str, argv: list[str]) -> int:
 
     def ask(question: str) -> str | None:
         try:
-            return read_line(question)
+            return read_consent_line(question)
         except EOFError:
             return None
 

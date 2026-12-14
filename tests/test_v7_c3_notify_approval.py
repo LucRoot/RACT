@@ -104,8 +104,10 @@ def test_a_bound_notify_hook_gets_kind_step_and_session_only(tmp_path: Path) -> 
     assert seen["RACT_SESSION_ID"] == "s-1"
     assert seen["stdin"] == ""
     assert seen["argv"] == []
-    # Nothing but those three RACT_ names: no content, no question text.
+    # Nothing but those three RACT_ names (and the run marker the cut adds,
+    # so a hook is never taken for a person): no content, no question text.
     assert set(k for k in seen if k.startswith("RACT_")) <= {
+        "RACT_RUN_ID",
         "RACT_KIND",
         "RACT_STEP",
         "RACT_SESSION_ID",
@@ -578,8 +580,11 @@ def test_the_policy_ask_announces_its_kind_at_a_terminal(
     )
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True, raising=False)
     monkeypatch.setattr(sys.stdout, "isatty", lambda: True, raising=False)
-    from ract import console_interrupt
+    from ract import console_interrupt, terminal_gate
 
+    # Under capture stdout is a file, not a console; a person's is a console.
+    monkeypatch.delenv("RACT_RUN_ID", raising=False)
+    monkeypatch.setattr(terminal_gate, "stream_is_console", lambda stream: True)
     monkeypatch.setattr(
         console_interrupt, "read_answer", lambda q, **_: log.append("read") or "n"
     )
@@ -783,6 +788,7 @@ NOT_IN_A_RUN = {
     "policy/guided.py:guided_init": "ract policy, the operator's own command",
     "policy/guided.py:add_rule": "ract policy, the operator's own command",
     "policy/operator_key.py:read_passphrase": "a passphrase, not an approval",
+    "terminal_gate.py:read_consent_line": "the gated reader its callers use",
     "policy/operator_key.py:load_public": "a file read",
     "policy/operator_key.py:unlock": "a file read",
     "mcp_import.py:_answer": "ract mcp import, the operator's own command",

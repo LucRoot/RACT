@@ -1610,7 +1610,7 @@ class ReplSession:
         if len(args) != 1:
             self._console.error("usage: /approve <name>  (a plan file in plans/)")
             return True
-        if not sys.stdin.isatty():
+        if not sys.stdin.isatty() or "RACT_RUN_ID" in os.environ:
             self._console.error("approving a plan needs you at a terminal")
             return True
         root = self.state.config.resolve().parent

@@ -47,7 +47,6 @@ from typing import IO, Any, Callable
 from ract import hidden_text
 from ract.atomic_write import write_atomic
 from ract.bounded_parse import Unparsed, parse
-from ract.console_interrupt import read_line
 from ract.extension_manifest import (
     _SERVER_NAME,
     check_mcp_server,
@@ -852,7 +851,7 @@ def run_import(
     source: Path,
     *,
     interactive: bool,
-    ask: Ask = read_line,
+    ask: Ask | None = None,
     out: IO[str] | None = None,
     err: IO[str] | None = None,
 ) -> int:
@@ -863,6 +862,12 @@ def run_import(
     """
     out = out or sys.stdout
     err = err or sys.stderr
+    if ask is None:
+        # The default question goes through the shared console gate, so a
+        # process that carries the run marker is never read from.
+        from ract.terminal_gate import read_consent_line
+
+        ask = read_consent_line
     config = Path(config)
     source = Path(source)
     try:

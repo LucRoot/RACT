@@ -4,9 +4,10 @@ A flag like ``--output PATH`` writes wherever it is pointed. When a model's
 command can reach it, that is a write into the repository's hooks, RACT's own
 settings or a file the user cares about. ``output_problem`` says why a target
 is refused, in plain words, or returns an empty string when it may be written:
-inside one of the allowed folders, not into ``.git`` or ``.ract``, not over
-``ract.yaml``, ``ract.ship.yaml`` or ``policy.yaml``, and not a file that has
-other names (a hard link).
+inside one of the allowed folders, not into a place the write tools also
+protect (``ract.protected_paths``: ``.git``, ``.ract``, agent instruction and
+configuration files, hooks, CI and test or build configuration, RACT's own
+settings), and not a file that has other names (a hard link).
 """
 
 from __future__ import annotations
@@ -14,8 +15,15 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-PROTECTED_NAMES = frozenset({"ract.yaml", "ract.ship.yaml", "policy.yaml"})
-PROTECTED_FOLDERS = frozenset({".git", ".ract"})
+from ract.protected_paths import PROTECTED_OUTPUT_FOLDERS, PROTECTED_OUTPUT_NAMES
+
+# The same list the write tools use (``ract.protected_paths``): agent
+# instruction and configuration files, hooks, environment loaders, test and
+# build configuration, and RACT's own settings.
+PROTECTED_NAMES = PROTECTED_OUTPUT_NAMES
+PROTECTED_FOLDERS = PROTECTED_OUTPUT_FOLDERS
+# Refused at any depth, even in a folder above every home.
+_ANY_DEPTH = frozenset({".git", ".ract"})
 EXIT_REFUSED = 2
 
 
@@ -28,9 +36,9 @@ def _inside(path: Path, folder: Path) -> bool:
 
 
 _DEVICE_NAMES = frozenset(
-    {"con", "prn", "aux", "nul", "clock$"}
-    | {f"com{n}" for n in range(10)}
-    | {f"lpt{n}" for n in range(10)}
+    {"con", "prn", "aux", "nul", "clock$", "conin$", "conout$"}
+    | {f"com{n}" for n in [*"0123456789", "¹", "²", "³"]}
+    | {f"lpt{n}" for n in [*"0123456789", "¹", "²", "³"]}
 )
 
 
@@ -53,7 +61,7 @@ def output_problem(
         return f"{flag} {shown} cannot be read as a path"
     tail = resolved.parts[1:] if resolved.drive else resolved.parts
     if any(":" in part for part in tail) or any(
-        part.lower().split(".")[0] in _DEVICE_NAMES for part in tail
+        part.lower().split(".")[0].rstrip(" ") in _DEVICE_NAMES for part in tail
     ):
         return (
             f"{flag} {shown} names a stream or a device rather than a file; "
@@ -67,12 +75,23 @@ def output_problem(
             f"to ({where}); run it from the folder you want to write in, "
             "or name a file inside it"
         )
-    inner = resolved.relative_to(home).parts if home is not None else tail
-    parts = {part.lower() for part in inner}
-    if parts & PROTECTED_FOLDERS or resolved.name.lower() in PROTECTED_NAMES:
+    if home is not None:
+        refused = {p.lower() for p in resolved.relative_to(home).parts}
+        refused &= PROTECTED_FOLDERS
+    else:
+        # A person chose a path outside every home. The folders far above
+        # the file are the person's own (a project kept under ``venv`` is
+        # fine), so the protected list is held to the two folders nearest
+        # the file (``.github/workflows/ci.yml``); ``.git`` and ``.ract``
+        # are refused at any depth. Names are refused either way. A file
+        # three or more folders below a protected one is the person's call.
+        near = {p.lower() for p in tail[-3:-1]} & PROTECTED_FOLDERS
+        refused = near | ({p.lower() for p in tail} & _ANY_DEPTH)
+    if refused or resolved.name.lower() in PROTECTED_NAMES:
         return (
-            f"{flag} {shown} would write RACT's own settings or the "
-            "repository's hooks; name another file"
+            f"{flag} {shown} would write RACT's own settings, the "
+            "repository's hooks or an agent's instruction or configuration "
+            "file; name another file"
         )
     try:
         if resolved.is_file() and resolved.stat().st_nlink > 1:
@@ -89,7 +108,8 @@ def refuse_output(target: Path | None, flag: str = "--output") -> int | None:
     """None when *target* is None or may be written; else one plain line and 2.
 
     A person at a terminal may name any plain file, except inside ``.git`` or
-    ``.ract``, over RACT's settings or through a hard link. Without a person
+    ``.ract``, in a protected folder near the file, over a protected name or
+    through a hard link. Without a person
     at a terminal (a model's command, a script, a pipe), the file must also
     be inside the current folder. The caller writes nothing on a refusal.
     """

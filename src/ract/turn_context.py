@@ -164,7 +164,13 @@ def bind(
 
 
 def person_at_terminal() -> bool:
-    """True in a session turn with a person at its terminal (a reporter bound)."""
+    """True in a session turn with a person at its terminal (a reporter bound).
+
+    Never with the run marker set: a process RACT started is not the person,
+    even inside a session it opened (``terminal_gate``).
+    """
+    if "RACT_RUN_ID" in os.environ:
+        return False
     return _terminal.get() and _reporter.get() is not None
 
 

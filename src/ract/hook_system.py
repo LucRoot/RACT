@@ -271,18 +271,16 @@ def person_can_answer(stream: Any = None) -> bool:
     A thread that carries no run's binding while a run is open (a thread
     started without the run's context) is never asked: it cannot say whose
     question it is. Otherwise, with no reporter, only at a real terminal:
-    stdin and *stream* (stdout unless given) are both terminals.
+    stdin and *stream* (stdout unless given) are both consoles and the run
+    marker is absent (``terminal_gate.console_read_allowed``).
     """
-    import sys  # noqa: PLC0415
-
-    from ract import model_hooks, turn_context  # noqa: PLC0415
+    from ract import model_hooks, terminal_gate, turn_context  # noqa: PLC0415
 
     if turn_context.has_reporter():
         return turn_context.person_at_terminal()
     if model_hooks.outside_open_run():
         return False
-    out = sys.stdout if stream is None else stream
-    return sys.stdin.isatty() and out.isatty()
+    return terminal_gate.console_read_allowed(stream)
 
 
 def record_operator_answer(

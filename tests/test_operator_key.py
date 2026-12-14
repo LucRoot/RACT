@@ -165,7 +165,9 @@ def test_a_terminal_passphrase_is_read_without_echo(monkeypatch) -> None:
         def isatty(self) -> bool:
             return True
 
+    monkeypatch.delenv("RACT_RUN_ID", raising=False)
     monkeypatch.setattr("sys.stdin", Tty())
+    monkeypatch.setattr("sys.stdout", Tty())  # the gate asks for a console on both
     answers = iter([PASS, PASS])
     monkeypatch.setattr("getpass.getpass", lambda prompt="": next(answers))
     assert read_passphrase(confirm=True) == PASS

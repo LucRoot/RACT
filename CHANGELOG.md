@@ -29,12 +29,24 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   `install-all`, `ract skills marketplace install`,
   `ract consolidate apply`, `ract promote` (with or without
   `--yolo`; `--drop` only discards), `ract operator-queue answer`
-  and `ract intent recompile`. The verbs that already ask a
-  person (`ract handshakes approve`, the `ract policy` commands that
-  sign, `ract mcp import`, `ract ship approve`) keep their own test.
+  and `ract intent recompile`. One gate covers the passphrase
+  reads and the typed y/N answers of `ract handshakes approve`,
+  `ract policy keygen`, `init --guided`, `add-rule` and `sign`,
+  `ract trace anchor` and `ract mcp import`, and the repository
+  trust prompts of a run, `--loop` and the MCP start: they refuse
+  when the run marker is set and when stdin or the stream the
+  question is shown on is not a console. The policy-hook and
+  tool-pin questions use the same test, a step approval is never
+  read with the marker set, and `ract repl` (or bare `ract`)
+  refuses to open a session for a command RACT started, so no
+  question inside a session reaches one either. `ract promote`
+  uses the shared test as well.
   On Windows the null device counts as no terminal. `ract release
   create` joins the guarded verbs, and `ract consolidate apply
-  --dry-run` needs no terminal because it changes nothing. Every
+  --dry-run` needs no terminal because it changes nothing.
+  `ract source-digest --lock`, which rewrites the pinned source
+  digest, and `ract consolidate rollback`, which writes backed-up
+  files over the project's, need a person at a terminal too. Every
   command a model proposes, and the repository's code RACT starts
   (ship gates, hooks, tool servers), now carries `RACT_RUN_ID`,
   and the terminal test answers no whenever that variable is set,
@@ -44,9 +56,20 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   only as far as it keeps the run's environment: code under a
   granted runner can still open the console or write the trust
   store directly until an enforcing sandbox exists (Windows has
-  none), the same boundary as before. The per-run consent flags
-  (`--trust-project`, `--allow-commands`, `--accept-edits`,
-  `--yolo`, `--accept-unverified`) are honoured without a terminal
+  none), the same boundary as before. On Windows a model's command
+  shares the person's console and can type into it, so a line it
+  types can be read as the person's: the terminal test stops
+  commands a model proposes while no sandbox exists, but the real
+  boundary is the person watching the console, and the planned fix
+  is a detached console with an enforcing sandbox. On POSIX the test
+  is `isatty` plus the run marker, and a child running as the same
+  user can open a pty. Git filters, `textconv` programs and
+  credential helpers run without the marker (the git environment
+  drops it), and the session's `!` escape refuses a person's own
+  `ract trust` because its output is a pipe (it fails closed).
+  The per-run consent flags (`--trust-project`,
+  `--allow-commands`, `--accept-edits`, `--yolo`,
+  `--accept-unverified`) are honoured without a terminal
   by design, for CI, and are stopped only by the command
   classifier. Without a terminal, `ract setup` with an answers file
   refuses a local address that is not a loopback address.
@@ -55,8 +78,13 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   `auction html-report`, `rot baseline`, `session export`,
   `calibrate` and `repro-manifest`, and `trace to-test --out`, never
   write into `.git` or `.ract`, over the settings, through a hard
-  link or to a stream or device name. Without a person at a
-  terminal they also stay inside the current folder; a person at
+  link or to a stream or device name, nor into a place the write
+  tools protect (one shared list: `AGENTS.md` and the other agent
+  instruction files, the agent configuration folders,
+  `.githooks`, `.github`, `.vscode`, `.envrc`,
+  `.pre-commit-config.yaml`, `conftest.py`, `pyproject.toml` and
+  the like), for a person at a terminal as well. Without a person
+  at a terminal they also stay inside the current folder; a person at
   a terminal may name a file anywhere else. `ship report --out` now allows only
   this repository's ship folder in the state folder, writes by a
   temporary file and a rename, and checks the target again before
@@ -69,9 +97,12 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
 - The flags `--out`, `--otel`, `--output-dir`, `--backup-dir`,
   `--catalog` and `--rollback` join the flags only a person may
   choose, since each writes, fetches or restores at a place the
-  caller names. The reason given for `--auto` is corrected: it
-  only asks more, and stays in the set so that a model's command
-  is refused instead of started to wait for an answer.
+  caller names. Only the command check stops `docs generate
+  --output-dir`, `session backup --backup-dir`, `trace export --otel`
+  and `--catalog`: the code does not confine them. The reason
+  given for `--auto` is corrected: it only asks more, and stays
+  in the set so that a model's command is refused instead of
+  started to wait for an answer.
 - An allow rule that is RACT with no verb (`[ract]`, `[ract, run]`,
   the same through `python -m ract.cli` or a script path) is refused
   when the policy loads, since it would let the model run every verb

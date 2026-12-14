@@ -386,6 +386,12 @@ def _repl_command(args: list[str]) -> int:
     )
     parser.add_argument("--config", type=Path, default=Path("ract.yaml"))
     parsed = parser.parse_args(args)
+    if "RACT_RUN_ID" in os.environ:
+        # A command RACT started may hold the person's console, but a
+        # session answers approvals, so it never opens one (terminal_gate).
+        from ract.terminal_gate import refuse_without_terminal
+
+        return refuse_without_terminal("opening a session") or 2
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         print(
             "[ract] ract repl needs a terminal. For scripts use: ract run '<intent>'",
@@ -420,6 +426,14 @@ def _source_digest_command(args: list[str]) -> int:
         rewrite_golden_hash_constant,
     )
 
+    if parsed.lock:
+        # Locking rewrites a pinned source file, which is what a release's
+        # integrity check compares against: a person at a terminal does it.
+        from ract.terminal_gate import refuse_without_terminal
+
+        refused = refuse_without_terminal("locking the source digest")
+        if refused is not None:
+            return refused
     current = compute_golden_hash()
     if parsed.lock:
         target = rewrite_golden_hash_constant(current)
@@ -664,7 +678,7 @@ def _mcp_command(args: list[str]) -> int:
             file=sys.stderr,
         )
         return 1
-    interactive = sys.stdin.isatty() and sys.stderr.isatty()
+    interactive = trust.may_ask_trust()
     if not trust.decide(root, interactive=interactive, config_path=parsed.config):
         print(
             "[ract] not started: this repository is not trusted, so RACT does "
@@ -726,9 +740,8 @@ def _mcp_config(target: str | None, config: Path) -> int:
 
 def _mcp_import(source: Path | None, config: Path, json_output: bool) -> int:
     """Show an editor MCP file as a diff; write it only when confirmed."""
-    from ract import turn_context
     from ract.mcp_import import run_import
-    from ract.tui import stdin_is_terminal
+    from ract.terminal_gate import person_at_terminal
 
     if source is None:
         print("[ract] import needs --from <file>", file=sys.stderr)
@@ -736,10 +749,7 @@ def _mcp_import(source: Path | None, config: Path, json_output: bool) -> int:
     if json_output:
         print("[ract] import has no --json output", file=sys.stderr)
         return 2
-    interactive = (
-        stdin_is_terminal() and sys.stdout.isatty() and not turn_context.has_reporter()
-    )
-    return run_import(config, source, interactive=interactive)
+    return run_import(config, source, interactive=person_at_terminal())
 
 
 def _mcp_invoke(registry: McpToolRegistry, tool: str | None, input_json: str) -> int:
@@ -3614,7 +3624,13 @@ def _consolidate_apply(parsed: argparse.Namespace) -> int:
 def _consolidate_rollback(parsed: argparse.Namespace) -> int:
     """Rollback a previously applied consolidation proposal."""
     from ract.consolidate import ConsolidationApplier
+    from ract.terminal_gate import refuse_without_terminal
 
+    # A rollback writes the backed-up files back over the project's files,
+    # as applying the proposal removed them: a person at a terminal asks for it.
+    refused = refuse_without_terminal("rolling back a consolidation")
+    if refused is not None:
+        return refused
     applier = ConsolidationApplier(parsed.project_dir)
     result = applier.rollback(parsed.id)
     if result.error:
@@ -5667,6 +5683,9 @@ def main(argv: list[str] | None = None) -> int:
     elif not argv and sys.stdin.isatty() and sys.stdout.isatty():
         # Bare ``ract`` in a terminal opens the interactive session.
         # Scripts and CI (no TTY) keep the "intent is required" error.
+        # A command RACT started is refused before any question is asked.
+        if "RACT_RUN_ID" in os.environ:
+            return _repl_command([])
         if not Path("ract.yaml").exists() and not _offer_setup():
             return 0
         return _repl_command([])
@@ -6282,7 +6301,7 @@ def main(argv: list[str] | None = None) -> int:
 
         if not _trust.confirm_loop(
             args.config.resolve().parent,
-            interactive=sys.stdin.isatty() and sys.stderr.isatty(),
+            interactive=_trust.may_ask_trust(),
             config_path=args.config.resolve(),
         ):
             console.error(

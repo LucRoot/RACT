@@ -31,8 +31,8 @@ from typing import Any
 from ract import hidden_text
 from ract.atomic_write import write_atomic
 from ract.canonical import dumps_jcs
-from ract.console_interrupt import read_line
 from ract.session_events import visible_text
+from ract.terminal_gate import console_read_allowed, read_consent_line
 from ract.untrusted_file import UntrustedFileRefused, read_untrusted
 
 STORE_NAME = "trusted_repositories.json"
@@ -1122,11 +1122,26 @@ def has_trust_record(
     )
 
 
+def read_trust_answer(prompt: str = "") -> str:
+    """The trust prompt's answer, read only when a person may answer.
+
+    The question and the listing are shown on stderr, so stdin and stderr
+    must be a console and the run marker absent (``terminal_gate``); else
+    ``EOFError``, which every caller reads as "no".
+    """
+    return read_consent_line(prompt, out=sys.stderr)
+
+
+def may_ask_trust() -> bool:
+    """True when the trust prompt may be shown and answered here."""
+    return console_read_allowed(sys.stderr)
+
+
 def confirm_loop(
     root: Path | str,
     *,
     interactive: bool,
-    ask: Any = read_line,
+    ask: Any = read_trust_answer,
     config_path: Path | str | None = None,
 ) -> bool:
     """Whether `--loop` may run this project's tests here.
@@ -1227,7 +1242,7 @@ def decide(
     root: Path | str,
     *,
     interactive: bool,
-    ask: Any = read_line,
+    ask: Any = read_trust_answer,
     config_path: Path | str | None = None,
 ) -> bool:
     """Whether this run may use the repository's items. Asks only on a terminal.

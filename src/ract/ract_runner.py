@@ -844,7 +844,7 @@ def _trusted_run(
         ):
             if turn_context.extensions_off():
                 return _run_ract(config_path, intent, **kwargs)
-            interactive = sys.stdin.isatty() and sys.stderr.isatty()
+            interactive = trust.may_ask_trust()
             config_file = Path(config_path).resolve()
             if trust.decide(root, interactive=interactive, config_path=config_file):
                 from ract.security.sandbox_env import trusted_repository_allowlist

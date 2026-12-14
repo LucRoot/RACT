@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 
+import os
 import shutil
 from collections.abc import Callable
 from typing import Any, cast
@@ -36,6 +37,10 @@ def _read(prompt: str) -> str:
     # keys, and the read goes on.
     from ract.hook_system import _drop_typed_ahead
 
+    # A process RACT started (it carries the run marker) never answers an
+    # approval, even when it holds the person's console (terminal_gate).
+    if "RACT_RUN_ID" in os.environ:
+        raise EOFError("no person at a terminal")
     _drop_typed_ahead()
     return read_answer(prompt, reader=read_line)
 

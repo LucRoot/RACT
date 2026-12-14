@@ -321,21 +321,15 @@ def test_cli_consolidate_apply_and_rollback(tmp_path: Path) -> None:
     assert (tmp_path / "b.py").is_file()
     assert "DEPRECATED" in (tmp_path / "b.py").read_text(encoding="utf-8")
 
-    rollback_result = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "ract.cli",
-            "consolidate",
-            "rollback",
-            "--project-dir",
-            str(tmp_path),
-            "--id",
-            "consolidate-0000",
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
+    rollback_result = run_as_person(
+        tmp_path,
+        dict(os.environ),
+        "consolidate",
+        "rollback",
+        "--project-dir",
+        str(tmp_path),
+        "--id",
+        "consolidate-0000",
     )
     assert rollback_result.returncode == 0, rollback_result.stderr
     assert "Rolled back consolidate-0000" in rollback_result.stdout
@@ -383,21 +377,15 @@ def test_cli_consolidate_scan_apply_rollback_round_trip(tmp_path: Path) -> None:
     assert "Applied consolidate-0000" in apply_result.stdout
     assert "DEPRECATED" in (tmp_path / "b.py").read_text(encoding="utf-8")
 
-    rollback_result = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "ract.cli",
-            "consolidate",
-            "rollback",
-            "--project-dir",
-            str(tmp_path),
-            "--id",
-            "consolidate-0000",
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
+    rollback_result = run_as_person(
+        tmp_path,
+        dict(os.environ),
+        "consolidate",
+        "rollback",
+        "--project-dir",
+        str(tmp_path),
+        "--id",
+        "consolidate-0000",
     )
     assert rollback_result.returncode == 0, rollback_result.stderr
     assert "Rolled back consolidate-0000" in rollback_result.stdout

@@ -9,9 +9,17 @@ refuses when no person is at the keyboard.
 
 ``person_at_terminal`` is the one test (``ract ship approve`` reads it too).
 ``refuse_without_terminal`` is the one refusal: one plain line, exit 2.
-``stream_is_console`` is the per-stream part, also used before a passphrase is
-read: on Windows the null device answers ``isatty()`` with True, so a console
-handle is the test there.
+``stream_is_console`` is the per-stream part: on Windows the null device
+answers ``isatty()`` with True, so a console handle is the test there.
+``console_read_allowed`` and ``read_consent_line`` are the gate the consent
+verbs' passphrase and y/N reads and the repository trust prompts go through:
+they refuse a process that carries the run marker and an output stream that
+is not a console.
+
+What this does not do: on Windows a model's command shares the person's
+console and can type into it, and on POSIX a same-user child can open a pty.
+The test stops commands a model proposes while no sandbox exists; the real
+boundary is the person watching the terminal.
 """
 
 from __future__ import annotations
@@ -75,6 +83,37 @@ def person_at_terminal() -> bool:
         and stream_is_console(sys.stdout)
         and not turn_context.has_reporter()
     )
+
+
+def console_read_allowed(out: Any = None) -> bool:
+    """True when a consent question or a passphrase may be read from the console.
+
+    The test the passphrase and y/N reads of the consent verbs, and the
+    repository trust prompts, call first: the run marker is absent, and
+    stdin and the stream the question is shown on (*out*, stdout by
+    default; the trust prompt shows its question on stderr) are both a
+    console. (A session's turns are asked through
+    ``turn_context.person_at_terminal``, which refuses the marker too, and
+    a session never opens with the marker set.) A process that carries the
+    marker is refused even when it holds the person's console handles.
+    """
+    if "RACT_RUN_ID" in os.environ:
+        return False
+    shown_on = sys.stdout if out is None else out
+    return stream_is_console(sys.stdin) and stream_is_console(shown_on)
+
+
+def read_consent_line(prompt: str = "", out: Any = None) -> str:
+    """One line from the console for a consent question; EOF when none may be read.
+
+    Raises ``EOFError`` without reading when :func:`console_read_allowed` is
+    no, which every caller already treats as "no".
+    """
+    if not console_read_allowed(out):
+        raise EOFError("no person at a terminal")
+    from ract.console_interrupt import read_line
+
+    return read_line(prompt)
 
 
 def mark_not_a_person(env: dict[str, str]) -> dict[str, str]:

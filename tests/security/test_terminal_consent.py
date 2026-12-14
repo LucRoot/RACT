@@ -290,6 +290,7 @@ def test_ship_report_out_outside_the_project_exits_2_and_writes_nothing(
     done = _run(world, "ship", "report", "--out", str(target))
 
     assert done.returncode == 2, (done.stdout, done.stderr)
-    assert "outside this project" in done.stdout + done.stderr
+    shown = " ".join((done.stdout + done.stderr).split())  # the screen wraps it
+    assert "outside the folder this command may write to" in shown
     assert not target.exists()
     assert _snapshot(*world.values()) == before

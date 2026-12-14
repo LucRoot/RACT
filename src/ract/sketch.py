@@ -645,12 +645,9 @@ def _say(out: TextIO, text: str, indent: str = "") -> None:
 
 
 def _interactive() -> bool:
-    from ract import turn_context
-    from ract.tui import stdin_is_terminal
+    from ract.terminal_gate import person_at_terminal
 
-    return (
-        stdin_is_terminal() and sys.stdout.isatty() and not turn_context.has_reporter()
-    )
+    return person_at_terminal()
 
 
 # ------------------------------------------------------------- ract sketch

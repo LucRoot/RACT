@@ -23,6 +23,9 @@ what changed, why, under which permission, and how to undo it. Highlights:
 - Honest surfaces: what the sandbox does not enforce, what a dead
   endpoint means, what the model claimed versus what RACT verified.
 - Run identity: `RACT_RUN_ID` passes the run id to child processes.
+  It also marks a process RACT started, so with it set the verbs
+  that record consent, and `ract repl`, refuse; do not set it by
+  hand.
 
 Full change list: [CHANGELOG.md](./CHANGELOG.md#060---2026-11-04).
 Release notes with the success-condition evidence:

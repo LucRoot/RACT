@@ -58,26 +58,17 @@ Purpose = Literal["read", "write", "send"]
 
 # Directories no RACT write may touch, at any depth (``sub/.git`` is a
 # submodule's git directory). Compared case-insensitively.
-PROTECTED_WRITE_DIRS = frozenset({".git", ".ract"})
-# The configuration folders of coding agents: refused for every write, at any
-# depth (ADR-0047 D3; V7-R08 moved the refusal from the write tools into the
-# jail, so every write route has it). A fixed list, never narrowed.
-AGENT_CONFIG_DIRS = frozenset(
-    {".agents", ".claude", ".cursor", ".codex", ".continue", ".windsurf", ".aider"}
-)
-# Agent instruction files, which RACT and other agents read, at any depth. A
-# write tool asks before changing one (tier 2); with sandbox.strict on the
-# jail refuses them, and the other agents' instruction files below (V7-R08).
-# Compared case-insensitively.
-INSTRUCTION_FILES = frozenset({"ract.md", "agents.md", "claude.md"})
-STRICT_INSTRUCTION_FILES = INSTRUCTION_FILES | frozenset(
-    {
-        ".cursorrules",
-        ".windsurfrules",
-        "gemini.md",
-        "agents.override.md",
-        "claude.local.md",
-    }
+# The lists live in ``ract.protected_paths`` (one list for the write tools,
+# this jail and every ``--output`` check). The agent configuration folders are
+# refused for every write, at any depth (ADR-0047 D3; V7-R08 moved the refusal
+# from the write tools into the jail, so every write route has it). The
+# instruction files are asked about by a write tool (tier 2); with
+# sandbox.strict on the jail refuses them and the other agents' instruction
+# files too (V7-R08). Compared case-insensitively.
+from ract.protected_paths import (  # noqa: E402
+    AGENT_CONFIG_DIRS,
+    PROTECTED_WRITE_DIRS,
+    STRICT_INSTRUCTION_FILES,
 )
 
 # B-205: the one decision for file names that usually hold secrets. Every

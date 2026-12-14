@@ -28,6 +28,9 @@ from ract.mcp_adapter import McpToolRegistry
 
 # Names a Windows child process sets for itself at start, not passed by RACT.
 ADDED_BY_THE_CHILD = {"PROCESSOR_ARCHITECTURE", "__PYVENV_LAUNCHER__"}
+# The run marker the cut adds last, so the repository's code is never taken
+# for a person at a terminal (terminal_gate.mark_not_a_person).
+ADDED_BY_THE_CUT = {"RACT_RUN_ID"}
 
 
 @pytest.fixture
@@ -184,6 +187,7 @@ def test_a_declared_server_gets_only_the_base_and_its_names(
         {n.upper() for n in extension_manifest.MINIMAL_CHILD_ENV}
         | {"SEAM_DECLARED"}
         | ADDED_BY_THE_CHILD
+        | ADDED_BY_THE_CUT
     )
     assert names <= allowed, names - allowed
 
@@ -239,6 +243,7 @@ def test_an_empty_declaration_passes_only_the_minimal_base(
         {n.upper() for n in extension_manifest.MINIMAL_CHILD_ENV}
         | {"RACT_STEP"}
         | ADDED_BY_THE_CHILD
+        | ADDED_BY_THE_CUT
     )
     assert names <= allowed, names - allowed
 
@@ -275,6 +280,8 @@ def test_the_cut_does_not_read_names_back_from_the_host() -> None:
         declared,
         {"step": "2"},
     )
+    run_id = env.pop("RACT_RUN_ID")
+    assert run_id
     assert env == {"PATH": "/bin", "WANTED": "1", "RACT_STEP": "2"}
 
 

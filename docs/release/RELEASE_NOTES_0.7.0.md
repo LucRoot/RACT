@@ -94,6 +94,21 @@ exists, or the approval does not verify. It exits 1 first when the report's
 digest changed, the report is stale, the tree was dirty when the checks ran, or
 a blocking gate did not pass.
 
+## What the terminal test does and does not do
+
+Verbs that record consent (trust, approvals, installs, signing, applying a
+held change) check that a person is at a terminal. Their passphrase and
+y/N reads, the repository trust prompts and the session's approvals go
+through the same check, and a session never opens for a command RACT
+started. A command a model proposes carries a run marker and runs with its
+input closed, so it is refused. This is a safety net for commands a model
+proposes while RACT has no enforcing sandbox; it is not a sandbox. On
+Windows a model's command shares your console and can type into it, so the
+real boundary is you watching the console. On Linux and macOS the test is
+a terminal check plus the run marker, and a program running as the same
+user can open a terminal of its own. The planned fix is a detached console
+together with an enforcing sandbox.
+
 ## What is declared but not enforced
 
 - A repository extension's declared permissions are enforced for the
