@@ -5624,6 +5624,9 @@ def _interruptible(call: Any, *args: Any, **kwargs: Any) -> Any:
                     file=sys.stderr,
                     flush=True,
                 )
+                from ract.console_interrupt import remind_open_question
+
+                remind_open_question(sys.stderr)
     finally:
         if installed:
             signal.signal(

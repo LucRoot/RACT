@@ -90,3 +90,69 @@ def test_read_line_reads_through_builtins_input(
 def test_a_ctrl_c_with_no_read_in_progress_is_left_to_python() -> None:
     console_interrupt._note_ctrl_c()  # nothing to cancel, nothing kept
     assert console_interrupt._reading["n"] == 0
+
+
+def _os_name(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(console_interrupt, "os", SimpleNamespace(name=name))
+
+
+def _open_posix_read(monkeypatch: pytest.MonkeyPatch, prompt: str):
+    """Start a read that blocks in a fake input; return (release, thread, out)."""
+    import io
+    import threading
+
+    _os_name(monkeypatch, "posix")
+    started, release = threading.Event(), threading.Event()
+
+    def fake_input(p: str = "") -> str:
+        started.set()
+        release.wait(10)
+        return "late"
+
+    monkeypatch.setattr(builtins, "input", fake_input)
+    thread = threading.Thread(target=console_interrupt.read_line, args=(prompt,))
+    thread.start()
+    assert started.wait(10)
+    return release, thread, io.StringIO()
+
+
+def test_posix_reminder_is_printed_once_with_the_open_prompt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    release, thread, out = _open_posix_read(monkeypatch, "run it? [y/N] ")
+    try:
+        console_interrupt.remind_open_question(out)
+        text = out.getvalue()
+        assert text.count("this question still needs your answer") == 1
+        assert text.endswith("\nrun it? [y/N] ")
+    finally:
+        release.set()
+        thread.join(10)
+    assert console_interrupt._posix_open == []
+
+
+def test_posix_reminder_prints_nothing_with_no_read_open(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import io
+
+    _os_name(monkeypatch, "posix")
+    out = io.StringIO()
+    console_interrupt.remind_open_question(out)
+    assert out.getvalue() == ""
+
+
+def test_reminder_prints_nothing_on_windows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    release, thread, out = _open_posix_read(monkeypatch, "q? ")
+    try:
+        _os_name(monkeypatch, "nt")
+        console_interrupt.remind_open_question(out)
+        assert out.getvalue() == ""
+    finally:
+        _os_name(monkeypatch, "posix")
+        release.set()
+        thread.join(10)

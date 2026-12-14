@@ -41,7 +41,9 @@ a feature changes before the release is cut.
 - **Stopping a turn with Ctrl-C.** The first Ctrl-C stops a session turn at its
   next checkpoint, and the screen says so at once. The model call or tool
   already running finishes and its result is kept. The second Ctrl-C stops
-  writing now, and a model reply still on its way is discarded.
+  writing now, and a model reply still on its way is discarded. A question
+  open at the first Ctrl-C stays open on every platform: the screen says it
+  still needs your answer and shows the prompt again. The key never answers it.
 - **Shell escape records.** Each `!<command>` that a session starts leaves one
   record in the project's command file, in your user state folder. The record
   holds the command as typed with known secrets masked, the folder, the exit
@@ -151,7 +153,9 @@ together with an enforcing sandbox.
 
 ## Platforms, licence and the release
 
-- Tests run on Windows ARM64. Linux and macOS are type-checked only so far.
+- Tests run on Windows ARM64. The full suite was also run on Linux (Ubuntu
+  24.04, arm64, Python 3.12) and passes, except the release tag check and the
+  source digest, which wait for the release. macOS is type-checked only.
 - RACT is licensed under the PolyForm Noncommercial License 1.0.0. Commercial
   use needs a separate agreement; see `COMMERCIAL.md`.
 - `ract ship` never deploys, publishes, pushes, tags or merges, and no step of

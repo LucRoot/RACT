@@ -27,6 +27,9 @@ _lock = threading.Lock()
 # The read in progress: its number and the reading thread's handle.
 _reading: dict[str, Any] = {"n": 0, "thread": None}
 _counter = 0
+# Elsewhere than Windows: the prompts of the question reads now open.
+_posix_open: list[str] = []
+_QUESTION_OPEN = "this question still needs your answer"
 _installed = False
 _handler: Any = None
 
@@ -172,6 +175,31 @@ def take_input_flushed() -> bool:
     return was
 
 
+def remind_open_question(out: Any = None) -> None:
+    """Say an open console question is still open, then show its prompt again.
+
+    Called after a first Ctrl-C was reported. Elsewhere than Windows the read
+    is not cancelled, so the question stays open and unanswered; this tells
+    the person and puts the prompt back as the last thing on screen. On
+    Windows the read ends and ``read_answer`` asks again, so nothing is done.
+    """
+    if os.name == "nt":
+        return
+    with _lock:
+        prompt = _posix_open[-1] if _posix_open else None
+    if prompt is None:
+        return
+    if out is None:
+        import sys
+
+        out = sys.stdout
+    try:
+        out.write(f"{_QUESTION_OPEN} (Ctrl-C again stops at once)\n{prompt}")
+        out.flush()
+    except (OSError, ValueError) as exc:
+        print(f"[console] could not remind of the open question: {exc}", flush=True)
+
+
 def read_answer(prompt: str, reader: Any = None) -> str:
     """The operator's answer to a question; the first Ctrl-C never answers it.
 
@@ -210,7 +238,13 @@ def read_answer(prompt: str, reader: Any = None) -> str:
 def read_line(prompt: str = "") -> str:
     """``input(prompt)``, with a Ctrl-C just before the read raised, not held (S-027)."""
     if os.name != "nt":
-        return builtins.input(prompt)
+        with _lock:
+            _posix_open.append(prompt)
+        try:
+            return builtins.input(prompt)
+        finally:
+            with _lock:
+                _posix_open.remove(prompt)
     global _counter
     _install()
     handle = _open_current_thread()

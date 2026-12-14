@@ -731,6 +731,9 @@ def _stop_at_checkpoint(
         print(
             "interrupted at the next checkpoint (Ctrl-C again stops at once)", file=err
         )
+        from ract.console_interrupt import remind_open_question
+
+        remind_open_question(err)
         while not done.wait(0.05):
             if terminated.is_set():
                 return True

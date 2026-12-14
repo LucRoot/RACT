@@ -2508,6 +2508,9 @@ class ReplSession:
                     turn=turn_no,
                 )
                 cancel.request_stop()
+                from ract.console_interrupt import remind_open_question
+
+                remind_open_question()
                 # A timed wait, so a second Ctrl-C is delivered (B-033 item 1).
                 while not done.wait(0.05):
                     pass
