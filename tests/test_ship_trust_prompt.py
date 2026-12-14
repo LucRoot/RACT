@@ -99,7 +99,7 @@ def test_a_direction_character_in_a_command_refuses_the_item(tmp_path: Path) -> 
     )
     item = _ship(tmp_path)
     assert item.refused
-    assert "‮" not in trust.listing([item])
+    assert "\u202e" not in trust.listing([item])
 
 
 def test_a_hostile_gate_id_is_shown_escaped_as_unreadable(tmp_path: Path) -> None:
@@ -109,7 +109,7 @@ def test_a_hostile_gate_id_is_shown_escaped_as_unreadable(tmp_path: Path) -> Non
         "    kind: builtin\n    blocking: true\n",
     )
     text = trust.listing([_ship(tmp_path)])
-    assert "\x1b" not in text and "‮" not in text
+    assert "\x1b" not in text and "\u202e" not in text
     assert "not readable" in text
 
 

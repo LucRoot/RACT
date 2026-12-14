@@ -1,0 +1,37 @@
+"""The flags only a person may choose.
+
+A model proposes commands; a person approves. A flag that trusts a
+repository, allows the repository's own commands, skips or settles an
+approval or a confirmation, overwrites what a person kept, or opens a wider
+capability is a person's choice, so it is one set, here, and the command
+matcher (``ract.policy.matcher``) refuses any model command that names RACT
+and then one of these flags (or an unambiguous start of one: argparse takes
+``--trust-pro`` for ``--trust-project``).
+
+The set was judged flag by flag from the parsers. ``tests/security/
+test_person_only_flags.py`` walks every real parser and fails when a flag
+whose name or help text says it trusts, allows, skips an approval or is
+terminal-only is neither in this set nor reviewed there as narrowing. Add a
+new person-only flag here, with its reason.
+"""
+
+from __future__ import annotations
+
+PERSON_ONLY_FLAGS: dict[str, str] = {
+    "--trust-project": "runs the repository's own commands as if it were trusted",
+    "--allow-commands": "runs commands the repository chose (gates, adapters)",
+    "--yolo": "skips the approval prompts and the per-hunk review",
+    "--auto": "chooses the approval mode of a run; the person picks how much to be asked",
+    "--accept-unverified": "applies a change whose gates did not pass",
+    "--accept-version-change": "lets a resumed run continue on another version, provider or model",
+    "--accept-edits": "lets a headless run change files that would otherwise be refused",
+    "--allow-network": "lets a verifier adapter use the network",
+    "--allow-debt": "lets a loop finish although the refactor-tax limit is breached",
+    "--allow-load-bearing": "allows writes to code marked load-bearing",
+    "--allow-novelty-overrun": "allows writes past the novelty budget",
+    "--force": "overwrites a saved session, or files a person changed after RACT wrote them",
+    "--no-anonymize": "puts identifying fields into an export",
+    "--lock": "rewrites the pinned source digest that guards the installed code",
+    "--rotate": "replaces the operator key",
+    "--guided": "proposes, explains and signs a first grant",
+}

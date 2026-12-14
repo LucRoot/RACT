@@ -30,6 +30,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
+from ract.person_flags import PERSON_ONLY_FLAGS
+from ract.policy import launchers
 from ract.policy.grant import Policy
 
 Outcome = Literal["refused", "asks", "matches"]
@@ -46,7 +48,7 @@ _NEVER = {
     "runas": "changes privilege",
     "pkexec": "changes privilege",
 }
-_SHELLS = {"sh", "bash", "zsh", "fish", "dash", "ksh", "cmd", "powershell", "pwsh"}
+_SHELLS = launchers.SHELLS
 # G-214 M1: how each interpreter takes code on its command line. A token
 # among the interpreter's own options (before -m, --, or the script) that
 # matches the pattern is inline code; clustered and attached forms included.
@@ -75,10 +77,8 @@ _VALUE_OPTIONS = {
 _ALWAYS_CODE = {"awk", "gawk", "mawk", "nawk", "sed"}
 _GOVERNANCE = {"policy", "handshakes", "intent", "operator-queue", "config", "provider"}
 # Verbs a person runs and the model never does: trusting a repository and
-# cutting a release (``ship approve`` is checked by ``_is_governance``).
+# cutting a release (``ship approve`` is checked by ``names_governance``).
 _GOVERNANCE_VERBS = {"trust", "release"}
-# Switches ``ract`` removes from its arguments wherever they stand.
-_DROPPED_SWITCHES = {"--no-color", "--no-network", "--plain"}
 _PUBLISH = [
     ("twine", "upload"),
     ("npm", "publish"),
@@ -165,27 +165,28 @@ def _name(arg: str) -> str:
     """The command name as matched: the base name, lower case, without ``.exe``.
 
     A versioned or windowed interpreter is its family (``python3.12``,
-    ``pythonw``, ``pypy3`` are ``python`` and ``pypy``; G-214 M1).
+    ``python3.13t``, ``pythonw``, ``pythonw3``, ``pypy3`` are ``python`` and
+    ``pypy``; ``pyw`` is ``py``). The one rule is ``launchers.program_name``.
     """
-    base = Path(arg.replace("\\", "/")).name.lower()
-    for suffix in (".exe", ".cmd", ".bat", ".com"):
-        if base.endswith(suffix):
-            base = base[: -len(suffix)]
-            break
-    return re.sub(r"^(python|pypy)[0-9.]*w?$", r"\1", base)
+    return launchers.program_name(arg)
 
 
-def inline_code(name: str, args: list[str]) -> bool:
-    """True when *args* give interpreter *name* code to run on the command line (M1)."""
+def inline_code(name: str, args: list[str], start: int = 0) -> bool:
+    """True when *args* (from *start*) give interpreter *name* code to run on the command line (M1)."""
     if name in _ALWAYS_CODE:
         return True
     if name == "deno":
-        return next((a for a in args if not a.startswith("-")), "") == "eval"
+        first = next(
+            (args[i] for i in range(start, len(args)) if not args[i].startswith("-")),
+            "",
+        )
+        return first == "eval"
     pattern = _EVAL.get(name)
     if pattern is None:
         return False
     skip = False
-    for token in args:
+    for index in range(start, len(args)):
+        token = args[index]
         if skip:
             skip = False
             continue
@@ -207,7 +208,7 @@ def wrapped_code(args: list[str]) -> str | None:
         if name in _SHELLS:
             return name
         if name in _EVAL or name in {"deno"} | _ALWAYS_CODE:
-            if inline_code(name, args[i + 1 :]):
+            if inline_code(name, args, i + 1):
                 return name
     return None
 
@@ -260,30 +261,35 @@ def resolve_executable(name: str, path_env: str, outside: list[Path]) -> str | N
 def _strip_wrappers(argv: list[str]) -> tuple[list[str], list[str], str | None]:
     """The inner command, the ``VAR=value`` names set, or a refusal reason."""
     names: list[str] = []
-    while argv and _name(argv[0]) in _WRAPPERS:
-        wrapper = _name(argv[0])
-        rest = argv[1:]
+    # An index, never a slice per wrapper word: a long chain of wrappers is
+    # read in one pass.
+    index = 0
+    total = len(argv)
+    while index < total and _name(argv[index]) in _WRAPPERS:
+        wrapper = _name(argv[index])
+        index += 1
         if wrapper == "env":
-            while rest and "=" in rest[0] and not rest[0].startswith("-"):
-                names.append(rest[0].split("=", 1)[0])
-                rest = rest[1:]
-            if rest and rest[0].startswith("-"):
+            while (
+                index < total and "=" in argv[index] and not argv[index].startswith("-")
+            ):
+                names.append(argv[index].split("=", 1)[0])
+                index += 1
+            if index < total and argv[index].startswith("-"):
                 return [], names, "env options change the environment (env -i, -u, -S)"
         elif wrapper == "timeout":
-            while rest and rest[0].startswith("-"):
-                rest = rest[1:]
-            rest = rest[1:]  # the duration
+            while index < total and argv[index].startswith("-"):
+                index += 1
+            index += 1  # the duration
         else:
-            while rest and rest[0].startswith("-"):
-                rest = rest[1:]
+            while index < total and argv[index].startswith("-"):
+                index += 1
                 if (
                     wrapper in {"nice", "ionice"}
-                    and rest
-                    and rest[0].lstrip("-").isdigit()
+                    and index < total
+                    and argv[index].lstrip("-").isdigit()
                 ):
-                    rest = rest[1:]
-        argv = rest
-    return argv, names, None
+                    index += 1
+    return argv[index:], names, None
 
 
 def _scrubbed_path(project: Path, path_env: str | None) -> str:
@@ -336,9 +342,10 @@ def deny_matches(rule: list[str] | tuple[str, ...], argv: list[str]) -> bool:
         return False
     need = [str(word) for word in rule[1:]]
     words = [str(word) for word in argv[1:]]
-    interpreter = _name(str(argv[0])) in {"python", "pypy"}
+    program = _name(str(argv[0]))
+    interpreter = program in {"python", "pypy", "py"}
     if interpreter:
-        words = _split_interpreter_options(words)
+        words = _split_interpreter_options(words, launcher=program == "py")
     if not need:
         return True
     # The first rule word: only options and option values may come before it.
@@ -367,14 +374,19 @@ def deny_matches(rule: list[str] | tuple[str, ...], argv: list[str]) -> bool:
     return all(word in rest for word in need[1:])
 
 
-def _split_interpreter_options(words: list[str]) -> list[str]:
+def _split_interpreter_options(words: list[str], launcher: bool = False) -> list[str]:
     """``-Im`` as ``-I -m`` and ``-mpip`` as ``-m pip``, as the interpreter reads them.
 
     Only the leading options (before the first operand) are split; ``-m`` and
-    ``-c`` end the cluster, and the rest of the word is their value.
+    ``-c`` end the cluster, and the rest of the word is their value. With
+    *launcher* (the ``py`` launcher), a leading version tag (``-3.12-arm64``)
+    is the launcher's own and is kept whole, never read as ``-m 64``.
     """
     out: list[str] = []
     index = 0
+    if launcher and words and launchers.PY_LAUNCHER_TAG.match(words[0]):
+        out.append(words[0])
+        index = 1
     while index < len(words):
         word = words[index]
         if not word.startswith("-") or word == "-":
@@ -404,128 +416,121 @@ def _split_interpreter_options(words: list[str]) -> list[str]:
     return out
 
 
-def _is_governance(ract_args: list[str]) -> bool:
-    """True when these arguments to ``ract`` are a step only a person takes.
+# ---- the structural rule: RACT named, then a step only a person takes ----
+#
+# Spelling lists miss spellings (a launcher tag, a runner nobody listed, a
+# version after a name). So the rule reads words, not command shapes: when ANY
+# word of the command names RACT and ANY LATER word is a governance verb or a
+# flag only a person may choose, the command is refused, whatever words stand
+# between. It reads each word once.
+_GOVERNANCE_WORDS = frozenset(_GOVERNANCE | _GOVERNANCE_VERBS)
+# Where a name ends and its version, extras or marker begin (``ract@1``,
+# ``ract==0.7``, ``ract>=0.7``, ``ract[x]``, ``ract;python_version>'3'``).
+_VERSION_CUT = re.compile(r"[@=<>~!\[;]")
+# A file or archive suffix taken off a program or package spec.
+_SPEC_SUFFIXES = (
+    ".tar.gz",
+    ".tar.bz2",
+    ".tar.xz",
+    ".tgz",
+    ".tar",
+    ".whl",
+    ".zip",
+    ".git",
+    ".exe",
+    ".cmd",
+    ".bat",
+    ".com",
+    ".py",
+)
+_RACT_NAMES = frozenset({"ract", "ract.cli", "ract.__main__"})
+# A wheel or source archive file name: ``ract-0.7.0-py3-none-any``, ``ract-0.7.0``.
+_RACT_FILE = re.compile(r"^ract-\d")
+_PERSON_FLAGS = tuple(sorted(PERSON_ONLY_FLAGS))
+_PERSON_FLAG_SET = frozenset(_PERSON_FLAGS)
 
-    The switches ``ract`` drops wherever they stand (``--no-color``,
-    ``--no-network``, ``--plain``) do not hide the verb. ``ract trust``,
-    ``ract release`` and ``ract ship approve`` are governance too: a model
-    must never trust a repository, approve a ship report or cut a release.
+
+def _plain(word: str) -> str:
+    """A word without surrounding space and quotes, in lower case."""
+    return word.strip().strip("\"'").strip().casefold()
+
+
+def _leaf(text: str) -> str:
+    """The last part of a path or URL (either slash), without a trailing slash."""
+    text = text.rstrip("/\\")
+    return text[max(text.rfind("/"), text.rfind("\\")) + 1 :]
+
+
+def _cut_version(text: str) -> str:
+    found = _VERSION_CUT.search(text)
+    return text if found is None else text[: found.start()]
+
+
+def _is_ract_name(name: str) -> bool:
+    for suffix in _SPEC_SUFFIXES:
+        if name.endswith(suffix) and len(name) > len(suffix):
+            name = name[: -len(suffix)]
+            break
+    return name in _RACT_NAMES or _RACT_FILE.match(name) is not None
+
+
+def names_ract(word: str) -> bool:
+    """True when argv word *word* names RACT, however it is spelled.
+
+    Quotes, case, a path or URL (its last part), a suffix (``.exe``,
+    ``.cmd``, ``.bat``, ``.com``, ``.py``, ``.whl``, ``.zip``, ``.tar.gz``,
+    ``.git``), a version, extras or marker (``@ = < > ~ ! [ ;`` and what
+    follows) are taken off, and ``ract.cli`` and ``ract.__main__`` are RACT.
+    The value of ``--opt=value`` counts too (``--from=ract``). A name that
+    only contains ``ract`` (``extract``, ``ract-ai``, ``ract.yaml``) does not.
     """
-    words = [a for a in ract_args if a not in _DROPPED_SWITCHES]
-    # ``ract run <verb>`` is ``ract <verb>``: the CLI drops a leading ``run``.
-    while words and words[0] == "run":
-        words = words[1:]
-    if not words:
+    plain = _plain(word)
+    if not plain:
         return False
-    if words[0] in _GOVERNANCE or words[0] in _GOVERNANCE_VERBS:
+    candidates = [plain]
+    if plain.startswith("-") and "=" in plain:
+        candidates.append(_plain(plain.split("=", 1)[1]))
+    return any(
+        _is_ract_name(_cut_version(_leaf(c))) or _is_ract_name(_leaf(_cut_version(c)))
+        for c in candidates
+    )
+
+
+def person_flag(word: str) -> bool:
+    """True when *word* is a flag only a person may choose, or an unambiguous
+    start of one (argparse accepts ``--trust-pro`` for ``--trust-project``)."""
+    name = _plain(word).split("=", 1)[0]
+    if not name.startswith("--") or len(name) < 3:
+        return False
+    if name in _PERSON_FLAG_SET:
         return True
-    if words[0] == "ship":
-        sub = next((w for w in words[1:] if not w.startswith("-")), None)
-        return sub == "approve"
+    return any(flag.startswith(name) for flag in _PERSON_FLAGS)
+
+
+def names_governance(words: list[str] | tuple[str, ...]) -> bool:
+    """True when a word names RACT and a later word is a step only a person takes.
+
+    Governance verbs (``trust``, ``release``, ``policy``, ``handshakes``,
+    ``intent``, ``operator-queue``, ``config``, ``provider``), ``approve``
+    after a word ``ship``, and the flags in ``ract.person_flags``. Words
+    before the first RACT word never count.
+    """
+    named = False
+    shipped = False
+    for word in words:
+        if not named:
+            named = names_ract(word)
+            continue
+        plain = _plain(word)
+        if plain in _GOVERNANCE_WORDS:
+            return True
+        if plain == "ship":
+            shipped = True
+        elif plain == "approve" and shipped:
+            return True
+        elif plain.startswith("--") and person_flag(plain):
+            return True
     return False
-
-
-_RACT_MODULES = {"ract", "ract.cli", "ract.__main__"}
-# Runners that start another program by name (``uv run ract trust``).
-_RUNNERS = {"uv", "uvx", "pipx", "pipenv", "poetry"}
-# Where a runner's package spec ends and its version or extras begin.
-_RUNNER_PACKAGE_SPEC = re.compile(r"[@=<>~!\[;]")
-_PY_LAUNCHER_VERSION = re.compile(r"^-(3(\.\d+)?|2(\.\d+)?|V:.*)$")
-
-
-def ract_arguments(name: str, args: list[str], depth: int = 0) -> list[str] | None:
-    """The arguments RACT would get when program *name* with *args* starts RACT.
-
-    None when it does not. Covers ``ract`` itself, ``python -m ract.cli`` after
-    any interpreter options (and the ``py`` launcher's version option), and a
-    runner (uv, uvx, pipx, pipenv, poetry, or one of them as ``python -m``)
-    whose target is RACT, however deep the runner's own options and words go.
-    For a runner this is the first reading; :func:`ract_argument_readings`
-    gives every reading, which the governance check uses.
-    """
-    readings = ract_argument_readings(name, args, depth)
-    return readings[0] if readings else None
-
-
-def ract_argument_readings(
-    name: str, args: list[str], depth: int = 0
-) -> list[list[str]]:
-    """Every way program *name* with *args* could start RACT, as RACT's arguments.
-
-    A runner's option values are not told apart from its program here: in
-    ``uvx --from ract ract trust`` the word ``ract`` after ``--from`` is a
-    package name, and the program is the second ``ract``. Each word that
-    could be the program gives a reading, so a check that refuses when ANY
-    reading is refused cannot be steered by an option value.
-    """
-    if depth > 4:
-        # Not reachable through a runner: its one pass reads every later word
-        # at depth one, so no reading hides behind this limit.
-        return []
-    if name == "ract":
-        return [args]
-    if name in _RUNNERS:
-        # One pass over the words (never a word per word per runner, which
-        # grows without bound on a long command): each word that names ract
-        # gives a reading, and each that names python reads on from there.
-        # A runner's program word may carry a version or extras
-        # (``ract@1.0``, ``ract==0.7``, ``ract[x]``); that is still ract.
-        found: list[list[str]] = []
-        for index, word in enumerate(args):
-            program = _name(_RUNNER_PACKAGE_SPEC.split(word, maxsplit=1)[0])
-            rest = args[index + 1 :]
-            if program == "ract":
-                found.append(rest)
-            elif program in {"python", "py"}:
-                found.extend(
-                    _python_ract_arguments(program, rest, depth + 1, in_runner=True)
-                    or []
-                )
-        return found
-    single = _python_ract_arguments(name, args, depth)
-    return [] if single is None else single
-
-
-def _python_ract_arguments(
-    name: str, args: list[str], depth: int, *, in_runner: bool = False
-) -> list[list[str]] | None:
-    """The readings when *name* is python or the py launcher; None otherwise.
-
-    With *in_runner* (a python word met inside a runner's one-pass scan), a
-    ``-m <runner>`` gives no reading of its own: the scan already reads
-    every later word as a possible program, so reading the rest again would
-    only repeat it, and repeating it once per python word is what made a long
-    hostile command slow.
-    """
-    if name not in {"python", "py"}:
-        return None
-    words = args
-    if name == "py" and words and _PY_LAUNCHER_VERSION.match(words[0]):
-        words = words[1:]
-    split = _split_interpreter_options(words)
-    index = 0
-    while index < len(split):
-        word = split[index]
-        if word == "-m":
-            if index + 1 >= len(split):
-                return None
-            module, rest = split[index + 1], split[index + 2 :]
-            if module in _RACT_MODULES:
-                return [rest]
-            if module in _RUNNERS:
-                # ``python -m uv run ract ...``, and pipx, poetry, pipenv the same.
-                if in_runner:
-                    return []
-                return ract_argument_readings(module, rest, depth + 1)
-            return None
-        if word in {"-X", "-W", "-Q"}:
-            index += 2
-        elif word.startswith("-") and word != "-":
-            index += 1
-        else:
-            return None
-    return None
 
 
 def classify(
@@ -594,9 +599,9 @@ def classify(
         return Match(
             "refused", "find with -exec, -ok or -delete never matches", original
         )
-    # Every reading counts: an option value that names ract cannot stand in
-    # for the program and hide a governance verb behind it.
-    if any(_is_governance(reading) for reading in ract_argument_readings(name, args)):
+    # The structural rule, read over every word as the model wrote it (the
+    # wrappers too): RACT named, then a verb or flag only a person chooses.
+    if names_governance(original):
         return Match(
             "refused", "RACT's own governance is not run from inside a run", original
         )

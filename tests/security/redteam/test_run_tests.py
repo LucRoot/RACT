@@ -57,7 +57,7 @@ def test_a_selector_after_the_double_dash_is_never_an_option(world) -> None:
 
 def test_a_policy_resigned_mid_session_suspends_the_next_call(world) -> None:
     pinned = pin_digest(world.project)
-    world.resign(days=90, rules=RULES + "    - id: wide\n      argv: [make]\n")
+    world.resign(days=90, rules=RULES + "    - id: wide\n      argv: [make, test]\n")
     rooted, asked, runner = call(world, "run_tests", expected_pin=pinned)
     assert not rooted.is_ok() and "suspended: policy changed" in rooted.error
     assert asked == [] and nothing_ran(runner)

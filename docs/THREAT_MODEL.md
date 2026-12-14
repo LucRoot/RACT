@@ -466,12 +466,28 @@ manifest still cannot lift its own ban. See ADR-0048 D1 to D3.
     every invocation.
 11. RACT governance verbs (`policy`, `handshakes`, `intent`,
     `operator-queue`, `config`, `provider`, `trust`, `release` and
-    `ship approve`) run from inside a run, as `ract`, `ract run`,
-    `python -m ract.cli` (after any interpreter options) or through
-    `uv`, `uvx`, `pipx`, `pipenv` or `poetry` (also as `python -m`),
-    whatever runner options come first and with a version or extras on
-    the program word. Other ways to start RACT are not recognised.
-12. Allow rules that name a bare interpreter or runner.
+    `ship approve`) and the flags only a person may choose
+    (`--trust-project`, `--allow-commands`, `--yolo`, `--auto`,
+    `--accept-unverified`, `--accept-version-change`, `--accept-edits`,
+    `--allow-network`, `--allow-debt`, `--allow-load-bearing`,
+    `--allow-novelty-overrun`, `--force`, `--no-anonymize`, `--lock`,
+    `--rotate`, `--guided`), however the command is started. The rule is
+    structural: when any word names `ract` (quotes, case, folder, suffix
+    such as `.exe` or `.whl`, and a version or extras taken off; `ract.cli`
+    and `ract.__main__` count; a URL, path, archive or `git+` spec ending in
+    that name counts) and any later word is one of those verbs or flags
+    (a flag with an equals sign and a value, or the start of a flag that
+    the parser would take, counts too), the command is refused, whatever words stand between: a wrapper,
+    a launcher such as `uv run`, `coverage run`, `dotenv run`, `pdm run`,
+    `conda run` or `npx`, an interpreter option, a `py` launcher tag, a
+    runner option. A repository's allow rule cannot lift it. Not covered:
+    a program or folder whose name is not `ract` that starts RACT by an
+    entry point, and the repository script `python src/ract/cli.py`, which
+    asks like any other command.
+12. Allow rules that name a bare interpreter, shell, launcher or runner,
+    or a launcher with only its own run word (`uv run`, `coverage run`,
+    `dotenv run`, `pdm run`, `conda run`, `npm exec`). A rule that names a
+    fixed module or program (`python -m pytest`) is still allowed.
 13. Approval from any source other than the operator's terminal or a signed
     record (Invariant A-1).
 

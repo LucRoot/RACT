@@ -266,16 +266,17 @@ def test_a_cmd_target_with_an_unplain_argument_is_refused(world, arg: str) -> No
     assert result.outcome == "refused" and "cmd.exe" in result.reason
 
 
-def test_a_long_chain_of_runner_words_is_judged_quickly() -> None:
+def test_a_long_chain_of_runner_words_is_judged_quickly(world) -> None:
     # A model-written command of many runner words must not stall the check:
-    # the runner words are read in one pass, never a word per word per runner.
+    # the words are read in one pass, never a word per word per runner.
     import time
 
-    from ract.policy.matcher import ract_argument_readings
-
+    project, policy, path_env = world
     started = time.perf_counter()
-    readings = ract_argument_readings("uv", ["uv"] * 2000 + ["ract", "trust"])
-    assert readings == [["trust"]]
+    result = classify(
+        ["uv", *["uv"] * 2000, "ract", "trust"], policy, project, path_env=path_env
+    )
+    assert result.outcome == "refused" and "governance" in result.reason
     assert time.perf_counter() - started < 5.0
 
 

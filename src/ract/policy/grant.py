@@ -38,7 +38,7 @@ from pydantic import (
 )
 
 from ract.atomic_write import write_atomic
-from ract.policy import config_dir
+from ract.policy import config_dir, launchers
 from ract.policy.operator_key import PublicKey, pinned
 
 POLICY_FILE = "policy.yaml"
@@ -47,33 +47,9 @@ SIG_FORMAT = "ract-policy-sig/1"
 _DOMAIN = b"ract-policy/1\n"
 MAX_DAYS = 365
 DEFAULT_DAYS = 90
-# An interpreter or shell alone runs any code: a rule must name what it runs.
-_TOO_BROAD = {
-    "python",
-    "python3",
-    "py",
-    "node",
-    "deno",
-    "bun",
-    "ruby",
-    "perl",
-    "php",
-    "bash",
-    "sh",
-    "zsh",
-    "fish",
-    "cmd",
-    "cmd.exe",
-    "powershell",
-    "pwsh",
-    "powershell.exe",
-    "pwsh.exe",
-    "python.exe",
-    "env",
-    "npx",
-    "uv",
-    "uvx",
-}
+# An interpreter, shell, launcher or runner alone (or a launcher with only its
+# own run word) runs any program: a rule must name what it runs. The list is
+# ``ract.policy.launchers``, which the matcher reads too.
 
 
 # Wrappers that the matcher does not strip: they run a command given after
@@ -93,8 +69,6 @@ _RUNTIME_RUNNERS = {
     "uvx",
     "pipx",
 }
-# Modules that install or run arbitrary code (``python -m pip install x``).
-_CODE_MODULES = {"pip", "ensurepip", "runpy", "code", "idlelib"}
 
 
 class _Strict(BaseModel):
@@ -144,10 +118,11 @@ class AllowRule(_Strict):
     def _narrow(cls, argv: list[str]) -> list[str]:
         if any(not part or "\x00" in part for part in argv):
             raise ValueError("an argv element is empty")
-        if len(argv) == 1 and Path(argv[0]).name.lower() in _TOO_BROAD:
+        broad = launchers.too_broad(argv)
+        if broad is not None:
             raise ValueError(
-                f"{argv} is too broad: an interpreter alone runs any code. hint: name "
-                "the module or script, for example [python, -m, pytest]"
+                f"{argv} is too broad: {broad}. hint: name the module or script, "
+                "for example [python, -m, pytest]"
             )
         from ract.policy import matcher
 
@@ -175,15 +150,6 @@ class AllowRule(_Strict):
         if argv[:2] == ["uv", "run"]:
             raise ValueError(
                 f"{argv}: uv run runs whatever follows; hint: name the command itself"
-            )
-        if (
-            name in {"python", "pypy", "py"}
-            and argv[1:2] == ["-m"]
-            and (argv[2:3] and argv[2] in _CODE_MODULES)
-        ):
-            raise ValueError(
-                f"{argv}: python -m {argv[2]} installs or runs arbitrary code; "
-                "hint: name the test module, for example [python, -m, pytest]"
             )
         return argv
 

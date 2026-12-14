@@ -26,19 +26,48 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   quotes. A manifest with more than 40 gates, or an argv over 240
   characters, is refused instead of being cut. The trust digest
   is unchanged, so earlier trust records stay valid.
-- A command the model proposes that runs `ract trust`,
-  `ract release` or `ract ship approve` is now refused, like the
-  other governance verbs. The refusal covers `ract run <verb>`,
-  the switches `--no-color`, `--no-network` and `--plain` in any
-  place, `ract` by path or with `.exe`, `python -m ract.cli` and
-  the `py` launcher after any interpreter options, and the
-  runners `uv`, `uvx`, `pipx`, `pipenv` and `poetry` (also as
-  `python -m`) when they start `ract`, whatever options come
-  first, even an option value that is the word `ract`, and
-  with a version or extras on the program word (`ract@1.0`,
-  `ract==0.7`, `ract[x]`). Other launchers are not
-  recognised. A repository's allow rule
-  cannot lift the refusal.
+- A command the model proposes is refused when any word of it
+  names `ract` and any later word is a step only a person takes,
+  whatever words stand between them. The check reads words, not
+  command shapes, so it does not depend on which wrapper,
+  launcher or option comes between (`env`, `nohup`, `uv run`,
+  `coverage run`, `dotenv run`, `pdm run`, `conda run`, `npx`,
+  `python -m cProfile`, a `py` launcher tag such as
+  `-3.12-arm64`, a runner option or its value). A word names
+  `ract` after quotes, case, the folder, a suffix (`.exe`,
+  `.cmd`, `.bat`, `.com`, `.py`, `.whl`, `.zip`, `.tar.gz`,
+  `.git`) and a version, extras or marker (`ract@1.0`,
+  `ract==0.7`, `ract[x]`) are taken off; `ract.cli`,
+  `ract.__main__`, and a URL, path, wheel, archive or `git+`
+  spec that ends in that name count too. The later words that
+  refuse the command are the verbs `trust`, `release`, `policy`,
+  `handshakes`, `intent`, `operator-queue`, `config` and
+  `provider`, the word `approve` after `ship`, and the flags a
+  person alone chooses: `--trust-project`, `--allow-commands`,
+  `--yolo`, `--auto`, `--accept-unverified`,
+  `--accept-version-change`, `--accept-edits`, `--allow-network`,
+  `--allow-debt`, `--allow-load-bearing`,
+  `--allow-novelty-overrun`, `--force`, `--no-anonymize`,
+  `--lock`, `--rotate` and `--guided`. A flag with an equals sign
+  and a value, or the start of one that the parser would take, is
+  refused too. The flags are one list in the code, and
+  a test walks every parser and fails when a flag that trusts,
+  allows, skips an approval or works only in a terminal is not
+  in it. The py launcher tags `-3`, `-3.12`, `-3-64`,
+  `-3.12-arm64`, `-V:Company/Tag` and the others are read as
+  tags, and `pypy`, `pypy3`, `pyw`, `pythonw` and `pythonw3` are
+  read as interpreters. A repository's allow rule cannot lift
+  the refusal. A very long command is read in one pass.
+- An allow rule that names only a program that starts any other
+  program is refused when the policy loads: an interpreter, a
+  shell, a launcher or a runner alone (`python`, `uv`, `npx`,
+  `coverage`, `dotenv`, `pdm`, `conda`, `tox` and the like), or a
+  launcher followed only by its own run word (`uv run`,
+  `coverage run`, `dotenv run`, `pdm run`, `conda run`,
+  `npm exec`, `pnpm dlx`), or `python -m` with a module that runs
+  code (`cProfile`, `runpy`, `timeit`, `pip`). A rule that names
+  a fixed module or program, such as `python -m pytest`, still
+  loads.
 - The request context no longer sends git-ignored files or
   credentials files. In a git repository git lists the
   files (`git ls-files --cached --others
