@@ -121,8 +121,7 @@ class AllowRule(_Strict):
         broad = launchers.too_broad(argv)
         if broad is not None:
             raise ValueError(
-                f"{argv} is too broad: {broad}. hint: name the module or script, "
-                "for example [python, -m, pytest]"
+                f"{argv} is too broad: {broad}. hint: {launchers.too_broad_hint(argv)}"
             )
         from ract.policy import matcher
 

@@ -130,37 +130,75 @@ def _module_after_dash_m(words: Sequence[str]) -> tuple[str, list[str]] | None:
     return None
 
 
-def too_broad(argv: Sequence[str]) -> str | None:
-    """Why *argv*, as an allow rule, would allow any program; None when it names one."""
+# What to write instead, by the kind of head that made the rule too broad.
+HINT_CODE = "name the module or script, for example [python, -m, pytest]"
+HINT_TARGET = "name the target, for example [make, test]"
+HINT_PROGRAM = "name the program, for example [poetry, run, pytest]"
+# Heads that run only the repository's own targets, until given an exec word.
+_TARGET_HEADS = frozenset({"make", "tox", "nox", "npm", "pnpm", "yarn"})
+
+
+def _judge(argv: Sequence[str]) -> tuple[str, str] | None:
+    """(reason, hint) when *argv*, as an allow rule, allows any program; else None."""
     if not argv:
         return None
     name = program_name(argv[0])
     rest = list(argv[1:])
     if name in ALWAYS_BROAD:
-        return f"{name} fetches and runs a program chosen at run time"
+        return f"{name} fetches and runs a program chosen at run time", HINT_PROGRAM
     if name not in HEADS:
         return None
     if not rest:
         if name in INTERPRETERS or name in SHELLS:
-            return "an interpreter alone runs any code"
-        return f"{name} alone runs any program or whatever the next word names"
-    sequences = RUN_WORDS.get(name, ())
-    for sequence in sequences:
+            return "an interpreter alone runs any code", HINT_CODE
+        hint = HINT_TARGET if name in _TARGET_HEADS else HINT_PROGRAM
+        return f"{name} alone runs any program or whatever the next word names", hint
+    for sequence in RUN_WORDS.get(name, ()):
         size = len(sequence)
         for index in range(len(rest) - size + 1):
-            if tuple(rest[index : index + size]) == sequence:
-                tail = rest[index + size :]
-                if not tail or tail[0].startswith("-"):
-                    return f"{name} {' '.join(sequence)} runs any program that follows"
-                inner = too_broad(tail)
-                if inner is not None:
-                    return f"{name} {' '.join(sequence)} then {inner}"
-                return None
+            if tuple(rest[index : index + size]) != sequence:
+                continue
+            words = " ".join((name, *sequence))
+            tail = rest[index + size :]
+            if tail and tail[0] == "--":
+                tail = tail[1:]  # the end of the launcher's options
+            if tail and tail[0].startswith("-m") and not tail[0].startswith("--"):
+                # ``coverage run -m pytest``: python's -m names the program.
+                found = _module_after_dash_m(tail)
+                if found is not None and found[0]:
+                    module, after = found
+                    if module.lower() in CODE_MODULES:
+                        return (
+                            f"{words} then python -m {module} runs any code",
+                            HINT_CODE,
+                        )
+                    inner = _judge([module, *after])
+                    return (
+                        None
+                        if inner is None
+                        else (f"{words} then {inner[0]}", inner[1])
+                    )
+            if not tail or tail[0].startswith("-"):
+                return f"{words} runs any program that follows", HINT_PROGRAM
+            inner = _judge(tail)
+            return None if inner is None else (f"{words} then {inner[0]}", inner[1])
     if name in INTERPRETERS:
         found = _module_after_dash_m(rest)
         if found is not None:
             module, after = found
             if module.lower() in CODE_MODULES:
-                return f"python -m {module} runs arbitrary code"
-            return too_broad([module, *after])
+                return f"python -m {module} runs arbitrary code", HINT_CODE
+            return _judge([module, *after])
     return None
+
+
+def too_broad(argv: Sequence[str]) -> str | None:
+    """Why *argv*, as an allow rule, would allow any program; None when it names one."""
+    judged = _judge(argv)
+    return None if judged is None else judged[0]
+
+
+def too_broad_hint(argv: Sequence[str]) -> str:
+    """What to write instead for a rule *argv* that ``too_broad`` refused."""
+    judged = _judge(argv)
+    return HINT_CODE if judged is None else judged[1]

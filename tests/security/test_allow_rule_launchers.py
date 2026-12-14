@@ -116,6 +116,12 @@ REFUSED = [
     ["pdm", "run", "bash"],
     ["conda", "run", "uv", "run"],
     ["dotenv", "run", "--", "python"],
+    ["dotenv", "run", "--"],
+    ["coverage", "run", "-m"],
+    ["coverage", "run", "-m", "pip"],
+    ["coverage", "run", "-m", "cProfile"],
+    ["coverage", "run", "-m", "uv", "run"],
+    ["coverage", "run", "-mpip"],
 ]
 
 KEPT = [
@@ -140,7 +146,43 @@ KEPT = [
     ["git", "status"],
     ["cargo", "test"],
     ["ruff", "check"],
+    ["coverage", "run", "-m", "pytest"],
+    ["coverage", "run", "-mpytest"],
+    ["dotenv", "run", "--", "pytest"],
+    ["python", "-m", "coverage", "run", "-m", "pytest"],
 ]
+
+HINTS = [
+    (["make"], "name the target, for example [make, test]"),
+    (["tox"], "name the target, for example [make, test]"),
+    (["nox"], "name the target, for example [make, test]"),
+    (["npm"], "name the target, for example [make, test]"),
+    (["pnpm"], "name the target, for example [make, test]"),
+    (["yarn"], "name the target, for example [make, test]"),
+    (["pnpm", "exec"], "name the program, for example [poetry, run, pytest]"),
+    (["uv", "run"], "name the program, for example [poetry, run, pytest]"),
+    (["coverage", "run"], "name the program, for example [poetry, run, pytest]"),
+    (["dotenv", "run"], "name the program, for example [poetry, run, pytest]"),
+    (["conda", "run"], "name the program, for example [poetry, run, pytest]"),
+    (["uvx", "ruff"], "name the program, for example [poetry, run, pytest]"),
+    (["npx"], "name the program, for example [poetry, run, pytest]"),
+    (["python"], "name the module or script, for example [python, -m, pytest]"),
+    (["python3.12"], "name the module or script, for example [python, -m, pytest]"),
+    (["python", "-m", "cProfile"], "[python, -m, pytest]"),
+    (["python", "-m", "tox"], "name the target, for example [make, test]"),
+    (["bash"], "for example [python, -m, pytest]"),
+]
+
+
+@pytest.mark.parametrize(
+    ("argv", "hint"),
+    HINTS,
+    ids=lambda v: " ".join(v) if isinstance(v, list) else "hint",
+)
+def test_the_hint_fits_the_head(argv, hint) -> None:
+    with pytest.raises(PolicyInvalid) as err:
+        parse_policy(_policy(argv))
+    assert "hint: " in str(err.value) and hint in str(err.value)
 
 
 @pytest.mark.parametrize("argv", REFUSED, ids=lambda a: " ".join(a))

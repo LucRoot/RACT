@@ -48,7 +48,11 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   `--accept-version-change`, `--accept-edits`, `--allow-network`,
   `--allow-debt`, `--allow-load-bearing`,
   `--allow-novelty-overrun`, `--force`, `--no-anonymize`,
-  `--lock`, `--rotate` and `--guided`. A flag with an equals sign
+  `--guided`, `--prune-step-branches`, `--drop`, `--apply`,
+  `--answers`, `--add-provider`, `--reconfigure`,
+  `--init-provider`, `--lock` and `--rotate`. A script path that
+  starts RACT (`ract-script`, `ract/cli.py`, `ract/__main__.py`)
+  counts as `ract`. A flag with an equals sign
   and a value, or the start of one that the parser would take, is
   refused too. The flags are one list in the code, and
   a test walks every parser and fails when a flag that trusts,
@@ -66,8 +70,14 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   `coverage run`, `dotenv run`, `pdm run`, `conda run`,
   `npm exec`, `pnpm dlx`), or `python -m` with a module that runs
   code (`cProfile`, `runpy`, `timeit`, `pip`). A rule that names
-  a fixed module or program, such as `python -m pytest`, still
-  loads.
+  a fixed module or program, such as `python -m pytest`,
+  `coverage run -m pytest` or `dotenv run -- pytest`, still
+  loads. A signed grant that holds a rule now judged too broad
+  (a bare `make`, `tox`, `npm`, `coverage run`, `python3.12` and
+  the like) stops loading as invalid, with the line, the rule and
+  the reason; change the rule to name what it runs, for example
+  `[make, test]` or `[poetry, run, pytest]`, and sign again. The
+  hint fits the head.
 - The request context no longer sends git-ignored files or
   credentials files. In a git repository git lists the
   files (`git ls-files --cached --others

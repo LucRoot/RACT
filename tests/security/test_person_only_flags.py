@@ -30,13 +30,16 @@ _NAME = re.compile(r"^--(trust|allow|accept|yolo|auto|force|no-anonymize)")
 _HELP = re.compile(
     r"\btrust(s|ed)?\b|\ballow(s|ed)?\b|\bapprov|terminal only|without (the )?"
     r"(asking|approval|per-hunk|review)|\bskips?\b|apply even|even (when|if)|"
-    r"overwrit|as if|\bunverified|no questions|\bbypass|\bunsafe\b",
+    r"overwrit|as if|\bunverified|no questions|\bbypass|\bunsafe\b|"
+    r"\bdelet|\bdiscard|\bremov|\brewrit|\bprun|\bsynthes|\bextend|"
+    r"\bwrites? (a |an |the )?(starter |new )?ract\.yaml|\badd (one more )?provider",
     re.IGNORECASE,
 )
 
 # Candidates that are NOT a person's choice, each with why. A flag here makes
 # a command safer or only reads, shows, previews or names a file.
 REVIEWED_NOT_PERSON_ONLY = {
+    "--anchor": "checks a trace against a record; it only reads",
     "--bare": "loads fewer repository extensions: it narrows",
     "--no-prompt": "denies what would ask: it narrows",
     "--require-approval": "exits unless an approval exists: it narrows",
@@ -153,3 +156,15 @@ def test_a_help_text_that_says_terminal_only_is_caught() -> None:
     assert _HELP.search("apply even when the gates did not pass; a terminal only")
     assert _HELP.search("run this repository's own commands as if trusted")
     assert _HELP.search("Execute all steps without approval prompts.")
+    # The kinds that delete, discard, rewrite or write the configuration.
+    for text in (
+        "Delete RACT's rootact/step/* branches whose tip is older than DAYS",
+        "remove the held change, its ref and any claim on it; applies nothing",
+        "Extend the on-disk log with synthesized close events",
+        "Write a starter ract.yaml for the named provider and exit.",
+        "add one more provider to ract.yaml (the same questions; a diff first)",
+        "prune the old runs",
+        "discard the draft",
+        "rewrite the index",
+    ):
+        assert _HELP.search(text), text

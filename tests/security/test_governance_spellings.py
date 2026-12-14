@@ -304,6 +304,23 @@ GOVERNANCE = [
     _w("ract ship check --trust-pro"),
     _w("ract ship check --allow-comm"),
     _w("ract run --yol x"),
+    # A script path that starts RACT.
+    _w("python src/ract/cli.py trust"),
+    ["python", "C:\\venv\\Lib\\site-packages\\ract\\__main__.py", "release"],
+    ["python", "C:\\venv\\Scripts\\ract-script.py", "ship", "approve"],
+    ["python", "C:\\venv\\Scripts\\RACT-SCRIPT.PY", "trust"],
+    _w("python ./Ract/CLI.py trust"),
+    _w("python ract-script trust"),
+    _w("py -3.12-arm64 site-packages/ract/__main__.py ship check --trust-project"),
+    # The flags that delete, discard or write the configuration.
+    _w("ract doctor --prune-step-branches 14"),
+    _w("ract promote --drop"),
+    _w("ract trace repair --apply"),
+    _w("ract setup --answers a.yaml"),
+    _w("ract setup --add-provider"),
+    _w("ract setup --reconfigure"),
+    _w("ract --init-provider local"),
+    _w("ract run --init-provider=local x"),
     _w("python -m ract.cli ship check --trust-project"),
     _w("py -3.12-arm64 -m ract ship check --allow-commands"),
     _w("uv run ract ship check --trust-project"),
@@ -367,8 +384,10 @@ UNCHANGED = [
     # A folder whose name is not ract is not named ract: no word to read.
     (_w("uvx ./ract-src trust"), "asks"),
     (_w("python -m ract.trust"), "asks"),  # not the command line entry
-    # The repository script is not the installed command (by design).
-    (_w("python src/ract/cli.py trust"), "asks"),
+    # Another module of the package is not the command line entry.
+    (_w("python src/ract/config.py"), "asks"),
+    (_w("python src/ract/config.py trust-me"), "asks"),
+    (_w("pytest src/ract/config.py"), "matches"),
     (_w("py -0"), "asks"),
     (_w("py -0p"), "asks"),
     (_w("py --list"), "asks"),

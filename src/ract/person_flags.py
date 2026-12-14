@@ -34,4 +34,12 @@ PERSON_ONLY_FLAGS: dict[str, str] = {
     "--lock": "rewrites the pinned source digest that guards the installed code",
     "--rotate": "replaces the operator key",
     "--guided": "proposes, explains and signs a first grant",
+    "--prune-step-branches": "deletes RACT's step branches, which record what a step committed",
+    "--drop": "discards a held change (promote) and any claim on it",
+    "--apply": "rewrites the on-disk trace log (trace repair); the default is a dry run, "
+    "and no other command has this flag",
+    "--answers": "writes ract.yaml from a file of answers",
+    "--add-provider": "adds a provider to ract.yaml",
+    "--reconfigure": "writes a new ract.yaml draft over the setup",
+    "--init-provider": "writes a starter ract.yaml",
 }

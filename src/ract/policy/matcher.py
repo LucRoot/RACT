@@ -443,7 +443,9 @@ _SPEC_SUFFIXES = (
     ".com",
     ".py",
 )
-_RACT_NAMES = frozenset({"ract", "ract.cli", "ract.__main__"})
+_RACT_NAMES = frozenset({"ract", "ract.cli", "ract.__main__", "ract-script"})
+# The package's own entry files, as the last two parts of a script path.
+_RACT_SCRIPTS = ("ract/cli.py", "ract/__main__.py")
 # A wheel or source archive file name: ``ract-0.7.0-py3-none-any``, ``ract-0.7.0``.
 _RACT_FILE = re.compile(r"^ract-\d")
 _PERSON_FLAGS = tuple(sorted(PERSON_ONLY_FLAGS))
@@ -474,6 +476,17 @@ def _is_ract_name(name: str) -> bool:
     return name in _RACT_NAMES or _RACT_FILE.match(name) is not None
 
 
+def _is_ract_script(text: str) -> bool:
+    """True when the last two path parts are ``ract/cli.py`` or ``ract/__main__.py``."""
+    text = text.replace("\\", "/")
+    for tail in _RACT_SCRIPTS:
+        if text.endswith(tail) and (
+            len(text) == len(tail) or text[-len(tail) - 1] == "/"
+        ):
+            return True
+    return False
+
+
 def names_ract(word: str) -> bool:
     """True when argv word *word* names RACT, however it is spelled.
 
@@ -491,7 +504,9 @@ def names_ract(word: str) -> bool:
     if plain.startswith("-") and "=" in plain:
         candidates.append(_plain(plain.split("=", 1)[1]))
     return any(
-        _is_ract_name(_cut_version(_leaf(c))) or _is_ract_name(_leaf(_cut_version(c)))
+        _is_ract_name(_cut_version(_leaf(c)))
+        or _is_ract_name(_leaf(_cut_version(c)))
+        or _is_ract_script(c)
         for c in candidates
     )
 

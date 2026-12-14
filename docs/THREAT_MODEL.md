@@ -477,13 +477,17 @@ manifest still cannot lift its own ban. See ADR-0048 D1 to D3.
     and `ract.__main__` count; a URL, path, archive or `git+` spec ending in
     that name counts) and any later word is one of those verbs or flags
     (a flag with an equals sign and a value, or the start of a flag that
-    the parser would take, counts too), the command is refused, whatever words stand between: a wrapper,
-    a launcher such as `uv run`, `coverage run`, `dotenv run`, `pdm run`,
-    `conda run` or `npx`, an interpreter option, a `py` launcher tag, a
-    runner option. A repository's allow rule cannot lift it. Not covered:
-    a program or folder whose name is not `ract` that starts RACT by an
-    entry point, and the repository script `python src/ract/cli.py`, which
-    asks like any other command.
+    the parser would take, counts too), the command is refused, whatever
+    words stand between: a wrapper, a launcher such as `uv run`,
+    `coverage run`, `dotenv run`, `pdm run`, `conda run` or `npx`, an
+    interpreter option, a `py` launcher tag, a runner option. A script
+    path that starts RACT counts as `ract`: `ract-script`, and a path
+    ending in `ract/cli.py` or `ract/__main__.py`. A repository's allow
+    rule cannot lift it. Not covered: a program or folder whose name is
+    not `ract` that starts RACT by an entry point, and a single argv word
+    that holds a space (`"ract trust"` as one word, as `wsl`, `ssh` or
+    `docker exec` pass it), which is not split. Such a command asks like
+    any other.
 12. Allow rules that name a bare interpreter, shell, launcher or runner,
     or a launcher with only its own run word (`uv run`, `coverage run`,
     `dotenv run`, `pdm run`, `conda run`, `npm exec`). A rule that names a
