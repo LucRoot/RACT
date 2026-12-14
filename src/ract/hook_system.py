@@ -357,7 +357,9 @@ def read_person_answer(prompt: str) -> str:
     turn (``CancelSignal.set``) ends the read on Windows, through the same
     console cancel a Ctrl-C uses (``console_interrupt.cancel_thread_read``),
     so a question left waiting by a stopped turn does not keep the console.
-    Elsewhere the read waits for its answer.
+    Elsewhere, at a terminal, a Ctrl-C or a hard stop ends the read
+    (``console_interrupt.cancel_open_read``); when stdin is not a terminal
+    the read waits for its answer.
     """
     import threading  # noqa: PLC0415
 

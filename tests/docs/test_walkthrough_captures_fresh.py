@@ -34,6 +34,8 @@ def test_the_committed_captures_match_a_fresh_run(tmp_path: Path) -> None:
                 lineterm="",
             )
         )
+        # The generator stores each <tmp> path on one line and one separator
+        # (join_path_folds), so nothing else is normalised here.
         assert made == committed, (
             f"{path.name} is stale: run python tests/docs/walkthrough_captures.py "
             f"--write\n{diff[:4000]}"

@@ -5596,6 +5596,7 @@ def _interruptible(call: Any, *args: Any, **kwargs: Any) -> Any:
     # take the handler; called from another thread, Ctrl-C does not reach this
     # thread at all, so the loop just waits.
     presses = [0]
+    from ract.console_interrupt import cancel_open_read
 
     def on_press(signum: int, frame: Any) -> None:
         presses[0] += 1
@@ -5613,6 +5614,7 @@ def _interruptible(call: Any, *args: Any, **kwargs: Any) -> Any:
         while not done.wait(0.05):
             if presses[0] >= 2:
                 cancel.set()
+                cancel_open_read()
                 done.wait(0.3)
                 print("stopped; nothing more is written", file=sys.stderr, flush=True)
                 return None
@@ -5624,6 +5626,7 @@ def _interruptible(call: Any, *args: Any, **kwargs: Any) -> Any:
                     file=sys.stderr,
                     flush=True,
                 )
+                cancel_open_read()
     finally:
         if installed:
             signal.signal(

@@ -11,7 +11,9 @@ interrupt shows only then. Measured with a 100 KB prompt to widen the window:
 still blocked 30 ms later, it cancels the reading thread's synchronous I/O,
 so ReadConsoleW returns and the interrupt arrives. A Ctrl-C with no read in
 progress is left to Python, which raises it at its next check, before any
-read starts. Elsewhere than Windows, ``read_line`` is ``input``.
+read starts. Elsewhere than Windows, ``read_line`` is ``input`` unless stdin
+is a terminal and the read is off the main thread; then it polls the
+terminal and ``cancel_open_read`` ends it.
 """
 
 from __future__ import annotations
@@ -27,6 +29,8 @@ _lock = threading.Lock()
 # The read in progress: its number and the reading thread's handle.
 _reading: dict[str, Any] = {"n": 0, "thread": None}
 _counter = 0
+# Elsewhere than Windows: the cancel event of the terminal read now open.
+_posix_cancel: dict[str, Any] = {"event": None}
 _installed = False
 _handler: Any = None
 
@@ -172,6 +176,69 @@ def take_input_flushed() -> bool:
     return was
 
 
+def cancel_open_read() -> None:
+    """End the open console question's read with EOF (a Ctrl-C was pressed).
+
+    Elsewhere than Windows, where the console handler already does this on
+    every press. ``read_answer`` then asks again after a first press and
+    treats the second as no. Nothing happens when no read is open.
+    """
+    if os.name == "nt":
+        return
+    with _lock:
+        event = _posix_cancel["event"]
+    if event is not None:
+        event.set()
+
+
+def _stdin_is_terminal() -> bool:
+    import sys
+
+    from ract.terminal_gate import stream_is_console
+
+    return stream_is_console(sys.stdin)
+
+
+def _turn_hard_stopped() -> bool:
+    """True when the turn was hard-stopped, so a question it asked is over."""
+    from ract import turn_context
+
+    return bool(turn_context.cancelled())
+
+
+def _read_line_posix(prompt: str) -> str:
+    """A line from the terminal that ``cancel_open_read`` can end with EOF."""
+    import select
+    import sys
+
+    event = threading.Event()
+    with _lock:
+        _posix_cancel["event"] = event
+    try:
+        sys.stdout.write(prompt)
+        sys.stdout.flush()
+        while True:
+            if event.is_set() or _turn_hard_stopped():
+                raise EOFError
+            try:
+                ready, _, _ = select.select([sys.stdin], [], [], 0.05)
+                if ready:
+                    # A Ctrl-C in the wait above: the line typed in it is
+                    # not read, so it cannot answer a stopped question.
+                    if event.is_set() or _turn_hard_stopped():
+                        raise EOFError
+                    line = sys.stdin.readline()
+                    if line == "":
+                        raise EOFError
+                    return line.rstrip("\r\n")
+            except OSError as exc:
+                raise EOFError(f"the terminal could not be read: {exc}") from exc
+    finally:
+        with _lock:
+            if _posix_cancel["event"] is event:
+                _posix_cancel["event"] = None
+
+
 def read_answer(prompt: str, reader: Any = None) -> str:
     """The operator's answer to a question; the first Ctrl-C never answers it.
 
@@ -210,6 +277,14 @@ def read_answer(prompt: str, reader: Any = None) -> str:
 def read_line(prompt: str = "") -> str:
     """``input(prompt)``, with a Ctrl-C just before the read raised, not held (S-027)."""
     if os.name != "nt":
+        # Off the main thread (where a turn's questions are read and a
+        # Ctrl-C cannot reach) the read is polled so it can be cancelled; on
+        # the main thread input() keeps readline and SIGINT interrupts it.
+        if (
+            threading.current_thread() is not threading.main_thread()
+            and _stdin_is_terminal()
+        ):
+            return _read_line_posix(prompt)
         return builtins.input(prompt)
     global _counter
     _install()

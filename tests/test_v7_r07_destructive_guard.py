@@ -75,7 +75,6 @@ REFUSED = [
     ["chmod", "-R", "777", ".."],
     ["chown", "-R", "me", HOME],
     ["install", "src/a", "/usr/local/bin/a"],
-    ["cp", "-tD:x", "src/a"],
     ["cp", "-tD:", "src/a"],
     ["rsync", "-a", "--delete", "src/", "rsync://host/mod/"],
     ["rsync", "-a", "src/", "host::mod"],
@@ -208,7 +207,15 @@ def test_the_table_holds_at_least_sixty_commands() -> None:
     assert len(REFUSED) >= 50
 
 
-@pytest.mark.parametrize("argv", REFUSED, ids=[" ".join(a) or "empty" for a in REFUSED])
+_WINDOWS_ONLY = pytest.mark.skipif(
+    os.name != "nt", reason="D:x names another drive only on Windows"
+)
+_REFUSED_CASES = [pytest.param(a, id=" ".join(a) or "empty") for a in REFUSED] + [
+    pytest.param(["cp", "-tD:x", "src/a"], id="cp -tD:x src/a", marks=_WINDOWS_ONLY)
+]
+
+
+@pytest.mark.parametrize("argv", _REFUSED_CASES)
 def test_destructive_commands_outside_the_workspace_are_refused(
     workspace: Path, argv: list[str]
 ) -> None:

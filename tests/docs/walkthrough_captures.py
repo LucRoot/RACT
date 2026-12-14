@@ -179,10 +179,31 @@ class Session:
             self.tmp.as_posix(),
         ):
             body = body.replace(form, "<tmp>")
+        body = join_path_folds(body)
         return normalise(_sort_listings(body))
 
 
 _LISTED = "\x00"
+
+
+def join_path_folds(text: str) -> str:
+    """Each <tmp> path on one line and on one separator, the rest as it is.
+
+    Where the screen folds a long path depends on the real temporary
+    folder's length. A line that is a <tmp> path ending in a separator is
+    joined with the line after it (only that line's leading indent is
+    dropped). Inside <tmp> paths every backslash, a doubled JSON-escaped one
+    too, is a slash, so the text is the same on every platform.
+    """
+    previous = None
+    while previous != text:
+        previous = text
+        text = re.sub(r"^([ \t]*<tmp>\S*[\\/])\n[ \t]*(?=\S)", r"\1", text, flags=re.M)
+    return re.sub(
+        r"<tmp>[^\s\"'<>]*",
+        lambda m: m.group(0).replace("\\\\", "/").replace("\\", "/"),
+        text,
+    )
 
 
 def _sort_listings(body: str) -> str:

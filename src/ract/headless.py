@@ -731,10 +731,16 @@ def _stop_at_checkpoint(
         print(
             "interrupted at the next checkpoint (Ctrl-C again stops at once)", file=err
         )
+        from ract.console_interrupt import cancel_open_read
+
+        cancel_open_read()
         while not done.wait(0.05):
             if terminated.is_set():
                 return True
     except KeyboardInterrupt:
+        from ract.console_interrupt import cancel_open_read
+
+        cancel_open_read()
         return False
     return True
 

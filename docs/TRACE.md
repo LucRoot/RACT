@@ -236,7 +236,7 @@ the runs (each run folder under `runs/`) and the runs with kept prompts, gives
 their size, and names both folders. The row always passes. From the capture
 (`ract doctor --json`, the `trace_storage` check only):
 
-`Run traces: 2 runs, 0.0 MiB in <tmp>\state\ract\runs; kept prompts: 1 run, 0.0 MiB in <tmp>\state\ract\prompts. RACT never deletes them; remove old runs by hand.`
+`Run traces: 2 runs, 0.0 MiB in <tmp>/state/ract/runs; kept prompts: 1 run, 0.0 MiB in <tmp>/state/ract/prompts. RACT never deletes them; remove old runs by hand.`
 The tests that hold RACT to that last sentence are
 `tests/test_v7_11_run_trace.py::test_nothing_deletes_a_trace` and
 `tests/test_trace_docs_claims.py::test_no_documented_verb_removes_a_file_under_runs_or_prompts`.

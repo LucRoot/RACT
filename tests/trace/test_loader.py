@@ -183,7 +183,7 @@ def test_memory_error_is_a_refusal_at_the_one_place(
             _event_line(1, {"cafe\u0301": 1, "caf\u00e9": 2}),
             "canonical",
         ),
-        ('{"a":' + "[" * 5000 + "1" + "]" * 5000 + "}", "deep"),
+        ('{"a":' + "[" * 20000 + "1" + "]" * 20000 + "}", "deep"),
         ('{"payload": {"big": ' + "9" * 5000 + "}}", "refused"),
         (_event_line(1, {"score": float("nan")}), "canonical"),
         (
