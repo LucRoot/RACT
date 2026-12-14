@@ -1,5 +1,31 @@
 # Upgrading RACT
 
+## From 0.6 to 0.7
+
+What you must change, from the 0.7.0 section of CHANGELOG.md:
+
+- A verb that records consent or changes what RACT will run without asking
+  again now needs a person at a terminal. Both stdin and stdout must be a
+  terminal. In a script or CI job these verbs print one line, exit 2 and
+  change nothing: `ract trust` (not `--list` or `--remove`),
+  `ract setup --add-provider`, `ract skills install`, `ract promote`,
+  `ract consolidate apply` and the others the CHANGELOG lists. Run them
+  yourself at a terminal. The per-run flags such as `--trust-project` and
+  `--allow-commands` still work without a terminal.
+- `RACT_RUN_ID` is now set for every command RACT starts. With it set, the
+  terminal test says no. If you set it by hand, unset it.
+- Without a person at a terminal, an `--output` path (and `--out`,
+  `--otel`, `--output-dir` and similar flags) must stay inside the current
+  folder, and never names `.git`, `.ract`, a settings file or another
+  protected name. Give a path inside the project, or run the command at a
+  terminal.
+- A hook or MCP server that declares no `permissions` no longer runs. Add a
+  declaration to keep it.
+- Adding or changing `ract.ship.yaml` makes the repository untrusted until
+  you run `ract trust` again.
+- Traces are new. A run from 0.6 has no trace, and a resumed run says there
+  is nothing to compare.
+
 ## From 0.5.2
 
 Checked with a workspace that v0.5.2 made, opened by this branch. The test is

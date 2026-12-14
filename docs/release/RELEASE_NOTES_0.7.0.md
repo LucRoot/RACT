@@ -138,6 +138,11 @@ together with an enforcing sandbox.
 
 ## Not in this release
 
+- RACT has no reasoning-effort ladder, no spend limit or price-cliff guard, no
+  unattended-run profile and no cost-per-pass audit. They are planned for the
+  next release. What RACT enforces today, and what an instruction file such as
+  AGENTS.md can only ask, is in
+  [docs/INSTRUCTION_FILES.md](../INSTRUCTION_FILES.md).
 - `ract ship report` does not build a bill of materials or a provenance
   statement. Its report says that no build artifacts are collected.
 - The third recommended verifier adapter, a vulnerability scanner that reads a

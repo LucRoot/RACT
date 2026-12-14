@@ -31,6 +31,8 @@ Full change list: [CHANGELOG.md](./CHANGELOG.md#060---2026-11-04).
 Release notes with the success-condition evidence:
 [docs/release/RELEASE_NOTES_0.6.0.md](./docs/release/RELEASE_NOTES_0.6.0.md).
 Migration: [docs/UPGRADING.md](./docs/UPGRADING.md).
+Instruction files such as AGENTS.md, and what RACT enforces in code:
+[docs/INSTRUCTION_FILES.md](./docs/INSTRUCTION_FILES.md).
 
 The previous release, v0.5.2 Deep-Audit Hardening, is described in
 [CHANGELOG.md](./CHANGELOG.md#052---2026-08-22--deep-audit-hardening).
