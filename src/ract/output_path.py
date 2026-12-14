@@ -27,6 +27,26 @@ _ANY_DEPTH = frozenset({".git", ".ract"})
 EXIT_REFUSED = 2
 
 
+def _windows_name(path: Path) -> Path | None:
+    """*path* with every part named the way Windows reads it.
+
+    Windows drops trailing dots and spaces from each name, so ``AGENTS.md.``
+    is ``AGENTS.md`` there. The rule is applied on every system so one check
+    serves all of them. ``.`` and ``..`` keep their meaning. None when a part
+    is nothing but dots and spaces (it names no file).
+    """
+    parts: list[str] = []
+    for part in path.parts[1:] if path.anchor else path.parts:
+        if part in (".", ".."):
+            parts.append(part)
+            continue
+        cleaned = part.rstrip(". ")
+        if not cleaned:
+            return None
+        parts.append(cleaned)
+    return Path(path.anchor, *parts)
+
+
 def _inside(path: Path, folder: Path) -> bool:
     try:
         path.relative_to(folder)
@@ -37,8 +57,8 @@ def _inside(path: Path, folder: Path) -> bool:
 
 _DEVICE_NAMES = frozenset(
     {"con", "prn", "aux", "nul", "clock$", "conin$", "conout$"}
-    | {f"com{n}" for n in [*"0123456789", "¹", "²", "³"]}
-    | {f"lpt{n}" for n in [*"0123456789", "¹", "²", "³"]}
+    | {f"com{n}" for n in [*"0123456789", "\u00b9", "\u00b2", "\u00b3"]}
+    | {f"lpt{n}" for n in [*"0123456789", "\u00b9", "\u00b2", "\u00b3"]}
 )
 
 
@@ -55,9 +75,14 @@ def output_problem(
 
     shown = safe_text(str(target))
     try:
-        resolved = Path(target).resolve()
+        named = _windows_name(Path(target))
+        # Resolve the long form (8.3 short names expand here), then read each
+        # part the Windows way again.
+        resolved = _windows_name(named.resolve()) if named is not None else None
         folders = [Path(home).resolve() for home in homes]
     except (OSError, RuntimeError, ValueError):
+        return f"{flag} {shown} cannot be read as a path"
+    if resolved is None:
         return f"{flag} {shown} cannot be read as a path"
     tail = resolved.parts[1:] if resolved.drive else resolved.parts
     if any(":" in part for part in tail) or any(

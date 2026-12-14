@@ -5,8 +5,7 @@ it can also share the person's console. These tests keep the marker set and
 make both streams look like a console (``stream_is_console`` answers yes), which
 is what such a child sees. The proof is in the code path: the gate answers no
 because of the marker, so nothing is read from the console and nothing is
-written. (A real ConPTY run is in the reviewer's probes; here the console
-check is patched so the tests run anywhere.)
+written. The console check is patched so the tests run anywhere.
 """
 
 from __future__ import annotations
@@ -431,7 +430,10 @@ def test_a_person_may_still_write_a_plain_file_elsewhere(
     assert refuse_output(tmp_path / "elsewhere" / "report.json") is None
 
 
-@pytest.mark.parametrize("name", ["CONOUT$", "conin$", "nul .txt", "COM¹", "LPT².log"])
+@pytest.mark.parametrize(
+    "name",
+    ["CONOUT$", "conin$", "nul .txt", "COM\u00b9", "LPT\u00b2.log"],
+)
 def test_more_device_names_are_never_a_file(tmp_path: Path, name: str) -> None:
     from ract.output_path import output_problem
 
