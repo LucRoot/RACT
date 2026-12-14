@@ -900,7 +900,7 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   open at the first Ctrl-C is asked again: the answer stays the operator's.
 - On Linux and macOS a Ctrl-C now ends the open console question's read the
   way it does on Windows: the first asks the question again, the second
-  ends it as no. A stopped turn's question never stays open.
+  ends it as no. At a terminal a stopped turn's question never stays open.
 - Each `!<command>` shell escape that runs in a session leaves one record in the project's
   `commands.jsonl` in the user state folder: `kind: shell_escape`, schema `ract.shell_escape/1`, the line as
   typed (redacted), the folder it ran in, the exit code (null when it could not start or was cut by
