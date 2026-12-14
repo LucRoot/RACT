@@ -236,3 +236,106 @@ def test_the_configured_badge_path_may_name_a_plain_file(
     _badge_config(repo, "docs/coverage-badge.json")
     assert main(["coverage", "badge"]) == 0
     assert (repo / "docs" / "coverage-badge.json").is_file()
+
+
+# -------------------------------------------------------------- docs generate
+
+
+def _docs_project(repo: Path, module: str) -> None:
+    target = repo / module
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text('"""A module."""\n\n\ndef f():\n    """Do it."""\n', "utf-8")
+
+
+@pytest.mark.parametrize("module", ["claude.py", "sub/agents.py", "AGENTS.py"])
+def test_docs_generate_refuses_a_protected_name_without_a_person(
+    repo: Path, capsys: pytest.CaptureFixture[str], module: str
+) -> None:
+    from ract.cli import main
+
+    _docs_project(repo, module)
+    assert main(["docs", "generate"]) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("[ract]")
+    assert len(err.strip().splitlines()) == 1
+    assert not (repo / "docs").exists()
+
+
+def test_docs_generate_writes_a_plain_module_without_a_person(repo: Path) -> None:
+    from ract.cli import main
+
+    _docs_project(repo, "tool.py")
+    assert main(["docs", "generate"]) == 0
+    assert (repo / "docs" / "api" / "tool.md").is_file()
+
+
+def test_docs_generate_is_not_checked_for_a_person(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ract.cli import main
+
+    monkeypatch.setattr(terminal_gate, "stream_is_console", lambda stream: True)
+    _docs_project(repo, "tool.py")
+    assert main(["docs", "generate"]) == 0
+    assert (repo / "docs" / "api" / "tool.md").is_file()
+
+
+def test_the_badge_path_checked_is_the_path_written(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ract import coverage_delta, output_path
+    from ract.cli import main
+
+    _fake_snapshot(monkeypatch)
+    sub = repo / "sub"
+    sub.mkdir()
+    (sub / "ract.yaml").write_text(
+        "coverage_gate:\n  badge_path: out/badge.json\n", encoding="utf-8"
+    )
+    elsewhere = repo / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    checked: list[Path] = []
+    written: list[Path] = []
+    real = output_path.output_problem
+
+    def spy_check(target: Path, *a: object, **k: object) -> str:
+        checked.append(Path(target))
+        return real(target, *a, **k)
+
+    real_save = coverage_delta.save_coverage_badge
+
+    def spy_save(snapshot: object, target: Path) -> Path:
+        written.append(Path(target))
+        return real_save(snapshot, target)
+
+    monkeypatch.setattr(output_path, "output_problem", spy_check)
+    monkeypatch.setattr(coverage_delta, "save_coverage_badge", spy_save)
+    assert main(["coverage", "badge", "--config", str(sub / "ract.yaml")]) == 0
+    assert len(checked) == 1 and len(written) == 1
+    assert checked[0] == written[0] == sub.resolve() / "out" / "badge.json"
+    assert written[0].is_file()
+    assert not (elsewhere / "out").exists()
+
+
+def test_a_typed_badge_output_is_judged_where_it_is_written(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ract.cli import main
+
+    _fake_snapshot(monkeypatch)
+    hooks = repo / "sub" / ".githooks"
+    hooks.mkdir(parents=True)
+    (repo / "sub" / "ract.yaml").write_text("{}\n", encoding="utf-8")
+    code = main(
+        [
+            "coverage",
+            "badge",
+            "--config",
+            str(repo / "sub" / "ract.yaml"),
+            "--output",
+            ".githooks/pre-commit",
+        ]
+    )
+    assert code == 2
+    assert not (hooks / "pre-commit").exists()

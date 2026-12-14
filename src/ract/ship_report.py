@@ -139,7 +139,7 @@ def copy_target_problem(target: Path, root: Path, state_dir: Path) -> str:
         relative = resolved.relative_to(ship_folder.resolve())
     except (OSError, RuntimeError, ValueError):
         return ""  # inside the project, not the state folder
-    if "approvals" in {part.lower() for part in relative.parts}:
+    if "approvals" in {part.rstrip(". ").lower() for part in relative.parts}:
         from ract.ship_cli import _shown
 
         return (

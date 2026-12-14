@@ -64,6 +64,8 @@ ALLOWED_IMPORT_ROOTS = {
     # stdlib: the trace anchor decodes the pinned key strictly (binascii.Error)
     "binascii",
     "html",
+    # stdlib: the symbol renamer refuses new names that are Python keywords
+    "keyword",
     "socket",
     "re",
     "subprocess",

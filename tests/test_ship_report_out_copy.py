@@ -58,3 +58,27 @@ def test_out_writes_the_copy(
         assert folded.getvalue() in shown
         assert shown.index(folded.getvalue()) < shown.index("These checks")
         assert " ".join(shown.split()).endswith("not a security audit.")
+
+
+@pytest.mark.parametrize(
+    "name", ["approvals./x.json", "approvals /x.json", "APPROVALS./x.json", "approvals"]
+)
+def test_out_cannot_name_the_approvals_folder_by_a_trailing_dot_or_space(
+    tmp_path: Path, name: str
+) -> None:
+    from ract import ship_report
+
+    root = _repo(tmp_path)
+    state = tmp_path / "state"
+    folder = ship_report._state_folder(state, root)
+    problem = ship_report.copy_target_problem(folder / name, root, state)
+    assert "approvals" in problem
+
+
+def test_out_may_still_name_a_report_in_the_ship_folder(tmp_path: Path) -> None:
+    from ract import ship_report
+
+    root = _repo(tmp_path)
+    state = tmp_path / "state"
+    folder = ship_report._state_folder(state, root)
+    assert ship_report.copy_target_problem(folder / "report.json", root, state) == ""

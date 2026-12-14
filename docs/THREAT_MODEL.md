@@ -499,10 +499,11 @@ manifest still cannot lift its own ban. See ADR-0048 D1 to D3.
     `--catalog` and `--rollback` are in the set because each writes,
     fetches or restores at a place the caller names; that also covers
     `marketplace list --catalog URL`, which fetches an address the caller
-    names. Only this command check stops a model from using `docs
-    generate --output-dir`, `session backup --backup-dir`, `trace export
-    --otel` and `--catalog`: the code does not confine those four to the
-    project (unlike `--out` and `--output`, item 15), so a command that
+    names. Only this command check stops a model from using `session
+    backup --backup-dir`, `trace export --otel` and `--catalog`: the code
+    does not confine those three to the project (unlike `--out` and
+    `--output`, item 15; `docs generate --output-dir` is confined when no
+    person is at a terminal, item 15), so a command that
     reaches them by a spelling the check does not read is not stopped by
     the verb. `--auto` is in it although it only asks
     more: a model's command is refused instead of started to wait for an
@@ -582,10 +583,10 @@ manifest still cannot lift its own ban. See ADR-0048 D1 to D3.
     and grant nothing; `memory apply-narrowings` only narrows budgets;
     `trace anchor FILE` writes one small new record (its output path goes
     through the check in item 15, so without a person it stays inside the
-    current folder and never names a protected file, and signing it needs
-    the passphrase, which is gated above). A first `ract setup` with
-    `--answers` or `--yolo` only creates a `ract.yaml` where none
-    exists, names a provider, trusts nothing and grants nothing. The
+    current folder and is refused for a protected name or a colon, and
+    signing it needs the passphrase, which is gated above). A first
+    `ract setup` with `--answers` or `--yolo` only creates a `ract.yaml`
+    where none exists, names a provider, trusts nothing and grants nothing. The
     read-only and narrowing verbs
     (`trust --list`, `trust --remove`, `policy status`, `policy revoke`,
     `handshakes reject` and `defer`) need none.
@@ -624,13 +625,30 @@ manifest still cannot lift its own ban. See ADR-0048 D1 to D3.
     test and build configuration files, for a person at a terminal as well.
     Without a person at a terminal they also stay inside the
     current folder; a person at a terminal may name a plain file anywhere
-    else. Every part of the path is read the way Windows reads it, on
-    every system: trailing dots and spaces are dropped, so `AGENTS.md.`
-    and `conftest.py ` are `AGENTS.md` and `conftest.py` and are refused,
-    and a part made only of dots and spaces names no file. The same check
-    guards the file of `trace anchor`, and the badge path of `coverage
-    badge`, which is confined to the project folder when it comes from
-    the configuration.
+    else. For a person, the protected folders count only when one of the
+    two folders next to the file is protected (`.git` and `.ract` count
+    at any depth); the protected names count everywhere. Trailing dots
+    and spaces are dropped from every part of the path, on every system,
+    as Windows does: `AGENTS.md.` and `conftest.py ` are `AGENTS.md` and
+    `conftest.py` and are refused, and a part made only of dots and
+    spaces names no file. A colon in any part of the path is refused
+    before the path is read any further, for a person and for none (on
+    Windows it names a stream, and a part like `c:x` reads as a drive),
+    and so is a path with a drive letter and no folder after it, like
+    `d:x`; a full path like `C:\work\x.txt` is judged as usual. The same
+    check guards the file of `trace anchor`. `coverage badge` checks and
+    writes the one path it resolves against the folder of the
+    configuration (the project folder), and it must stay inside that
+    folder when it comes from the configuration or when no person is at a
+    terminal. `ship report --out` stays inside the project folder or its
+    own ship folder in the state folder, not the current folder, and the
+    approvals folder there is refused even when its name ends in a dot
+    or a space. `docs generate` is not checked for a person; without
+    one, every file it would write, in `docs/api` or in
+    `--output-dir`, goes through the same check against the project
+    folder, and one refusal stops the command before anything is written.
+    So a project with a documented module inside a protected folder
+    (`.venv`, `.github`) is refused whole without a person.
 
 ### Trust labels
 

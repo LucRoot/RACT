@@ -105,10 +105,15 @@ opens for a command RACT started.
 
 Output paths are read the way Windows reads them, on every system: a name
 ending in a dot or a space is judged without it, so `AGENTS.md.` is refused.
-`ract trace anchor FILE` and the badge file of `ract coverage badge` go
-through the same output check. `ract refactor` and `ract rename` need a new
-name that is one plain identifier, and without a person at a terminal a
-refactor that would change a protected file is refused.
+A colon in any part of an output path is refused for a person and for none
+(on Windows it names a stream). `ract trace anchor FILE` and the badge file
+of `ract coverage badge` go through the same output check, the badge on
+the one path it then writes. Without a person at a terminal, `ract docs
+generate` checks each file it would write and writes nothing if one is
+refused. `ract ship report --out` stays inside the project or its own ship
+folder in the state folder, never its approvals. `ract refactor` and
+`ract rename` need a new name that is one plain identifier, and without a
+person at a terminal a refactor that would change a protected file is refused.
 
 A command a model proposes carries a run marker and runs with its
 input closed, so it is refused. This is a safety net for commands a model

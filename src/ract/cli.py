@@ -1461,6 +1461,17 @@ def _docs_command(args: list[str]) -> int:
 
     project_dir = parsed.config.parent.resolve()
     generator = DocGenerator(project_dir, output_dir=parsed.output_dir)
+    from ract.output_path import output_problem
+    from ract.terminal_gate import person_at_terminal
+
+    if not person_at_terminal():
+        # No person at a terminal: every file about to be written goes
+        # through the shared output check first, and one refusal stops all.
+        for target in generator.planned_files():
+            problem = output_problem(target, [project_dir], "docs generate")
+            if problem:
+                print(f"[ract] {problem}.", file=sys.stderr)
+                return 2
     written = generator.generate()
     if not written:
         print("[ract] no Python files found; no docs generated.")
@@ -2841,10 +2852,6 @@ def _coverage_command(args: list[str]) -> int:
     )
     parser.add_argument("--config", type=Path, default=Path("ract.yaml"))
     parsed = parser.parse_args(args)
-    if parsed.action == "badge":
-        refused = _refuse_output_path(parsed.output)
-        if refused is not None:
-            return refused
 
     from ract.coverage_delta import (
         compute_delta,
@@ -2881,8 +2888,13 @@ def _coverage_command(args: list[str]) -> int:
                 if cfg_badge
                 else project_dir / "docs" / "coverage-badge.json"
             )
+        # Resolved once against the configuration's folder: this exact path
+        # is checked and, later, written.
+        badge_target = (
+            badge_path if badge_path.is_absolute() else project_dir / badge_path
+        )
         badge_problem = output_problem(
-            badge_path if badge_path.is_absolute() else project_dir / badge_path,
+            badge_target,
             [project_dir],
             "--output" if not from_config else "the configured badge_path",
             confine=from_config or not person_at_terminal(),
@@ -2926,9 +2938,6 @@ def _coverage_command(args: list[str]) -> int:
             )
             return 1
         snapshot = snapshot_rooted.unwrap()
-        badge_target = (
-            badge_path if badge_path.is_absolute() else project_dir / badge_path
-        )
         save_coverage_badge(snapshot, badge_target)
         print(f"[ract] coverage badge written to {badge_target}")
         print(snapshot)

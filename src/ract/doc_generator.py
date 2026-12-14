@@ -44,6 +44,23 @@ class DocGenerator:
             else self.project_dir / "docs" / "api"
         )
 
+    def planned_files(self) -> list[Path]:
+        """The files ``generate`` would write, without writing any."""
+        planned: list[Path] = []
+        for py_path in self._python_files():
+            symbols = list(self._extract_symbols(py_path))
+            if not symbols:
+                continue
+            if (
+                len(symbols) == 1
+                and symbols[0].kind == "module"
+                and not symbols[0].docstring
+            ):
+                continue
+            planned.append(self._output_path_for(py_path))
+        planned.append(self.output_dir / "index.md")
+        return planned
+
     def generate(self) -> list[Path]:
         """Generate Markdown docs for all Python files under the project.
 
