@@ -254,11 +254,24 @@ def _is_git_repository(directory: Path) -> bool:
 # --------------------------------------------------------------- the flow
 
 
+def ask_after_dropping_typed_ahead(prompt: str) -> str:
+    """One answer typed after *prompt* was shown: keys typed before it are dropped.
+
+    Setup asks questions that grant something (run the project's tests, write
+    and sign a policy, write ract.yaml), so a key already waiting, such as the
+    rest of a paste, must never answer one the person has not seen.
+    """
+    from ract.hook_system import _drop_typed_ahead
+
+    _drop_typed_ahead()
+    return read_line(prompt)
+
+
 @dataclass
 class Io:
     """How setup talks to the user; replaced in tests."""
 
-    ask: Callable[[str], str] = read_line
+    ask: Callable[[str], str] = ask_after_dropping_typed_ahead
     say: Callable[[str], object] = print
     detect: Callable[[tuple[str, ...]], list[local_probe.Server]] = local_probe.detect
     probe: Callable[[], host_probe.HostProfile] = host_probe.probe_host

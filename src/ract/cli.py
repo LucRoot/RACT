@@ -360,6 +360,10 @@ def _offer_setup(ask: Any = read_line) -> bool:
         terminal_width(),
     ):
         print(line)
+    from ract.hook_system import _drop_typed_ahead
+
+    # A key typed before this question was shown does not answer it.
+    _drop_typed_ahead()
     try:
         reply = str(ask("Set one up now? [Y/n] (n opens the session without one) "))
     except (EOFError, KeyboardInterrupt):

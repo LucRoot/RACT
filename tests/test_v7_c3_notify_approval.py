@@ -772,6 +772,7 @@ NOT_IN_A_RUN = {
     "trust.py:_ask": "asked before the repository's hooks may run",
     "trust.py:confirm_loop": "ract trust, the operator's own command",
     "cli.py:_offer_setup": "setup offer before any run",
+    "setup/wizard.py:ask_after_dropping_typed_ahead": "ract setup",
     "setup/wizard.py:_choose_server": "ract setup",
     "setup/wizard.py:_ask_address": "ract setup",
     "setup/wizard.py:_local_guidance": "ract setup",

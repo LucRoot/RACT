@@ -544,6 +544,10 @@ def read_passphrase(prompt: str = "Passphrase: ", *, confirm: bool = False) -> s
             "run the command in a terminal; CI verifies grants with the pinned public "
             "key and never needs the private key",
         )
+    from ract.hook_system import _drop_typed_ahead
+
+    # Keys typed before the prompt was shown never become the passphrase.
+    _drop_typed_ahead()
     first = getpass.getpass(prompt)
     if confirm:
         again = getpass.getpass("Again: ")

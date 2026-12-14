@@ -231,7 +231,7 @@ def _read_line_posix(prompt: str) -> str:
                     if line == "":
                         raise EOFError
                     return line.rstrip("\r\n")
-            except OSError as exc:
+            except (OSError, ValueError) as exc:
                 raise EOFError(f"the terminal could not be read: {exc}") from exc
     finally:
         with _lock:

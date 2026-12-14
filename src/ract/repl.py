@@ -521,6 +521,11 @@ class ReplSession:
                     "the rest of the pasted lines was dropped; none of it ran",
                     markup=False,
                 )
+            # A key that arrived after the check above must not answer the
+            # question either: drop again right before the prompt.
+            from ract.hook_system import _drop_typed_ahead
+
+            _drop_typed_ahead()
             try:
                 answer = self._read_line(
                     "This line looks pasted, or is more than a plain command. "
@@ -649,6 +654,9 @@ class ReplSession:
         paste burst), so the burst ends here: a later typed `!` line is not
         held for a question it did not earn.
         """
+        from ract.hook_system import _drop_typed_ahead
+
+        _drop_typed_ahead()
         answer = self._read_line(prompt)
         self._burst_open = False
         return answer
@@ -2530,9 +2538,6 @@ class ReplSession:
         started: float,
     ) -> int:
         """The hard stop: acknowledge now, stop writes, prompt within 2 s."""
-        from ract.console_interrupt import cancel_open_read
-
-        cancel_open_read()  # a stopped turn's question never stays open
         received = time.monotonic()
         self._events.emit(
             "turn.interrupting",
@@ -2547,6 +2552,11 @@ class ReplSession:
         )
         # Announce first: a step that ends because of the cancel must follow "stopping...".
         cancel.set()
+        # A stopped turn's question never stays open; the read wakes into a
+        # turn already marked stopped.
+        from ract.console_interrupt import cancel_open_read
+
+        cancel_open_read()
         try:
             # LR:: This used to wait 1.5 s of the 2 s budget for the worker.
             # A worker blocked in a model call cannot finish in that time
