@@ -816,14 +816,18 @@ def cmd_anchor(args: argparse.Namespace) -> int:
     signed with the operator key when one exists; without one it is
     written unsigned and says so. Exit codes: 0 written, 1 refused
     (nothing written), 2 the trace's chain does not hold (nothing
-    written), 3 no event log.
+    written; also *file* is a place the output check refuses), 3 no event log.
     """
+    from ract.output_path import refuse_output  # noqa: PLC0415
     from ract.trace import anchor  # noqa: PLC0415
 
     log_path = _run_events_path(args.runs_root, args.run_id)
     if not log_path.is_file():
         _say(f"[ract] no event log at {log_path}", file=sys.stderr)
         return 3
+    refused = refuse_output(args.out, "the anchor file")
+    if refused is not None:
+        return refused
     try:
         head = anchor.read_head(log_path)
         signer = anchor._signer()

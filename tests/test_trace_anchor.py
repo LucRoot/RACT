@@ -19,7 +19,7 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from ract import redaction
+from ract import redaction, terminal_gate
 from ract.trace import anchor as anchor_mod
 from ract.trace import run_trace, sink
 from ract.trace.cli_trace import _trace_command
@@ -47,6 +47,11 @@ def _homes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         folder = tmp_path / "homes" / name.lower()
         folder.mkdir(parents=True, exist_ok=True)
         monkeypatch.setenv(name, str(folder))
+    # These tests are about the anchor, which they write to another folder as
+    # a person at a terminal may. The output check without a person is in
+    # tests/security/test_output_path_verbs.py.
+    monkeypatch.delenv("RACT_RUN_ID", raising=False)
+    monkeypatch.setattr(terminal_gate, "stream_is_console", lambda stream: True)
     sink.clear_writer()
     yield
     sink.clear_writer()

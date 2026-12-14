@@ -9,11 +9,29 @@ project. v0.1 renames the definition, same-module bare references, and
 """
 
 import ast
+import keyword
 import tokenize
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
 from ract.symbol_graph import SymbolGraph
+
+
+def new_name_problem(name: str) -> str:
+    """Why *name* may not be written into source as a new name; empty if it may.
+
+    The new name is spliced into source files as text, so it must be one
+    plain identifier: not a keyword, and unchanged by compatibility
+    normalisation (so a look-alike letter cannot stand for another name).
+    """
+    if not name.isidentifier():
+        return "the new name must be one plain identifier"
+    if keyword.iskeyword(name):
+        return "the new name must not be a Python keyword"
+    if unicodedata.normalize("NFKC", name) != name:
+        return "the new name must be written in its normalised form"
+    return ""
 
 
 @dataclass
@@ -65,6 +83,9 @@ class SymbolRenamer:
             )
         if old_name == new_name:
             return RenameResult(edits=[], files_changed=[], error="names are identical")
+        problem = new_name_problem(new_name)
+        if problem:
+            return RenameResult(edits=[], files_changed=[], error=problem)
 
         graph = SymbolGraph(self.project_dir).build()
         candidates = self._find_candidates(graph, old_name, module)
@@ -124,6 +145,9 @@ class SymbolRenamer:
             )
         if old_name == new_name:
             return RenameResult(edits=[], files_changed=[], error="names are identical")
+        problem = new_name_problem(new_name)
+        if problem:
+            return RenameResult(edits=[], files_changed=[], error=problem)
 
         target = Path(path)
         if not target.is_file():
