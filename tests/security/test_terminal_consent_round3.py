@@ -72,7 +72,9 @@ def test_without_a_person_the_output_stays_in_the_current_folder(
 )
 def test_a_stream_or_device_name_is_never_a_file(tmp_path: Path, name: str) -> None:
     problem = output_problem(tmp_path / name, [tmp_path], "--output", confine=False)
-    assert "stream or a device" in problem
+    # A name with a colon is refused first, by the colon rule.
+    expected = "has a colon" if ":" in name else "stream or a device"
+    assert expected in problem
 
 
 def test_trace_to_test_out_is_confined_without_a_person(
