@@ -413,6 +413,7 @@ def test_a_project_found_above_a_link_that_check_would_not_find(
     # person stands in, so the test names it the way ship_cli reads it.
     monkeypatch.setattr(Path, "cwd", classmethod(lambda cls: inside))
     assert main(["ship", "init"]) == 2
-    assert "different project folder" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "different project folder" in " ".join(err.split())
     assert not (project / "ract.ship.yaml").exists()
     assert not list(outside.iterdir())

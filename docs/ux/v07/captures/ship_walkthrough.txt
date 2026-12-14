@@ -123,7 +123,7 @@ report digest:
   xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
   xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 report file:
-  <tmp>\
+  <tmp>/
   state\ract\ship\xxxxxxxxxxxxxxxx\
   report-xxxxxxxxxxxxxxxxxxxx-xxxxxxxx.json
 
@@ -164,7 +164,7 @@ report digest:
   xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
   xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 report file:
-  <tmp>\
+  <tmp>/
   state\ract\ship\xxxxxxxxxxxxxxxx\
   report-xxxxxxxxxxxxxxxxxxxx-xxxxxxxx.json
 
@@ -293,14 +293,14 @@ phase secrets
 phase test
   tests        not_run
     your user configuration
-    <tmp>\config\ract\
+    <tmp>/config/ract/
     config.yaml has a sandbox entry other
     than strict: true or false; strict is
     taken as on, so a ship command gate did
     not run
   coverage     not_run
     your user configuration
-    <tmp>\config\ract\
+    <tmp>/config/ract/
     config.yaml has a sandbox entry other
     than strict: true or false; strict is
     taken as on, so a command the ship check

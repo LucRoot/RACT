@@ -376,7 +376,7 @@ $ ract doctor --json
   {
     "check": "trace_storage",
     "passed": true,
-    "message": "Run traces: 2 runs, 0.0 MiB in <tmp>\\state\\ract\\runs; kept prompts: 1 run, 0.0 MiB in <tmp>\\state\\ract\\prompts. RACT never deletes them; remove old runs by hand."
+    "message": "Run traces: 2 runs, 0.0 MiB in <tmp>/state/ract/runs; kept prompts: 1 run, 0.0 MiB in <tmp>/state/ract/prompts. RACT never deletes them; remove old runs by hand."
   }
 ]
 [exit 0]

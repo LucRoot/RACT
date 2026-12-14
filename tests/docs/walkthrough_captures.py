@@ -179,6 +179,13 @@ class Session:
             self.tmp.as_posix(),
         ):
             body = body.replace(form, "<tmp>")
+        # One separator inside those paths, so the file is the same on every
+        # platform (a doubled backslash is a JSON-escaped one).
+        body = re.sub(
+            r"<tmp>[^\s\"'<>]*",
+            lambda m: m.group(0).replace("\\\\", "/").replace("\\", "/"),
+            body,
+        )
         return normalise(_sort_listings(body))
 
 
