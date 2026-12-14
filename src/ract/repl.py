@@ -2508,9 +2508,9 @@ class ReplSession:
                     turn=turn_no,
                 )
                 cancel.request_stop()
-                from ract.console_interrupt import remind_open_question
+                from ract.console_interrupt import cancel_open_read
 
-                remind_open_question()
+                cancel_open_read()
                 # A timed wait, so a second Ctrl-C is delivered (B-033 item 1).
                 while not done.wait(0.05):
                     pass
@@ -2530,6 +2530,9 @@ class ReplSession:
         started: float,
     ) -> int:
         """The hard stop: acknowledge now, stop writes, prompt within 2 s."""
+        from ract.console_interrupt import cancel_open_read
+
+        cancel_open_read()  # a stopped turn's question never stays open
         received = time.monotonic()
         self._events.emit(
             "turn.interrupting",

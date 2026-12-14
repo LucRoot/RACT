@@ -898,9 +898,9 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   (its step is recorded as `interrupted`), and a command's process tree is stopped; other steps cut
   by a hard stop are recorded as skipped. A resumed run runs an interrupted step again. A question
   open at the first Ctrl-C is asked again: the answer stays the operator's.
-- On Linux and macOS the first Ctrl-C at an open console question now also
-  prints `this question still needs your answer` and shows the prompt again.
-  The read is not cancelled and nothing is answered by the key.
+- On Linux and macOS a Ctrl-C now ends the open console question's read the
+  way it does on Windows: the first asks the question again, the second
+  ends it as no. A stopped turn's question never stays open.
 - Each `!<command>` shell escape that runs in a session leaves one record in the project's
   `commands.jsonl` in the user state folder: `kind: shell_escape`, schema `ract.shell_escape/1`, the line as
   typed (redacted), the folder it ran in, the exit code (null when it could not start or was cut by

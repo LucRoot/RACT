@@ -11,7 +11,8 @@ interrupt shows only then. Measured with a 100 KB prompt to widen the window:
 still blocked 30 ms later, it cancels the reading thread's synchronous I/O,
 so ReadConsoleW returns and the interrupt arrives. A Ctrl-C with no read in
 progress is left to Python, which raises it at its next check, before any
-read starts. Elsewhere than Windows, ``read_line`` is ``input``.
+read starts. Elsewhere than Windows, ``read_line`` is ``input`` unless stdin
+is a terminal; then it polls the terminal and ``cancel_open_read`` ends it.
 """
 
 from __future__ import annotations
@@ -27,9 +28,8 @@ _lock = threading.Lock()
 # The read in progress: its number and the reading thread's handle.
 _reading: dict[str, Any] = {"n": 0, "thread": None}
 _counter = 0
-# Elsewhere than Windows: the prompts of the question reads now open.
-_posix_open: list[str] = []
-_QUESTION_OPEN = "this question still needs your answer"
+# Elsewhere than Windows: the cancel event of the terminal read now open.
+_posix_cancel: dict[str, Any] = {"event": None}
 _installed = False
 _handler: Any = None
 
@@ -175,29 +175,60 @@ def take_input_flushed() -> bool:
     return was
 
 
-def remind_open_question(out: Any = None) -> None:
-    """Say an open console question is still open, then show its prompt again.
+def cancel_open_read() -> None:
+    """End the open console question's read with EOF (a Ctrl-C was pressed).
 
-    Called after a first Ctrl-C was reported. Elsewhere than Windows the read
-    is not cancelled, so the question stays open and unanswered; this tells
-    the person and puts the prompt back as the last thing on screen. On
-    Windows the read ends and ``read_answer`` asks again, so nothing is done.
+    Elsewhere than Windows, where the console handler already does this on
+    every press. ``read_answer`` then asks again after a first press and
+    treats the second as no. Nothing happens when no read is open.
     """
     if os.name == "nt":
         return
     with _lock:
-        prompt = _posix_open[-1] if _posix_open else None
-    if prompt is None:
-        return
-    if out is None:
-        import sys
+        event = _posix_cancel["event"]
+    if event is not None:
+        event.set()
 
-        out = sys.stdout
+
+def _stdin_is_terminal() -> bool:
+    import sys
+
+    from ract.terminal_gate import stream_is_console
+
+    return stream_is_console(sys.stdin)
+
+
+def _turn_hard_stopped() -> bool:
+    """True when the turn was hard-stopped, so a question it asked is over."""
+    from ract import turn_context
+
+    return bool(turn_context.cancelled())
+
+
+def _read_line_posix(prompt: str) -> str:
+    """A line from the terminal that ``cancel_open_read`` can end with EOF."""
+    import select
+    import sys
+
+    event = threading.Event()
+    with _lock:
+        _posix_cancel["event"] = event
     try:
-        out.write(f"{_QUESTION_OPEN} (Ctrl-C again stops at once)\n{prompt}")
-        out.flush()
-    except (OSError, ValueError) as exc:
-        print(f"[console] could not remind of the open question: {exc}", flush=True)
+        sys.stdout.write(prompt)
+        sys.stdout.flush()
+        while True:
+            if event.is_set() or _turn_hard_stopped():
+                raise EOFError
+            ready, _, _ = select.select([sys.stdin], [], [], 0.05)
+            if ready:
+                line = sys.stdin.readline()
+                if line == "":
+                    raise EOFError
+                return line.rstrip("\r\n")
+    finally:
+        with _lock:
+            if _posix_cancel["event"] is event:
+                _posix_cancel["event"] = None
 
 
 def read_answer(prompt: str, reader: Any = None) -> str:
@@ -238,13 +269,9 @@ def read_answer(prompt: str, reader: Any = None) -> str:
 def read_line(prompt: str = "") -> str:
     """``input(prompt)``, with a Ctrl-C just before the read raised, not held (S-027)."""
     if os.name != "nt":
-        with _lock:
-            _posix_open.append(prompt)
-        try:
-            return builtins.input(prompt)
-        finally:
-            with _lock:
-                _posix_open.remove(prompt)
+        if _stdin_is_terminal():
+            return _read_line_posix(prompt)
+        return builtins.input(prompt)
     global _counter
     _install()
     handle = _open_current_thread()

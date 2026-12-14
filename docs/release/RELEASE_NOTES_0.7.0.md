@@ -42,8 +42,8 @@ a feature changes before the release is cut.
   next checkpoint, and the screen says so at once. The model call or tool
   already running finishes and its result is kept. The second Ctrl-C stops
   writing now, and a model reply still on its way is discarded. A question
-  open at the first Ctrl-C stays open on every platform: the screen says it
-  still needs your answer and shows the prompt again. The key never answers it.
+  open at the first Ctrl-C is asked again on every platform, and the second
+  Ctrl-C ends it as no. The key never answers it.
 - **Shell escape records.** Each `!<command>` that a session starts leaves one
   record in the project's command file, in your user state folder. The record
   holds the command as typed with known secrets masked, the folder, the exit

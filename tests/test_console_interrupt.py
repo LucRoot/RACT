@@ -98,61 +98,140 @@ def _os_name(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
     monkeypatch.setattr(console_interrupt, "os", SimpleNamespace(name=name))
 
 
-def _open_posix_read(monkeypatch: pytest.MonkeyPatch, prompt: str):
-    """Start a read that blocks in a fake input; return (release, thread, out)."""
-    import io
+class _FakeTerminal:
+    """A stand-in for a terminal's stdin that a fake select() can wait on.
+
+    select() on a pipe does not work on Windows, so the test's select polls
+    this object; on POSIX the code under test calls the same select API.
+    """
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        import select
+
+        self.lines: list[str] = []
+        self.writer = self
+        _os_name(monkeypatch, "posix")
+        monkeypatch.setattr(console_interrupt, "_stdin_is_terminal", lambda: True)
+        monkeypatch.setattr(sys, "stdin", self)
+
+        def fake_select(r: list, w: list, x: list, timeout: float):  # noqa: ANN202
+            if self.lines:
+                return [self], [], []
+            time.sleep(timeout)
+            return [], [], []
+
+        monkeypatch.setattr(select, "select", fake_select)
+
+    def write(self, text: str) -> None:
+        self.lines.append(text)
+
+    def flush(self) -> None:
+        pass
+
+    def readline(self) -> str:
+        return self.lines.pop(0)
+
+    def close(self) -> None:
+        pass
+
+
+def _read_in_thread(prompt: str):
     import threading
 
-    _os_name(monkeypatch, "posix")
-    started, release = threading.Event(), threading.Event()
+    box: dict[str, object] = {}
 
-    def fake_input(p: str = "") -> str:
-        started.set()
-        release.wait(10)
-        return "late"
+    def run() -> None:
+        try:
+            box["line"] = console_interrupt.read_line(prompt)
+        except EOFError:
+            box["eof"] = True
 
-    monkeypatch.setattr(builtins, "input", fake_input)
-    thread = threading.Thread(target=console_interrupt.read_line, args=(prompt,))
+    thread = threading.Thread(target=run)
     thread.start()
-    assert started.wait(10)
-    return release, thread, io.StringIO()
+    return box, thread
 
 
-def test_posix_reminder_is_printed_once_with_the_open_prompt(
+def _wait_open() -> None:
+    deadline = time.monotonic() + 5
+    while console_interrupt._posix_cancel["event"] is None:
+        assert time.monotonic() < deadline, "the read never opened"
+        time.sleep(0.01)
+
+
+def test_posix_cancel_ends_a_blocked_read_with_eof(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    release, thread, out = _open_posix_read(monkeypatch, "run it? [y/N] ")
+    term = _FakeTerminal(monkeypatch)
     try:
-        console_interrupt.remind_open_question(out)
-        text = out.getvalue()
-        assert text.count("this question still needs your answer") == 1
-        assert text.endswith("\nrun it? [y/N] ")
+        box, thread = _read_in_thread("q? ")
+        _wait_open()
+        console_interrupt.cancel_open_read()
+        thread.join(1)
+        assert not thread.is_alive()
+        assert box == {"eof": True}
+        assert console_interrupt._posix_cancel["event"] is None
     finally:
-        release.set()
-        thread.join(10)
-    assert console_interrupt._posix_open == []
+        term.close()
 
 
-def test_posix_reminder_prints_nothing_with_no_read_open(
+def test_posix_read_returns_a_line_written_to_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import io
+    term = _FakeTerminal(monkeypatch)
+    try:
+        box, thread = _read_in_thread("q? ")
+        _wait_open()
+        term.writer.write("yes\n")
+        term.writer.flush()
+        thread.join(2)
+        assert box == {"line": "yes"}
+    finally:
+        term.close()
 
+
+def test_cancel_with_no_open_read_does_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     _os_name(monkeypatch, "posix")
-    out = io.StringIO()
-    console_interrupt.remind_open_question(out)
-    assert out.getvalue() == ""
+    console_interrupt.cancel_open_read()
+    assert console_interrupt._posix_cancel["event"] is None
 
 
-def test_reminder_prints_nothing_on_windows(
-    monkeypatch: pytest.MonkeyPatch,
+def test_read_answer_asks_again_after_a_first_cancel_and_ends_on_a_second(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    release, thread, out = _open_posix_read(monkeypatch, "q? ")
+    import threading
+
+    from ract import turn_context
+
+    term = _FakeTerminal(monkeypatch)
+    signal = turn_context.CancelSignal()
+    turn_context.bind(signal)
+    signal.request_stop()
+    box: dict[str, object] = {}
+
+    def run() -> None:
+        try:
+            box["answer"] = console_interrupt.read_answer("q? ")
+        except EOFError:
+            box["eof"] = True
+
+    thread = threading.Thread(target=lambda: turn_context.bind(signal) or run())
     try:
-        _os_name(monkeypatch, "nt")
-        console_interrupt.remind_open_question(out)
-        assert out.getvalue() == ""
+        thread.start()
+        _wait_open()
+        first = console_interrupt._posix_cancel["event"]
+        console_interrupt.cancel_open_read()
+        deadline = time.monotonic() + 5
+        while console_interrupt._posix_cancel["event"] in (None, first):
+            assert time.monotonic() < deadline, "the question was not asked again"
+            time.sleep(0.01)
+        console_interrupt.cancel_open_read()
+        thread.join(5)
+        assert not thread.is_alive()
+        assert box == {"eof": True}
+        out = capsys.readouterr().out
+        assert out.count("this question still needs your answer") == 1
     finally:
-        _os_name(monkeypatch, "posix")
-        release.set()
-        thread.join(10)
+        term.close()
+        turn_context.bind(None)
