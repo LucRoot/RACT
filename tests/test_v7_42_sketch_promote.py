@@ -111,7 +111,7 @@ def _manifest(root: Path, gates: list[dict[str, Any]]) -> None:
 def _promote(
     root: Path,
     *args: str,
-    interactive: bool = False,
+    interactive: bool = True,
     reviewer: Any = None,
 ) -> tuple[int, str]:
     out = io.StringIO()
@@ -477,16 +477,20 @@ def test_without_a_manifest_nothing_verifies_the_change(tmp_path: Path) -> None:
     assert (root / "src/app.py").read_text(encoding="utf-8") == "A = 1\n"
 
 
-def test_promote_without_a_terminal_or_yolo_is_refused(tmp_path: Path) -> None:
+@pytest.mark.parametrize("extra", [(), ("--yolo",)])
+def test_promote_without_a_terminal_is_refused_even_under_yolo(
+    tmp_path: Path, extra: tuple[str, ...]
+) -> None:
     root = _repo(tmp_path, {"src/app.py": "A = 1\n"})
     _manifest(root, [_HIDDEN])
     held_id = _held(root, {"src/app.py": "A = 2\n"})
 
-    code, text = _promote(root, held_id)
+    code, text = _promote(root, held_id, *extra, interactive=False)
 
-    assert code == 3
-    assert "terminal" in text
+    assert code == 2
+    assert "needs a person at a terminal" in text
     assert (root / "src/app.py").read_text(encoding="utf-8") == "A = 1\n"
+    assert sketch.find_held(root, held_id) is not None
 
 
 def test_promote_of_an_unknown_id_says_so(tmp_path: Path) -> None:

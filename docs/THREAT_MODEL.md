@@ -483,17 +483,62 @@ manifest still cannot lift its own ban. See ADR-0048 D1 to D3.
     interpreter option, a `py` launcher tag, a runner option. A script
     path that starts RACT counts as `ract`: `ract-script`, and a path
     ending in `ract/cli.py` or `ract/__main__.py`. A repository's allow
-    rule cannot lift it. Not covered: a program or folder whose name is
+    rule cannot lift it. This is defence in depth: it reads the command's
+    separate words. Not covered by it: a program or folder whose name is
     not `ract` that starts RACT by an entry point, and a single argv word
-    that holds a space (`"ract trust"` as one word, as `wsl`, `ssh` or
-    `docker exec` pass it), which is not split. Such a command asks like
-    any other.
+    that holds a space or a quote (`go test -exec 'ract trust'`,
+    `git rebase -x 'ract trust'`, `wsl 'ract trust'`), which is not split,
+    because splitting every quoted word would refuse ordinary commit
+    messages and search words that mention RACT. Those cases are stopped
+    by item 14, the terminal test, not by the matcher. The flags
+    `--out`, `--otel`, `--output-dir`, `--backup-dir`, `--catalog` and
+    `--rollback` are in the set because each writes, fetches or restores
+    at a place the caller names. `--auto` is in it although it only asks
+    more: a model's command is refused instead of started to wait for an
+    answer nobody gives.
 12. Allow rules that name a bare interpreter, shell, launcher or runner,
     or a launcher with only its own run word (`uv run`, `coverage run`,
-    `dotenv run`, `pdm run`, `conda run`, `npm exec`). A rule that names a
-    fixed module or program (`python -m pytest`) is still allowed.
+    `dotenv run`, `pdm run`, `conda run`, `npm exec`), or a launcher
+    followed only by options and no program (`uv tool`, `python -B`, a
+    `coverage` rule with only a config option). A rule that names a fixed module
+    or program (`python -m pytest`) is still allowed. The rules `[ract]`
+    and `[ract, run]` (and the same through `python -m ract.cli`) are
+    refused as well, since they let the model run every verb RACT has;
+    name the verb, for example `[ract, ship, check]`.
 13. Approval from any source other than the operator's terminal or a signed
     record (Invariant A-1).
+14. The terminal test, the safety net under item 11. A model's command runs
+    with its input closed and its output captured, so a verb that records
+    consent or changes what RACT runs without asking again checks for a
+    person itself: stdin and stdout must both be a terminal (the null device
+    on Windows is not one), and no session may be driving the turn. Without
+    one the verb prints one plain line, exits 2 and changes nothing, so no
+    spelling of the command can get past it. It covers `ract trust` (not
+    `--list` or `--remove`, which only read or narrow), `ract setup
+    --add-provider`, `ract skills install` and `install-all` (not
+    `--dry-run`), `ract skills marketplace install`, `ract consolidate
+    apply`, `ract promote` (also with `--yolo`; `--drop` only discards),
+    `ract operator-queue answer` and `ract intent recompile`.
+    `ract ship approve` uses the same shared test. Already guarded in
+    their own way: `ract handshakes approve` and the `ract policy`
+    commands that sign or make a key read a passphrase at a terminal,
+    `ract mcp import` writes only after a typed confirmation and refuses
+    without a terminal, and `ract release create` runs the same approval
+    check as `ract ship verify --require-approval` when it is on. Not
+    consent, so not guarded: the read-only and narrowing verbs
+    (`trust --list`, `trust --remove`, `policy status`, `policy revoke`,
+    `handshakes reject` and `defer`, `memory apply-narrowings`, which only
+    narrows budgets), the verbs that write a working copy of the project's
+    own files the way any edit does (`undo`, `redo`, `refactor`, `rename`,
+    `diff apply`, `docs`, `init`, `config init-provider`, which never
+    replace an existing file), `session restore` and `session import`
+    (a session's history, which holds no approval), and a first `ract setup` with `--answers`
+    or `--yolo`, which only creates a `ract.yaml` where none exists, names
+    a provider, trusts nothing and grants nothing.
+15. `ract ship report --out PATH` copies the report only inside the project
+    folder or the user state folder, never into `.git` or `.ract`, and never
+    over `ract.yaml`, `ract.ship.yaml` or `policy.yaml`. Another path is
+    refused in plain words with exit 2.
 
 ### Trust labels
 

@@ -168,3 +168,64 @@ def test_a_help_text_that_says_terminal_only_is_caught() -> None:
         "rewrite the index",
     ):
         assert _HELP.search(text), text
+
+
+# ------------------------------------------------- the matcher's structural rule
+
+
+@pytest.fixture(scope="module")
+def _classifier(tmp_path_factory):
+    """``classify`` under the allow rules a person would write for RACT."""
+    import stat
+    from datetime import datetime, timedelta, timezone
+
+    from ract.policy.grant import parse_policy
+    from ract.policy.layers import UserRules
+    from ract.policy.matcher import classify
+
+    now = datetime(2026, 10, 30, 12, 0, tzinfo=timezone.utc)
+    base = tmp_path_factory.mktemp("flags")
+    project = base / "project"
+    project.mkdir()
+    bin_dir = base / "bin"
+    bin_dir.mkdir()
+    name = "ract.exe" if os.name == "nt" else "ract"
+    program = bin_dir / name
+    program.write_text("", encoding="utf-8")
+    program.chmod(program.stat().st_mode | stat.S_IEXEC)
+    policy = parse_policy(
+        "version: 1\n"
+        f"binding:\n  project_root: '{os.path.realpath(project)}'\n"
+        f"issued_at: {now:%Y-%m-%dT%H:%M:%SZ}\n"
+        f"expires_at: {now + timedelta(days=30):%Y-%m-%dT%H:%M:%SZ}\n"
+        "key_id: ed25519:0123456789abcdef\n"
+        "sandbox: best_effort\n"
+        "commands:\n"
+        "  allow:\n"
+        "    - id: shipcheck\n      argv: [ract, ship, check]\n"
+    )
+
+    def classify_it(argv: list[str]):
+        return classify(argv, policy, project, path_env=str(bin_dir), user=UserRules())
+
+    return classify_it
+
+
+def test_the_plain_command_matches_so_the_refusals_below_mean_something(
+    _classifier,
+) -> None:
+    assert _classifier(["ract", "ship", "check"]).outcome == "matches"
+
+
+@pytest.mark.parametrize("flag", sorted(PERSON_ONLY_FLAGS))
+def test_the_matcher_refuses_every_person_only_flag_under_an_allow_rule(
+    _classifier, flag: str
+) -> None:
+    """Reverting the matcher's structural rule fails this for every flag in the set."""
+    for argv in (
+        ["ract", "ship", "check", flag],
+        ["ract", "ship", "check", f"{flag}=x"],
+    ):
+        match = _classifier(argv)
+        assert match.outcome == "refused", (argv, match)
+        assert "governance" in match.reason, (argv, match.reason)

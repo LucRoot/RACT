@@ -116,6 +116,48 @@ def _assumptions(root: Path) -> list[dict[str, Any]]:
     return []
 
 
+_PROTECTED_NAMES = frozenset({"ract.yaml", "ract.ship.yaml", "policy.yaml"})
+_PROTECTED_FOLDERS = frozenset({".git", ".ract"})
+
+
+def copy_target_problem(target: Path, root: Path, state_dir: Path) -> str:
+    """Why ``--out`` may not write *target*, in plain words; empty when it may.
+
+    The copy goes inside the project folder or the user state folder and
+    nowhere else. Inside the project it never goes into ``.git`` or ``.ract``
+    (hooks and RACT's own state) and never over the configuration or the
+    ship manifest, which a model's command could otherwise rewrite.
+    """
+    from ract.ship_cli import _shown
+
+    try:
+        resolved = target.resolve()
+        folders = [Path(root).resolve(), Path(state_dir).resolve()]
+    except (OSError, RuntimeError, ValueError):
+        return f"--out {_shown(str(target))} cannot be read as a path"
+    home = next((f for f in folders if _inside(resolved, f)), None)
+    if home is None:
+        return (
+            f"--out {_shown(str(target))} is outside this project and the RACT "
+            "state folder; name a file inside the project"
+        )
+    parts = {part.lower() for part in resolved.relative_to(home).parts}
+    if parts & _PROTECTED_FOLDERS or resolved.name.lower() in _PROTECTED_NAMES:
+        return (
+            f"--out {_shown(str(target))} would write RACT's own settings or "
+            "the repository's hooks; name another file"
+        )
+    return ""
+
+
+def _inside(path: Path, folder: Path) -> bool:
+    try:
+        path.relative_to(folder)
+    except ValueError:
+        return False
+    return True
+
+
 def report(
     root: Path,
     *,
@@ -148,6 +190,10 @@ def report(
 
     stream = out if out is not None else io.StringIO()
     root = Path(root)
+    if copy_to is not None:
+        problem = copy_target_problem(Path(copy_to), root, Path(state_dir))
+        if problem:
+            return ReportOutcome(EXIT_INVALID, message=problem)
     try:
         manifest = load_manifest(root, builtin_ids())
     except ManifestError as exc:
@@ -495,10 +541,6 @@ def approve(
     json_output: bool = False,
 ) -> ReportOutcome:
     """Record a human approval of a report. Terminal-only; refused headless."""
-    import sys
-
-    from ract import turn_context
-
     root = Path(root)
     report_path = Path(report_path)
     body = _load_report(report_path)
@@ -556,11 +598,9 @@ def approve(
             EXIT_REFUSED, message="the working tree is dirty; commit or stash first"
         )
     if interactive is None:
-        interactive = (
-            sys.stdin.isatty()
-            and sys.stdout.isatty()
-            and not turn_context.has_reporter()
-        )
+        from ract.terminal_gate import person_at_terminal
+
+        interactive = person_at_terminal()
     if not interactive:
         return ReportOutcome(
             EXIT_REFUSED,

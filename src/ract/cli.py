@@ -202,6 +202,14 @@ def _trust_command(args: list[str]) -> int:
         else:
             print(f"was not trusted: {root}")
         return 0
+    # Recording trust is consent: only a person at a terminal gives it. A model's
+    # command runs with stdin closed, so this stops it however it is spelled.
+    # (--list reads and --remove narrows, so neither needs a terminal.)
+    from ract.terminal_gate import refuse_without_terminal
+
+    refused = refuse_without_terminal("trusting a repository")
+    if refused is not None:
+        return refused
     config_path = parsed.config.resolve()
     items = trust.trust_items(root, config_path=config_path)
     shown = trust.digest(root, items, config_path=config_path)
@@ -1143,6 +1151,17 @@ def _skills_command(args: list[str]) -> int:
         )
         return 0
 
+    if parsed.action in ("install", "install-all") and not getattr(
+        parsed, "dry_run", False
+    ):
+        # An installed skill is text the model is told to follow: adding one is
+        # a person's choice, so it needs a terminal (--dry-run only previews).
+        from ract.terminal_gate import refuse_without_terminal
+
+        refused = refuse_without_terminal("installing a skill")
+        if refused is not None:
+            return refused
+
     if parsed.action == "install":
         registry = project_registry(parsed.config.parent)
         if parsed.dry_run:
@@ -1233,6 +1252,11 @@ def _skills_marketplace_command(args: list[str]) -> int:
         return 0
 
     if parsed.action == "install":
+        from ract.terminal_gate import refuse_without_terminal
+
+        refused = refuse_without_terminal("installing a skill from a catalog")
+        if refused is not None:
+            return refused
         skill_name = parsed.name_positional or parsed.name
         if not skill_name:
             print(
@@ -3487,7 +3511,13 @@ def _consolidate_scan(parsed: argparse.Namespace) -> int:
 def _consolidate_apply(parsed: argparse.Namespace) -> int:
     """Apply a single approved consolidation proposal."""
     from ract.consolidate import ConsolidationApplier
+    from ract.terminal_gate import refuse_without_terminal
 
+    # Applying marks the proposal approved and then changes and deletes files:
+    # a person's act, so it needs a terminal (before anything is read or written).
+    refused = refuse_without_terminal("applying a consolidation proposal")
+    if refused is not None:
+        return refused
     registry = HandshakeRegistry(parsed.project_dir)
     try:
         # Applying is the operator's act here; the approval it records is
@@ -4126,6 +4156,13 @@ def _operator_queue_command(args: list[str]) -> int:
         return 0
     if not parsed.id or not parsed.response:
         parser.error("--id and --response are required for answer")
+    # An answer is the operator's word on a question the model raised: a person
+    # gives it, at a terminal.
+    from ract.terminal_gate import refuse_without_terminal
+
+    refused = refuse_without_terminal("answering an operator request")
+    if refused is not None:
+        return refused
     ok = op_answer(parsed.id, parsed.response, parsed.signer)
     if parsed.json_output:
         print(json.dumps({"recorded": ok, "id": parsed.id}))
@@ -5283,6 +5320,14 @@ def _intent_command(args: list[str]) -> int:
     if parsed.action != "recompile":
         parser.error(f"unknown intent action: {parsed.action!r}")
         return 2
+
+    # The recompile is signed with the operator key and makes the loop accept
+    # another intent: a person's act, so it needs a terminal.
+    from ract.terminal_gate import refuse_without_terminal
+
+    refused = refuse_without_terminal("recompiling a run's intent")
+    if refused is not None:
+        return refused
 
     from ract.core.intent_recompile import (
         IntentRecompileError,

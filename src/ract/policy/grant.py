@@ -85,6 +85,42 @@ _PINNED_IMAGE = re.compile(
 )
 
 
+def _names_all_of_ract(argv: list[str], matcher: Any) -> bool:
+    """True for a rule that is RACT with no verb: ``[ract]``, ``[ract, run]``, and the
+    same through ``python -m ract.cli`` or a script path, with only options between.
+
+    A rule matches what the model adds after its words, so such a rule would let
+    the model run any verb RACT has (setup, undo, promote, skills install, mcp
+    import, memory apply-narrowings...), not only the ones a person meant.
+    """
+    head, rest = argv[0], list(argv[1:])
+    if matcher.names_ract(head):
+        after = rest
+    elif launchers.program_name(head) in launchers.INTERPRETERS:
+        found = launchers._module_after_dash_m(rest)
+        if found is not None:
+            module, after = found
+            if not matcher.names_ract(module):
+                return False
+        else:
+            plain = [word for word in rest if not word.startswith("-")]
+            if not plain or not matcher.names_ract(plain[0]):
+                return False
+            after = rest[rest.index(plain[0]) + 1 :]
+    else:
+        return False
+    verbs: list[str] = []
+    skip = False
+    for word in after:
+        if skip:
+            skip = False  # the value of --config is a file, not a verb
+        elif word == "--config":
+            skip = True
+        elif not word.startswith("-"):
+            verbs.append(word)
+    return not verbs or verbs == ["run"]
+
+
 class AllowRule(_Strict):
     id: str = Field(min_length=1, max_length=64)
     argv: list[str] = Field(min_length=1, max_length=32)
@@ -149,6 +185,11 @@ class AllowRule(_Strict):
         if argv[:2] == ["uv", "run"]:
             raise ValueError(
                 f"{argv}: uv run runs whatever follows; hint: name the command itself"
+            )
+        if _names_all_of_ract(argv, matcher):
+            raise ValueError(
+                f"{argv} lets the model run anything RACT runs, its own governance "
+                "verbs included; hint: name the verb, for example [ract, ship, check]"
             )
         return argv
 

@@ -222,3 +222,81 @@ def test_the_matcher_and_the_grant_read_one_list() -> None:
         "coverage cprofile pyenv make env"
     ).split():
         assert head in launchers.HEADS, head
+
+
+# A launcher followed only by options, or by the start of its run word, names no
+# program: whatever the model adds after those words is what runs.
+OPTIONS_ONLY = [
+    ["uv", "tool"],
+    ["uv", "--quiet"],
+    ["uv", "tool", "--quiet"],
+    ["python", "-B"],
+    ["python", "-X", "utf8"],
+    ["python", "-B", "-X", "utf8"],
+    ["py", "-3.12"],
+    ["coverage", "--rcfile=x"],
+    ["poetry", "--quiet"],
+    ["make", "-j4"],
+]
+
+
+@pytest.mark.parametrize("argv", OPTIONS_ONLY, ids=lambda a: " ".join(a))
+def test_a_launcher_with_only_options_is_refused_with_a_hint(argv) -> None:
+    with pytest.raises(PolicyInvalid) as err:
+        parse_policy(_policy(argv))
+    text = str(err.value)
+    assert "names no program" in text and "hint: name the" in text
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["python", "-B", "-m", "pytest"],
+        ["python", "-X", "utf8", "-m", "pytest"],
+        ["python", "scripts/check.py"],
+        ["uv", "pip", "install", "x"],
+        ["uv", "tool", "run", "ruff"],
+        ["coverage", "--rcfile=x", "run", "-m", "pytest"],
+        ["make", "-j4", "test"],
+    ],
+    ids=lambda a: " ".join(a),
+)
+def test_options_before_a_named_program_still_load(argv) -> None:
+    parse_policy(_policy(argv))
+
+
+# A rule that is RACT with no verb lets the model run any verb RACT has.
+RACT_WHOLE = [
+    ["ract"],
+    ["ract", "run"],
+    ["ract", "--config", "ract.yaml"],
+    ["ract.exe"],
+    ["python", "-m", "ract.cli"],
+    ["python", "-B", "-m", "ract.cli", "run"],
+    ["py", "-3.12", "-m", "ract"],
+    ["python", "src/ract/cli.py"],
+]
+
+
+@pytest.mark.parametrize("argv", RACT_WHOLE, ids=lambda a: " ".join(a))
+def test_a_rule_that_is_ract_with_no_verb_is_refused(argv) -> None:
+    with pytest.raises(PolicyInvalid) as err:
+        parse_policy(_policy(argv))
+    text = str(err.value)
+    assert "anything RACT runs" in text
+    assert "hint: name the verb, for example [ract, ship, check]" in text
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["ract", "ship", "check"],
+        ["ract", "ship"],
+        ["ract", "run", "fix the tests"],
+        ["python", "-m", "ract.cli", "ship", "check"],
+        ["python", "-m", "pytest"],
+    ],
+    ids=lambda a: " ".join(a),
+)
+def test_a_rule_that_names_a_ract_verb_still_loads(argv) -> None:
+    parse_policy(_policy(argv))

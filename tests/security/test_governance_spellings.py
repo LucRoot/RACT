@@ -58,7 +58,7 @@ def world(tmp_path_factory):
         "    - id: pytest\n      argv: [pytest]\n"
         "    - id: shipcheck\n      argv: [ract, ship, check]\n"
         "    - id: shipany\n      argv: [ract, ship]\n"
-        "    - id: ractrun\n      argv: [ract, run]\n"
+        "    - id: ractrun\n      argv: [ract, run, fix-the-tests]\n"
         "    - id: pytests\n      argv: [py, -m, pytest]\n"
     )
     return project, policy, str(bin_dir)
@@ -363,8 +363,8 @@ OTHER_FLOOR = [
 UNCHANGED = [
     (_w("ract ship check"), "matches"),
     (_w("ract ship report"), "matches"),
-    (_w("ract ship check --out report.json"), "matches"),
-    (_w("ract run fix-the-bug"), "matches"),
+    (_w("ract ship check --json"), "matches"),
+    (_w("ract run fix-the-tests"), "matches"),
     (_w("ract status"), "asks"),
     (_w("ract --version"), "asks"),
     (_w("ract"), "asks"),

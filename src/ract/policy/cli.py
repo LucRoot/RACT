@@ -321,7 +321,9 @@ def _init(project: Path, guided: bool) -> int:
         print("error: `ract policy init` asks its questions with --guided")
         print("hint: run `ract policy init --guided` at a terminal")
         return 2
-    if not (sys.stdin is not None and sys.stdin.isatty()):
+    from ract.terminal_gate import stream_is_console
+
+    if not stream_is_console(sys.stdin):
         print(
             "error: the guided grant asks you at a terminal, and this stdin is not one"
         )
@@ -358,7 +360,9 @@ def _add_rule(project: Path, rule_id: str, argv: list[str]) -> int:
     from ract.console_interrupt import read_line
     from ract.policy.guided import add_rule
 
-    if not (sys.stdin is not None and sys.stdin.isatty()):
+    from ract.terminal_gate import stream_is_console
+
+    if not stream_is_console(sys.stdin):
         print("error: add-rule asks you at a terminal, and this stdin is not one")
         print(
             "hint: run it in a terminal; the signing passphrase is never read from a pipe"

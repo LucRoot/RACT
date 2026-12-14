@@ -21,7 +21,10 @@ PERSON_ONLY_FLAGS: dict[str, str] = {
     "--trust-project": "runs the repository's own commands as if it were trusted",
     "--allow-commands": "runs commands the repository chose (gates, adapters)",
     "--yolo": "skips the approval prompts and the per-hunk review",
-    "--auto": "chooses the approval mode of a run; the person picks how much to be asked",
+    # --auto only narrows: it asks before the plan and before each step, and a
+    # headless run refuses it (exit 3). It stays here so that a model's command
+    # is refused up front rather than started to wait for an answer nobody gives.
+    "--auto": "starts a run that waits for a person's answer at every step; it asks more, never less",
     "--accept-unverified": "applies a change whose gates did not pass",
     "--accept-version-change": "lets a resumed run continue on another version, provider or model",
     "--accept-edits": "lets a headless run change files that would otherwise be refused",
@@ -42,4 +45,10 @@ PERSON_ONLY_FLAGS: dict[str, str] = {
     "--add-provider": "adds a provider to ract.yaml",
     "--reconfigure": "writes a new ract.yaml draft over the setup",
     "--init-provider": "writes a starter ract.yaml",
+    "--out": "writes a copy of a report or a test file at a path the caller names",
+    "--otel": "writes a trace export at a path the caller names",
+    "--output-dir": "writes generated files into a folder the caller names",
+    "--backup-dir": "reads or writes session backups in a folder the caller names",
+    "--catalog": "fetches a skill catalog from an address the caller names",
+    "--rollback": "restores a saved snapshot over the files of a session",
 }

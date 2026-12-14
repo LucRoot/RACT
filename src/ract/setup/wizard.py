@@ -939,6 +939,17 @@ def main(argv: list[str]) -> int:
     if args.print_defaults:
         print(print_defaults(), end="")
         return EXIT_OK
+    if args.add_provider:
+        # Adding a provider changes an existing ract.yaml (where the prompts go),
+        # so a person does it at a terminal. A first setup of a folder with no
+        # ract.yaml (--answers, --yolo) stays available without one: it never
+        # replaces a file, trusts nothing and grants nothing, and --reconfigure
+        # only writes a draft beside the config.
+        from ract.terminal_gate import refuse_without_terminal
+
+        refused = refuse_without_terminal("adding a provider to ract.yaml")
+        if refused is not None:
+            return refused
     answers = Answers()
     if args.answers is not None:
         try:
