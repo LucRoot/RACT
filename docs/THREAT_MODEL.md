@@ -568,17 +568,25 @@ manifest still cannot lift its own ban. See ADR-0048 D1 to D3.
     files, the way any edit does; `run --rollback` does the same for one
     run and is a person-only flag for the command matcher; `session
     restore` and `session import` bring back a session's history, which
-    holds no approval; `diff apply` and `refactor` and `rename` write a
-    working copy of the project's own files the way an edit does, behind
-    the write tools' own paths and the review; `docs` writes generated
-    documentation and never replaces an existing file; `init` and
+    holds no approval; `diff apply` writes a working copy of the
+    project's own files the way an edit does, behind the write tools' own
+    paths and the review; `refactor` and `rename` take a new name that is
+    one plain identifier (not a keyword, and unchanged by compatibility
+    normalisation) and are refused with exit 2 otherwise, and without a
+    person at a terminal a `refactor` that would change a file on the
+    protected list (item 15) is refused whole and writes nothing;
+    `docs generate` writes generated documentation into its output folder
+    (`docs/api` by default) and replaces the files of the same names
+    already there; `init` and
     `config init-provider` create a file only where none exists and trust
     and grant nothing; `memory apply-narrowings` only narrows budgets;
-    `trace anchor FILE` writes one small new record (the output path is
-    confined without a person, and signing it needs the passphrase, which
-    is gated above). A first `ract setup` with `--answers` or `--yolo` only
-    creates a `ract.yaml` where none exists, names a provider, trusts
-    nothing and grants nothing. The read-only and narrowing verbs
+    `trace anchor FILE` writes one small new record (its output path goes
+    through the check in item 15, so without a person it stays inside the
+    current folder and never names a protected file, and signing it needs
+    the passphrase, which is gated above). A first `ract setup` with
+    `--answers` or `--yolo` only creates a `ract.yaml` where none
+    exists, names a provider, trusts nothing and grants nothing. The
+    read-only and narrowing verbs
     (`trust --list`, `trust --remove`, `policy status`, `policy revoke`,
     `handshakes reject` and `defer`) need none.
     What the terminal test does not do. On Windows a model's command
@@ -616,7 +624,13 @@ manifest still cannot lift its own ban. See ADR-0048 D1 to D3.
     test and build configuration files, for a person at a terminal as well.
     Without a person at a terminal they also stay inside the
     current folder; a person at a terminal may name a plain file anywhere
-    else.
+    else. Every part of the path is read the way Windows reads it, on
+    every system: trailing dots and spaces are dropped, so `AGENTS.md.`
+    and `conftest.py ` are `AGENTS.md` and `conftest.py` and are refused,
+    and a part made only of dots and spaces names no file. The same check
+    guards the file of `trace anchor`, and the badge path of `coverage
+    badge`, which is confined to the project folder when it comes from
+    the configuration.
 
 ### Trust labels
 

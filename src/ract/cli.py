@@ -1325,6 +1325,13 @@ def _refactor_command(args: list[str]) -> int:
     parser.add_argument("--config", type=Path, default=Path("ract.yaml"))
     parsed = parser.parse_args(args)
 
+    from ract.symbol_renamer import new_name_problem
+
+    name_problem = new_name_problem(parsed.new)
+    if name_problem:
+        print(f"[ract] {name_problem}; nothing was written.", file=sys.stderr)
+        return 2
+
     project_dir = parsed.config.parent.resolve()
     renamer = SymbolRenamer(project_dir)
     result = renamer.rename(parsed.old, parsed.new, module=parsed.module)
@@ -1369,6 +1376,17 @@ def _refactor_command(args: list[str]) -> int:
         )
         return 0
 
+    from ract.output_path import output_problem
+    from ract.terminal_gate import person_at_terminal
+
+    if not person_at_terminal():
+        # No person to answer for it: protected files are left alone.
+        for name in result.files_changed:
+            blocked = output_problem(project_dir / name, [project_dir], "a refactor of")
+            if blocked:
+                print(f"[ract] {blocked}; nothing was written.", file=sys.stderr)
+                return 2
+
     renamer.apply(result)
     print(
         f"\nApplied {len(result.edits)} edit(s) across "
@@ -1397,6 +1415,13 @@ def _rename_command(args: list[str]) -> int:
 
     if parsed.action != "preview":
         parser.error(f"unknown rename action: {parsed.action}")
+
+    from ract.symbol_renamer import new_name_problem
+
+    name_problem = new_name_problem(parsed.new)
+    if name_problem:
+        print(f"[ract] {name_problem}; nothing was written.", file=sys.stderr)
+        return 2
 
     if not parsed.file.is_file():
         print("file not found", file=sys.stderr)
@@ -2841,13 +2866,30 @@ def _coverage_command(args: list[str]) -> int:
         for k, v in (cg_cfg.get("per_file") or {}).items()
     }
     badge_path = parsed.output
-    if parsed.action == "badge" and badge_path is None:
-        cfg_badge = cg_cfg.get("badge_path")
-        badge_path = (
-            Path(cfg_badge)
-            if cfg_badge
-            else project_dir / "docs" / "coverage-badge.json"
+    if parsed.action == "badge":
+        from ract.output_path import output_problem
+        from ract.terminal_gate import person_at_terminal
+
+        # The file is written under the project folder, wherever it was named
+        # from. A path read from the configuration is never trusted past the
+        # project folder; one the caller typed follows the usual rule.
+        from_config = badge_path is None
+        if badge_path is None:
+            cfg_badge = cg_cfg.get("badge_path")
+            badge_path = (
+                Path(cfg_badge)
+                if cfg_badge
+                else project_dir / "docs" / "coverage-badge.json"
+            )
+        badge_problem = output_problem(
+            badge_path if badge_path.is_absolute() else project_dir / badge_path,
+            [project_dir],
+            "--output" if not from_config else "the configured badge_path",
+            confine=from_config or not person_at_terminal(),
         )
+        if badge_problem:
+            print(f"[ract] {badge_problem}.", file=sys.stderr)
+            return 2
 
     if parsed.action == "status":
         baseline = load_baseline(project_dir)

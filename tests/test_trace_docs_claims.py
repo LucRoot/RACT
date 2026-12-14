@@ -471,7 +471,7 @@ def test_ship_report_json_with_out_writes_the_copy_and_says_so(
         "    blocking: true\n",
     )
     monkeypatch.chdir(root)
-    copy = tmp_path / "copy.json"
+    copy = root / "copy.json"
     printed = io.StringIO()
     code = ship_command(
         ["report", "--trust-project", "--json", "--out", str(copy)], out=printed
