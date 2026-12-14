@@ -12,7 +12,8 @@ still blocked 30 ms later, it cancels the reading thread's synchronous I/O,
 so ReadConsoleW returns and the interrupt arrives. A Ctrl-C with no read in
 progress is left to Python, which raises it at its next check, before any
 read starts. Elsewhere than Windows, ``read_line`` is ``input`` unless stdin
-is a terminal; then it polls the terminal and ``cancel_open_read`` ends it.
+is a terminal and the read is off the main thread; then it polls the
+terminal and ``cancel_open_read`` ends it.
 """
 
 from __future__ import annotations
@@ -219,12 +220,19 @@ def _read_line_posix(prompt: str) -> str:
         while True:
             if event.is_set() or _turn_hard_stopped():
                 raise EOFError
-            ready, _, _ = select.select([sys.stdin], [], [], 0.05)
-            if ready:
-                line = sys.stdin.readline()
-                if line == "":
-                    raise EOFError
-                return line.rstrip("\r\n")
+            try:
+                ready, _, _ = select.select([sys.stdin], [], [], 0.05)
+                if ready:
+                    # A Ctrl-C in the wait above: the line typed in it is
+                    # not read, so it cannot answer a stopped question.
+                    if event.is_set() or _turn_hard_stopped():
+                        raise EOFError
+                    line = sys.stdin.readline()
+                    if line == "":
+                        raise EOFError
+                    return line.rstrip("\r\n")
+            except OSError as exc:
+                raise EOFError(f"the terminal could not be read: {exc}") from exc
     finally:
         with _lock:
             if _posix_cancel["event"] is event:
@@ -269,7 +277,13 @@ def read_answer(prompt: str, reader: Any = None) -> str:
 def read_line(prompt: str = "") -> str:
     """``input(prompt)``, with a Ctrl-C just before the read raised, not held (S-027)."""
     if os.name != "nt":
-        if _stdin_is_terminal():
+        # Off the main thread (where a turn's questions are read and a
+        # Ctrl-C cannot reach) the read is polled so it can be cancelled; on
+        # the main thread input() keeps readline and SIGINT interrupts it.
+        if (
+            threading.current_thread() is not threading.main_thread()
+            and _stdin_is_terminal()
+        ):
             return _read_line_posix(prompt)
         return builtins.input(prompt)
     global _counter

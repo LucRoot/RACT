@@ -42,8 +42,8 @@ a feature changes before the release is cut.
   next checkpoint, and the screen says so at once. The model call or tool
   already running finishes and its result is kept. The second Ctrl-C stops
   writing now, and a model reply still on its way is discarded. A question
-  open at the first Ctrl-C is asked again on every platform, and the second
-  Ctrl-C ends it as no. The key never answers it.
+  open at the first Ctrl-C is asked again when the question is read at a
+  terminal, and the second Ctrl-C ends it as no. The key never answers it.
 - **Shell escape records.** Each `!<command>` that a session starts leaves one
   record in the project's command file, in your user state folder. The record
   holds the command as typed with known secrets masked, the folder, the exit
@@ -153,9 +153,10 @@ together with an enforcing sandbox.
 
 ## Platforms, licence and the release
 
-- Tests run on Windows ARM64. The full suite was also run on Linux (Ubuntu
-  24.04, arm64, Python 3.12) and passes, except the release tag check and the
-  source digest, which wait for the release. macOS is type-checked only.
+- Tests run on Windows ARM64. The full suite, all shards, was also run on
+  Linux (Ubuntu 24.04, arm64, Python 3.12). Its result is not recorded here
+  yet. The release tag check and the source digest wait for the release.
+  macOS is type-checked only.
 - RACT is licensed under the PolyForm Noncommercial License 1.0.0. Commercial
   use needs a separate agreement; see `COMMERCIAL.md`.
 - `ract ship` never deploys, publishes, pushes, tags or merges, and no step of

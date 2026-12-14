@@ -123,9 +123,7 @@ report digest:
   xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
   xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 report file:
-  <tmp>/
-  state\ract\ship\xxxxxxxxxxxxxxxx\
-  report-xxxxxxxxxxxxxxxxxxxx-xxxxxxxx.json
+  <tmp>/state/ract/ship/xxxxxxxxxxxxxxxx/report-xxxxxxxxxxxxxxxxxxxx-xxxxxxxx.json
 
 These checks did not all pass. This is a record of the
 checks listed, not a security audit.
@@ -164,9 +162,7 @@ report digest:
   xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
   xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 report file:
-  <tmp>/
-  state\ract\ship\xxxxxxxxxxxxxxxx\
-  report-xxxxxxxxxxxxxxxxxxxx-xxxxxxxx.json
+  <tmp>/state/ract/ship/xxxxxxxxxxxxxxxx/report-xxxxxxxxxxxxxxxxxxxx-xxxxxxxx.json
 
 These checks passed. This is a record of the checks listed,
 not a security audit.
@@ -293,15 +289,13 @@ phase secrets
 phase test
   tests        not_run
     your user configuration
-    <tmp>/config/ract/
-    config.yaml has a sandbox entry other
+    <tmp>/config/ract/config.yaml has a sandbox entry other
     than strict: true or false; strict is
     taken as on, so a ship command gate did
     not run
   coverage     not_run
     your user configuration
-    <tmp>/config/ract/
-    config.yaml has a sandbox entry other
+    <tmp>/config/ract/config.yaml has a sandbox entry other
     than strict: true or false; strict is
     taken as on, so a command the ship check
     starts did not run

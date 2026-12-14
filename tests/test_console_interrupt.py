@@ -189,6 +189,71 @@ def test_posix_read_returns_a_line_written_to_it(
         term.close()
 
 
+def test_a_cancel_between_the_wait_and_the_read_leaves_the_line_unread(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import select
+
+    term = _FakeTerminal(monkeypatch)
+    reads: list[str] = []
+    monkeypatch.setattr(term, "readline", lambda: reads.append("read") or "y\n")
+
+    def select_then_cancel(r: list, w: list, x: list, timeout: float):  # noqa: ANN202
+        console_interrupt.cancel_open_read()
+        return [term], [], []
+
+    monkeypatch.setattr(select, "select", select_then_cancel)
+    box, thread = _read_in_thread("q? ")
+    thread.join(5)
+    assert box == {"eof": True}
+    assert reads == []
+
+
+def test_a_broken_terminal_ends_the_question_as_eof(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import select
+
+    _FakeTerminal(monkeypatch)
+
+    def broken(r: list, w: list, x: list, timeout: float):  # noqa: ANN202
+        raise OSError("gone")
+
+    monkeypatch.setattr(select, "select", broken)
+    box, thread = _read_in_thread("q? ")
+    thread.join(5)
+    assert box == {"eof": True}
+
+
+def test_on_the_main_thread_a_terminal_read_keeps_input(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import select
+
+    _FakeTerminal(monkeypatch)
+
+    def no_select(r: list, w: list, x: list, timeout: float):  # noqa: ANN202
+        raise AssertionError("the main thread must not poll")
+
+    monkeypatch.setattr(select, "select", no_select)
+    monkeypatch.setattr(builtins, "input", lambda prompt="": f"input {prompt}")
+    assert console_interrupt.read_line("q? ") == "input q? "
+
+
+def test_off_the_main_thread_a_terminal_read_polls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        builtins, "input", lambda prompt="": pytest.fail("input must not be used")
+    )
+    term = _FakeTerminal(monkeypatch)
+    box, thread = _read_in_thread("q? ")
+    _wait_open()
+    term.write("n\n")
+    thread.join(5)
+    assert box == {"line": "n"}
+
+
 def test_cancel_with_no_open_read_does_nothing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

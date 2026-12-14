@@ -310,8 +310,7 @@ phase test
 ```text
   coverage     not_run
     your user configuration
-    <tmp>/config/ract/
-    config.yaml has a sandbox entry other
+    <tmp>/config/ract/config.yaml has a sandbox entry other
     than strict: true or false; strict is
     taken as on, so a command the ship check
     starts did not run
