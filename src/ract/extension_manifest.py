@@ -292,7 +292,12 @@ def cut_env_to_declaration(
     if widen:
         env.update(widen)
     env.update({f"RACT_{k.upper()}": str(v) for k, v in context.items()})
-    return env
+    # An extension is the repository's code, not a person: it carries the run
+    # marker (set last, so nothing declared can take it out), so it can never
+    # pass the terminal test that consent verbs ask for.
+    from ract.terminal_gate import mark_not_a_person  # noqa: PLC0415
+
+    return mark_not_a_person(env)
 
 
 # ---------------------------------------------------------------- MCP servers

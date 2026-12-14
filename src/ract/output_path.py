@@ -27,8 +27,22 @@ def _inside(path: Path, folder: Path) -> bool:
     return True
 
 
-def output_problem(target: Path, homes: list[Path], flag: str) -> str:
-    """Why *target* may not be written, in plain words; empty when it may."""
+_DEVICE_NAMES = frozenset(
+    {"con", "prn", "aux", "nul", "clock$"}
+    | {f"com{n}" for n in range(10)}
+    | {f"lpt{n}" for n in range(10)}
+)
+
+
+def output_problem(
+    target: Path, homes: list[Path], flag: str, *, confine: bool = True
+) -> str:
+    """Why *target* may not be written, in plain words; empty when it may.
+
+    With *confine*, the target must also lie inside one of *homes*. Without
+    it (a person at a terminal chose the path), only the protected places,
+    stream and device names and hard links are refused.
+    """
     from ract.session_events import safe_text
 
     shown = safe_text(str(target))
@@ -37,13 +51,24 @@ def output_problem(target: Path, homes: list[Path], flag: str) -> str:
         folders = [Path(home).resolve() for home in homes]
     except (OSError, RuntimeError, ValueError):
         return f"{flag} {shown} cannot be read as a path"
-    home = next((f for f in folders if _inside(resolved, f)), None)
-    if home is None:
+    tail = resolved.parts[1:] if resolved.drive else resolved.parts
+    if any(":" in part for part in tail) or any(
+        part.lower().split(".")[0] in _DEVICE_NAMES for part in tail
+    ):
         return (
-            f"{flag} {shown} is outside this project and the RACT state folder; "
-            "name a file inside the project"
+            f"{flag} {shown} names a stream or a device rather than a file; "
+            "name a plain file"
         )
-    parts = {part.lower() for part in resolved.relative_to(home).parts}
+    home = next((f for f in folders if _inside(resolved, f)), None)
+    if confine and home is None:
+        where = ", ".join(safe_text(str(f)) for f in folders)
+        return (
+            f"{flag} {shown} is outside the folder this command may write "
+            f"to ({where}); run it from the folder you want to write in, "
+            "or name a file inside it"
+        )
+    inner = resolved.relative_to(home).parts if home is not None else tail
+    parts = {part.lower() for part in inner}
     if parts & PROTECTED_FOLDERS or resolved.name.lower() in PROTECTED_NAMES:
         return (
             f"{flag} {shown} would write RACT's own settings or the "
@@ -61,14 +86,20 @@ def output_problem(target: Path, homes: list[Path], flag: str) -> str:
 
 
 def refuse_output(target: Path | None, flag: str = "--output") -> int | None:
-    """None when *target* is None or may be written under the current project.
+    """None when *target* is None or may be written; else one plain line and 2.
 
-    Otherwise print one plain line to stderr and return 2; the caller writes
-    nothing. The project is the current folder.
+    A person at a terminal may name any plain file, except inside ``.git`` or
+    ``.ract``, over RACT's settings or through a hard link. Without a person
+    at a terminal (a model's command, a script, a pipe), the file must also
+    be inside the current folder. The caller writes nothing on a refusal.
     """
     if target is None:
         return None
-    problem = output_problem(Path(target), [Path.cwd()], flag)
+    from ract.terminal_gate import person_at_terminal
+
+    problem = output_problem(
+        Path(target), [Path.cwd()], flag, confine=not person_at_terminal()
+    )
     if not problem:
         return None
     print(f"[ract] {problem}.", file=sys.stderr)

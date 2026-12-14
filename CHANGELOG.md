@@ -35,9 +35,11 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   On Windows the null device counts as no terminal. `ract release
   create` joins the guarded verbs, and `ract consolidate apply
   --dry-run` needs no terminal because it changes nothing. Every
-  command a model proposes now carries `RACT_RUN_ID`, and the
-  terminal test answers no whenever that variable is set, so a
-  command that shares the person's console is refused too. The
+  command a model proposes, and the repository's code RACT starts
+  (ship gates, hooks, tool servers), now carries `RACT_RUN_ID`,
+  and the terminal test answers no whenever that variable is set,
+  so a command that shares the person's console is refused too. A
+  person who set the variable by hand is told to unset it. The
   test stops commands a model proposes, and code a model writes,
   only as far as it keeps the run's environment: code under a
   granted runner can still open the console or write the trust
@@ -51,9 +53,11 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
 - `--output` joins the flags only a person may choose, and the
   `--output` of `report`, `openapi`, `plan export`, `coverage badge`,
   `auction html-report`, `rot baseline`, `session export`,
-  `calibrate` and `repro-manifest` is confined the way `ship report
-  --out` is (the current folder, not `.git` or `.ract`, not over the
-  settings, not a hard link). `ship report --out` now allows only
+  `calibrate` and `repro-manifest`, and `trace to-test --out`, never
+  write into `.git` or `.ract`, over the settings, through a hard
+  link or to a stream or device name. Without a person at a
+  terminal they also stay inside the current folder; a person at
+  a terminal may name a file anywhere else. `ship report --out` now allows only
   this repository's ship folder in the state folder, writes by a
   temporary file and a rename, and checks the target again before
   writing.

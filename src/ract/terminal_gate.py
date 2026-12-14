@@ -77,6 +77,16 @@ def person_at_terminal() -> bool:
     )
 
 
+def mark_not_a_person(env: dict[str, str]) -> dict[str, str]:
+    """Put the run marker in *env* for a process RACT starts that is not a person.
+
+    The repository's code (ship gates, hooks, tool servers) and a model's
+    commands get it, so none of them can pass :func:`person_at_terminal`.
+    """
+    env["RACT_RUN_ID"] = os.environ.get("RACT_RUN_ID") or "RUN-COMMAND"
+    return env
+
+
 def refuse_without_terminal(what: str) -> int | None:
     """None when a person is at a terminal; else print one plain line and return 2.
 
@@ -85,6 +95,14 @@ def refuse_without_terminal(what: str) -> int | None:
     """
     if person_at_terminal():
         return None
+    if "RACT_RUN_ID" in os.environ:
+        print(
+            f"[ract] {what} needs a person at a terminal. RACT_RUN_ID is set, "
+            "which marks a command RACT started; if you set it yourself, "
+            "unset it and run this again. Nothing was changed.",
+            file=sys.stderr,
+        )
+        return EXIT_NEEDS_TERMINAL
     print(
         f"[ract] {what} needs a person at a terminal, and this is not one. "
         "Type it yourself in a terminal; nothing was changed.",

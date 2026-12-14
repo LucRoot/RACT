@@ -483,6 +483,15 @@ def cmd_to_test(args: argparse.Namespace) -> int:
         return 2
 
     out_path = args.out
+    # The test file and its fixtures folder go where a person may write.
+    from ract.output_path import refuse_output  # noqa: PLC0415
+
+    refused = refuse_output(out_path, "--out") or refuse_output(
+        out_path.parent / f"{out_path.stem}_fixtures" / "pinned_responses.json",
+        "--out",
+    )
+    if refused is not None:
+        return refused
     out_path.parent.mkdir(parents=True, exist_ok=True)
     fixtures_dir_name = f"{out_path.stem}_fixtures"
     fixtures_dir = out_path.parent / fixtures_dir_name

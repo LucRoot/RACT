@@ -529,7 +529,9 @@ manifest still cannot lift its own ban. See ADR-0048 D1 to D3.
     nothing and needs no terminal.
     `ract ship approve` uses the same shared test. Every command a model
     proposes carries `RACT_RUN_ID` in its environment (set in
-    `command_env`, bound run or not), and the test answers no whenever that
+    `command_env`, bound run or not), and so does the repository's code
+    RACT starts: ship gates, hooks and tool servers (set last, so a
+    declaration cannot remove it). The test answers no whenever that
     variable is present, so a command that shares the person's console or
     a pty is still refused. Boundary, stated plainly: the test stops commands
     a model proposes, and code a model writes, only as far as that code keeps
@@ -559,10 +561,13 @@ manifest still cannot lift its own ban. See ADR-0048 D1 to D3.
     `.ract`, never over `ract.yaml`, `ract.ship.yaml` or `policy.yaml`, and
     never onto a file with other names (a hard link). The copy is made by a
     temporary file and a rename, and the target is checked again just before
-    it. Another path is refused in plain words with exit 2. The same
-    confinement applies to `--output` of `report`, `openapi`, `plan export`,
-    `coverage badge`, `auction html-report`, `rot baseline`, `session export`,
-    `calibrate` and `repro-manifest`, taking the current folder as the project.
+    it. Another path is refused in plain words with exit 2. The `--output`
+    of `report`, `openapi`, `plan export`, `coverage badge`, `auction
+    html-report`, `rot baseline`, `session export`, `calibrate` and
+    `repro-manifest`, and `trace to-test --out`, never write into `.git` or
+    `.ract`, over those settings, through a hard link, or to a stream or
+    device name. Without a person at a terminal they also stay inside the
+    current folder; a person at a terminal may name a file anywhere else.
 
 ### Trust labels
 

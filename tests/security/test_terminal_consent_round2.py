@@ -207,7 +207,7 @@ def test_an_output_writer_refuses_a_path_outside_the_project(
     done = _run(tmp_path, *WRITERS[name](str(target)))
 
     assert done.returncode == 2, (done.stdout, done.stderr)
-    assert "outside this project" in done.stdout + done.stderr
+    assert "outside the folder this command may write to" in done.stdout + done.stderr
     assert not target.exists()
 
 
@@ -229,7 +229,7 @@ def test_an_output_writer_does_not_refuse_a_path_in_the_project(
     done = _run(tmp_path, *WRITERS[name]("out.dat"))
 
     text = done.stdout + done.stderr
-    assert "outside this project" not in text
+    assert "outside the folder this command may write to" not in text
     assert "RACT's own settings" not in text
 
 

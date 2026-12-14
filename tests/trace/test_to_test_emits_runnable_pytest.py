@@ -9,6 +9,8 @@ import sys
 from contextlib import redirect_stdout
 from pathlib import Path
 
+import pytest
+
 from ract.cli import main
 from ract.trace.writer import JsonlEventWriter
 
@@ -55,7 +57,12 @@ def _write_synthetic_run(runs_root: Path, run_id: str) -> None:
     w.emit("run.completed", {})
 
 
-def test_to_test_emits_runnable_pytest(tmp_path: Path) -> None:
+def test_to_test_emits_runnable_pytest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The emitted file goes in the folder the command runs from (without a
+    # person at a terminal, --out may not leave it).
+    monkeypatch.chdir(tmp_path)
     runs = tmp_path / "runs"
     _write_synthetic_run(runs, "regr")
     out = tmp_path / "test_emitted.py"
