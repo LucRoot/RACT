@@ -585,7 +585,8 @@ manifest still cannot lift its own ban. See ADR-0048 D1 to D3.
     current folder and never names a protected file, and signing it needs
     the passphrase, which is gated above). A first `ract setup` with
     `--answers` or `--yolo` only creates a `ract.yaml` where none
-    exists, names a provider, trusts nothing and grants nothing. The read-only and narrowing verbs
+    exists, names a provider, trusts nothing and grants nothing. The
+    read-only and narrowing verbs
     (`trust --list`, `trust --remove`, `policy status`, `policy revoke`,
     `handshakes reject` and `defer`) need none.
     What the terminal test does not do. On Windows a model's command
