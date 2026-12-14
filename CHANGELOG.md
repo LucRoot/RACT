@@ -91,31 +91,40 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   writing.
 - Every part of an output path is read the way Windows reads it, on every
   system: trailing dots and spaces are dropped, so `AGENTS.md.` and
-  `conftest.py ` are refused like the plain names.
+  `conftest.py ` are refused like the plain names. A colon in any part
+  of an output path is refused for a person and for none (on Windows it
+  names a stream), and so is a path with a drive letter and no folder
+  after it, like `d:x`.
 - `ract trace anchor FILE` goes through the same output check, so
-  without a person it stays in the current folder and never names a
-  protected file.
+  without a person it stays in the current folder and is refused for a
+  protected name or a colon.
+- `ract docs generate` checks every file it would write against the
+  project folder when no person is at a terminal, and one refusal stops
+  it before anything is written.
 - `ract refactor` and `ract rename` need a new name that is one plain
   identifier (not a keyword, unchanged by compatibility
   normalisation), and without a person at a terminal a refactor that
   would change a protected file is refused and writes nothing.
 - `ract coverage badge` checks the badge file with the same output
-  check: the configured badge path stays inside the project folder
-  and never names a protected file.
+  check, on the one path it then writes (resolved against the folder of
+  the configuration): a configured badge path stays inside the project
+  folder and is refused for a protected name.
 - The session's approvals use the session's own terminal test (the run
   marker plus a bound reporter, `person_at_terminal`), not the
   console test the passphrase and y/N reads use.
 - `ract ship report --out PATH` writes its copy only inside the
-  project folder or the user state folder, and never into `.git`,
-  `.ract`, or over `ract.yaml`, `ract.ship.yaml` or `policy.yaml`;
+  project folder or this repository's own ship folder in the user state
+  folder (not its approvals, and not the current folder), and never into
+  `.git`, `.ract`, or over `ract.yaml`, `ract.ship.yaml` or `policy.yaml`;
   any other path is refused in plain words with exit 2 before the
   gates run.
 - The flags `--out`, `--otel`, `--output-dir`, `--backup-dir`,
   `--catalog` and `--rollback` join the flags only a person may
   choose, since each writes, fetches or restores at a place the
-  caller names. Only the command check stops `docs generate
-  --output-dir`, `session backup --backup-dir`, `trace export --otel`
-  and `--catalog`: the code does not confine them. The reason
+  caller names. Only the command check stops `session backup
+  --backup-dir`, `trace export --otel` and `--catalog`: the code does
+  not confine them (`docs generate --output-dir` is confined when no
+  person is at a terminal). The reason
   given for `--auto` is corrected: it only asks more, and stays
   in the set so that a model's command is refused instead of
   started to wait for an answer.
