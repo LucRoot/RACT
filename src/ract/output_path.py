@@ -37,6 +37,10 @@ def _windows_name(path: Path) -> Path | None:
     """
     parts: list[str] = []
     for part in path.parts[1:] if path.anchor else path.parts:
+        if ":" in part:
+            # pathlib would read ``c:x`` as a new drive when it joins the
+            # parts again, and drop everything before it.
+            return None
         if part in (".", ".."):
             parts.append(part)
             continue
@@ -74,6 +78,15 @@ def output_problem(
     from ract.session_events import safe_text
 
     shown = safe_text(str(target))
+    raw = Path(target)
+    below = raw.parts[1:] if raw.anchor else raw.parts
+    if any(":" in part for part in below) or (raw.drive and not raw.root):
+        return (
+            f"{flag} {shown} has a colon in a file or folder name; a colon "
+            "is not allowed in a file or folder name here (on Windows it "
+            "names a stream), even for a person at a terminal; name a plain "
+            "file"
+        )
     try:
         named = _windows_name(Path(target))
         # Resolve the long form (8.3 short names expand here), then read each
