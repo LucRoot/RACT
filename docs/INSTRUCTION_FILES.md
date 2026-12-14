@@ -39,7 +39,8 @@ was run and passes.
   keeps the turn from "done". At the end of a step that used the tools, RACT
   runs the grant's test rule itself in a copy of the result, but only when
   tier 3 is on and the grant holds, and it is asked like any tier 3 command:
-  the person approves it unless an allow rule covers it.
+  the person approves it, unless the grant is in allowlist mode and an allow
+  rule covers it, or the person already allowed it for the session.
 - Not covered: RACT does not force the model to run tests. It checks what the
   model claims. The check is not run with tier 3 off, when the person
   declines, when there is nobody to ask, when no copy can be made, or when
@@ -77,11 +78,15 @@ was run and passes.
   name a place must be a plain path inside the workspace. The verbs that
   record consent or trust (`ract trust`, `ract promote` and others) refuse
   unless a person is at a terminal, so a model's command cannot answer them.
-  A command that a signed allow rule covers runs without a question. A push
-  is stricter: the git push tool is tier 3 and needs tier 3 on, a signed
-  allow rule for `git push`, no transport or credential program in the
-  repository's git configuration, and a signed approval for each push, bound
-  to the resolved address, branch and commit.
+  In the grant's default mode a tier 3 command is asked, unless the person
+  already allowed that command for the current session. Only in allowlist
+  mode does a command that a signed allow rule covers run without a
+  question, and even then a command that reaches a remote through git, or
+  that follows text fetched from outside, is still asked. A push is stricter:
+  the git push tool is tier 3 and needs tier 3 on, a signed allow rule for
+  `git push`, no transport or credential program in the repository's git
+  configuration, and a signed approval for each push, bound to the resolved
+  address, branch and commit. A push is asked every time, in every mode.
 - Not covered: the guard reads command words only. A script the model writes
   and then runs does what its code says. Without an enforcing sandbox (Windows
   has none) a command a model proposes shares the person's console. The
