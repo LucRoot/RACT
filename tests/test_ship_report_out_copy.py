@@ -31,7 +31,7 @@ def test_out_writes_the_copy(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], json_mode: bool
 ) -> None:
     root = _repo(tmp_path)
-    target = tmp_path / "copies" / "report.json"
+    target = root / "copies" / "report.json"  # --out stays in the project
     out = io.StringIO()
     argv = ["report", "--trust-project", "--out", str(target)]
     if json_mode:

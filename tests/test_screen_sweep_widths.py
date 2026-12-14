@@ -544,7 +544,8 @@ def test_report_json_with_out_says_the_copy_on_one_stderr_line(
 
     root = _git_project(tmp_path, _PINS)
     monkeypatch.setenv("COLUMNS", "40")
-    target = tmp_path / "a folder with a long name for the copies" / "report.json"
+    # --out stays in the project folder.
+    target = root / "a folder with a long name for the copies" / "report.json"
     printed = io.StringIO()
     argv = ["report", "--trust-project", "--json", "--out", str(target)]
     assert ship_command(argv, out=printed, root=root) == 0
@@ -752,7 +753,7 @@ def test_a_copy_that_cannot_be_written_still_shows_the_report_file(
 
     root = _git_project(tmp_path, _PINS)
     monkeypatch.setenv("COLUMNS", "60")
-    target = tmp_path / "a folder already there"
+    target = root / "a folder already there"  # --out stays in the project
     target.mkdir()
     printed = io.StringIO()
     argv = ["report", "--trust-project", "--out", str(target)]

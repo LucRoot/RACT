@@ -80,6 +80,8 @@ def test_a_notify_hook_receives_kind_step_and_session_only(tmp_path: Path) -> No
     results = _notify(tmp_path / "hooks", content="SECRET TEXT")
     assert [r["returncode"] for r in results] == [0], results
     seen = json.loads(out.read_text(encoding="utf-8"))
+    # The run marker is added last, so a hook is never taken for a person.
+    assert seen.pop("RACT_RUN_ID")
     assert seen == {"RACT_KIND": "plan", "RACT_STEP": "2", "RACT_SESSION_ID": "s1"}
     assert "SECRET" not in json.dumps(results)
 
