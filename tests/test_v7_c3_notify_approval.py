@@ -747,6 +747,7 @@ ANNOUNCED_BY_CALLER = {
     "approval_callback.py:_tier_3_read_answer": "console_tier_3_prompt",
     "approval_callback.py:_edit_step": "inside the plan question",
     "console_interrupt.py:read_line": "the console reader",
+    "console_interrupt.py:_read_line_posix": "read_line's reader off the main thread",
     "hook_system.py:ask_operator": "operator_ask passes the kind",
     "hook_system.py:read_person_answer": "every caller announces first",
     "hook_system.py:operator_ask": "its caller names the kind",
