@@ -28,7 +28,10 @@ from __future__ import annotations
 import datetime as _dt
 import hashlib
 import json
+import os
+import shutil
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TextIO
@@ -116,6 +119,53 @@ def _assumptions(root: Path) -> list[dict[str, Any]]:
     return []
 
 
+def copy_target_problem(target: Path, root: Path, state_dir: Path) -> str:
+    """Why ``--out`` may not write *target*, in plain words; empty when it may.
+
+    The copy goes inside the project folder or this repository's ship folder
+    in the user state folder (its reports, not the approvals, the trust store
+    or anything else there) and nowhere else. Inside the project it never goes
+    into ``.git`` or ``.ract`` and never over the configuration or the ship
+    manifest, and a file with other names (a hard link) is refused.
+    """
+    from ract.output_path import output_problem
+
+    ship_folder = _state_folder(Path(state_dir), Path(root))
+    problem = output_problem(Path(target), [Path(root), ship_folder], "--out")
+    if problem:
+        return problem
+    try:
+        resolved = Path(target).resolve()
+        relative = resolved.relative_to(ship_folder.resolve())
+    except (OSError, RuntimeError, ValueError):
+        return ""  # inside the project, not the state folder
+    if "approvals" in {part.lower() for part in relative.parts}:
+        from ract.ship_cli import _shown
+
+        return (
+            f"--out {_shown(str(target))} would write the approvals; name another file"
+        )
+    return ""
+
+
+def _write_copy(source: Path, target: Path) -> None:
+    """Copy by a temporary file in the target's folder, then rename over it."""
+    import tempfile
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    handle, name = tempfile.mkstemp(dir=target.parent, prefix=".ract-copy-")
+    os.close(handle)
+    try:
+        shutil.copyfile(source, name)
+        os.replace(name, target)
+    except BaseException:
+        try:
+            os.unlink(name)
+        except OSError as exc:
+            print(f"[ract] temporary copy not removed: {exc}", file=sys.stderr)
+        raise
+
+
 def report(
     root: Path,
     *,
@@ -148,6 +198,10 @@ def report(
 
     stream = out if out is not None else io.StringIO()
     root = Path(root)
+    if copy_to is not None:
+        problem = copy_target_problem(Path(copy_to), root, Path(state_dir))
+        if problem:
+            return ReportOutcome(EXIT_INVALID, message=problem)
     try:
         manifest = load_manifest(root, builtin_ids())
     except ManifestError as exc:
@@ -220,12 +274,14 @@ def report(
 
     copy_failed = ""
     if copy_to is not None:
-        import shutil
-
         copy_to = Path(copy_to)
         try:
-            copy_to.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(path, copy_to)
+            # Checked again right before the write: the folder may have changed
+            # while the gates ran.
+            late = copy_target_problem(copy_to, root, Path(state_dir))
+            if late:
+                raise OSError(0, late)
+            _write_copy(path, copy_to)
         except OSError as exc:
             # The report itself was written; the screen names it, and the
             # copy that was not written is said on stderr, never a traceback.
@@ -495,10 +551,6 @@ def approve(
     json_output: bool = False,
 ) -> ReportOutcome:
     """Record a human approval of a report. Terminal-only; refused headless."""
-    import sys
-
-    from ract import turn_context
-
     root = Path(root)
     report_path = Path(report_path)
     body = _load_report(report_path)
@@ -556,11 +608,9 @@ def approve(
             EXIT_REFUSED, message="the working tree is dirty; commit or stash first"
         )
     if interactive is None:
-        interactive = (
-            sys.stdin.isatty()
-            and sys.stdout.isatty()
-            and not turn_context.has_reporter()
-        )
+        from ract.terminal_gate import person_at_terminal
+
+        interactive = person_at_terminal()
     if not interactive:
         return ReportOutcome(
             EXIT_REFUSED,

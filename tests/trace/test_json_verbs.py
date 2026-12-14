@@ -90,7 +90,10 @@ def test_diff_json_parses(runs_root: Path) -> None:
     assert "diverged" in json.loads(text)
 
 
-def test_to_test_json_parses(runs_root: Path, tmp_path: Path) -> None:
+def test_to_test_json_parses(
+    runs_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)  # --out stays in the folder the command runs from
     out_path = tmp_path / "test_regression.py"
     code, text = _run_verb(
         [

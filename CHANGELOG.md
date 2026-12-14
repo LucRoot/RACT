@@ -16,6 +16,73 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
 
 ### Security
 
+- A verb that records consent, or changes what RACT will run or
+  allow without asking again, now needs a person at a terminal
+  itself: both stdin and stdout must be a terminal, the test
+  `ract ship approve` already used, and it is now one shared
+  check. Without one the verb prints one plain line, exits 2 and
+  changes nothing. A model's command runs with its input closed, so
+  this holds however the command is spelled and is the safety net
+  under the command matcher, which only reads how a command is
+  written. It covers `ract trust` (not `--list` or `--remove`),
+  `ract setup --add-provider`, `ract skills install` and
+  `install-all`, `ract skills marketplace install`,
+  `ract consolidate apply`, `ract promote` (with or without
+  `--yolo`; `--drop` only discards), `ract operator-queue answer`
+  and `ract intent recompile`. The verbs that already ask a
+  person (`ract handshakes approve`, the `ract policy` commands that
+  sign, `ract mcp import`, `ract ship approve`) keep their own test.
+  On Windows the null device counts as no terminal. `ract release
+  create` joins the guarded verbs, and `ract consolidate apply
+  --dry-run` needs no terminal because it changes nothing. Every
+  command a model proposes, and the repository's code RACT starts
+  (ship gates, hooks, tool servers), now carries `RACT_RUN_ID`,
+  and the terminal test answers no whenever that variable is set,
+  so a command that shares the person's console is refused too. A
+  person who set the variable by hand is told to unset it. The
+  test stops commands a model proposes, and code a model writes,
+  only as far as it keeps the run's environment: code under a
+  granted runner can still open the console or write the trust
+  store directly until an enforcing sandbox exists (Windows has
+  none), the same boundary as before. The per-run consent flags
+  (`--trust-project`, `--allow-commands`, `--accept-edits`,
+  `--yolo`, `--accept-unverified`) are honoured without a terminal
+  by design, for CI, and are stopped only by the command
+  classifier. Without a terminal, `ract setup` with an answers file
+  refuses a local address that is not a loopback address.
+- `--output` joins the flags only a person may choose, and the
+  `--output` of `report`, `openapi`, `plan export`, `coverage badge`,
+  `auction html-report`, `rot baseline`, `session export`,
+  `calibrate` and `repro-manifest`, and `trace to-test --out`, never
+  write into `.git` or `.ract`, over the settings, through a hard
+  link or to a stream or device name. Without a person at a
+  terminal they also stay inside the current folder; a person at
+  a terminal may name a file anywhere else. `ship report --out` now allows only
+  this repository's ship folder in the state folder, writes by a
+  temporary file and a rename, and checks the target again before
+  writing.
+- `ract ship report --out PATH` writes its copy only inside the
+  project folder or the user state folder, and never into `.git`,
+  `.ract`, or over `ract.yaml`, `ract.ship.yaml` or `policy.yaml`;
+  any other path is refused in plain words with exit 2 before the
+  gates run.
+- The flags `--out`, `--otel`, `--output-dir`, `--backup-dir`,
+  `--catalog` and `--rollback` join the flags only a person may
+  choose, since each writes, fetches or restores at a place the
+  caller names. The reason given for `--auto` is corrected: it
+  only asks more, and stays in the set so that a model's command
+  is refused instead of started to wait for an answer.
+- An allow rule that is RACT with no verb (`[ract]`, `[ract, run]`,
+  the same through `python -m ract.cli` or a script path) is refused
+  when the policy loads, since it would let the model run every verb
+  RACT has. A launcher followed only by options and no program
+  (`[uv, tool]`, `[uv, --quiet]`, `[python, -B]`,
+  `[python, -X, utf8]`, `[coverage, --rcfile=x]`) is refused too.
+  Both give a hint that names the fix.
+- A single word that holds a space or a quote (`go test -exec "ract
+  trust"`, `wsl "ract trust"`) is not split by the matcher. Such a
+  command is stopped by the terminal test above, not by the matcher,
+  and only for the verbs that test guards.
 - The trust list for `ract.ship.yaml` now shows what the manifest
   does: each gate with its phase and "blocking" or "not blocking",
   a count of the gates that cannot fail a check, and the argv of
@@ -28,8 +95,8 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   is unchanged, so earlier trust records stay valid.
 - A command the model proposes is refused when any word of it
   names `ract` and any later word is a step only a person takes,
-  whatever words stand between them. The check reads words, not
-  command shapes, so it does not depend on which wrapper,
+  whatever words stand between them. The check reads the command's
+  separate words, not its shape, so it does not depend on which wrapper,
   launcher or option comes between (`env`, `nohup`, `uv run`,
   `coverage run`, `dotenv run`, `pdm run`, `conda run`, `npx`,
   `python -m cProfile`, a `py` launcher tag such as
@@ -50,8 +117,9 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   `--allow-novelty-overrun`, `--force`, `--no-anonymize`,
   `--guided`, `--prune-step-branches`, `--drop`, `--apply`,
   `--answers`, `--add-provider`, `--reconfigure`,
-  `--init-provider`, `--lock` and `--rotate`. A script path that
-  starts RACT (`ract-script`, `ract/cli.py`, `ract/__main__.py`)
+  `--init-provider`, `--lock`, `--rotate`, `--out`, `--otel`,
+  `--output-dir`, `--backup-dir`, `--catalog` and `--rollback`.
+  A script path that starts RACT (`ract-script`, `ract/cli.py`, `ract/__main__.py`)
   counts as `ract`. A flag with an equals sign
   and a value, or the start of one that the parser would take, is
   refused too. The flags are one list in the code, and

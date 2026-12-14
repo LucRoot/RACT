@@ -4,12 +4,14 @@ from __future__ import annotations
 
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
 
 from ract.skill_marketplace import SkillMarketplace
 from ract.skills_registry import SkillRegistry
+from tests.person_terminal import run_as_person
 
 
 def test_marketplace_list_local_catalog(tmp_path: Path) -> None:
@@ -143,25 +145,18 @@ def test_cli_skills_marketplace_install(tmp_path: Path) -> None:
     )
 
     project_dir = tmp_path / "project"
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "ract.cli",
-            "skills",
-            "marketplace",
-            "install",
-            "--project-dir",
-            str(project_dir),
-            "--name",
-            "demo",
-            "--catalog",
-            str(catalog),
-        ],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=False,
+    result = run_as_person(
+        tmp_path,
+        dict(os.environ),
+        "skills",
+        "marketplace",
+        "install",
+        "--project-dir",
+        str(project_dir),
+        "--name",
+        "demo",
+        "--catalog",
+        str(catalog),
     )
     assert result.returncode == 0, result.stderr
     assert "installed marketplace skill 'demo'" in result.stdout

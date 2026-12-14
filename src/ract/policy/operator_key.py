@@ -526,7 +526,11 @@ def read_passphrase(prompt: str = "Passphrase: ", *, confirm: bool = False) -> s
     No environment variable and no pipe supplies it (ADR-0048 D2): a stdin
     that is not a terminal is refused before anything is read.
     """
-    if not (sys.stdin is not None and sys.stdin.isatty()):
+    from ract.terminal_gate import stream_is_console
+
+    # On Windows the null device reports isatty(); getpass would then wait on a
+    # console nobody is at, so a console handle is the test (the same as for a verb).
+    if not stream_is_console(sys.stdin):
         raise PassphraseNeedsTerminal(
             "signing needs the passphrase typed at a terminal, and this stdin is not one",
             "run the command in a terminal; CI verifies grants with the pinned public "

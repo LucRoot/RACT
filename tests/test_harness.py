@@ -328,7 +328,7 @@ def test_harness_uses_configured_skill(tmp_project):
     assert any("Focus on write tests" in content for content in captured_intents)
 
 
-def test_installed_skill_is_seen_by_harness(tmp_project):
+def test_installed_skill_is_seen_by_harness(tmp_project, monkeypatch):
     """B-10skills: `ract skills install` writes where the harness reads.
 
     S-017 follow-up: the install path resolved its registry to the
@@ -355,6 +355,9 @@ def test_installed_skill_is_seen_by_harness(tmp_project):
 
     from ract.cli import _skills_command
 
+    # Installing a skill is a person's act and needs a terminal; this test is
+    # about where the skill lands, so a person is at one.
+    monkeypatch.setattr("ract.terminal_gate.person_at_terminal", lambda: True)
     rc = _skills_command(["install", "python-package", "--config", str(config_path)])
     assert rc == 0
 

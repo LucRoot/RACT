@@ -26,6 +26,7 @@ def test_cli_auction_html_report_writes_file(tmp_path):
         capture_output=True,
         text=True,
         check=False,
+        cwd=str(tmp_path),
     )
     assert result.returncode == 0, result.stderr
     html = output.read_text(encoding="utf-8")

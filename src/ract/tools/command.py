@@ -434,8 +434,13 @@ def command_env(
     built = build_sandbox_env(
         process_env=source, manifest_passthrough=tuple(env_extra), allowlist_file=None
     )
-    # D5: RACT_RUN_ID is the one RACT_* name a command keeps.
-    run_id = {"RACT_RUN_ID": source["RACT_RUN_ID"]} if "RACT_RUN_ID" in source else {}
+    # D5: RACT_RUN_ID is the one RACT_* name a command keeps. Every command
+    # carries it, bound run or not: it is how a RACT verb started by a model's
+    # command knows no person is at the keyboard (ract.terminal_gate).
+    from ract.runtime import get_current_run_id
+
+    marker = source.get("RACT_RUN_ID") or get_current_run_id() or "RUN-COMMAND"
+    run_id = {"RACT_RUN_ID": marker}
     env = run_id | {
         k: v
         for k, v in built.env.items()

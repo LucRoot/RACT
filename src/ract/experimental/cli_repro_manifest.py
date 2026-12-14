@@ -79,6 +79,11 @@ def _repro_manifest_command(args: list[str]) -> int:
         help="Write the manifest to this JSON file (still printed to stdout).",
     )
     parsed = parser.parse_args(args)
+    from ract.output_path import refuse_output
+
+    refused = refuse_output(parsed.output, "--output")
+    if refused is not None:
+        return refused
 
     try:
         plan = _load_json_file(parsed.plan)

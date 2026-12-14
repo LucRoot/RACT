@@ -90,6 +90,11 @@ def _calibrate_command(args: list[str]) -> int:
         help="Write the calibration result to this JSON file.",
     )
     parsed = parser.parse_args(args)
+    from ract.output_path import refuse_output
+
+    refused = refuse_output(parsed.output, "--output")
+    if refused is not None:
+        return refused
 
     records = _extract_records(parsed.receipts_dir)
     if len(records) < 3:

@@ -189,7 +189,44 @@ def _judge(argv: Sequence[str]) -> tuple[str, str] | None:
             if module.lower() in CODE_MODULES:
                 return f"python -m {module} runs arbitrary code", HINT_CODE
             return _judge([module, *after])
+    if not _names_a_program(name, rest):
+        return (
+            f"{name} with only options names no program, so whatever the model "
+            "adds after them runs",
+            HINT_PROGRAM if name not in INTERPRETERS else HINT_CODE,
+        )
     return None
+
+
+# Options of an interpreter that take the next word as their value.
+_VALUE_OPTIONS = frozenset({"-X", "-W", "-Q", "--check-hash-based-pycs"})
+
+
+def _names_a_program(name: str, rest: Sequence[str]) -> bool:
+    """False when *rest* is only options (and their values) or a start of a run word.
+
+    ``[uv, tool]``, ``[uv, --quiet]``, ``[python, -B]``, ``[python, -X, utf8]``
+    and ``[coverage, --rcfile=x]`` name no program, so a rule made of them
+    matches what the model adds after them. ``-m`` and a script are programs.
+    """
+    words: list[str] = []
+    skip = False
+    for word in rest:
+        if skip:
+            skip = False
+            continue
+        if name in INTERPRETERS and word in _VALUE_OPTIONS:
+            skip = True
+            continue
+        if word.startswith("-"):
+            continue
+        words.append(word)
+    if not words:
+        return False
+    for sequence in RUN_WORDS.get(name, ()):
+        if len(words) < len(sequence) and tuple(words) == sequence[: len(words)]:
+            return False
+    return True
 
 
 def too_broad(argv: Sequence[str]) -> str | None:

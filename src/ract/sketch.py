@@ -838,14 +838,16 @@ def promote_command(
             return EXIT_REFUSED
     elif reason:
         _say(stream, "note: --reason is used only with --accept-unverified")
-    if not person and not args.yolo:
+    if not person:
+        # Applying a held change is a person's act, with or without the per-hunk
+        # review (--yolo skips the review, not the person). A model's command
+        # has no terminal, so it cannot promote its own sketch.
         _say(
             stream,
-            "refused: ract promote has no terminal to review the change. Run it "
-            "at a terminal, or pass --yolo to apply it without the review (the "
-            "gates still run).",
+            "[ract] promoting a held change needs a person at a terminal, and "
+            "this is not one. Type it yourself in a terminal; nothing was changed.",
         )
-        return EXIT_REFUSED
+        return EXIT_USAGE
     try:
         entry = find_held(repo, args.id)
     except SketchError as exc:

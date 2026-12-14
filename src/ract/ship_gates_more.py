@@ -348,6 +348,11 @@ def run_bounded_bytes(
 
     scrubbed = build_sandbox_env(process_env=dict(os.environ), allowlist_file=None)
     env, _stripped = strip_ract_internal_keys(dict(scrubbed.env))
+    # The repository's own code runs here: it carries the run marker, so it
+    # can never pass the terminal test that consent verbs ask for.
+    from ract.terminal_gate import mark_not_a_person  # noqa: PLC0415
+
+    mark_not_a_person(env)
     try:
         handle = process_group.spawn(
             argv, cwd=str(root), env=env, stdin=subprocess.DEVNULL

@@ -25,6 +25,13 @@ from ract.core.suite_chain import SuiteChain
 # ---------------------------------------------------------------------------
 
 
+@pytest.fixture(autouse=True)
+def _a_person_at_a_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The verb is a person's act and refuses without a terminal; these tests are
+    about what it does for one (the refusal itself is in tests/security)."""
+    monkeypatch.setattr("ract.terminal_gate.person_at_terminal", lambda: True)
+
+
 @pytest.fixture
 def run_tree(tmp_path: Path) -> dict[str, Path]:
     """Build a minimal .ract/runs/<id>/ tree with a suite.json + operator.key."""

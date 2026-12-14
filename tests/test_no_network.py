@@ -19,6 +19,7 @@ import httpx
 import pytest
 
 from ract import egress_ledger
+from tests.person_terminal import run_as_person
 from tests.test_session_turn import _repo
 
 
@@ -200,7 +201,7 @@ def test_ract_run_and_a_session_turn_exit_3_too(
     env = _env(tmp_path)
     # `ract run` has no --trust-project: trust the project as a user does (the
     # trust store is in the test session's own state directory).
-    assert _ract(ws, env, "trust").returncode == 0
+    assert run_as_person(ws, env, "trust").returncode == 0
     run = _ract(ws, env, "run", "--no-network", "--yolo", "fix add")
     assert run.returncode == 3, run.stdout + run.stderr
     monkeypatch.setattr(egress_ledger, "_no_network", True)

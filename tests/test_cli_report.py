@@ -35,7 +35,8 @@ def test_report_last_json_format(tmp_path: Path, capsys):
     assert payload["final_decision"] == "done"
 
 
-def test_report_last_json_output_file(tmp_path: Path):
+def test_report_last_json_output_file(tmp_path: Path, monkeypatch):
+    monkeypatch.chdir(tmp_path)  # --output stays inside the project
     _write_loop_report(tmp_path, {"final_decision": "done", "summary": "ok"})
     output_path = tmp_path / "report.json"
     exit_code = _report_command(
