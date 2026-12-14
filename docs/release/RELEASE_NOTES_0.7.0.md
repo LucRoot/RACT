@@ -98,9 +98,19 @@ a blocking gate did not pass.
 
 Verbs that record consent (trust, approvals, installs, signing, applying a
 held change) check that a person is at a terminal. Their passphrase and
-y/N reads, the repository trust prompts and the session's approvals go
-through the same check, and a session never opens for a command RACT
-started. A command a model proposes carries a run marker and runs with its
+y/N reads and the repository trust prompts go through the same console
+check. The session's approvals use the session's own terminal test (the
+run marker plus a bound reporter), not that console check. A session never
+opens for a command RACT started.
+
+Output paths are read the way Windows reads them, on every system: a name
+ending in a dot or a space is judged without it, so `AGENTS.md.` is refused.
+`ract trace anchor FILE` and the badge file of `ract coverage badge` go
+through the same output check. `ract refactor` and `ract rename` need a new
+name that is one plain identifier, and without a person at a terminal a
+refactor that would change a protected file is refused.
+
+A command a model proposes carries a run marker and runs with its
 input closed, so it is refused. This is a safety net for commands a model
 proposes while RACT has no enforcing sandbox; it is not a sandbox. On
 Windows a model's command shares your console and can type into it, so the

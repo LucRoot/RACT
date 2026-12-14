@@ -89,6 +89,22 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   this repository's ship folder in the state folder, writes by a
   temporary file and a rename, and checks the target again before
   writing.
+- Every part of an output path is read the way Windows reads it, on every
+  system: trailing dots and spaces are dropped, so `AGENTS.md.` and
+  `conftest.py ` are refused like the plain names.
+- `ract trace anchor FILE` goes through the same output check, so
+  without a person it stays in the current folder and never names a
+  protected file.
+- `ract refactor` and `ract rename` need a new name that is one plain
+  identifier (not a keyword, unchanged by compatibility
+  normalisation), and without a person at a terminal a refactor that
+  would change a protected file is refused and writes nothing.
+- `ract coverage badge` checks the badge file with the same output
+  check: the configured badge path stays inside the project folder
+  and never names a protected file.
+- The session's approvals use the session's own terminal test (the run
+  marker plus a bound reporter, `person_at_terminal`), not the
+  console test the passphrase and y/N reads use.
 - `ract ship report --out PATH` writes its copy only inside the
   project folder or the user state folder, and never into `.git`,
   `.ract`, or over `ract.yaml`, `ract.ship.yaml` or `policy.yaml`;
