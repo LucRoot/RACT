@@ -3,7 +3,7 @@ view and the verdict line with the trace-chain statement (B-112, ADR-0048 D6 and
 decision package condition 4).
 
 Pure: plain data in, text out. No command runs, no key is read, no event is emitted. The
-BUILDER wires these into the approval path and the verdict (slice (c)). Control characters
+The approval path and the verdict call these. Control characters
 in argv, paths and names are shown escaped (``\\x1b``), never printed raw. Text is folded
 by terminal columns (``ract.cell_wrap``), so 80, 60 and 40 columns are one code path. Rich
 output bolds the question and the verdict; plain output has none.

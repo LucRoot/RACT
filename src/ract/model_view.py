@@ -38,7 +38,7 @@ def host_text(slot: dict[str, Any]) -> str:
         return "(no url)"
     parts = urlsplit(url)
     host = parts.hostname or ""
-    # Only the host and the port: user:password in a URL is never shown (BUILDER, G-113).
+    # Only the host and the port: user:password in a URL is never shown.
     try:
         port = parts.port
     except ValueError:

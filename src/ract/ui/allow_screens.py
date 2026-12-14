@@ -1,7 +1,7 @@
 """The allowlist and approval-prompt screens of slice (d) (B-113, ADR-0048 D4 and D6).
 
 Pure: plain data in, text out. No rule is matched here, no approval is recorded, no file is read.
-The BUILDER's matcher decides; these screens say the decision in words. Every argv, path and
+The command matcher decides; these screens say the decision in words. Every argv, path and
 rule text that comes from a repository or a model is escaped (``\\x1b``, ``\\u202e``) before it is
 shown. Text folds by terminal columns (``ract.cell_wrap``), so 80, 60 and 40 columns are one code
 path. Rich output bolds the question lines; plain output and NO_COLOR output have no markup.

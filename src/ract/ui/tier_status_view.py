@@ -1,7 +1,7 @@
 """The tier-3 status line and the grant expiry notice as text (B-111, ADR-0048 D3).
 
 Pure: no import from the event layer or the policy loader, no read of a key or a file,
-no event emitted. The policy loader (the BUILDER's, not yet built) fills a TierState;
+no event emitted. The policy loader fills a TierState;
 this module says it in words. The wording is ADR-0048 D3's:
   T3 off (no grant) | T3 off (grant expired <date>) | T3 ask | T3 allowlist |
   UNRESTRICTED (signed grant) | T3 suspended: policy changed

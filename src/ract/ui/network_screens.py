@@ -1,8 +1,8 @@
 """The network tool screens of slice (g) (B-127, ADR-0048 D11 and D9): the fetch prompt, the message
 for a fetch that `--no-network` blocks, and the rendering of fetched content with its untrusted label.
 
-Pure: plain data in, text out. Nothing here connects, resolves a name or reads a page. The BUILDER
-wires these with B-116. Fetched content is `external` (D9): the screen says so, and says that the
+Pure: plain data in, text out. Nothing here connects, resolves a name or reads a page. The approval prompt
+calls these. Fetched content is `external` (D9): the screen says so, and says that the
 tier-2 and tier-3 actions that follow in the same step will ask. Host names, URLs and the page text
 are escaped so a control character is visible, never printed raw.
 """
