@@ -27,6 +27,7 @@ sys.modules.setdefault("release_060", release_060)
 assert _spec.loader is not None
 _spec.loader.exec_module(release_060)
 
+
 @pytest.fixture(autouse=True)
 def _a_person_is_at_the_terminal(
     request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch

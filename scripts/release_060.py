@@ -577,10 +577,7 @@ def confirm_step(
     for line in _gate_text(step, commands, undo, params):
         out(line)
     if not interactive:
-        out(
-            f"refusing step {step.id}: not a TTY, so there is no one to "
-            f"type yes."
-        )
+        out(f"refusing step {step.id}: not a TTY, so there is no one to type yes.")
         return False
     typed = input_fn(
         f"Type yes to run step {step.id} (leaves the machine); "
