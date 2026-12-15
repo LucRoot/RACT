@@ -1157,9 +1157,16 @@ class Executor:
                 if stream_callback is not None:
                     stream_callback(delta)
             received += len(delta) + len(thought)
-            if limit is not None and received > limit:
-                # Stop reading and close the stream (the generator's exit
-                # closes the response); nothing after this point is read.
+            if (
+                limit is not None
+                and received > limit
+                and _finish_word({"finish_reason": final_reason})
+                not in _COMPLETE_FINISH
+            ):
+                # The stream is still open: stop reading and close it (the
+                # generator's exit closes the response); nothing after this
+                # point is read. Once the provider's finish has arrived as
+                # complete the reply is complete, however large it grew.
                 stopped_at = received
                 close = getattr(chunks, "close", None)
                 if callable(close):
