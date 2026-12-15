@@ -726,6 +726,16 @@ def sketch_command(argv: list[str]) -> int:
         _say(out, f"failed: {error}")
         _say(out, "nothing is held and your files were not changed")
         return exit_code_for(error)
+    from ract.executor.steps import CUT_ANSWER_WORDS, cut_answer_steps
+
+    if cut_answer_steps(getattr(result.unwrap(), "step_results", [])):
+        # A cut-off answer is not a finished sketch: the failed-sketch words
+        # and exit code, and nothing is held for promote.
+        from ract.session_turn import exit_code_for
+
+        _say(out, f"failed: {CUT_ANSWER_WORDS}")
+        _say(out, "nothing is held and your files were not changed")
+        return exit_code_for(CUT_ANSWER_WORDS)
     if not collector.get("after"):
         _say(out, "the sketch changed no file; nothing is held")
         return EXIT_DONE

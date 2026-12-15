@@ -119,6 +119,83 @@ def test_a_step_token_stop_after_a_cut_reply_keeps_its_own_words(
     assert "max_tokens_per_step" in result.stdout + result.stderr
 
 
+@pytest.mark.parametrize("agent", ["", "  read_tools: false\n"])
+def test_a_sketch_with_a_cut_answer_fails_and_holds_nothing(
+    agent: str, tmp_path: Path, fake_model_server: Any
+) -> None:
+    ws = _workspace(
+        tmp_path,
+        fake_model_server,
+        _plan_then({"kind": "truncated", "content": PARTIAL}),
+        agent=agent,
+    )
+    result = _ract(ws, "sketch", "--yolo", "explain it", "--config", "ract.yaml")
+    shown = " ".join((result.stdout + result.stderr).split())
+    assert result.returncode == 1, shown
+    assert f"failed: {WORDS}" in shown
+    assert "nothing is held" in shown
+    assert "held:" not in shown
+
+
+def test_a_sketch_with_a_complete_answer_is_unchanged(
+    tmp_path: Path, fake_model_server: Any
+) -> None:
+    ws = _workspace(
+        tmp_path,
+        fake_model_server,
+        _plan_then({"kind": "text", "content": "The module does one thing."}),
+    )
+    result = _ract(ws, "sketch", "--yolo", "explain it", "--config", "ract.yaml")
+    shown = result.stdout + result.stderr
+    assert result.returncode == 0, shown
+    assert WORDS not in shown
+    assert "changed no file" in shown
+
+
+def test_the_loop_controller_ends_as_regressed_on_a_cut_answer(
+    tmp_path: Path,
+) -> None:
+    from unittest.mock import patch
+
+    from ract.core.loop import TerminationCause, outcome_for
+    from ract.executor import ExecutionReport
+    from ract.loop_controller import LoopController
+    from ract.manager import Plan
+    from ract.rooted import Rooted
+
+    step = Step(action="explain", provider_hint="chat", expected_artifact="")
+    cut = StepResult(
+        step=step,
+        raw_response={
+            "choices": [{"message": {"content": PARTIAL}, "finish_reason": "length"}]
+        },
+        content=PARTIAL,
+    )
+    report = ExecutionReport(
+        intent="x",
+        step_results=[cut],
+        assumptions=["ok"],
+        provenance={},
+        artifacts={},
+        plan=Plan(assumption="ok", confidence=0.9, steps=[step]),
+    )
+    config = tmp_path / "ract.yaml"
+    config.write_text("project:\n  name: test\n", encoding="utf-8")
+    controller = LoopController(config, max_iterations=3)
+    with patch(
+        "ract.loop_controller.run_ract",
+        return_value=Rooted(value=report, assumption="ok", confidence=0.9),
+    ):
+        with patch.object(controller, "_run_tests", return_value=(0, "1 passed", "")):
+            result = controller.run("explain it", done_callback=lambda _it: True)
+    assert result.final_decision == "regression"
+    assert result.cause is TerminationCause.REGRESSED
+    assert outcome_for(result.cause) == ("failed", 1)
+    assert len(result.iterations) == 1
+    assert result.iterations[0].report is None
+    assert result.iterations[0].error == WORDS
+
+
 def test_the_history_line_of_a_cut_answer_is_marked() -> None:
     step = Step(action="explain", provider_hint="", expected_artifact="")
     cut = StepResult(
