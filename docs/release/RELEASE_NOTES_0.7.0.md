@@ -154,7 +154,8 @@ together with an enforcing sandbox.
   off at the output limit. The cut reply itself is not retried and is not used.
 - The test of a cut tool-call reply
   (`test_a_cut_tool_call_turn_is_void_and_never_shown_as_an_answer`) does not
-  assert how many requests were sent. `test_cut_reply_runs_no_call` does.
+  assert how many requests were sent; the tests in
+  `tests/test_cut_reply_runs_no_call.py` do.
 
 ## Not in this release
 
@@ -191,11 +192,12 @@ together with an enforcing sandbox.
   push tool it also needs a signed approval for that push. `ract release
   create` and the owner's release scripts (`scripts/github_release.py` and
   the older `scripts/release_060.py`) refuse unless a person is at a terminal;
-  each script's `--dry-run` publishes nothing and needs none. Programs RACT starts on the owner's say, such as the hooks, MCP
-  servers and ship gates of a repository the owner trusted, the checks of a
-  `--loop` run, and any program a signed rule names, are the repository's or
-  the owner's own code: they run with the owner's rights, and RACT does not
-  check what they do.
+  each script's `--dry-run` publishes nothing and needs none. Programs RACT
+  starts on the owner's say, such as the hooks, MCP servers and ship gates
+  of a repository the owner trusted, the checks of a `--loop` run, and any
+  program a signed rule names, are the repository's or the owner's own
+  code: they run with the owner's rights, and RACT does not check what they
+  do.
 - Nothing in this release needs the owner's signing key. An approval is signed
   where an operator key exists, and an unsigned one is labelled unsigned.
 

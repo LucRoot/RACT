@@ -22,7 +22,8 @@ steps, and then:
   terminal, and no ``RACT_RUN_ID`` in the environment) and refuses with exit
   code 2 before any git, test or network work;
 - ``--dry-run`` prints the whole ordered plan with the leave-machine flags
-  and the pre-flight results, and runs nothing.
+  and the pre-flight results; its checks only read (git status, the closed
+  terms test) and nothing leaves the machine.
 
 The paths RELEASE_COMMANDS.md names (the repository folder and its
 ``_backup_r001.git``/``_release`` siblings, the repair kit, the patch
