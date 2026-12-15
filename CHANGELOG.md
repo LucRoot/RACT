@@ -1198,6 +1198,10 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
 - The message for a reply cut off at the output limit no longer
   promises a retry that RACT does not make: it says RACT stopped
   and to raise or remove `max_tokens` for the provider.
+- A plan reply cut off at the output limit now says so, in one
+  request, instead of "Plan contains no steps" after a second
+  request at the same limit. An object inside a cut plan is no
+  longer taken for the plan.
 - `ract run --mode git` (and a session's `/set task git`)
   is refused before the run starts, with exit 2 and
   nothing written or sent to the model, when ract.yaml
