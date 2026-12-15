@@ -1,7 +1,7 @@
 """The prompt prefix does not drift between the turns of a session.
 
-The prefix digest (``context.assembled``, V7-R18) covers the system text and the
-tool schemas of each request. A provider can only reuse its cache of a prompt
+The prefix digest (``context.assembled``, the prompt cache check) covers the
+system text and the tool schemas of each request. A provider can only reuse its cache of a prompt
 while that prefix stays the same, so each kind of session must send the same
 prefix on its second turn as on its first, and a change to the tool list order
 or to the system text between two turns must show as a different digest.
