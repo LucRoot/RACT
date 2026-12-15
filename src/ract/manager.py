@@ -345,7 +345,8 @@ class Manager:
             )
         parsed = _extract_json(strip_reasoning(content))
         if parsed is None:
-            # Prose that holds no plan: the caller asks once more (B-086).
+            # Prose that holds no plan: the caller asks once more (a format
+            # problem, never a length stop).
             prose = bool(strip_reasoning(content).strip())
             return Rooted(
                 value=None,
