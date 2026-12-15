@@ -116,9 +116,7 @@ def _project(tmp_path):
     return ["--project-dir", str(tmp_path), "--version", "0.2.0"]
 
 
-def test_the_script_refuses_when_the_run_marker_is_set(
-    tmp_path, monkeypatch, capsys
-):
+def test_the_script_refuses_when_the_run_marker_is_set(tmp_path, monkeypatch, capsys):
     _nothing_may_run(monkeypatch)
     monkeypatch.setenv("RACT_RUN_ID", "RUN-COMMAND")
     monkeypatch.setattr("ract.terminal_gate.stream_is_console", lambda _s: True)
