@@ -156,6 +156,14 @@ together with an enforcing sandbox.
   (`test_a_cut_tool_call_turn_is_void_and_never_shown_as_an_answer`) does not
   assert how many requests were sent; the tests in
   `tests/test_cut_reply_runs_no_call.py` do.
+- A diff in a model reply is applied only when every hunk changes the step's
+  own file. A diff with a hunk for any other file, or with no hunk at all, is
+  refused whole and nothing is applied, even when the step's own hunks are
+  good. A step whose own file is a `.patch` or `.diff` gets the reply's text
+  as that file.
+- On a streamed reply, once the server reports a cut-off finish, a later
+  finish word does not change it: the reply stays cut and is never used as
+  complete.
 
 ## Not in this release
 
