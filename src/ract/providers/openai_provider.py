@@ -27,6 +27,7 @@ else:
     httpx = lazy_module("httpx")  # B-087b: imported at first use, not at start
 
 from ract.providers.base import ProviderAdapter
+from ract.providers.model_reply import alias_finish
 from ract.providers import reasoning
 from ract.providers.rate_limit import TokenBucket
 from ract import (
@@ -1033,9 +1034,12 @@ class OpenAICompatibleProvider(ProviderAdapter):
                                 usage = chunk_usage
                             choices = chunk.get("choices")
                             for choice in choices if isinstance(choices, list) else []:
-                                if isinstance(choice, dict) and choice.get(
-                                    "finish_reason"
+                                if (
+                                    isinstance(choice, dict)
+                                    and choice.get("finish_reason")
+                                    and alias_finish(finish) != "length"
                                 ):
+                                    # A cut-off finish word is sticky across chunks.
                                     finish = choice["finish_reason"]
                             if budget is not None and chunk_usage:
                                 budget.add_usage(chunk_usage, self.name)

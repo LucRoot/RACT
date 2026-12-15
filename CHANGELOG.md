@@ -10,12 +10,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A diff in a model reply may name only the step's own file. The write hold and
+  the protected-file rules judge the step's file, so a diff (plain or
+  `diff --git`) that named any other file, such as a test file, `AGENTS.md` or a
+  workflow, was applied without the hold. It is now refused whole and nothing
+  is applied. Tests: `tests/test_stream_cut_sticky_and_diff_target.py`.
 - A streamed reply that reports a cut-off finish reason (`length`,
   `max_tokens`, `max_output_tokens`) and then a later chunk with `stop` stays
-  cut: a misbehaving server can no longer turn a cut reply into a complete
-  one. `max_output_tokens`, the word the OpenAI Responses API uses, now reads
-  as a cut everywhere a cut reply is judged. Tests:
-  `tests/test_cut_finish_sticky.py`.
+  cut, on the live stream path as well as in the helper that assembles a
+  stream: a misbehaving server can no longer turn a cut file reply into a
+  complete one. `max_output_tokens`, the word the OpenAI Responses API uses,
+  now reads as a cut everywhere a cut reply is judged. Tests:
+  `tests/test_cut_finish_sticky.py` and the stream tests in the file above.
 - A plain unified diff in a model reply (a `---` line then a `+++` line, no
   `diff --git` line) is now recognised as a diff. The check used a list
   membership test that never matched a real `+++ b/file` line, so such a diff

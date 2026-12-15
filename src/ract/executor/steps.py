@@ -618,6 +618,29 @@ class Executor:
             len(head) == 2 and head[0].startswith("--- ") and head[1].startswith("+++ ")
         )
 
+    @staticmethod
+    def _diff_header_paths(content: str) -> set[str]:
+        """The files a unified diff names in its headers, without a/ and b/ prefixes.
+
+        ``/dev/null`` is not a file. A header's trailing tab and timestamp are cut.
+        """
+        found: set[str] = set()
+        for line in content.splitlines():
+            if line.startswith("diff --git "):
+                parts = line[len("diff --git ") :].split(" ")
+                names = parts[-2:] if len(parts) >= 2 else parts
+            elif line.startswith(("--- ", "+++ ")):
+                names = [line[4:].split("	")[0].strip()]
+            else:
+                continue
+            for name in names:
+                if name == "/dev/null":
+                    continue
+                if name[:2] in {"a/", "b/"}:
+                    name = name[2:]
+                found.add(PurePosixPath(name.replace("\\", "/")).as_posix())
+        return found
+
     def _apply_diff_if_needed(
         self, expected_artifact: str, content: str
     ) -> tuple[bool, str, str]:
@@ -641,6 +664,18 @@ class Executor:
                 True,
                 content,
                 f"Diff targets non-existent file {expected_artifact}; writing diff as new file.",
+            )
+        named = self._diff_header_paths(content)
+        wanted = PurePosixPath(expected_artifact.replace("\\", "/")).as_posix()
+        if not named or any(path != wanted for path in named):
+            # The write hold and the protected-file rules judge the step's own file
+            # only, so a diff that names any other file is refused whole.
+            others = ", ".join(sorted(p for p in named if p != wanted)[:3]) or "no file"
+            return (
+                True,
+                content,
+                f"Diff refused: it names {others}, not the step's file "
+                f"{expected_artifact}; nothing was applied.",
             )
         results = self.diff_applier.apply_diff(content)
         turn_context.record_written(
@@ -1154,7 +1189,12 @@ class Executor:
             thought = delta_obj.get("reasoning_content") or ""
             if thought:
                 thinking.append(thought)
-            if choice.get("finish_reason"):
+            if (
+                choice.get("finish_reason")
+                and _finish_word({"finish_reason": final_reason}) != "length"
+            ):
+                # A cut-off finish word is sticky: a later "stop" chunk must not
+                # make a cut reply look complete.
                 final_reason = str(choice["finish_reason"])
             if delta:
                 collected.append(delta)

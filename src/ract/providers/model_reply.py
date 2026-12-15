@@ -171,7 +171,11 @@ def from_stream_chunks(chunks: list[dict[str, Any]]) -> ModelReply:
                         slot["name"] += function["name"]
                     if isinstance(function.get("arguments"), str):
                         slot["arguments"] += function["arguments"]
-            if choice.get("finish_reason") is not None:
+            if (
+                choice.get("finish_reason") is not None
+                and alias_finish(finish) != "length"
+            ):
+                # A cut-off finish word is sticky across later chunks.
                 finish = choice["finish_reason"]
         if isinstance(chunk.get("usage"), dict):
             usage_body["usage"] = chunk["usage"]
