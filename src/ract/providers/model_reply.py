@@ -23,13 +23,17 @@ FINISH_REASONS: tuple[str, ...] = (
     "unknown",
 )
 MAX_BODY_BYTES = 1024 * 1024
-_FINISH_ALIASES = {"function_call": "tool_calls", "max_tokens": "length"}
+_FINISH_ALIASES = {
+    "function_call": "tool_calls",
+    "max_tokens": "length",
+    "max_output_tokens": "length",
+}
 
 
 def alias_finish(value: object) -> str:
     """A provider's finish word in lower case with the alias map applied.
 
-    ``max_tokens`` reads as ``length`` everywhere a cut reply is judged. A
+    ``max_tokens`` and ``max_output_tokens`` read as ``length`` everywhere a cut reply is judged. A
     missing or non-text value is "". Other words are kept, not judged here.
     """
     if not isinstance(value, str):
@@ -167,7 +171,11 @@ def from_stream_chunks(chunks: list[dict[str, Any]]) -> ModelReply:
                         slot["name"] += function["name"]
                     if isinstance(function.get("arguments"), str):
                         slot["arguments"] += function["arguments"]
-            if choice.get("finish_reason") is not None:
+            if (
+                choice.get("finish_reason") is not None
+                and alias_finish(finish) != "length"
+            ):
+                # A cut-off finish word is sticky across later chunks.
                 finish = choice["finish_reason"]
         if isinstance(chunk.get("usage"), dict):
             usage_body["usage"] = chunk["usage"]

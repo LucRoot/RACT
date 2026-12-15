@@ -13,6 +13,7 @@ diff; only the requested hunks change.
 
 import re
 import shutil
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -103,6 +104,36 @@ class DiffApplier:
     def apply_diff(self, diff_text: str) -> list[DiffApplyResult]:
         """Apply all hunks in *diff_text* and return per-file results."""
         results: list[DiffApplyResult] = []
+
+        def on_hunk(file: Path, refusal: str | None, hunk: list[str]) -> None:
+            if refusal is not None:
+                results.append(
+                    DiffApplyResult(
+                        path=file, applied=False, backup=None, message=refusal
+                    )
+                )
+            else:
+                results.append(self._apply_hunk(file, hunk))
+
+        self._walk(diff_text, on_hunk)
+        return results
+
+    def hunk_targets(self, diff_text: str) -> list[Path]:
+        """The file each hunk of *diff_text* would be applied to, in order.
+
+        LR:: It reads the diff with the very parser ``apply_diff`` uses, so what is
+        checked before an apply and what the apply writes cannot disagree. A
+        path refused by the project rules is returned as a path that is not a
+        project file (``<refused>``). Nothing is written.
+        """
+        found: list[Path] = []
+        self._walk(diff_text, lambda file, refusal, hunk: found.append(file))
+        return found
+
+    def _walk(
+        self, diff_text: str, on_hunk: Callable[[Path, str | None, list[str]], None]
+    ) -> None:
+        """Read *diff_text* and call ``on_hunk(file, refusal, hunk_lines)`` per hunk."""
         current_file: Path | None = None
         current_refusal: str | None = None
         current_hunk: list[str] = []
@@ -110,17 +141,7 @@ class DiffApplier:
         def flush_hunk() -> None:
             nonlocal current_hunk
             if current_file is not None and current_hunk:
-                if current_refusal is not None:
-                    results.append(
-                        DiffApplyResult(
-                            path=current_file,
-                            applied=False,
-                            backup=None,
-                            message=current_refusal,
-                        )
-                    )
-                else:
-                    results.append(self._apply_hunk(current_file, current_hunk))
+                on_hunk(current_file, current_refusal, current_hunk)
                 current_hunk = []
 
         lines = diff_text.splitlines()
@@ -178,7 +199,6 @@ class DiffApplier:
             elif current_hunk:
                 current_hunk.append(raw_line)
         flush_hunk()
-        return results
 
     def _apply_hunk(self, target: Path, hunk: list[str]) -> DiffApplyResult:
         """Apply a single hunk to *target* after verifying context."""

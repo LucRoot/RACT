@@ -8,6 +8,30 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- A diff in a model reply may name only the step's own file. The write hold and
+  the protected-file rules judge the step's file, so a diff (plain or
+  `diff --git`) that named any other file, such as a test file, `AGENTS.md` or a
+  workflow, was applied without the hold. It is now refused whole and nothing
+  is applied. The files are read with the diff applier's own parser, so what
+  is checked and what is written cannot disagree (a look-alike `diff --git-x`
+  line or a `+++ a/...` header cannot retarget a hunk). A diff that would change
+  no file is refused too. A step whose own file is a `.patch` or `.diff` file
+  writes the diff text as that file and is not treated as a change. Tests: `tests/test_stream_cut_sticky_and_diff_target.py`.
+- A streamed reply that reports a cut-off finish reason (`length`,
+  `max_tokens`, `max_output_tokens`) and then a later chunk with `stop` stays
+  cut, on the live stream path as well as in the helper that assembles a
+  stream: a misbehaving server can no longer turn a cut file reply into a
+  complete one. `max_output_tokens`, the word the OpenAI Responses API uses,
+  now reads as a cut everywhere a cut reply is judged. Tests:
+  `tests/test_cut_finish_sticky.py` and the stream tests in the file above.
+- A plain unified diff in a model reply (a `---` line then a `+++` line, no
+  `diff --git` line) is now recognised as a diff. The check used a list
+  membership test that never matched a real `+++ b/file` line, so such a diff
+  was treated as file text and the rule that a diff with no complete stop is
+  never applied did not cover it. Tests: `tests/test_plain_diff_detected.py`.
+
 ## [0.7.0] - 2026-12-14
 
 The record of what the model saw, replay and comparison of runs, ship

@@ -9,6 +9,7 @@ result is Rooted so the harness can decide whether to continue, retry, or stop.
 
 import hashlib
 import json
+import os
 import re
 from secrets import token_hex as _nonce_hex
 import time
@@ -610,8 +611,12 @@ class Executor:
     @staticmethod
     def _looks_like_diff(content: str) -> bool:
         """Return True if *content* appears to be a unified diff."""
-        return content.startswith("diff --git") or (
-            content.startswith("--- ") and "+++ " in content.splitlines()[:2]
+        if content.startswith("diff --git"):
+            return True
+        head = content.splitlines()[:2]
+        # A plain unified diff opens with a "--- " line and then a "+++ " line.
+        return (
+            len(head) == 2 and head[0].startswith("--- ") and head[1].startswith("+++ ")
         )
 
     def _apply_diff_if_needed(
@@ -623,6 +628,12 @@ class Executor:
         the original content and message describes the failure.
         """
         if self.project_dir is None or not self._looks_like_diff(content):
+            return False, content, ""
+        if PurePosixPath(expected_artifact.replace("\\", "/")).suffix.lower() in {
+            ".patch",
+            ".diff",
+        }:
+            # The step's file is itself a patch: its text is the file, not a change.
             return False, content, ""
         if self.diff_applier is None:
             return True, content, "Diff detected but no DiffApplier configured."
@@ -637,6 +648,20 @@ class Executor:
                 True,
                 content,
                 f"Diff targets non-existent file {expected_artifact}; writing diff as new file.",
+            )
+        # The write hold and the protected-file rules judge the step's own file only,
+        # so a diff that would change any other file is refused whole. The files are
+        # read with the applier's own parser, so the check and the apply agree.
+        targets = self.diff_applier.hunk_targets(content)
+        wanted = os.path.normcase(os.path.realpath(target))
+        others = [p for p in targets if os.path.normcase(os.path.realpath(p)) != wanted]
+        if not targets or others:
+            shown = ", ".join(sorted({p.name for p in others})[:3]) or "no file"
+            return (
+                True,
+                content,
+                f"Diff refused: it would change {shown}, not the step's file "
+                f"{expected_artifact}; nothing was applied.",
             )
         results = self.diff_applier.apply_diff(content)
         turn_context.record_written(
@@ -1150,7 +1175,12 @@ class Executor:
             thought = delta_obj.get("reasoning_content") or ""
             if thought:
                 thinking.append(thought)
-            if choice.get("finish_reason"):
+            if (
+                choice.get("finish_reason")
+                and _finish_word({"finish_reason": final_reason}) != "length"
+            ):
+                # A cut-off finish word is sticky: a later "stop" chunk must not
+                # make a cut reply look complete.
                 final_reason = str(choice["finish_reason"])
             if delta:
                 collected.append(delta)

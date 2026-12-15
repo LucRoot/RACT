@@ -883,6 +883,8 @@ def accumulate_stream(chunks: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
     not an object is ignored, list content is joined, and arguments sent as
     one object are kept as its JSON.
     """
+    from ract.providers.model_reply import alias_finish  # noqa: PLC0415  (import cycle)
+
     content: list[str] = []
     reasoning: list[str] = []
     calls: dict[int, dict[str, Any]] = {}
@@ -899,7 +901,11 @@ def accumulate_stream(chunks: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
         choice = choices[0]
         if not isinstance(choice, Mapping):
             continue
-        finish = choice.get("finish_reason") or finish
+        reported = choice.get("finish_reason")
+        if reported and alias_finish(finish) != "length":
+            # A cut-off finish word is sticky: a later "stop" chunk from a misbehaving
+            # server must not make a cut reply look complete.
+            finish = reported
         delta = choice.get("delta")
         if not isinstance(delta, Mapping):
             continue
