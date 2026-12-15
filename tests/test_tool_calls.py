@@ -278,6 +278,37 @@ def test_truncated_without_usage_falls_back_to_model_output_explanation() -> Non
     assert "finish_reason=length" in text
 
 
+def test_truncation_text_says_stopped_and_names_the_way_to_raise_the_limit() -> None:
+    text = explain_truncation(
+        _resp("half", finish="length", usage={"completion_tokens": 1024}),
+        max_tokens=1024,
+    )
+    assert "RACT stopped" in text
+    assert "max_tokens" in text and "ract.yaml" in text
+    assert "will retry" not in text and "retry once" not in text
+
+
+def test_a_length_stop_is_not_retried_and_the_text_makes_no_retry_promise() -> None:
+    # If a retry is ever added, this test and the sentence must change together.
+    result = extract(
+        _resp("half", finish="length", usage={"completion_tokens": 1024}),
+        TOOLS,
+        max_tokens=1024,
+    )
+    assert result.value is not None and result.value.outcome == "truncated"
+    for tried in (False, True):
+        assert (
+            next_action(
+                result.value,
+                server_supports_grammar=True,
+                grammar_tried=tried,
+                reformat_tried=tried,
+            )
+            == "none"
+        )
+    assert "retry" not in result.value.explanation.lower()
+
+
 def test_empty_reply_is_named() -> None:
     result = extract(_resp(""), TOOLS)
     assert result.value is not None and result.value.outcome == "empty"
