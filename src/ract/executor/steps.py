@@ -1932,17 +1932,11 @@ class Executor:
             return f"finish reason {reason}"
         text = self._normalize_model_output(text, step.expected_artifact)
         if reason not in _COMPLETE_FINISH and self._looks_like_diff(text):
-            # No recognised stop: a diff is applied only when every hunk has
-            # the lines its header gives and the text ends on a hunk boundary;
-            # a diff cut inside a hunk would otherwise apply in part. A header
-            # with no counts cannot be checked, and the file is then marked
-            # unverified (``_note_unverified_file``).
-            checker = getattr(self.diff_applier, "cut_problem", None)
-            if checker is None and self.project_dir is not None:
-                checker = DiffApplier(self.project_dir).cut_problem
-            problem = checker(text) if checker is not None else None
-            if problem is not None:
-                return f"{_finish_given(reason)} and the diff is incomplete"
+            # No recognised stop: a diff is never applied. Hunk counts cannot
+            # show a diff whole (a header may give none, and a cut can land
+            # inside the last line or between hunks), so it takes the cut-off
+            # path: one retry, then nothing applied.
+            return f"{_finish_given(reason)}, so the diff cannot be shown complete"
         elif reason not in _COMPLETE_FINISH:
             # No finish reason, or a word that does not say "complete": the
             # reply is not known to be whole, so it must at least parse as

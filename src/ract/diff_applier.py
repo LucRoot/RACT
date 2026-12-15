@@ -31,38 +31,6 @@ class DiffApplyResult:
     message: str
 
 
-_HUNK_COUNTS = re.compile(r"@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@")
-
-
-def hunk_count_problem(hunk_lines: list[str]) -> str | None:
-    """Why a hunk's lines do not match the counts in its header, or None.
-
-    LR:: A reply cut off inside a hunk has fewer lines than its header says,
-    and the applier took the partial hunk for a whole one (output limits).
-    Only a count the header gives is checked; a header with no count is not
-    judged. Blank lines at the end of the hunk may be stray, so the counts
-    may match with or without them.
-    """
-    match = _HUNK_COUNTS.match(hunk_lines[0])
-    if match is None:
-        return None  # not a header this check can read; the parse refuses it
-    body = [line for line in hunk_lines[1:] if not line.startswith("\\")]
-    for strip in range(len(body) + 1):
-        if strip and body[len(body) - strip] != "":
-            break
-        kept = body[: len(body) - strip]
-        old = sum(1 for line in kept if not line.startswith("+"))
-        new = sum(1 for line in kept if not line.startswith("-"))
-        old_ok = match.group(1) is None or int(match.group(1)) == old
-        new_ok = match.group(2) is None or int(match.group(2)) == new
-        if old_ok and new_ok:
-            return None
-    return (
-        f"The hunk {hunk_lines[0].strip()} does not have the number of lines "
-        "its header gives, so it may be cut off. Nothing was applied."
-    )
-
-
 class DiffApplier:
     """Apply unified-diff hunks to files with optional rollback snapshots."""
 
@@ -132,51 +100,27 @@ class DiffApplier:
             )
         return resolved.value, None
 
-    def cut_problem(self, diff_text: str) -> str | None:
-        """Why *diff_text* may be cut off, or None when every hunk is whole.
-
-        LR:: For a reply with no recognised complete stop. Each hunk's lines
-        must match the counts in its header, and the text must end on a hunk
-        boundary (the last hunk is whole, with at least one hunk present).
-        Used only for such a reply: a complete reply may miscount (G-034).
-        """
-        pending = self._hunks(diff_text)
-        if not pending:
-            return "The diff holds no hunk."
-        for _path, _refusal, hunk in pending:
-            problem = hunk_count_problem(hunk)
-            if problem is not None:
-                return problem
-        return None
-
     def apply_diff(self, diff_text: str) -> list[DiffApplyResult]:
         """Apply all hunks in *diff_text* and return per-file results."""
         results: list[DiffApplyResult] = []
-        # Counts are not checked here: models miscount complete hunks (G-034).
-        # A reply with no recognised complete stop is checked by the executor
-        # with ``cut_problem`` before it gets here.
-        for path, refusal, hunk in self._hunks(diff_text):
-            if refusal is not None:
-                results.append(
-                    DiffApplyResult(
-                        path=path, applied=False, backup=None, message=refusal
-                    )
-                )
-            else:
-                results.append(self._apply_hunk(path, hunk))
-        return results
-
-    def _hunks(self, diff_text: str) -> list[tuple[Path, str | None, list[str]]]:
-        """Split *diff_text* into (file, refusal, hunk lines) in order."""
         current_file: Path | None = None
         current_refusal: str | None = None
         current_hunk: list[str] = []
-        pending: list[tuple[Path, str | None, list[str]]] = []
 
         def flush_hunk() -> None:
             nonlocal current_hunk
             if current_file is not None and current_hunk:
-                pending.append((current_file, current_refusal, current_hunk))
+                if current_refusal is not None:
+                    results.append(
+                        DiffApplyResult(
+                            path=current_file,
+                            applied=False,
+                            backup=None,
+                            message=current_refusal,
+                        )
+                    )
+                else:
+                    results.append(self._apply_hunk(current_file, current_hunk))
                 current_hunk = []
 
         lines = diff_text.splitlines()
@@ -234,7 +178,7 @@ class DiffApplier:
             elif current_hunk:
                 current_hunk.append(raw_line)
         flush_hunk()
-        return pending
+        return results
 
     def _apply_hunk(self, target: Path, hunk: list[str]) -> DiffApplyResult:
         """Apply a single hunk to *target* after verifying context."""

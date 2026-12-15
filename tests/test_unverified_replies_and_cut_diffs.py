@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 
 from ract import turn_context
-from ract.diff_applier import DiffApplier, hunk_count_problem
+from ract.diff_applier import DiffApplier
 from ract.executor.steps import Executor
 from ract.manager import Plan, Step
 from ract.rooted import Rooted
@@ -92,35 +92,45 @@ WHOLE_DIFF = (
     "+    y = 20\n"
     "     return x + y\n"
 )
-CUT_DIFF = (
-    "diff --git a/a.py b/a.py\n@@ -1,4 +1,5 @@\n def f():\n-    x = 1\n-    y = 2\n"
-)
+DIFFS = {
+    "complete": WHOLE_DIFF,
+    "no-count header": WHOLE_DIFF.replace("@@ -1,4 +1,4 @@", "@@ -1 +1 @@"),
+    "cut inside its last line": WHOLE_DIFF[: WHOLE_DIFF.rindex("return") + 3],
+    "cut inside a hunk": (
+        "diff --git a/a.py b/a.py\n@@ -1,4 +1,5 @@\n def f():\n-    x = 1\n-    y = 2\n"
+    ),
+    "cut between hunks": (WHOLE_DIFF + "@@ -9,2 +9,2 @@\n"),
+    "cut after a second file header": (
+        WHOLE_DIFF + "diff --git a/b.py b/b.py\n--- a/b.py\n+++ b/b.py\n"
+    ),
+}
 
 
 @pytest.mark.parametrize("finish", ["", None, "weird"])
-def test_a_diff_cut_inside_a_hunk_with_no_stop_applies_nothing(
-    finish: str | None, tmp_path: Path
+@pytest.mark.parametrize("kind", sorted(DIFFS))
+def test_a_diff_with_no_recognised_stop_is_never_applied(
+    kind: str, finish: str | None, tmp_path: Path
 ) -> None:
     target = tmp_path / "a.py"
     target.write_text(BEFORE, encoding="utf-8")
-    result, adapter = _run(tmp_path, "a.py", CUT_DIFF, finish)
+    result, adapter = _run(tmp_path, "a.py", DIFFS[kind], finish)
     assert not result.is_ok()
     assert "cut off twice" in (result.error or "")
-    assert "the diff is incomplete" in (result.error or "")
+    assert "the diff cannot be shown complete" in (result.error or "")
     assert target.read_text(encoding="utf-8") == BEFORE
     assert adapter.calls == 2  # the reply and one retry, as for any cut reply
 
 
-@pytest.mark.parametrize("finish", ["", None])
-def test_a_complete_diff_with_no_stop_applies_and_is_marked(
-    finish: str | None, tmp_path: Path
+@pytest.mark.parametrize("finish", ["stop", "end_turn", "STOP"])
+def test_a_complete_diff_with_a_recognised_stop_applies(
+    finish: str, tmp_path: Path
 ) -> None:
     target = tmp_path / "a.py"
     target.write_text(BEFORE, encoding="utf-8")
     result, adapter = _run(tmp_path, "a.py", WHOLE_DIFF, finish)
     assert result.is_ok(), result.error
     assert "x = 10" in target.read_text(encoding="utf-8")
-    assert MARK in _assumptions(result)
+    assert "unverified" not in _assumptions(result)
     assert adapter.calls == 1
 
 
@@ -134,25 +144,6 @@ def test_a_complete_diff_with_stop_is_applied_unmarked_even_if_it_miscounts(
     assert result.is_ok(), result.error
     assert "x = 10" in target.read_text(encoding="utf-8")
     assert "unverified" not in _assumptions(result)
-
-
-def test_a_hunk_with_wrong_counts_is_never_applied_when_the_stop_is_unknown(
-    tmp_path: Path,
-) -> None:
-    target = tmp_path / "a.py"
-    target.write_text(BEFORE, encoding="utf-8")
-    miscounted = WHOLE_DIFF.replace("@@ -1,4 +1,4 @@", "@@ -1,9 +1,9 @@")
-    result, _ = _run(tmp_path, "a.py", miscounted, None)
-    assert not result.is_ok()
-    assert target.read_text(encoding="utf-8") == BEFORE
-
-
-def test_the_count_check_reads_the_header_and_ignores_stray_blank_lines() -> None:
-    whole = WHOLE_DIFF.splitlines()[1:]
-    assert hunk_count_problem(whole) is None
-    assert hunk_count_problem([*whole, ""]) is None
-    assert hunk_count_problem(whole[:-1]) is not None
-    assert hunk_count_problem(["@@ -1 +1 @@", "-a", "+b"]) is None
 
 
 CUT_BUT_PARSES = {

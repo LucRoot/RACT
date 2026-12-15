@@ -1219,12 +1219,12 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   names the cause. A reply that parses, and one of a type with no
   parser such as markdown, is written but always marked
   "unverified: the provider gave no finish reason", in the notice
-  and in the step's assumption in the report. A diff with such a
-  finish is applied only if every hunk has the lines its header
-  gives and the text ends on a hunk boundary; otherwise it is
-  treated as cut off and nothing is applied. A header with no
-  counts cannot be checked, so that diff is applied and marked.
-  A finish reason `max_tokens` is read as `length`.
+  and in the step's assumption in the report. A diff reply with
+  such a finish is never applied: it is treated as cut off, with
+  one retry and then nothing applied, because a diff cannot be
+  shown complete without a finish reason. A diff with a finish of
+  stop applies as before. A finish reason `max_tokens` is read as
+  `length`.
 - The advisory reviewer treats a reply cut at its small output
   limit, or an empty one, as void: the verdict is "failed", as for
   any other reply it cannot read.
