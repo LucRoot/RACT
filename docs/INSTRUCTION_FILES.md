@@ -37,14 +37,16 @@ was run and passes.
   backed only by a passing receipt of RACT's own run, made after the last
   change. Without one the claim is marked not verified, and a failed re-run
   keeps the turn from "done". At the end of a step that used the tools, RACT
-  runs the grant's test rule itself in a copy of the result, but only when
-  tier 3 is on and the grant holds, and it is asked like any tier 3 command:
-  the person approves it, unless the grant is in allowlist mode and an allow
-  rule covers it, or the person already allowed it for the session.
+  runs the grant's test rule itself in a copy of the result, and runs the
+  grant's lint or build rule once for each of those that the step's summary
+  claims and that has no receipt, but only when tier 3 is on and the grant
+  holds. Each run is asked like any tier 3 command: the person approves it,
+  unless the grant is in allowlist mode and an allow rule covers it, or the
+  person already allowed it for the session.
 - Not covered: RACT does not force the model to run tests. It checks what the
   model claims. The check is not run with tier 3 off, when the person
   declines, when there is nobody to ask, when no copy can be made, or when
-  the grant has no test rule. The claim then stays unverified.
+  the grant has no rule for that kind. The claim then stays unverified.
 - Code: `src/ract/claim_check.py:evaluate` and `check_step`.
 - Test: `tests/test_v7_r11_evidence_receipts.py::`
   `test_a_claim_of_passing_tests_without_a_receipt_is_marked_unverified`.

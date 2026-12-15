@@ -326,7 +326,7 @@ sequences, so `ract -p "..." > out.txt` gives a clean file.
 | 1 | the task or its tests failed, or an answer was cut off (output limit) |
 | 2 | usage or configuration error; also stdin stalled: piped stdin stayed open and sent nothing for 30 s (`RACT_STDIN_IDLE_TIMEOUT` changes it; `--no-stdin` skips the read) |
 | 3 | refused by policy or tier; also the first denial when `--fail-on-denial` is set |
-| 4 | a budget was exhausted (turns, tokens, wall time, cost) |
+| 4 | the run's token budget or its wall-clock limit was used up; cost is not measured, and a turn limit does not end a run with this code |
 | 5 | interrupted (SIGINT, Ctrl-C) |
 | 6 | the provider was unavailable |
 | 143 | terminated by SIGTERM (Ctrl-Break on Windows) |

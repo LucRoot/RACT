@@ -47,7 +47,8 @@ a feature changes before the release is cut.
 - **Shell escape records.** Each `!<command>` that a session starts leaves one
   record in the project's command file, in your user state folder. The record
   holds the command as typed with known secrets masked, the folder, the exit
-  code and the start time and duration. It does not hold the output.
+  code and the start time and duration. It does not hold the output. If the
+  file cannot be written, RACT prints a note and writes no record.
 - **Session approvals say what they cover.** `s` for this session covers the
   exact path or the exact command asked, and nothing longer. `/permissions`
   lists the session's choices, and `/permissions drop <n>` removes one.
@@ -136,6 +137,25 @@ together with an enforcing sandbox.
   by the wall-clock limit yet.
 - `--profile minimal` cannot be combined with `--loop` yet.
 
+## Known limits and departures
+
+- Three environment variables can widen a control, where the design says a
+  security variable may only tighten one. `RACT_EMBED_ONLINE=1` allows an
+  embedding model download, `RACT_KEY_HOSTS` names more hosts an environment
+  key may reach, and `RACT_PRESET_BASE_URL` replaces a preset's address in what
+  setup writes. The test for the rule is a recorded, expected failure:
+  `test_a_security_variable_cannot_relax_a_control` in
+  `tests/test_v7_0g_security_class.py`. The other two security variables,
+  `RACT_NO_NETWORK` and `RACT_FAKE_RUNNER`, only tighten.
+- A trace is capped at 64 MiB, and a trace made of very short lines can take
+  25 to 113 seconds to load at that size. Loading has a size cap and a line
+  cap but no time limit.
+- `--loop` starts the next iteration after an iteration whose answer was cut
+  off at the output limit. The cut reply itself is not retried and is not used.
+- The test of a cut tool-call reply
+  (`test_a_cut_tool_call_turn_is_void_and_never_shown_as_an_answer`) does not
+  assert how many requests were sent. `test_cut_reply_runs_no_call` does.
+
 ## Not in this release
 
 - RACT has no reasoning-effort ladder, no spend limit or price-cliff guard, no
@@ -169,9 +189,9 @@ together with an enforcing sandbox.
   run runs that does is tier 3, off by default, and runs only under a rule the
   owner signed that names it. A push is asked every time, and through the git
   push tool it also needs a signed approval for that push. `ract release
-  create` and the owner's release script (`scripts/github_release.py`) refuse
-  unless a person is at a terminal; the script's `--dry-run` runs nothing and
-  needs none. Programs RACT starts on the owner's say, such as the hooks, MCP
+  create` and the owner's release scripts (`scripts/github_release.py` and
+  the older `scripts/release_060.py`) refuse unless a person is at a terminal;
+  each script's `--dry-run` publishes nothing and needs none. Programs RACT starts on the owner's say, such as the hooks, MCP
   servers and ship gates of a repository the owner trusted, the checks of a
   `--loop` run, and any program a signed rule names, are the repository's or
   the owner's own code: they run with the owner's rights, and RACT does not
