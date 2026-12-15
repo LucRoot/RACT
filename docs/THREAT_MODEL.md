@@ -107,12 +107,12 @@ and runs only under a rule the owner signed that names it. A push is asked
 every time, and through the git push tool it also needs a signed approval for
 that push. `ract release create` and the owner's release script
 (`scripts/github_release.py`) refuse unless a person is at a terminal;
-`ract release create` does so before it reads a token or makes a call.
-Programs RACT starts on the owner's say (hooks and MCP servers of a repository
-the owner trusted, ship gates run with `--allow-commands`, the `--loop` test
-command, and any program a signed rule names) are the repository's or the
-owner's own code: they run with the owner's rights, and RACT does not check
-what they do.
+`ract release create` does so before it reads a token or makes a call, and the
+script's `--dry-run` runs nothing and needs none. Programs RACT starts on the
+owner's say, such as the hooks, MCP servers and ship gates of a repository the
+owner trusted, the checks of a `--loop` run, and any program a signed rule
+names, are the repository's or the owner's own code: they run with the owner's
+rights, and RACT does not check what they do.
 
 ## Refuse-list (default manifest instantiation)
 

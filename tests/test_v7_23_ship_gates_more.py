@@ -246,18 +246,24 @@ def test_ship_never_runs_git_push_or_a_network_call_by_default(tmp_path: Path) -
     is asked every time, and through the git push tool it also needs a signed
     approval for that push. ``ract release create`` and the owner's release
     script (``scripts/github_release.py``) refuse unless a person is at a
-    terminal. Programs RACT starts on the owner's say (hooks and MCP servers of
-    a repository the owner trusted, ship gates run with ``--allow-commands``,
-    the ``--loop`` test command, and any program a signed rule names) are the
-    repository's or the owner's own code: they run with the owner's rights, and
-    RACT does not check what they do.
+    terminal (the script's ``--dry-run`` runs nothing and needs none).
+    Programs RACT starts on the owner's say, such as the hooks, MCP servers and
+    ship gates of a repository the owner trusted, the checks of a ``--loop``
+    run, and any program a signed rule names, are the repository's or the
+    owner's own code: they run with the owner's rights, and RACT does not
+    check what they do.
 
-    The scan covers every module the ship verbs run through (ship_*, and the
-    trust and bounded-parse helpers they lean on), matches an import of a
-    network client anywhere in the file, and matches a git push through any
-    wrapper shape ("push" as a git argument). The companion tests below scan
-    the session and run code the same way, hold the release command to be the
-    only publisher in src/ract, and hold it behind the terminal test.
+    This test's scan covers every module the ship verbs run through (ship_*,
+    and the trust and bounded-parse helpers they lean on), matches an import
+    of a network client anywhere in the file, and matches a git push through
+    any wrapper shape ("push" as a git argument). The companion tests below
+    read the session and run modules (session_*, run_*, turn_*, loop_*, the
+    executor package, and the runner, runtime, headless and repl modules) with
+    the syntax tree, hold the release client to cli.py and github_release.py,
+    hold the push path to the git push tool, and hold the release command
+    behind the terminal test. They do not read the tools, hook, MCP, coverage
+    or mutation modules: those start the programs named above, which RACT does
+    not check.
     """
     import re
 

@@ -1200,9 +1200,10 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   its own; any command a run runs that does is tier 3, off by default, and runs
   only under a rule the owner signed; a push is asked every time; `ract release
   create` and `scripts/github_release.py` refuse unless a person is at a
-  terminal; and programs RACT starts on the owner's say (hooks, MCP servers,
-  ship gates run with `--allow-commands`, the `--loop` test command) run with
-  the owner's rights and are not checked.
+  terminal (the script's `--dry-run` runs nothing and needs none); and
+  programs RACT starts on the owner's say, such as the hooks, MCP servers and
+  ship gates of a repository the owner trusted and the checks of a `--loop`
+  run, run with the owner's rights and are not checked.
 - `ract run --mode git` (and a session's `/set task git`)
   is refused before the run starts, with exit 2 and
   nothing written or sent to the model, when ract.yaml
