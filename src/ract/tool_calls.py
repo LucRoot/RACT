@@ -837,8 +837,10 @@ def next_action(
     Unreadable replies climb the whole ladder. Replies with a readable shape
     but bad arguments, or too many calls, get the reformat request only: a
     grammar retry would constrain the format, which was not the problem.
-    A reply cut off at the output limit is not retried: the loop stops and
-    ``explain_truncation`` tells the person to raise the limit. Unknown
+    A reply cut off at the output limit with no readable call is not
+    retried: the loop stops and ``explain_truncation`` tells the person to
+    raise the limit. (A cut reply that holds partial call markup is
+    ``markup_unparsed`` and gets the one reformat request.) Unknown
     tools go back to the model as a refusal it can correct.
     """
     if extraction.outcome in {"invalid_arguments", "too_many_calls"}:
