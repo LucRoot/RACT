@@ -1202,6 +1202,10 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   request, instead of "Plan contains no steps" after a second
   request at the same limit. An object inside a cut plan is no
   longer taken for the plan.
+- An answer cut off at the provider's output limit, with the
+  single-completion answer step (`agent.read_tools: false`), now
+  shows one notice that the answer is not complete. Before, the cut
+  text was shown as a whole answer.
 - `ract run --mode git` (and a session's `/set task git`)
   is refused before the run starts, with exit 2 and
   nothing written or sent to the model, when ract.yaml

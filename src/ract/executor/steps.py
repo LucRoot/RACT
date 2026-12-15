@@ -1468,6 +1468,7 @@ class Executor:
                     raw.get("choices", [{}])[0].get("message", {}).get("content", "")
                 )
                 metrics = self._extract_step_metrics(adapter, raw)
+                self._note_cut_answer(raw, step, index)
                 return Rooted(
                     value=(raw, content, metrics),
                     assumption=f"Provider '{adapter.name}' executed step {index}.",
@@ -1815,6 +1816,29 @@ class Executor:
                 hint="interrupted",
             )
         return content
+
+    def _note_cut_answer(self, raw: Any, step: Step, index: int) -> None:
+        """Say so when a plain answer was cut off at the provider's output limit.
+
+        LR:: An answer step has no file to refuse, so the cut reply is still
+        shown; the user is told in one plain line that it is not complete.
+        The line is a ``notice`` event (level and text); the provider's finish
+        reason is already in the trace with the reply.
+        """
+        if step.expected_artifact or step.tool_call is not None:
+            return
+        choice = (raw.get("choices") or [{}])[0] if isinstance(raw, dict) else {}
+        if str(choice.get("finish_reason") or "") not in {"length", "max_tokens"}:
+            return
+        if turn_context.has_reporter():
+            turn_context.report(
+                "notice",
+                {
+                    "level": "warning",
+                    "text": f"step {self._shown(index)}: the reply was cut off "
+                    "by the provider's output limit, so the answer is not complete",
+                },
+            )
 
     def _cut_off(self, response: Rooted, step: Step) -> str:
         """Why a file step's reply is cut off, or "" (B-095, S2 D1).
