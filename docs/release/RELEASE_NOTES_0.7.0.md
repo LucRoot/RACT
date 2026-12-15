@@ -159,8 +159,9 @@ together with an enforcing sandbox.
 - A diff in a model reply is applied only when every hunk changes the step's
   own file. A diff with a hunk for any other file, or with no hunk at all, is
   refused whole and nothing is applied, even when the step's own hunks are
-  good. A step whose own file is a `.patch` or `.diff` gets the reply's text
-  as that file.
+  good. A hunk that does not match the file fails the step, but hunks applied
+  before it stay written. A step whose own file is a `.patch` or `.diff` gets
+  the reply's text as that file.
 - On a streamed reply, once the server reports a cut-off finish, a later
   finish word does not change it: the reply stays cut and is never used as
   complete.
