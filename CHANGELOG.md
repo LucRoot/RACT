@@ -1244,22 +1244,28 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   its context size, so the advice holds when RACT sends no cap.
 - `ract eval replay` of a recording whose request had no output cap
   sends no cap, where a hosted adapter added its own default cap.
-- A file reply whose finish reason is empty, unknown or any word
-  other than stop or end_turn is never taken for complete. A
-  `.py`, `.json`, `.yaml`, `.toml` or `.ini` reply that does not
-  parse is treated
-  as cut off: one retry, then nothing is written, and the notice
-  names the cause. A reply that parses, and one of a type with no
-  parser such as markdown, is written but always marked
-  "unverified: the provider gave no finish reason", in the notice
-  and in the step's assumption in the report. A diff reply with
-  such a finish is never applied: it is treated as cut off, with
-  one retry and then nothing applied, because a diff cannot be
-  shown complete without a finish reason. A diff with a finish of
-  stop or end_turn applies as before. A provider that never gives a
-  finish reason can therefore not apply diffs; its whole-file
-  replies are written and marked unverified. A finish reason
-  `max_tokens` is read as `length`.
+- A reply the provider reports as cut at its output limit (finish
+  `length` or `max_tokens`, in any case) is never used or applied as
+  complete, and RACT does not ask for it again: a tool call in it is
+  not run, a plan in it is not used even when its JSON closed, a file
+  reply is void and nothing is written, and the error says to ask for
+  a smaller change or set `max_tokens` in that provider's block in
+  ract.yaml.
+- A reply with no finish reason at all, or any word other than stop
+  or end_turn, is not known to be complete. An answer is shown as it
+  came. A `.py`, `.json`, `.yaml`, `.toml` or `.ini` file reply that
+  does not parse is not written. A file reply that parses, and one of
+  a type with no parser such as markdown, is written but always
+  marked "unverified: the provider gave no finish reason", in the
+  notice and in the step's assumption in the report. A diff reply
+  with such a finish is never applied, because a diff cannot be
+  shown complete without a finish reason, and the error says to ask
+  for the whole file or use a provider that reports why it stopped.
+  A diff with a finish of stop or end_turn applies as before. A
+  provider that never gives a finish reason can therefore not apply
+  diffs; its whole-file replies are written and marked unverified.
+  Finish reasons are read without regard to case, and `max_tokens`
+  is read as `length`.
 - The advisory reviewer treats a reply cut at its small output
   limit, or an empty one, as void: the verdict is "failed", as for
   any other reply it cannot read.

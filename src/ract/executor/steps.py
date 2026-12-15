@@ -383,7 +383,7 @@ class Executor:
     planned_artifacts: frozenset[str] = frozenset()
     # B-061c: ``review`` from ract.yaml (off, advisory, retry); off reviews nothing.
     review_mode: str = "off"
-    # Retries the current step used (B-095's cut-off retry, B-061d's review retry).
+    # Retries the current step used (the one retry after a review finding).
     _step_retries: int = 0
 
     def __init__(
@@ -1157,9 +1157,16 @@ class Executor:
                 if stream_callback is not None:
                     stream_callback(delta)
             received += len(delta) + len(thought)
-            if limit is not None and received > limit:
-                # Stop reading and close the stream (the generator's exit
-                # closes the response); nothing after this point is read.
+            if (
+                limit is not None
+                and received > limit
+                and _finish_word({"finish_reason": final_reason})
+                not in _COMPLETE_FINISH
+            ):
+                # The stream is still open: stop reading and close it (the
+                # generator's exit closes the response); nothing after this
+                # point is read. Once the provider's finish has arrived as
+                # complete the reply is complete, however large it grew.
                 stopped_at = received
                 close = getattr(chunks, "close", None)
                 if callable(close):
@@ -1518,66 +1525,51 @@ class Executor:
                         hint="interrupted",
                     )
                 if cut:
-                    # B-095: one more request, inside the D5 bound of two.
-                    self._step_retries += 1
-                    if turn_context.has_reporter():
-                        turn_context.report(
-                            "notice",
-                            {
-                                "level": "warning",
-                                "text": f"step {self._shown(index)}: the reply for "
-                                f"{step.expected_artifact} was cut off ({cut}); "
-                                "asking once more for the complete file",
-                            },
+                    # A cut reply is void and is not asked for again: one
+                    # request, nothing written or applied, and the person is
+                    # told what to do.
+                    reported = cut.startswith(("finish reason ", "stopped early"))
+                    shown_file = step.expected_artifact
+                    if reported:
+                        words = (
+                            f"Step {self._shown(index)}'s reply for {shown_file} "
+                            f"was cut off ({cut}). It is void: nothing was "
+                            "written, and RACT did not ask again."
                         )
-                    retry = [
-                        *messages[:-1],
-                        {
-                            "role": "user",
-                            "content": messages[-1]["content"]
-                            + "\n\nYour previous reply stopped before the file was "
-                            "complete. Return the complete file only, with no "
-                            "explanation, and keep it short enough to finish.",
-                        },
-                    ]
-                    response_rooted = request(retry)
-                    cut = self._cut_off(response_rooted, step)
-                    if cut:
-                        return Rooted(
-                            value=None,
-                            assumption=(
-                                f"Step {self._shown(index)}'s reply is a complete "
-                                f"{step.expected_artifact}."
-                            ),
-                            confidence=0.0,
-                            provenance=[
-                                f"executor.step:{index}",
-                                f"provider:{adapter.name}",
-                            ],
-                            error=(
-                                f"Step {self._shown(index)}'s reply for "
-                                f"{step.expected_artifact} was cut off twice ({cut}). "
-                                "Nothing was written."
-                            ),
-                            hint=(
-                                (
-                                    "the provider did not say it finished, so RACT "
-                                    "cannot tell a whole reply from a cut one: ask "
-                                    "for the whole file instead of a diff, or use a "
-                                    "provider that reports why it stopped"
-                                )
-                                if "finish reason" in cut
-                                else "ask for a smaller change or split the step: the "
-                                "reply grew past what the model's context window allows"
-                                if "stopped early" in cut
-                                else (
-                                    "raise max_tokens for this provider in ract.yaml "
-                                    "(a self-hosted server also has its own limit: "
-                                    "llama-server --n-predict, and its context "
-                                    "size), or ask for a smaller change"
-                                )
-                            ),
+                        # A soft stop is RACT's own limit from the context
+                        # window, which max_tokens does not change.
+                        advice = (
+                            "ask for a smaller change"
+                            if cut.startswith("stopped early")
+                            else "ask for a smaller change, or set max_tokens in "
+                            "that provider's block in ract.yaml"
                         )
+                    else:
+                        words = (
+                            f"Step {self._shown(index)}'s reply for {shown_file} "
+                            f"was not used: {cut}. Nothing was written, and "
+                            "RACT did not ask again."
+                        )
+                        advice = (
+                            "ask for the whole file instead of a diff, or use a "
+                            "provider that reports why it stopped"
+                            if "finish reason" in cut
+                            else "ask for a smaller change"
+                        )
+                    return Rooted(
+                        value=None,
+                        assumption=(
+                            f"Step {self._shown(index)}'s reply is a complete "
+                            f"{shown_file}."
+                        ),
+                        confidence=0.0,
+                        provenance=[
+                            f"executor.step:{index}",
+                            f"provider:{adapter.name}",
+                        ],
+                        error=words,
+                        hint=advice,
+                    )
             except Exception as exc:  # noqa: BLE001
                 info = classify_error(exc)
                 errors.append(f"{adapter.name}: {info.category} {info.message}")
@@ -2048,8 +2040,8 @@ class Executor:
         if reason not in _COMPLETE_FINISH and self._looks_like_diff(text):
             # No recognised stop: a diff is never applied. Hunk counts cannot
             # show a diff whole (a header may give none, and a cut can land
-            # inside the last line or between hunks), so it takes the cut-off
-            # path: one retry, then nothing applied.
+            # inside the last line or between hunks), so the reply is void:
+            # nothing is applied and nothing is asked again.
             return f"{_finish_given(reason)}, so the diff cannot be shown complete"
         elif reason not in _COMPLETE_FINISH:
             # No finish reason, or a word that does not say "complete": the
@@ -2134,7 +2126,7 @@ class Executor:
         note), only their cut claims, labeled as untrusted model output. The
         retry is the same step: the same file, the same provider call and
         ``_check_and_write`` with every gate. It counts against the bound of
-        two retries per step (B-095's cut-off retry included); with the bound
+        two retries per step; with the bound
         used, the findings stay advisory with "retry budget used". The
         REVIEWER does not run again; the harness checks the turn as before.
         Returns the content written by the retry, or None.

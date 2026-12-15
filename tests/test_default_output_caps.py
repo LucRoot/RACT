@@ -99,6 +99,16 @@ def test_the_cap_host_check_reads_the_parsed_host(url, kept):
     assert ("max_tokens" in _payload(provider, 1024)) is kept
 
 
+@pytest.mark.parametrize("url", ["http://[bad", "https://[api.anthropic.com/v1"])
+@pytest.mark.parametrize("stream", [False, True])
+def test_a_malformed_url_is_an_unknown_host_and_never_raises(url, stream):
+    """The host check reads the URL; a URL it cannot parse sends no cap."""
+    provider = OpenAICompatibleProvider({"url": url, "api_key": "k"})
+    assert provider._cap_may_be_required() is False
+    assert "max_tokens" not in _payload(provider, 1024, stream)
+    assert _payload(provider, 200, stream)["max_tokens"] == 200
+
+
 def test_the_anthropic_host_still_obeys_a_configured_cap():
     slot = provider_presets.PRESETS["anthropic"]["providers"]["anthropic"]
     capped = _ADAPTER_CLASSES["openai"]({**slot, "api_key": "k", "max_tokens": 300})

@@ -176,11 +176,24 @@ _HINTS: tuple[tuple[re.Pattern[str], str], ...] = (
         "block in ract.yaml if the server needs no key",
     ),
     (
-        # B-095 (S2 D1): a reply cut off at the output limit, twice.
-        re.compile(r"was cut off twice", re.I),
-        "raise max_tokens for this provider in ract.yaml (a self-hosted server "
-        "also has its own limit: llama-server --n-predict, and its context "
-        "size), or ask for a smaller change",
+        # A file reply stopped early by RACT's own limit from the window.
+        re.compile(r"reply for .+ was cut off \(stopped early", re.I),
+        "ask for a smaller change: the reply grew past what the model's "
+        "context window allows",
+    ),
+    (
+        # A file reply cut off at the output limit is void and is not asked
+        # for again.
+        re.compile(r"reply for .+ was cut off \(", re.I),
+        "ask for a smaller change, or set max_tokens in that provider's block "
+        "in ract.yaml (a self-hosted server also has its own limit: "
+        "llama-server --n-predict, and its context size)",
+    ),
+    (
+        # A file reply with no finish reason that cannot be shown complete.
+        re.compile(r"the provider gave no finish reason", re.I),
+        "ask for the whole file instead of a diff, or use a provider that "
+        "reports why it stopped",
     ),
     (
         # B-095 (S2 D2): a new file that does not parse.

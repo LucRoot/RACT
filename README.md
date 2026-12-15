@@ -23,7 +23,10 @@ failed and what could not run. Highlights:
   needs, and one that declares nothing is not run.
 - A terminal test for the verbs that record consent: without a person
   at a terminal they change nothing (per-run consent flags still work).
-- An answer cut off at an output limit is never treated as complete.
+- A reply the provider reports as cut at its output limit is never used or
+  applied as complete; a reply with no finish reason is shown as it came for
+  answers, a file reply that parses is written marked unverified, and a diff
+  with none is not applied.
 - The release rule: nothing in a run, a ship or a session publishes,
   pushes, tags, deploys or merges on its own.
 

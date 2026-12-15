@@ -115,13 +115,16 @@ def test_a_diff_with_no_recognised_stop_is_never_applied(
     target.write_text(BEFORE, encoding="utf-8")
     result, adapter = _run(tmp_path, "a.py", DIFFS[kind], finish)
     assert not result.is_ok()
-    assert "cut off twice" in (result.error or "")
+    # Nothing was reported as cut, so the words say "no finish reason given".
+    assert "finish reason" in (result.error or "")
+    assert "was cut off" not in (result.error or "")
     assert "the diff cannot be shown complete" in (result.error or "")
     # The advice fits the cause: raising max_tokens cannot help here.
-    assert "did not say it finished" in (result.hint or "")
+    assert "ask for the whole file instead of a diff" in (result.hint or "")
+    assert "reports why it stopped" in (result.hint or "")
     assert "max_tokens" not in (result.hint or "")
     assert target.read_text(encoding="utf-8") == BEFORE
-    assert adapter.calls == 2  # the reply and one retry, as for any cut reply
+    assert adapter.calls == 1  # one request, never asked again
 
 
 @pytest.mark.parametrize("finish", ["stop", "end_turn", "STOP"])

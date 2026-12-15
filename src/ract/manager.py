@@ -326,17 +326,28 @@ class Manager:
         # Inline <think> blocks can contain JSON-looking fragments; parse only
         # what the model presented as its answer.
         finish = alias_finish(raw.get("choices", [{}])[0].get("finish_reason"))
+        if finish == "length":
+            # A reply the provider reports as cut at its output limit is never
+            # used as a plan, even when its JSON closed, and is not asked for
+            # again: one request, then the run stops with the plain reason.
+            return Rooted(
+                value=None,
+                assumption="The management LM returns a whole JSON plan.",
+                confidence=0.0,
+                provenance=["manager.plan"],
+                error=(
+                    "Could not parse JSON plan from model response. "
+                    + describe_output_problem(raw, wanted="JSON plan")
+                    + " The cut reply was not used."
+                    + " Ask for a smaller task, or set max_tokens in that "
+                    "provider's block in ract.yaml."
+                ),
+            )
         parsed = _extract_json(strip_reasoning(content))
-        if finish == "length" and parsed is not None and "steps" not in parsed:
-            # A reply cut at the limit is a plan only when a whole object with
-            # steps came out of it (a plan cut after its closing brace still
-            # parses); a lone complete object from a cut plan is not one.
-            parsed = None
         if parsed is None:
-            # Prose that holds no plan: the caller asks once more (B-086). An
-            # empty reply or one cut off at the limit keeps its own diagnosis
-            # and is not asked again at the same limit.
-            prose = bool(strip_reasoning(content).strip()) and finish != "length"
+            # Prose that holds no plan: the caller asks once more (a format
+            # problem, never a length stop).
+            prose = bool(strip_reasoning(content).strip())
             return Rooted(
                 value=None,
                 assumption="The management LM returns a JSON plan matching the expected schema.",

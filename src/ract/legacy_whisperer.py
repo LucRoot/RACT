@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from ract.providers.base import ProviderAdapter
+from ract.providers.model_reply import alias_finish
 from ract.rooted import Rooted
 from ract.symbol_graph import SymbolGraph
 from ract.git_run import run_git
@@ -279,7 +280,7 @@ class LegacyWhisperer:
         content = (
             raw.get("choices", [{}])[0].get("message", {}).get("content", "") or ""
         ).strip()
-        if raw.get("choices", [{}])[0].get("finish_reason") in {"length", "max_tokens"}:
+        if alias_finish(raw.get("choices", [{}])[0].get("finish_reason")) == "length":
             # A cut brief is no brief: half a list of conventions could mislead.
             return Rooted(
                 value="",

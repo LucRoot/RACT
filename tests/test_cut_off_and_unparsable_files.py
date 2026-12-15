@@ -47,7 +47,7 @@ def _run(tmp_path: Path, fake_model_server: Any, *replies: dict[str, Any]):
     return ws, result, server
 
 
-def test_a_reply_cut_at_the_limit_is_asked_again_and_the_full_file_written(
+def test_a_reply_cut_at_the_limit_is_void_and_not_asked_again(
     tmp_path: Path, fake_model_server: Any
 ) -> None:
     ws, result, server = _run(
@@ -57,28 +57,32 @@ def test_a_reply_cut_at_the_limit_is_asked_again_and_the_full_file_written(
         {"kind": "text", "content": GOOD},
     )
     out = result.stdout + result.stderr
-    assert result.returncode == 0, out
-    assert (ws / "src" / "notes.py").read_text(encoding="utf-8") == GOOD
-    assert "cut off" in out
-    assert "stopped before the file was complete" in json.dumps(
-        server.chat_requests[2].body
+    assert result.returncode != 0, out
+    assert not (ws / "src" / "notes.py").exists()
+    assert "cut off" in out and "nothing was written" in out
+    assert "ask for a smaller change" in out
+    assert "max_tokens in that provider's block in ract.yaml" in out
+    assert "stopped before the file was complete" not in json.dumps(
+        [r.body for r in server.chat_requests]
     )
+    assert len(server.chat_requests) == 2  # the plan and the step: no retry
 
 
-def test_a_reply_that_ends_inside_a_docstring_counts_as_cut_off(
+def test_a_reply_that_ends_inside_a_docstring_is_void_not_asked_again(
     tmp_path: Path, fake_model_server: Any
 ) -> None:
-    ws, result, _ = _run(
+    ws, result, server = _run(
         tmp_path,
         fake_model_server,
         {"kind": "text", "content": CUT_IN_DOCSTRING, "finish_reason": "stop"},
         {"kind": "text", "content": GOOD},
     )
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert (ws / "src" / "notes.py").read_text(encoding="utf-8") == GOOD
+    assert result.returncode != 0, result.stdout + result.stderr
+    assert not (ws / "src" / "notes.py").exists()
+    assert len(server.chat_requests) == 2
 
 
-def test_cut_off_twice_writes_nothing_and_says_so(
+def test_a_cut_reply_writes_nothing_and_says_so_with_one_request(
     tmp_path: Path, fake_model_server: Any
 ) -> None:
     ws, result, server = _run(
@@ -89,10 +93,11 @@ def test_cut_off_twice_writes_nothing_and_says_so(
     )
     out = result.stdout + result.stderr
     assert result.returncode != 0
-    assert "cut off twice" in out and "Nothing was written" in out
+    assert "cut off twice" not in out
+    assert "was cut off" in out and "nothing was written" in out
     assert "max_tokens" in out
     assert not (ws / "src" / "notes.py").exists()
-    assert len(server.chat_requests) == 3  # the plan, the step, one retry
+    assert len(server.chat_requests) == 2  # the plan and the step
 
 
 def test_a_new_python_file_that_does_not_parse_is_refused_with_its_line(

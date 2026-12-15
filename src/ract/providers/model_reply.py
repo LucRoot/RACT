@@ -68,8 +68,8 @@ class ModelReply:
 def _finish(value: object) -> str:
     if not isinstance(value, str):
         return "unknown"
-    value = _FINISH_ALIASES.get(value, value)
-    return value if value in FINISH_REASONS else "unknown"
+    word = alias_finish(value)
+    return word if word in FINISH_REASONS else "unknown"
 
 
 def _usage(body: dict[str, Any]) -> Usage:

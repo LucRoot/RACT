@@ -14,6 +14,7 @@ import pytest
 
 from ract import turn_context
 from ract.executor import Executor
+from ract.executor.steps import _stopped_early
 from ract.manager import Plan, Step
 from ract.mcp_adapter import McpToolRegistry
 from ract.rooted import Rooted
@@ -224,11 +225,52 @@ def test_a_stopped_file_reply_is_never_written(
     assert not (tmp_path / "real" / name).exists()
     assert list(tmp_path.joinpath("real").iterdir()) == []
     assert adapter.closed is True
-    # Each request (the first and the one retry) is read to the piece that
-    # crosses the budget and no further: the third piece is never asked for.
-    assert adapter.calls == 2
-    assert adapter.reads == 2 * adapter.calls
-    assert "stopped early" in _notice_text(seen)
+    # One request, read to the piece that crosses the budget and no further:
+    # the third piece is never asked for, and nothing is asked again.
+    assert adapter.calls == 1
+    assert adapter.reads == 2
+    assert "stopped early" in result.error
+
+
+def test_a_complete_final_chunk_over_the_budget_is_used_as_complete() -> None:
+    """The soft stop applies only while the stream is still open.
+
+    The last chunk crosses the budget and carries finish "stop": the reply is
+    complete, with no marker and no stopped-early record.
+    """
+    probe = CountingStream("mock", ["x"])
+    step = Step(action="explain", provider_hint="mock", expected_artifact="")
+    _run(probe, step, window=400)
+    limit = _limit(probe, 400)
+    for finish in ("stop", "STOP"):
+        adapter = CountingStream("mock", ["a ", "b" * (limit + 10)], finish=finish)
+        executor, result, seen, shown = _run(adapter, step, window=400)
+        assert result.is_ok(), result.error
+        step_result = result.unwrap().step_results[0]
+        assert MARKER not in step_result.content
+        assert not any(MARKER in piece for piece in shown)
+        assert "stopped early" not in _notice_text(seen)
+        assert not step_result.is_cut_answer()
+        assert "stopped early" not in executor._step_remark
+        assert not _stopped_early(step_result.raw_response)
+        assert step_result.raw_response["choices"][0]["finish_reason"] == finish
+
+
+def test_a_complete_final_file_chunk_over_the_budget_is_written(
+    tmp_path: Path,
+) -> None:
+    probe = CountingStream("mock", ["x"])
+    step = Step(action="write it", provider_hint="mock", expected_artifact="out.md")
+    (tmp_path / "probe").mkdir()
+    (tmp_path / "real").mkdir()
+    _run(probe, step, window=400, project=tmp_path / "probe")
+    limit = _limit(probe, 400)
+    body = "y" * (limit + 10)
+    adapter = CountingStream("mock", ["# Title\n", body], finish="stop")
+    _, result, _, _ = _run(adapter, step, window=400, project=tmp_path / "real")
+    assert result.is_ok(), result.error
+    written = (tmp_path / "real" / "out.md").read_text(encoding="utf-8")
+    assert written == "# Title\n" + body
 
 
 @pytest.mark.parametrize("cut", sorted(CUTS))
@@ -300,7 +342,7 @@ def test_a_stopped_answer_inside_an_open_think_block_keeps_its_marker() -> None:
     _run(probe, step, window=400)
     limit = _limit(probe, 400)
     adapter = CountingStream(
-        "mock", ["The answer begins. <think>hmm ", "z" * (limit + 10)]
+        "mock", ["The answer begins. <think>hmm ", "z" * (limit + 10), "never"]
     )
     _, result, _, _ = _run(adapter, step, window=400)
     assert result.is_ok(), result.error
@@ -310,8 +352,8 @@ def test_a_stopped_answer_inside_an_open_think_block_keeps_its_marker() -> None:
     assert "zzz" not in content
 
 
-def test_a_stopped_file_reply_then_a_complete_retry_is_used(tmp_path: Path) -> None:
-    """Kill and resume: the first stream is stopped, the one retry completes."""
+def test_a_stopped_file_reply_is_void_and_is_not_asked_again(tmp_path: Path) -> None:
+    """The stream is stopped: nothing is written and no second request is made."""
     probe = CountingStream("mock", ["x"])
     step = Step(action="write it", provider_hint="mock", expected_artifact="out.md")
     (tmp_path / "probe").mkdir()
@@ -322,14 +364,12 @@ def test_a_stopped_file_reply_then_a_complete_retry_is_used(tmp_path: Path) -> N
         "mock", [["# Title\n", "y" * (limit + 10), "never"], ["# Title\n", "body\n"]]
     )
     _, result, _, _ = _run(adapter, step, window=400, project=tmp_path / "real")
-    assert result.is_ok(), result.error
-    assert adapter.calls == 2
-    assert (tmp_path / "real" / "out.md").read_text(encoding="utf-8") == (
-        "# Title\nbody\n"
-    )
+    assert not result.is_ok()
+    assert adapter.calls == 1
+    assert list((tmp_path / "real").iterdir()) == []
 
 
-def test_two_stopped_replies_in_a_row_write_nothing_and_give_the_error(
+def test_a_stopped_file_reply_gives_the_plain_error_and_the_advice(
     tmp_path: Path,
 ) -> None:
     probe = CountingStream("mock", ["x"])
@@ -338,9 +378,17 @@ def test_two_stopped_replies_in_a_row_write_nothing_and_give_the_error(
     (tmp_path / "real").mkdir()
     _run(probe, step, window=400, project=tmp_path / "probe")
     limit = _limit(probe, 400)
-    adapter = ScriptedStream("mock", [["# Title\n", "y" * (limit + 10)]])
+    adapter = ScriptedStream("mock", [["# Title\n", "y" * (limit + 10), "never"]])
     _, result, _, _ = _run(adapter, step, window=400, project=tmp_path / "real")
     assert not result.is_ok()
-    assert "cut off twice" in result.error and "stopped early" in result.error
-    assert adapter.calls == 2
+    assert "cut off twice" not in result.error
+    assert "was cut off" in result.error and "stopped early" in result.error
+    assert "nothing was written" in result.error
+    assert "ask for a smaller change" in (result.hint or "")
+    assert "max_tokens" not in (result.hint or "")
+    from ract.session_turn import hint_for
+
+    assert "max_tokens" not in hint_for(result.error)
+    assert "ask for a smaller change" in hint_for(result.error)
+    assert adapter.calls == 1
     assert list((tmp_path / "real").iterdir()) == []

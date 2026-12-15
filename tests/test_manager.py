@@ -414,7 +414,7 @@ def test_extract_json_skips_an_inner_object_without_steps():
 
 
 def test_a_stray_brace_before_a_complete_plan_is_no_false_length_stop():
-    provider = _reply_provider("Use {x} here. " + _WHOLE_PLAN, "length")
+    provider = _reply_provider("Use {x} here. " + _WHOLE_PLAN, "stop")
     plan_rooted = Manager(provider, "You are the manager.").plan("write tests")
     assert plan_rooted.is_ok()
     assert provider.complete.call_count == 1
@@ -445,8 +445,42 @@ def test_plan_cut_inside_step_two_gives_the_length_error_and_one_request():
     assert provider.complete.call_count == 1
 
 
-def test_plan_cut_after_the_closing_brace_still_parses():
-    provider = _reply_provider(_WHOLE_PLAN + "\nHere is the rest of my", "length")
+_EMPTY_PLAN = '{"assumption": "ok", "confidence": 0.9, "steps": []}'
+_TOOL_PLAN = (
+    '{"assumption": "ok", "confidence": 0.9, "steps": [{"action": "call", '
+    '"provider_hint": "chat", "tool_call": {"server": "s", "tool": "t"}}]}'
+)
+_CUT_WORDS = ["length", "MAX_TOKENS", "Length"]
+
+
+@pytest.mark.parametrize("finish", _CUT_WORDS)
+@pytest.mark.parametrize(
+    "content",
+    [
+        _WHOLE_PLAN,
+        _WHOLE_PLAN + "\nHere is the rest of my",
+        _EMPTY_PLAN,
+        _TOOL_PLAN,
+        'Note {"a": 1}. ' + _CUT_PLAN,
+    ],
+)
+def test_a_cut_plan_reply_is_never_used_or_asked_for_again(content, finish):
+    provider = _reply_provider(content, finish)
+    manager = Manager(provider, "You are the manager.", tools_description="tools")
+    plan_rooted = manager.plan("write tests")
+    assert not plan_rooted.is_ok()
+    assert plan_rooted.value is None
+    assert provider.complete.call_count == 1
+    error = (plan_rooted.error or "").lower()
+    assert "output limit" in error
+    assert "no steps" not in error
+    assert "ask for a smaller task" in error
+    assert "max_tokens in that provider's block in ract.yaml" in error
+
+
+@pytest.mark.parametrize("finish", ["stop", "STOP", None])
+def test_a_plan_with_a_complete_finish_is_unchanged(finish):
+    provider = _reply_provider(_WHOLE_PLAN, finish)
     plan_rooted = Manager(provider, "You are the manager.").plan("write tests")
     assert plan_rooted.is_ok()
     assert provider.complete.call_count == 1
