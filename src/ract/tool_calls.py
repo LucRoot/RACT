@@ -615,10 +615,11 @@ def explain_truncation(
             else "the reply"
         )
         return (
-            f"The model stopped at its output limit: {spent} used {completion:,} of "
-            f"{max_tokens:,} tokens and no tool call or answer was finished. "
-            "RACT will retry once with a higher limit; raise 'max_tokens' for "
-            "this provider in ract.yaml to avoid the retry."
+            f"The reply was cut off at the output limit: {spent} used "
+            f"{completion:,} of {max_tokens:,} tokens and no tool call or "
+            "answer was finished. RACT stopped and did not ask again. Run it "
+            "again with a larger limit: raise or remove 'max_tokens' for "
+            "this provider in ract.yaml."
         )
     return describe_output_problem(
         dict(response) if isinstance(response, Mapping) else None,
@@ -836,9 +837,11 @@ def next_action(
     Unreadable replies climb the whole ladder. Replies with a readable shape
     but bad arguments, or too many calls, get the reformat request only: a
     grammar retry would constrain the format, which was not the problem.
-    Truncation is handled by a retry with a higher limit (see
-    ``explain_truncation``) and unknown tools go back to the model as a
-    refusal it can correct.
+    A reply cut off at the output limit with no readable call is not
+    retried: the loop stops and ``explain_truncation`` tells the person to
+    raise the limit. (A cut reply that holds partial call markup is
+    ``markup_unparsed`` and gets the one reformat request.) Unknown
+    tools go back to the model as a refusal it can correct.
     """
     if extraction.outcome in {"invalid_arguments", "too_many_calls"}:
         return "fail" if reformat_tried else "reformat_request"

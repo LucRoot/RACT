@@ -259,8 +259,9 @@ gate (G8) checks against what actually happened.
 kept in the trace and shown dimmed and collapsed in the session. They are
 never sent back as answer text, and the extraction ladder never reads calls
 out of them. A turn cut off by `finish_reason=length` with no call is
-explained with token counts and retried once with a higher limit or a
-continuation; it never becomes an empty result.
+explained with token counts and the loop stops; it is not retried and it
+never becomes an empty result. (A cut reply that holds partial call markup
+gets the one reformat request every unparsed call gets.)
 
 **Failure halfway through a turn.** When a turn's third of five calls fails:
 the effects of calls one and two stay in the step's worktree (they passed

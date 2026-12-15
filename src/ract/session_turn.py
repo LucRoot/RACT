@@ -1066,8 +1066,9 @@ def verification_record(
     change was ever noted, so a passing run followed by a later write still
     read ``verified``. ``seen[i]`` is how many writes came before run ``i``;
     ``total`` is the turn's writes in all. A run by the scripted runner
-    never counts (G-215), and neither does a run the model asked for: only
-    the harness's own runs in its check copy (``checked_copy``) do. A test run that found no tests (pytest's exit 5,
+    never counts (it only replays scripted results), and neither does a run
+    the model asked for: only the harness's own runs in its check copy
+    (``checked_copy``) do. A test run that found no tests (pytest's exit 5,
     "no tests ran") is no check: with no other run the turn is ``no-tests``.
     """
     record = VerificationRecord()
