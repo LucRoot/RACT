@@ -8,6 +8,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- A streamed reply that reports a cut-off finish reason (`length`,
+  `max_tokens`, `max_output_tokens`) and then a later chunk with `stop` stays
+  cut: a misbehaving server can no longer turn a cut reply into a complete
+  one. `max_output_tokens`, the word the OpenAI Responses API uses, now reads
+  as a cut everywhere a cut reply is judged. Tests:
+  `tests/test_cut_finish_sticky.py`.
+
 ## [0.7.0] - 2026-12-14
 
 The record of what the model saw, replay and comparison of runs, ship
