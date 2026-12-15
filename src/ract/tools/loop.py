@@ -86,8 +86,8 @@ class LoopBudgets:
     max_turns: int = 40
     max_tool_calls: int = 64
     max_wall_seconds: float = 1800.0
-    # In plus out over the step; None: no token bound (the caller sets the
-    # provider context times 4, ADR-0047 D5).
+    # In plus out over the step; None: no token bound. Only the
+    # ``agent.max_tokens_per_step`` setting in ract.yaml sets it.
     max_tokens_per_step: int | None = None
     # V7-R03: denials in a row in one step, and in the whole run, before the
     # loop stops and asks the operator. A project can only lower them.

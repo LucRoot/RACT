@@ -47,6 +47,7 @@ def test_a_length_finish_shows_the_cut_line(finish: str, tmp_path: Path) -> None
     step = Step(action="explain", provider_hint="", expected_artifact="")
     lines = _notices(_reply(finish), step, tmp_path)
     assert len(lines) == 1 and CUT_LINE in lines[0]
+    assert "set max_tokens in that provider's block in ract.yaml" in lines[0]
 
 
 @pytest.mark.parametrize("finish", ["stop", None, ""])

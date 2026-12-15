@@ -59,22 +59,65 @@ def test_self_hosted_sends_no_cap_by_default():
     assert "max_tokens" not in _payload(provider, 1024)
 
 
-def test_every_hosted_preset_sends_no_cap_for_a_plan_request():
+def _slot_provider(slot):
+    return _ADAPTER_CLASSES[slot["adapter"]]({**slot, "api_key": "k"})
+
+
+def test_every_preset_but_the_cap_required_one_sends_no_cap_for_a_plan_request():
     """The request body of each preset carries no max_tokens for a plan call."""
     for name, preset in provider_presets.PRESETS.items():
         for slot in preset["providers"].values():
-            cls = _ADAPTER_CLASSES[slot["adapter"]]
-            provider = cls({**slot, "api_key": "k"})
+            if name == "anthropic":
+                continue
+            provider = _slot_provider(slot)
             assert "max_tokens" not in _payload(provider, 1024), name
             assert "max_tokens" not in _payload(provider, 1024, True), name
 
 
-def test_no_adapter_or_preset_encodes_a_required_cap():
-    """The code names no API that rejects a call without max_tokens.
+@pytest.mark.parametrize("stream", [False, True])
+def test_the_anthropic_preset_keeps_the_harness_value(stream):
+    """Its API may require a cap and the code does not know a better value."""
+    provider = _slot_provider(
+        provider_presets.PRESETS["anthropic"]["providers"]["anthropic"]
+    )
+    assert _payload(provider, 1024, stream)["max_tokens"] == 1024
+    assert _payload(provider, 4096, stream)["max_tokens"] == 4096
 
-    If one is added, this test must be replaced by a check that its adapter
-    sends the model's documented largest output value.
+
+def test_the_anthropic_host_still_obeys_a_configured_cap():
+    slot = provider_presets.PRESETS["anthropic"]["providers"]["anthropic"]
+    capped = _ADAPTER_CLASSES["openai"]({**slot, "api_key": "k", "max_tokens": 300})
+    assert _payload(capped, 1024)["max_tokens"] == 300
+    off = _ADAPTER_CLASSES["openai"]({**slot, "api_key": "k", "max_tokens": "none"})
+    assert "max_tokens" not in _payload(off, 1024)
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_a_hosted_body_has_no_cap_field_of_any_name(stream):
+    """No max_tokens as null or 0 either: the field is not in the body at all."""
+    import json
+
+    provider = OpenAICompatibleProvider({"url": "http://x/v1", "api_key": "k"})
+    text = json.dumps(_payload(provider, 1024, stream))
+    for name in (
+        "max_tokens",
+        "max_output_tokens",
+        "max_completion_tokens",
+        "n_predict",
+        "num_predict",
+    ):
+        assert name not in text
+
+
+def test_no_adapter_or_preset_sets_a_cap_of_its_own():
+    """No preset sets max_tokens; the one host that may need a cap is named.
+
+    A host in the cap-required set keeps the harness value (see the tests
+    above). The model's largest output value is not known to the code.
     """
+    from ract.providers.openai_provider import _CAP_MAY_BE_REQUIRED_HOSTS
+
+    assert _CAP_MAY_BE_REQUIRED_HOSTS == frozenset({"api.anthropic.com"})
     assert set(_ADAPTER_CLASSES) == {
         "openai",
         "openai_compatible",

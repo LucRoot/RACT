@@ -56,6 +56,68 @@ class CountingStream(FakeAdapter):
             self.closed = True
 
 
+class ScriptedStream(CountingStream):
+    """One list of pieces for each request, in order (the last one repeats)."""
+
+    def __init__(self, name: str, scripts: list[list[str]]):
+        super().__init__(name, scripts[0])
+        self.scripts = scripts
+
+    def complete_stream(self, messages, *, model=None, max_tokens=512, temperature=0.3):
+        self.pieces = self.scripts[min(self.calls, len(self.scripts) - 1)]
+        return super().complete_stream(
+            messages, model=model, max_tokens=max_tokens, temperature=temperature
+        )
+
+
+class ExplicitStream:
+    """A stream object whose close() and reads are counted, with no generator.
+
+    A generator is closed by the interpreter when nothing refers to it, which
+    hides a missing close(). This object is not: only an explicit close() ends it.
+    """
+
+    def __init__(self, owner: "ExplicitAdapter") -> None:
+        self.owner = owner
+        self.index = 0
+        self.closed = False
+
+    def __iter__(self) -> "ExplicitStream":
+        return self
+
+    def __next__(self) -> Rooted:
+        if self.closed:
+            self.owner.reads_after_close += 1
+            raise StopIteration
+        if self.index >= len(self.owner.pieces):
+            raise StopIteration
+        piece = self.owner.pieces[self.index]
+        self.index += 1
+        self.owner.reads += 1
+        return Rooted(
+            value={"choices": [{"delta": {"content": piece}}]},
+            assumption="fake stream chunk",
+            confidence=1.0,
+            provenance=["fake_stream"],
+        )
+
+    def close(self) -> None:
+        self.closed = True
+        self.owner.close_calls += 1
+
+
+class ExplicitAdapter(CountingStream):
+    def __init__(self, name: str, pieces: list[str]):
+        super().__init__(name, pieces)
+        self.close_calls = 0
+        self.reads_after_close = 0
+
+    def complete_stream(self, messages, *, model=None, max_tokens=512, temperature=0.3):
+        self.calls += 1
+        self.prompts.append(messages)
+        return ExplicitStream(self)
+
+
 def _plan(step: Step) -> Plan:
     return Plan(assumption="a", confidence=0.9, steps=[step])
 
@@ -216,3 +278,69 @@ def test_a_stopped_answer_says_so_in_the_step_remark(tmp_path: Path) -> None:
     assert result.is_ok(), result.error
     assert "stopped early" in executor._step_remark
     assert "stopped early" in " ".join(result.unwrap().assumptions)
+
+
+def test_the_stop_calls_close_and_nothing_is_read_after_it() -> None:
+    """Fails if close() is not called: the stream object has no generator."""
+    probe = CountingStream("mock", ["x"])
+    step = Step(action="explain", provider_hint="mock", expected_artifact="")
+    _run(probe, step, window=400)
+    limit = _limit(probe, 400)
+    adapter = ExplicitAdapter("mock", ["q" * (limit + 10), "never", "never"])
+    _, result, _, _ = _run(adapter, step, window=400)
+    assert result.is_ok(), result.error
+    assert adapter.close_calls == 1
+    assert adapter.reads == 1
+    assert adapter.reads_after_close == 0
+
+
+def test_a_stopped_answer_inside_an_open_think_block_keeps_its_marker() -> None:
+    probe = CountingStream("mock", ["x"])
+    step = Step(action="explain", provider_hint="mock", expected_artifact="")
+    _run(probe, step, window=400)
+    limit = _limit(probe, 400)
+    adapter = CountingStream(
+        "mock", ["The answer begins. <think>hmm ", "z" * (limit + 10)]
+    )
+    _, result, _, _ = _run(adapter, step, window=400)
+    assert result.is_ok(), result.error
+    content = result.unwrap().step_results[0].content
+    assert content.startswith("The answer begins.")
+    assert content.count(MARKER) == 1
+    assert "zzz" not in content
+
+
+def test_a_stopped_file_reply_then_a_complete_retry_is_used(tmp_path: Path) -> None:
+    """Kill and resume: the first stream is stopped, the one retry completes."""
+    probe = CountingStream("mock", ["x"])
+    step = Step(action="write it", provider_hint="mock", expected_artifact="out.md")
+    (tmp_path / "probe").mkdir()
+    (tmp_path / "real").mkdir()
+    _run(probe, step, window=400, project=tmp_path / "probe")
+    limit = _limit(probe, 400)
+    adapter = ScriptedStream(
+        "mock", [["# Title\n", "y" * (limit + 10), "never"], ["# Title\n", "body\n"]]
+    )
+    _, result, _, _ = _run(adapter, step, window=400, project=tmp_path / "real")
+    assert result.is_ok(), result.error
+    assert adapter.calls == 2
+    assert (tmp_path / "real" / "out.md").read_text(encoding="utf-8") == (
+        "# Title\nbody\n"
+    )
+
+
+def test_two_stopped_replies_in_a_row_write_nothing_and_give_the_error(
+    tmp_path: Path,
+) -> None:
+    probe = CountingStream("mock", ["x"])
+    step = Step(action="write it", provider_hint="mock", expected_artifact="out.md")
+    (tmp_path / "probe").mkdir()
+    (tmp_path / "real").mkdir()
+    _run(probe, step, window=400, project=tmp_path / "probe")
+    limit = _limit(probe, 400)
+    adapter = ScriptedStream("mock", [["# Title\n", "y" * (limit + 10)]])
+    _, result, _, _ = _run(adapter, step, window=400, project=tmp_path / "real")
+    assert not result.is_ok()
+    assert "cut off twice" in result.error and "stopped early" in result.error
+    assert adapter.calls == 2
+    assert list((tmp_path / "real").iterdir()) == []

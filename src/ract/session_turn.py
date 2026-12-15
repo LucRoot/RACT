@@ -255,9 +255,10 @@ _HINTS: tuple[tuple[re.Pattern[str], str], ...] = (
     ),
     (
         re.compile(r"finish_reason=length|output limit", re.I),
-        "raise or remove `max_tokens` for this provider in ract.yaml; a "
-        "self-hosted server sends no cap from RACT and has its own limit "
-        "(llama-server --n-predict) and context size",
+        "raise or remove `max_tokens` for this provider in ract.yaml; with "
+        "none set, RACT sends no cap (the api.anthropic.com host excepted) and "
+        "the server's own default or limit applies (llama-server "
+        "--n-predict, its context size)",
     ),
     (
         re.compile(r"Configuration file not found", re.I),

@@ -1571,12 +1571,11 @@ class Executor:
                     _stopped_early(raw)
                     and not step.expected_artifact
                     and step.tool_call is None
+                    and stream_callback is not None
                 ):
-                    # A visible plain marker, in the text and in what the
-                    # person watching the stream sees.
-                    content += _STOPPED_EARLY_MARKER
-                    if stream_callback is not None:
-                        stream_callback(_STOPPED_EARLY_MARKER)
+                    # What the person watching the stream sees; the marker in
+                    # the stored text is added after reasoning is stripped.
+                    stream_callback(_STOPPED_EARLY_MARKER)
                 return Rooted(
                     value=(raw, content, metrics),
                     assumption=f"Provider '{adapter.name}' executed step {index}.",
@@ -1977,7 +1976,8 @@ class Executor:
         elif _finish_word(choice) in {"length", "max_tokens"}:
             remark = (
                 "the reply was cut off by the provider's output limit, so the "
-                "answer is not complete"
+                "answer is not complete; to raise the limit set max_tokens in "
+                "that provider's block in ract.yaml"
             )
         else:
             return
@@ -2008,7 +2008,10 @@ class Executor:
         text = strip_reasoning((choice.get("message") or {}).get("content") or "")
         if _stopped_early(raw):
             # The soft stop ended this reply: it is never a complete file.
-            return "stopped early by RACT: the reply ran past the size the model's window allows"
+            return (
+                "stopped early by RACT: the reply ran past the size "
+                "the model's window allows"
+            )
         if not text.strip():
             # An empty reply (a reasoning model that spent the budget thinking)
             # is the empty-output refusal's case, with its own explanation.
@@ -2564,8 +2567,11 @@ class Executor:
 
     def _window_for(self, adapter: Any) -> int | None:
         """V7-R17: the window of the provider slot *adapter* belongs to, else the planning one."""
-        windows = self.context_windows or {}
-        adapters = getattr(self.router, "_adapters", None)
+        windows = getattr(self, "context_windows", None) or {}
+        # An executor built without a router has no slots to look in: no
+        # window is known from them, so the planning window (or none) applies.
+        router = getattr(self, "router", None)
+        adapters = getattr(router, "_adapters", None)
         if isinstance(adapters, dict):
             for slot, known in adapters.items():
                 if known is adapter and slot in windows:
@@ -3583,6 +3589,14 @@ class Executor:
                 raw, content, metrics = step_result.unwrap()
 
             content = strip_reasoning(content)
+            if (
+                _stopped_early(raw)
+                and not step.expected_artifact
+                and step.tool_call is None
+            ):
+                # After the strip: an unclosed <think> at the stop would take
+                # the marker with it, and the stored answer would look whole.
+                content += _STOPPED_EARLY_MARKER
             if not step.expected_artifact and step.tool_call is None:
                 # LR:: An answer step (B-042) writes nothing, so the gates that
                 # judge a file write (diff, guardrails, duplication, novelty,

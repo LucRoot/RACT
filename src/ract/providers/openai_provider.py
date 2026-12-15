@@ -15,6 +15,7 @@ import sys
 import time
 from collections.abc import Iterator
 from typing import Any
+from urllib.parse import urlparse
 
 from typing import TYPE_CHECKING
 
@@ -339,6 +340,14 @@ def _open_sockets(client: httpx.Client) -> list[Any]:
 # 32 and 8) are not in this set.
 _HARNESS_DEFAULT_CAPS = frozenset({1024, 512, 256, 4096})
 
+# Hosts whose API may require a maximum on every request. api.anthropic.com is
+# the one host in the presets whose native form requires ``max_tokens``; the
+# code cannot show that its OpenAI-compatible layer supplies a default, and it
+# does not know the model's largest output value (which would be the right
+# cap). So for these hosts the harness value is still sent, as before. A
+# ``max_tokens`` in the provider block still wins, and ``none`` removes it.
+_CAP_MAY_BE_REQUIRED_HOSTS = frozenset({"api.anthropic.com"})
+
 
 class OpenAICompatibleProvider(ProviderAdapter):
     """Adapter for OpenAI-compatible HTTP endpoints."""
@@ -611,19 +620,26 @@ class OpenAICompatibleProvider(ProviderAdapter):
         small caps of the bounded calls (the advisory reviewer, the capability
         probes, the setup health check) are still sent.
 
-        No adapter here is left without a cap its API requires: the code
-        names no API that rejects a request without ``max_tokens``, and it
-        does not know any model's largest output value. An adapter for such
-        an API must keep a cap at the model's documented largest output and
-        say so here.
+        An endpoint whose API may require a cap (``_CAP_MAY_BE_REQUIRED_HOSTS``)
+        keeps the previous behaviour: the harness value is sent, because the
+        code does not know that endpoint accepts a request without one, nor
+        the model's largest output value that a better default would be. No
+        other adapter here has a cap its API requires: the code names no such
+        API. An adapter for one must keep a cap at the model's documented
+        largest output and say so here.
         """
         if self._max_tokens_configured:
             return self._max_tokens_override
         if self._uncapped_by_default:
             return None
-        if requested in _HARNESS_DEFAULT_CAPS:
+        if requested in _HARNESS_DEFAULT_CAPS and not self._cap_may_be_required():
             return None
         return requested
+
+    def _cap_may_be_required(self) -> bool:
+        """True when this adapter's host is one whose API may need a cap."""
+        host = (urlparse(self.url).hostname or "").lower()
+        return host in _CAP_MAY_BE_REQUIRED_HOSTS
 
     def _build_payload(
         self,

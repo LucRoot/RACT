@@ -1202,7 +1202,14 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   A `max_tokens` you set for a provider in ract.yaml is still sent
   for every call. The small limits of the advisory reviewer, the
   capability checks and the setup health check are still sent.
-  The code names no API that needs a cap, so none keeps a default.
+  One host keeps the per-call value: `api.anthropic.com` (the
+  `anthropic` preset), whose API needs a cap and whose compatible
+  layer the code cannot show to supply one; set `max_tokens` there
+  to the model's largest output. The code names no other API that
+  needs a cap.
+- A replay of a run recorded with the old 1024 limit sends 1024 again,
+  so it still matches the recording. An answer step cut at a limit
+  names `max_tokens` in the provider's block as the setting to raise.
 - A streamed reply that runs far past the model's context window is
   now stopped by RACT, in place of the output cap. The limit is the
   room the known window leaves after the request, thinking counted,

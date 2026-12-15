@@ -748,19 +748,18 @@ def _divergence(
 def _run_call(call: Call, adapter: Any) -> bool:
     """Ask one call of the current provider code; True when the call ends in an error.
 
-    A recording whose body had no output cap is asked with no cap: the adapter's
-    cap setting is set to "none" for this call and put back after it, so a
-    hosted adapter does not add its literal default. A cap the provider block
-    sets is the current code's own choice and is kept, so a replay shows it as
-    the divergence it is.
+    A call is asked with the output cap its recorded body had: none when the
+    body had none, the recorded number when it had one (a run recorded before
+    hosted adapters dropped their default cap, with the literal 1024, is still
+    asked with 1024). The adapter's cap setting is set to that for this call
+    and put back after it. A cap the provider block sets is the current code's
+    own choice and is kept, so a replay shows it as the divergence it is.
     """
-    if (
-        call.max_tokens is not None
-        or getattr(adapter, "_max_tokens_configured", True) is not False
-    ):
+    if getattr(adapter, "_max_tokens_configured", True) is not False:
         return _ask(call, adapter)
     kept = (adapter._max_tokens_configured, adapter._max_tokens_override)
-    adapter._max_tokens_configured, adapter._max_tokens_override = True, None
+    adapter._max_tokens_configured = True
+    adapter._max_tokens_override = call.max_tokens
     try:
         return _ask(call, adapter)
     finally:

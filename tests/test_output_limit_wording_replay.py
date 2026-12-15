@@ -67,6 +67,22 @@ def test_a_replay_of_an_uncapped_recording_sends_no_cap_on_a_hosted_adapter() ->
     assert sent[1]["max_tokens"] == 77
 
 
+def test_a_replay_of_a_recording_made_with_the_old_1024_literal_sends_1024() -> None:
+    """A run recorded before the default cap was dropped still replays.
+
+    The replay asks with the cap the recorded body had, so the request is the
+    recorded one and the hosted adapter's server accepts it (here a mock that
+    answers 200).
+    """
+    adapter, sent = _adapter({})
+    assert _run_call(_call(1024), adapter) is False
+    assert sent[0]["max_tokens"] == 1024
+    assert adapter._max_tokens_configured is False
+    # The next uncapped recording still sends no cap.
+    assert _run_call(_call(None), adapter) is False
+    assert "max_tokens" not in sent[1]
+
+
 def test_a_replay_of_a_capped_recording_sends_the_recorded_cap() -> None:
     adapter, sent = _adapter({})
     _run_call(_call(300), adapter)

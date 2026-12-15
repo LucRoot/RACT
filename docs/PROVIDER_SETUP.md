@@ -71,8 +71,17 @@ the provider's maximum) applies. RACT keeps the size of a request down by what
 it puts in, not by a cap on what comes back. Three calls keep a small limit of
 their own: the advisory reviewer, the checks of `ract doctor --check-providers`
 and the setup health check. If you set `max_tokens`, it is sent for every call.
-The code names no API that needs a limit on every request. If your provider
-rejects a request without one, set `max_tokens` for it.
+When no `max_tokens` is set, the provider's own default applies, and some
+servers default to a small number. A reply cut by that default is reported as
+cut, never used as complete, and setting `max_tokens` raises it.
+
+One host is an exception: `api.anthropic.com`, the `anthropic` preset. Its own
+API needs a limit on every request, and RACT cannot tell whether the
+compatible layer at `/v1` supplies one or what the largest output of your
+model is. So for that host RACT still sends its per-call value (1024, 512, 256
+or 4096) unless you set `max_tokens`. Set it to the model's largest output to
+lift the limit. The code names no other API that needs a limit. If your
+provider rejects a request without one, set `max_tokens` for it.
 
 RACT has its own stop for a streamed reply that runs on. When the model's
 context window is known (the capability probe measured it, or you set
