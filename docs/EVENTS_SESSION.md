@@ -323,7 +323,7 @@ sequences, so `ract -p "..." > out.txt` gives a clean file.
 | Code | Meaning |
 |---|---|
 | 0 | done |
-| 1 | the task failed, or its tests failed, or its answer was cut off at the model's output limit (the verdict says "Not done") |
+| 1 | the task or its tests failed, or an answer was cut off at the output limit |
 | 2 | usage or configuration error; also stdin stalled: piped stdin stayed open and sent nothing for 30 s (`RACT_STDIN_IDLE_TIMEOUT` changes it; `--no-stdin` skips the read) |
 | 3 | refused by policy or tier; also the first denial when `--fail-on-denial` is set |
 | 4 | a budget was exhausted (turns, tokens, wall time, cost) |

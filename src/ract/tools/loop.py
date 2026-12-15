@@ -1257,7 +1257,9 @@ def _drive(
         return _stopped(
             extraction.explanation
             or "The reply could not be read as a call or an answer.",
-            "ask again, or use a model that follows the tool format",
+            "output_limit"
+            if extraction.outcome == "truncated"
+            else "ask again, or use a model that follows the tool format",
         )
     return _stopped(
         f"The answer used its {budgets.max_turns} model turns without finishing.",

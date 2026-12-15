@@ -31,6 +31,7 @@ from ract.core.loop import (
 from ract.core.predicate import AcceptanceSuite
 from ract.error_memory import ErrorMemory
 from ract.executor import ExecutionReport
+from ract.executor.steps import CUT_ANSWER_WORDS, cut_answer_steps
 from ract.executor.worktree import ensure_clean_tracked_tree, ensure_git_repo
 from ract.gravity_scorer import GravityScorer
 from ract.handshake_registry import HandshakeRegistry
@@ -1022,12 +1023,20 @@ class LoopController:
             result = self._run_with_timeout(iteration_intent)
 
             report = result.unwrap() if result.is_ok() else None
+            cut_error: str | None = None
+            if isinstance(report, ExecutionReport) and cut_answer_steps(
+                report.step_results
+            ):
+                # An answer cut at the output limit is not a result the loop
+                # may judge complete: the iteration fails, as a refused step does.
+                report = None
+                cut_error = CUT_ANSWER_WORDS
             # Cluster 2 finding 4: emit plan.rewritten when the new
             # iteration's plan differs from the previous iteration's
             # plan. First iteration has no prior plan, so nothing to
             # diff against.
             self._maybe_emit_plan_rewritten(report)
-            error = result.error if not result.is_ok() else None
+            error = result.error if not result.is_ok() else cut_error
             assumptions: list[str] = []
             if isinstance(report, ExecutionReport):
                 assumptions = list(report.assumptions)

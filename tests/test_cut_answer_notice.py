@@ -20,7 +20,7 @@ from tests.fixtures.fake_model_server import Scenario
 from tests.test_headless import _ract
 from tests.test_session_turn import _repo
 
-CUT_LINE = "cut off by the provider's output limit"
+CUT_LINE = "the model hit its output limit; this reply is cut off"
 
 
 def _notices(raw: dict[str, Any], step: Step, tmp_path: Path) -> list[str]:

@@ -2152,7 +2152,7 @@ A turn ends with one outcome word on `turn.finished` and one process exit code. 
 | Done: every step ran and the verdict was produced | `done` | 0 | none |
 | Plan cancelled by the operator (ADR-0049 D12) | `refused` | 0 | the turn says nothing was run; no hint |
 | Unclassified failure | `failed` | 1 | the default hint: `ract doctor --check-providers` |
-| An answer cut off at the model's output limit (finish reason `length` or `max_tokens`); the partial answer is shown | `failed` | 1 | the verdict: `Not done: ... the model hit its output limit; this reply is cut off.` |
+| Answer cut off at the output limit | `failed` | 1 | `Not done: ... cut off.` |
 | Configuration: no config file, HTTP 401 or 403, an api key problem | `failed` | 2 | the hint for the matched configuration line |
 | Stdin stall: piped stdin open and silent past the idle timeout (B-093, D-102) | `failed` (no `turn.finished` is emitted today: a gap for the BUILDER) | 2 | `pass --no-stdin when nothing is piped, or close stdin` |
 | Refused by policy: a path refused, a preflight refusal, an approval the run cannot ask for | `failed` | 3 | names `--accept-edits` in `ract -p`, `--yolo` in `ract run` |

@@ -71,6 +71,19 @@ class StepResult:
     content: str
     metrics: dict[str, Any] = field(default_factory=dict)
 
+    def is_cut_answer(self) -> bool:
+        """True for a plain answer step whose reply stopped at the output limit.
+
+        LR:: The one check every caller uses (the turn verdict, ``ract run``,
+        the loop controller, the history line), so a cut answer is never
+        taken as complete in one place and judged in another.
+        """
+        if self.step.expected_artifact or self.step.tool_call is not None:
+            return False
+        raw = self.raw_response
+        choice = (raw.get("choices") or [{}])[0] if isinstance(raw, dict) else {}
+        return _finish_word(choice) in {"length", "max_tokens"}
+
     def outcome(self, limit: int = 400) -> str:
         """One line for history: the file written, or the answer, bounded (B-042)."""
         if self.step.expected_artifact:
@@ -78,7 +91,19 @@ class StepResult:
         answer = " ".join(self.content.split())
         if len(answer) > limit:
             answer = answer[:limit].rstrip() + " [...]"
+        if self.is_cut_answer():
+            answer += f" [{CUT_ANSWER_WORDS}]"
         return f"{self.step.action} -> answered: {answer}"
+
+
+# One phrase for the step notice, the step's assumption, the turn verdict and
+# the history line of an answer cut off at the provider's output limit.
+CUT_ANSWER_WORDS = "the model hit its output limit; this reply is cut off"
+
+
+def cut_answer_steps(step_results: Any) -> list[StepResult]:
+    """The answer steps of a run whose reply was cut off at the output limit."""
+    return [item for item in step_results if item.is_cut_answer()]
 
 
 @dataclass(frozen=True)
@@ -1903,10 +1928,7 @@ class Executor:
         choice = (raw.get("choices") or [{}])[0] if isinstance(raw, dict) else {}
         if _finish_word(choice) not in {"length", "max_tokens"}:
             return
-        remark = (
-            "the reply was cut off by the provider's output limit, so the "
-            "answer is not complete"
-        )
+        remark = CUT_ANSWER_WORDS
         # Kept on the step's assumption in the report, whether or not a
         # session is listening for notices.
         self._step_remark = remark
@@ -2928,7 +2950,7 @@ class Executor:
                 not answered.is_ok()
                 and _finish_word(last_choice) in {"length", "max_tokens"}
                 and not last_message.get("tool_calls")
-                and answered.hint not in {"interrupted", "provider"}
+                and answered.hint == "output_limit"
             ):
                 partial = strip_reasoning(last_message.get("content") or "").strip()
                 if partial and not contains_tool_markup(partial):
