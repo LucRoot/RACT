@@ -18,8 +18,13 @@ from ract.workspace_path import WorkspacePathRefused
 class FakeDiffApplier:
     """DiffApplier that always reports a failure."""
 
-    def __init__(self, message: str = "hunk failed") -> None:
+    def __init__(self, message: str = "hunk failed", root: Path | None = None) -> None:
         self.message = message
+        self.root = root
+
+    def hunk_targets(self, _diff_text: str):
+        # The file the diff would change: the project's foo.py.
+        return [(self.root or Path(".")) / "foo.py"]
 
     def apply_diff(self, _diff_text: str):
         from ract.diff_applier import DiffApplyResult
@@ -1050,7 +1055,7 @@ def test_executor_surfaces_diff_apply_failure(tmp_path):
     adapter = FakeAdapter("mock", response_content=diff, finish_reason="stop")
     router = FakeRouter(adapter)
     executor = Executor(
-        router, project_dir=tmp_path, diff_applier=FakeDiffApplier("bad hunk")
+        router, project_dir=tmp_path, diff_applier=FakeDiffApplier("bad hunk", tmp_path)
     )
     plan = _make_plan(
         [Step(action="update foo", provider_hint="mock", expected_artifact="foo.py")]
