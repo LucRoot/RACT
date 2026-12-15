@@ -840,6 +840,7 @@ def run_turn(
     runs: list[Any] = []
     seen: list[int] = []
     failed: list[Any] = []
+    cut_failed = False
     not_run_reason = ""
     answer: str | None = None
     claim_checks: list[Any] = []
@@ -914,6 +915,16 @@ def run_turn(
             for kind, result in kinds
             if result.runner != "fake" and not result.passed
         ]
+        cut = _cut_answer_steps(value.step_results)
+        if cut and not failed:
+            # An answer cut at the provider's output limit is not a finished
+            # turn: the same "Not done" verdict and failed outcome (exit 1)
+            # as a failed run; the partial answer was already shown.
+            cut_failed = True
+            verdict = (
+                f"Not done: {n} step{'s' if n != 1 else ''} ran; "
+                "the model hit its output limit; this reply is cut off."
+            )
         if failed:
             kind, first = failed[0]
             more = f" and {len(failed) - 1} more" if len(failed) > 1 else ""
@@ -957,7 +968,7 @@ def run_turn(
         if not item.backed:
             stream.emit("claim.unverified", item.to_event(), turn=turn)
     finished(
-        "failed" if failed else "done",
+        "failed" if failed or cut_failed else "done",
         verdict,
         unsigned,
         list(dict.fromkeys(c.claim for c in claim_checks if not c.backed)),
@@ -967,7 +978,23 @@ def run_turn(
         seen=seen,
         claim_checks=claim_checks,
     )
-    return 1 if failed else 0
+    return 1 if failed or cut_failed else 0
+
+
+def _cut_answer_steps(step_results: Any) -> list[Any]:
+    """The answer steps whose reply stopped at the provider's output limit."""
+    from ract.executor.steps import _finish_word  # noqa: PLC0415 -- heavy import
+
+    cut = []
+    for item in step_results:
+        step = item.step
+        raw = item.raw_response
+        if step.expected_artifact or step.tool_call is not None:
+            continue
+        choice = (raw.get("choices") or [{}])[0] if isinstance(raw, dict) else {}
+        if _finish_word(choice) in {"length", "max_tokens"}:
+            cut.append(item)
+    return cut
 
 
 def _answer_text(value: Any) -> str:
