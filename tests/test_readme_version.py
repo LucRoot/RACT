@@ -23,6 +23,24 @@ def test_readme_mentions_current_version():
     )
 
 
+def test_the_release_name_in_version_is_in_the_readme_what_is_section():
+    """VERSION reads ``RACT v<number> - <name>``; the README names that release."""
+    import re
+
+    root = Path(__file__).parent.parent
+    first = (root / "VERSION").read_text(encoding="utf-8").splitlines()[0]
+    match = re.fullmatch(r"RACT v(\S+) - (.+)", first.strip())
+    assert match, f"VERSION line is not 'RACT v<number> - <name>': {first!r}"
+    number, name = match.groups()
+    assert number == __version__
+    readme = (root / "README.md").read_text(encoding="utf-8")
+    heading = f"## What {number} is"
+    assert heading in readme, f"README.md has no section {heading!r}"
+    section = readme.split(heading, 1)[1].split("\n## ", 1)[0]
+    flat = " ".join(section.split())
+    assert name in flat, f"README.md section {heading!r} does not name {name!r}"
+
+
 def test_readme_verb_index_includes_core_verbs():
     """The CLI verb index must include the core verbs shipped in v0.2.0."""
     readme = Path(__file__).parent.parent / "README.md"

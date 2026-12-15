@@ -5991,9 +5991,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help=(
             "With --resume: allow a version, provider or model change. A run that "
-            "started on another minor or major version of RACT, or with another "
-            "provider or model, is otherwise refused and nothing runs; the change is "
-            "shown, and the checkpoint records what the run resumed on."
+            "started on another minor or major version of RACT is otherwise refused "
+            "and nothing runs. A run that started with another provider or model "
+            "otherwise asks you to confirm in a terminal, and is refused where no "
+            "terminal can answer; the change is shown, and the checkpoint records "
+            "what the run resumed on."
         ),
     )
     parser.add_argument(

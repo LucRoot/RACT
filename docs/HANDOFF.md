@@ -64,9 +64,9 @@ Two event streams exist and are kept separate: the session stream (`docs/EVENTS_
 - **Tier 3 is off by default** and is never loosened by a code change.
 - **Defects in the published v0.5.2 that the current line fixes**: a repository's hooks, MCP servers and provider commands ran with no prompt; the API key could be sent to any host the repository named; a plan step that read a file could overwrite it with the model's reply; four code paths (rollback, consolidate apply, consolidate rollback, session import) wrote files from paths named inside repository-supplied data. Each fix has regression tests that failed before it.
 
-## 6. State of v0.6
+## 6. State of v0.7
 
-The shell (session events, renderer, interrupts, headless mode, `/cost`, `/undo`, first-run setup, the turn summary, ask mode, repository trust, the egress ledger) is built and walked through against a scripted model. Plan approval (ADR-0049 D12) and the read-only tool slice (`read_file`, `list_dir`, `glob`, `grep` and the loop an answer step uses) are built; the slice still needs its Linux run of the path and link cases. What is not built: the tool layer beyond that slice, native tool calling per provider, command execution, git tools, signing in the CLI, the role loader, Linux and macOS evidence, and any run against a real model. Release readiness is tracked in the coordination folder as a scorecard; v0.6.0 is not release-ready, and `VERSION` stays at the last published number until the owner says otherwise.
+v0.6.0 is published. This tree is v0.7.0, the Evidence and Replay release: `VERSION`, `pyproject.toml` and `src/ract/__init__.py` all say 0.7.0. What the release builds, what is declared but not enforced, its known limits and what is not in it are in `docs/release/RELEASE_NOTES_0.7.0.md`. The owner tags, pushes and publishes; nothing in the tree does it on its own.
 
 ## 7. Working as a team
 

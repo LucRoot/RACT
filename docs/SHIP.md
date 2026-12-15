@@ -9,9 +9,10 @@ No step of a run, a ship or a session publishes, pushes, tags, deploys or
 merges on its own. Any command a run runs that does is tier 3, off by default,
 and runs only under a rule the owner signed that names it. A push is asked
 every time, and through the git push tool it also needs a signed approval for
-that push. `ract release create` and the owner's release script
-(`scripts/github_release.py`) refuse unless a person is at a terminal; the
-script's `--dry-run` runs nothing and needs none. Programs RACT starts on the
+that push. `ract release create` and the owner's release scripts
+(`scripts/github_release.py` and the older `scripts/release_060.py`) refuse
+unless a person is at a terminal; each script's `--dry-run` publishes nothing
+and needs none. Programs RACT starts on the
 owner's say, such as the hooks, MCP servers and ship gates of a repository the
 owner trusted, the checks of a `--loop` run, and any program a signed rule
 names, are the repository's or the owner's own code: they run with the owner's

@@ -63,9 +63,12 @@ ract release create \
 
 `ract release create` publishes a release on GitHub when you run
 it: it sends the notes and any `--asset` files to GitHub, and
-GitHub makes the tag if it does not exist. It refuses unless a
-person is at a terminal. Nothing in RACT runs it on its own, and a
-run's command matcher refuses it. The approval check below is
+GitHub makes the tag if it does not exist. That tag is a
+lightweight tag made by the GitHub API, not an annotated tag. It
+sits on the checked commit when the approval check below is on,
+and on the default branch's tip when it is off. The command
+refuses unless a person is at a terminal. Nothing in RACT runs it on its
+own, and a run's command matcher refuses it. The approval check below is
 opt-in.
 
 `scripts/github_release.py` is the owner's own script. It refuses

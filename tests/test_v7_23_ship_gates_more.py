@@ -10,7 +10,9 @@ pattern id; the value itself is never printed anywhere.
 
 from __future__ import annotations
 
+import ast
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -434,6 +436,135 @@ def test_no_ship_session_or_run_code_builds_a_publishing_argv() -> None:
     for path in paths:
         hits = _publishing_shapes(path.read_text(encoding="utf-8"))
         assert not hits, f"{path}: {hits}"
+
+
+_ALLOWED_PUBLISHERS = {"tools/git_tools.py", "github_release.py"}
+_CALLS_THAT_RUN_A_SHELL = {
+    "system",
+    "popen",
+    "run",
+    "call",
+    "check_call",
+    "check_output",
+    "Popen",
+    "create_subprocess_exec",
+    "create_subprocess_shell",
+    "execv",
+    "execvp",
+    "spawnv",
+}
+_RELEASE_API_TEXT = ("/releases", "uploads.github.com", "api.github.com")
+_TEXT_SHELL_LINE = re.compile(
+    r"(os\.system|os\.popen|subprocess\.|Popen|create_subprocess)"
+    r".*(\bpush\b|\btag\b|\bmerge\b|\bgh\b.*\brelease\b)"
+)
+
+
+def _string_words(node: ast.AST) -> list[str]:
+    """Every string constant under *node*, f-string pieces included."""
+    return [
+        n.value
+        for n in ast.walk(node)
+        if isinstance(n, ast.Constant) and isinstance(n.value, str)
+    ]
+
+
+def _publishing_in_module(source: str) -> list[tuple[int, str]]:
+    """Every publish the module's code makes or builds (not prose, not names)."""
+    shell = re.compile(_PUBLISH_SHELL)
+    tree = ast.parse(source)
+    found: list[tuple[int, str]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.List, ast.Tuple)):
+            words = [
+                e.value
+                for e in node.elts
+                if isinstance(e, ast.Constant) and isinstance(e.value, str)
+            ]
+            # The subcommand is the word after git, or comes after git options;
+            # a keyword list that merely holds "git" and "tag" is not an argv.
+            second = words[1:2]
+            if (
+                words[:1] == ["git"]
+                and _GIT_PUBLISH_SUBS & set(words[1:])
+                and (second[0].startswith("-") or second[0] in _GIT_PUBLISH_SUBS)
+            ):
+                found.append((node.lineno, f"git argv {words}"))
+            if isinstance(node, ast.List) and words[:2] == ["gh", "release"]:
+                found.append((node.lineno, f"gh argv {words}"))
+        elif isinstance(node, ast.Call):
+            name = getattr(node.func, "id", getattr(node.func, "attr", ""))
+            consts = [
+                a.value
+                for a in node.args
+                if isinstance(a, ast.Constant) and isinstance(a.value, str)
+            ]
+            if "git" in name.lower() and _GIT_PUBLISH_SUBS & set(consts):
+                found.append((node.lineno, f"{name}({consts})"))
+            if name in _CALLS_THAT_RUN_A_SHELL:
+                for text in _string_words(node):
+                    if shell.search(text):
+                        found.append((node.lineno, f"{name}({text[:40]!r})"))
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            if any(word in node.value for word in _RELEASE_API_TEXT):
+                if "http" in node.value or node.value.startswith("/"):
+                    found.append((node.lineno, f"release api {node.value[:40]!r}"))
+    for n, line in enumerate(source.splitlines(), start=1):
+        if _TEXT_SHELL_LINE.search(line):
+            found.append((n, f"shell line {line.strip()[:40]!r}"))
+    return found
+
+
+def _publishers_outside_the_allowlist(src: Path) -> dict[str, list[tuple[int, str]]]:
+    """Every module of *src* but the two allowed that publishes or builds one."""
+    out: dict[str, list[tuple[int, str]]] = {}
+    for path in sorted(src.rglob("*.py")):
+        rel = path.relative_to(src).as_posix()
+        if rel in _ALLOWED_PUBLISHERS:
+            continue
+        hits = _publishing_in_module(path.read_text(encoding="utf-8"))
+        if hits:
+            out[rel] = hits
+    return out
+
+
+def test_only_the_git_push_tool_and_the_release_client_publish_in_all_of_src() -> None:
+    """Allowlist over every module: none but the two builds or calls a publish."""
+    src = Path(__file__).resolve().parents[1] / "src" / "ract"
+    assert len(list(src.rglob("*.py"))) >= 200
+    assert (src / "tools" / "git_tools.py").is_file()
+    assert (src / "github_release.py").is_file()
+    assert _publishers_outside_the_allowlist(src) == {}
+
+
+@pytest.mark.parametrize(
+    "line",
+    (
+        "subprocess.run(['git', 'push'])",
+        "subprocess.run(['git', 'tag', 'v9'])",
+        "subprocess.run(['git', 'merge', 'x'])",
+        "os.system('git push origin main')",
+        "subprocess.run('gh release create v9', shell=True)",
+        "post('https://api.github.com/repos/o/r/releases')",
+    ),
+)
+def test_the_allowlist_scan_fails_on_a_publish_appended_to_a_module(
+    tmp_path: Path, line: str
+) -> None:
+    """Test of the test: a copy of src/ract with one publish added is caught."""
+    import shutil
+
+    real = Path(__file__).resolve().parents[1] / "src" / "ract"
+    copy = tmp_path / "ract"
+    shutil.copytree(real, copy, ignore=shutil.ignore_patterns("__pycache__"))
+    assert _publishers_outside_the_allowlist(copy) == {}
+    target = copy / "tools" / "read.py"
+    target.write_text(
+        target.read_text(encoding="utf-8") + f"\nimport subprocess, os\n{line}\n",
+        encoding="utf-8",
+    )
+    found = _publishers_outside_the_allowlist(copy)
+    assert list(found) == ["tools/read.py"], found
 
 
 def test_a_signed_rule_for_git_push_still_asks_and_the_release_verbs_refuse(

@@ -105,14 +105,29 @@ No step of a run, a ship or a session publishes, pushes, tags, deploys or
 merges on its own. Any command a run runs that does is tier 3, off by default,
 and runs only under a rule the owner signed that names it. A push is asked
 every time, and through the git push tool it also needs a signed approval for
-that push. `ract release create` and the owner's release script
-(`scripts/github_release.py`) refuse unless a person is at a terminal;
-`ract release create` does so before it reads a token or makes a call, and the
-script's `--dry-run` runs nothing and needs none. Programs RACT starts on the
-owner's say, such as the hooks, MCP servers and ship gates of a repository the
-owner trusted, the checks of a `--loop` run, and any program a signed rule
-names, are the repository's or the owner's own code: they run with the owner's
-rights, and RACT does not check what they do.
+that push. `ract release create` and the owner's release scripts
+(`scripts/github_release.py` and the older `scripts/release_060.py`) refuse
+unless a person is at a terminal; `ract release create` does so before it
+reads a token or makes a call, and each script's `--dry-run` publishes nothing
+and needs none. Programs RACT starts on the owner's say, such as the hooks, MCP
+servers and ship gates of a repository the owner trusted, the checks of a
+`--loop` run, and any program a signed rule names, are the repository's or the
+owner's own code: they run with the owner's rights, and RACT does not check
+what they do.
+
+## Known departures from the design
+
+- Three environment variables can widen a control, where the design says a
+  security variable may only tighten one: `RACT_EMBED_ONLINE=1` allows an
+  embedding model download, `RACT_KEY_HOSTS` names more hosts an environment
+  key may reach, and `RACT_PRESET_BASE_URL` replaces a preset's address in what
+  setup writes. The test for the rule is a recorded, expected failure,
+  `test_a_security_variable_cannot_relax_a_control` in
+  `tests/test_v7_0g_security_class.py`. `RACT_NO_NETWORK` and
+  `RACT_FAKE_RUNNER` only tighten.
+- A trace can be up to 64 MiB, and a trace of very short lines can take 25 to
+  113 seconds to load at that size. The loader has a size cap and a line cap,
+  and no time limit, so a hostile trace can hold a reader that long.
 
 ## Refuse-list (default manifest instantiation)
 
@@ -494,7 +509,10 @@ manifest still cannot lift its own ban. See ADR-0048 D1 to D3.
     `--accept-unverified`, `--accept-version-change`, `--accept-edits`,
     `--allow-network`, `--allow-debt`, `--allow-load-bearing`,
     `--allow-novelty-overrun`, `--force`, `--no-anonymize`, `--lock`,
-    `--rotate`, `--guided`), however the command is started. The rule is
+    `--rotate`, `--guided`, `--prune-step-branches`, `--drop`, `--apply`,
+    `--answers`, `--add-provider`, `--reconfigure`, `--init-provider`,
+    `--output`, `--out`, `--otel`, `--output-dir`, `--backup-dir`,
+    `--catalog`, `--rollback`), however the command is started. The rule is
     structural: when any word names `ract` (quotes, case, folder, suffix
     such as `.exe` or `.whl`, and a version or extras taken off; `ract.cli`
     and `ract.__main__` count; a URL, path, archive or `git+` spec ending in

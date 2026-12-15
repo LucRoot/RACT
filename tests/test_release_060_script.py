@@ -27,6 +27,86 @@ sys.modules.setdefault("release_060", release_060)
 assert _spec.loader is not None
 _spec.loader.exec_module(release_060)
 
+
+@pytest.fixture(autouse=True)
+def _a_person_is_at_the_terminal(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Unless a test says otherwise, the terminal test passes (a person is there)."""
+    if "nobody_at_the_terminal" in request.node.name:
+        return
+    monkeypatch.delenv("RACT_RUN_ID", raising=False)
+    monkeypatch.setattr("ract.terminal_gate.stream_is_console", lambda _s: True)
+    monkeypatch.setattr("ract.turn_context.has_reporter", lambda: False)
+
+
+def _typed(monkeypatch: pytest.MonkeyPatch, text: str) -> None:
+    """A terminal on which a person types *text*."""
+    import io
+
+    class Terminal(io.StringIO):
+        def isatty(self) -> bool:
+            return True
+
+    monkeypatch.setattr(sys, "stdin", Terminal(text))
+
+
+def _nothing_may_run(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    calls: list[list[str]] = []
+
+    def boom(*args, **_k):
+        calls.append(list(args))
+        raise AssertionError("the script started a process")
+
+    monkeypatch.setattr(release_060.subprocess, "run", boom)
+    monkeypatch.setattr(release_060.subprocess, "Popen", boom)
+    return calls
+
+
+def test_nobody_at_the_terminal_run_marker_refuses_before_any_work(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    calls = _nothing_may_run(monkeypatch)
+    monkeypatch.setenv("RACT_RUN_ID", "RUN-COMMAND")
+    monkeypatch.setattr("ract.terminal_gate.stream_is_console", lambda _s: True)
+    assert release_060.main(_argv(tmp_path)) == 2
+    assert "needs a person at a terminal" in capsys.readouterr().err
+    assert calls == []
+
+
+def test_nobody_at_the_terminal_no_console_refuses_before_any_work(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    calls = _nothing_may_run(monkeypatch)
+    monkeypatch.delenv("RACT_RUN_ID", raising=False)
+    monkeypatch.setattr("ract.terminal_gate.stream_is_console", lambda _s: False)
+    assert release_060.main(_argv(tmp_path)) == 2
+    assert "needs a person at a terminal" in capsys.readouterr().err
+    assert calls == []
+
+
+def test_a_person_at_the_terminal_gets_past_the_gate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class PastTheGate(Exception):
+        pass
+
+    def stop(*_a, **_k):
+        raise PastTheGate
+
+    monkeypatch.setattr(release_060, "preflight", stop)
+    with pytest.raises(PastTheGate):
+        release_060.main(_argv(tmp_path))
+
+
+def test_nobody_at_the_terminal_does_not_stop_a_dry_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("ract.terminal_gate.stream_is_console", lambda _s: False)
+    monkeypatch.setattr(release_060.subprocess, "run", _fake_runner())
+    assert release_060.main(_argv(tmp_path, "--dry-run")) == 0
+
+
 STEP_IDS = [
     "A1",
     "A2",
@@ -118,7 +198,6 @@ def _confirm(
     *,
     typed: str | None = "yes",
     interactive: bool = True,
-    understand: set[str] | None = None,
 ) -> tuple[bool, str]:
     printed: list[str] = []
     calls: list[str] = []
@@ -140,7 +219,6 @@ def _confirm(
             "python": "Y",
         },
         variant="b1",
-        understand=understand or set(),
         interactive=interactive,
         input_fn=input_fn,
         out=printed.append,
@@ -177,14 +255,16 @@ def test_gate_non_tty_never_calls_input() -> None:
     assert not ok
 
 
-def test_gate_i_understand_names_the_step_and_still_prints_the_ask() -> None:
-    ok, text = _confirm("C2", typed=None, interactive=False, understand={"C2"})
-    assert ok
-    assert "git -C L push --force origin main" in text
-    assert "--i-understand" in text
-    # Naming a different step does not unlock this one.
-    ok, _ = _confirm("C2", typed=None, interactive=False, understand={"C3"})
-    assert not ok
+def test_no_flag_takes_the_place_of_a_person(
+    tmp_path: Path, capsys: pytest.CaptureFixture
+) -> None:
+    assert "i-understand" not in (_ROOT / "scripts" / "release_060.py").read_text(
+        encoding="utf-8"
+    )
+    with pytest.raises(SystemExit) as exc:
+        release_060.main(_argv(tmp_path, "--i-understand", "C2"))
+    assert exc.value.code == 2
+    assert "unrecognized arguments" in capsys.readouterr().err
 
 
 # ---------------------------------------------------------------------------
@@ -360,8 +440,8 @@ def test_full_run_stops_at_the_first_ungated_push(
     """Non-TTY run with only C2 unlocked runs C2's push and stops at C3."""
     calls: list[list[str]] = []
     monkeypatch.setattr(release_060.subprocess, "run", _fake_runner(calls=calls))
-    monkeypatch.setattr(release_060.sys.stdin, "isatty", lambda: False)
-    rc = release_060.main(_argv(tmp_path, "--i-understand", "C2"))
+    _typed(monkeypatch, "yes\nno\n")
+    rc = release_060.main(_argv(tmp_path))
     assert rc != 0
     pushes = [c for c in calls if c[:2] == ["bash", "-c"] and "push" in c[2]]
     assert [c[2] for c in pushes] == [
@@ -371,19 +451,13 @@ def test_full_run_stops_at_the_first_ungated_push(
     assert "C3" in out
 
 
-def test_full_run_with_every_leave_step_named_completes(
+def test_full_run_with_a_yes_at_every_leave_step_completes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     calls: list[list[str]] = []
     monkeypatch.setattr(release_060.subprocess, "run", _fake_runner(calls=calls))
-    monkeypatch.setattr(release_060.sys.stdin, "isatty", lambda: False)
-    rc = release_060.main(
-        _argv(
-            tmp_path,
-            "--i-understand",
-            "C2,C3,C4",
-        )
-    )
+    _typed(monkeypatch, "yes\n" * 10)
+    rc = release_060.main(_argv(tmp_path))
     assert rc == 0
     pushes = [c for c in calls if c[:2] == ["bash", "-c"] and "push" in c[2]]
     assert [c[2] for c in pushes] == [

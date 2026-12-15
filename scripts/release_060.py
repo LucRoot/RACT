@@ -15,11 +15,15 @@ steps, and then:
 - before each step that leaves the machine (the pushes C2, C3, C4) prints
   the exact command, its target and the undo from RELEASE_COMMANDS.md, and
   waits for the literal word ``yes`` typed on a TTY; anything else stops the
-  release. Without a TTY the step is refused unless ``--i-understand NAMES``
-  it, and even then the full ask is printed first. The gate never answers
-  itself;
+  release. Without a TTY the step is refused; no flag takes the place of a
+  person. The gate never answers itself;
+- unless it is a ``--dry-run``, it first meets the same terminal test as
+  ``ract release create`` and ``scripts/github_release.py`` (a person at a
+  terminal, and no ``RACT_RUN_ID`` in the environment) and refuses with exit
+  code 2 before any git, test or network work;
 - ``--dry-run`` prints the whole ordered plan with the leave-machine flags
-  and the pre-flight results, and runs nothing.
+  and the pre-flight results; its checks only read (git status, the closed
+  terms test) and nothing leaves the machine.
 
 The paths RELEASE_COMMANDS.md names (the repository folder and its
 ``_backup_r001.git``/``_release`` siblings, the repair kit, the patch
@@ -36,8 +40,7 @@ computer only; it leaves the machine through the gated push of step C4.
 Usage::
 
     python scripts/release_060.py --repo R --backup B --release L \
-        --kit K --patches P --variant b1 [--python Y] [--dry-run] \
-        [--i-understand C2] [--i-understand C3,C4]
+        --kit K --patches P --variant b1 [--python Y] [--dry-run]
 
 Exit code 0 when the plan completed, 1 when a check failed, 2 when a gate
 refused or argparse rejected the arguments.
@@ -560,7 +563,6 @@ def confirm_step(
     *,
     params: dict[str, str],
     variant: str,
-    understand: set[str],
     interactive: bool,
     input_fn=input,
     out=print,
@@ -568,25 +570,15 @@ def confirm_step(
     """The typed-yes gate for a machine-leaving step.
 
     Prints the exact command(s), their target and the undo, then requires
-    the literal word ``yes`` on a TTY. Without a TTY the step is refused
-    unless ``--i-understand`` names this step's id; even then the full ask
-    is printed and the flag is recorded. Never answers itself.
+    the literal word ``yes`` on a TTY. Without a TTY the step is refused;
+    no flag takes the place of a person. Never answers itself.
     """
     commands = _render(step, params, variant)
     undo = [u.format(**params) for u in _undo_for(step, variant)]
     for line in _gate_text(step, commands, undo, params):
         out(line)
     if not interactive:
-        if step.id in understand:
-            out(
-                f"no TTY: proceeding only because --i-understand named "
-                f"{step.id}; the typed yes above was not given."
-            )
-            return True
-        out(
-            f"refusing step {step.id}: not a TTY, so there is no one to "
-            f"type yes, and --i-understand does not name {step.id}."
-        )
+        out(f"refusing step {step.id}: not a TTY, so there is no one to type yes.")
         return False
     typed = input_fn(
         f"Type yes to run step {step.id} (leaves the machine); "
@@ -745,7 +737,6 @@ def run_plan(
     params: dict[str, str],
     *,
     variant: str,
-    understand: set[str],
     interactive: bool,
     out=print,
     input_fn=input,
@@ -758,7 +749,6 @@ def run_plan(
             step,
             params=params,
             variant=variant,
-            understand=understand,
             interactive=interactive,
             input_fn=input_fn,
             out=out,
@@ -810,6 +800,30 @@ def run_plan(
     return 0
 
 
+def _refuse_without_person() -> int | None:
+    """None when a person is at a terminal; else the plain refusal and exit code 2.
+
+    The same test ``ract release create`` and ``scripts/github_release.py``
+    use (``ract.terminal_gate``). When it cannot be run the script refuses:
+    it never pushes on a test it could not run.
+    """
+    try:
+        from ract.terminal_gate import refuse_without_terminal
+    except ImportError:
+        src = Path(__file__).resolve().parent.parent / "src"
+        sys.path.insert(0, str(src))
+        try:
+            from ract.terminal_gate import refuse_without_terminal
+        except ImportError as exc:
+            print(
+                "[release-060] cannot check for a person at a terminal "
+                f"({exc}); nothing was changed.",
+                file=sys.stderr,
+            )
+            return 2
+    return refuse_without_terminal("cutting a release with this script")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="The 0.6.0 release script: typed yes before every "
@@ -846,14 +860,14 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="print the plan and the pre-flight results, run nothing",
     )
-    parser.add_argument(
-        "--i-understand",
-        action="append",
-        default=[],
-        metavar="STEP",
-        help="without a TTY, the only way a machine-leaving step may run: name it (repeatable, comma-separated). The full ask is still printed.",
-    )
     args = parser.parse_args(argv)
+
+    # A dry run reads and runs nothing that leaves the machine. Anything else
+    # runs git and pushes, so a person must be at a terminal before any of it.
+    if not args.dry_run:
+        refused = _refuse_without_person()
+        if refused is not None:
+            return refused
 
     params = {
         "repo": str(Path(args.repo)),
@@ -865,12 +879,6 @@ def main(argv: list[str] | None = None) -> int:
         "variant": args.variant,
     }
     steps = parse_steps()
-    understand = {
-        name.strip()
-        for group in args.i_understand
-        for name in group.split(",")
-        if name.strip()
-    }
 
     if args.dry_run:
         print_plan(steps, params, args.variant)
@@ -895,7 +903,6 @@ def main(argv: list[str] | None = None) -> int:
         steps,
         params,
         variant=args.variant,
-        understand=understand,
         interactive=sys.stdin.isatty(),
     )
 

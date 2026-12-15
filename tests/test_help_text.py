@@ -76,3 +76,13 @@ def test_each_example_names_a_verb_and_flags_the_parser_accepts():
         accepted = {flag for flag, _ in flags_table._options(scope_text)}
         flags = {word for word in words if word.startswith("--")}
         assert flags <= accepted, (verb, sorted(flags - accepted))
+
+
+def test_accept_version_change_help_says_a_provider_change_asks_a_question():
+    import re
+
+    from docs import flags_table
+
+    text = re.sub(r"\s+", " ", flags_table._help_text(["run"]))
+    assert "a terminal" in text and "asks you to confirm" in text
+    assert "or with another provider or model, is otherwise refused" not in text
