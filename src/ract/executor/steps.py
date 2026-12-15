@@ -16,7 +16,7 @@ import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, cast
 
 from ract.core.module_identity import _module_knot, register_module_knot
@@ -235,6 +235,18 @@ _QUEUED = object()
 # V7-X1d: the words a step carries when the hard stop (a second Ctrl-C, or the
 # cancel set while a request was in flight mid-step) cut its model reply. The
 # step's outcome reads ``interrupted`` from these words, never done.
+# Finish reasons that mean the reply ended by itself. Any other word, or none,
+# leaves a file reply unverified (see ``Executor._cut_off``).
+_COMPLETE_FINISH = frozenset({"stop", "end_turn"})
+
+
+def _finish_given(reason: str) -> str:
+    """The provider's finish reason in a plain phrase for a notice."""
+    if reason in {"", "unknown"}:
+        return "the provider gave no finish reason"
+    return f"the provider's finish reason was {reason!r}"
+
+
 _REPLY_DISCARDED = (
     "Interrupted mid-reply; the reply in flight was discarded and nothing was written."
 )
@@ -1471,6 +1483,7 @@ class Executor:
                 )
                 metrics = self._extract_step_metrics(adapter, raw)
                 self._note_cut_answer(raw, step, index)
+                self._note_unverified_file(raw, step, index)
                 return Rooted(
                     value=(raw, content, metrics),
                     assumption=f"Provider '{adapter.name}' executed step {index}.",
@@ -1819,6 +1832,41 @@ class Executor:
             )
         return content
 
+    def _note_unverified_file(self, raw: Any, step: Step, index: int) -> None:
+        """Mark a file reply that is not known to be complete and cannot be parsed.
+
+        LR:: A provider that gives no finish reason (or a word that does not
+        mean "complete") leaves a cut file looking whole. A type with a parser
+        is checked in ``_cut_off``; for markdown, text and the like the file is
+        written, and this notice says it is unverified. The notice is the
+        existing ``notice`` event; the finish reason is in the trace with the
+        reply.
+        """
+        if not step.expected_artifact or step.tool_call is not None:
+            return
+        choice = (raw.get("choices") or [{}])[0] if isinstance(raw, dict) else {}
+        reason = str(choice.get("finish_reason") or "")
+        if reason in _COMPLETE_FINISH or reason in {"length", "max_tokens"}:
+            return
+        text = strip_reasoning((choice.get("message") or {}).get("content") or "")
+        if not text.strip():
+            return
+        text = self._normalize_model_output(text, step.expected_artifact)
+        if self._looks_like_diff(text):
+            return
+        if write_gate.parses_as_its_type(step.expected_artifact, text) is not None:
+            return
+        if turn_context.has_reporter():
+            turn_context.report(
+                "notice",
+                {
+                    "level": "warning",
+                    "text": f"step {self._shown(index)}: {step.expected_artifact} "
+                    f"is unverified: {_finish_given(reason)}, so RACT cannot "
+                    "tell whether the file is complete",
+                },
+            )
+
     def _note_cut_answer(self, raw: Any, step: Step, index: int) -> None:
         """Say so when a plain answer was cut off at the provider's output limit.
 
@@ -1865,9 +1913,26 @@ class Executor:
         reason = str(choice.get("finish_reason") or "")
         if reason in {"length", "max_tokens"}:
             return f"finish reason {reason}"
+        text = self._normalize_model_output(text, step.expected_artifact)
+        if reason not in _COMPLETE_FINISH and not self._looks_like_diff(text):
+            # No finish reason, or a word that does not say "complete": the
+            # reply is not known to be whole, so it must at least parse as
+            # its type (a diff is applied hunk by hunk, not parsed as the
+            # file). A type with no parser is written and marked unverified
+            # (``_note_unverified_file``).
+            if (
+                write_gate.parses_as_its_type(step.expected_artifact, text)
+                is False
+            ):
+                suffix = PurePosixPath(
+                    step.expected_artifact.replace("\\", "/")
+                ).suffix.lstrip(".")
+                return (
+                    f"{_finish_given(reason)} and the text does not parse as "
+                    f"{suffix}"
+                )
         if not step.expected_artifact.lower().endswith(".py"):
             return ""
-        text = self._normalize_model_output(text, step.expected_artifact)
         error = write_gate.python_error(text)
         if error is None:
             return ""

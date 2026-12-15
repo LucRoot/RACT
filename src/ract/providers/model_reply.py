@@ -23,7 +23,7 @@ FINISH_REASONS: tuple[str, ...] = (
     "unknown",
 )
 MAX_BODY_BYTES = 1024 * 1024
-_FINISH_ALIASES = {"function_call": "tool_calls"}
+_FINISH_ALIASES = {"function_call": "tool_calls", "max_tokens": "length"}
 
 
 class ModelReplyError(ValueError):

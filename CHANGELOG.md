@@ -1211,6 +1211,13 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   its context size, so the advice holds when RACT sends no cap.
 - `ract eval replay` of a recording whose request had no output cap
   sends no cap, where a hosted adapter added its own default cap.
+- A file reply from a provider that gives no finish reason (or a
+  word other than stop) is no longer written as complete. A `.py`,
+  `.json`, `.yaml`, `.toml` or `.ini` reply that does not parse is
+  treated as cut off: nothing is written and the notice names the
+  cause. A type with no parser, such as markdown, is written with a
+  notice that it is unverified. A finish reason `max_tokens` is
+  recorded as `length`.
 - `ract run --mode git` (and a session's `/set task git`)
   is refused before the run starts, with exit 2 and
   nothing written or sent to the model, when ract.yaml

@@ -171,6 +171,21 @@ _KINDS = {
 }
 
 
+def parses_as_its_type(path: str, text: str) -> bool | None:
+    """Whether *text* parses as the type of file *path* names, or None.
+
+    None means RACT has no parser for the type (markdown, text, html), so the
+    text cannot be checked. Used to judge a file reply whose provider gave no
+    finish reason: such a reply is never known to be complete.
+    """
+    kind = _KINDS.get(PurePosixPath(path.replace("\\", "/")).suffix.lower())
+    if kind is None:
+        return None
+    if kind == "python":
+        return python_error(text) is None
+    return _parses(kind, text)
+
+
 BOM = "\ufeff"
 
 
