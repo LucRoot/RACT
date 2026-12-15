@@ -629,6 +629,12 @@ class Executor:
         """
         if self.project_dir is None or not self._looks_like_diff(content):
             return False, content, ""
+        if PurePosixPath(expected_artifact.replace("\\", "/")).suffix.lower() in {
+            ".patch",
+            ".diff",
+        }:
+            # The step's file is itself a patch: its text is the file, not a change.
+            return False, content, ""
         if self.diff_applier is None:
             return True, content, "Diff detected but no DiffApplier configured."
         resolved = resolve_workspace_path(

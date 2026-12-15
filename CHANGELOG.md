@@ -17,7 +17,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   is applied. The files are read with the diff applier's own parser, so what
   is checked and what is written cannot disagree (a look-alike `diff --git-x`
   line or a `+++ a/...` header cannot retarget a hunk). A diff that would change
-  no file is refused too. Tests: `tests/test_stream_cut_sticky_and_diff_target.py`.
+  no file is refused too. A step whose own file is a `.patch` or `.diff` file
+  writes the diff text as that file and is not treated as a change. Tests: `tests/test_stream_cut_sticky_and_diff_target.py`.
 - A streamed reply that reports a cut-off finish reason (`length`,
   `max_tokens`, `max_output_tokens`) and then a later chunk with `stop` stays
   cut, on the live stream path as well as in the helper that assembles a

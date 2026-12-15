@@ -286,3 +286,13 @@ def test_hunk_targets_lists_what_apply_diff_would_write(tmp_path: Path) -> None:
     assert applier.hunk_targets("no diff here") == []
     # Listing the targets writes nothing.
     assert _text(tmp_path, "src/a.py") == BODY and _text(tmp_path, "tests/t.py") == BODY
+
+
+@pytest.mark.parametrize("name", ["fix.patch", "notes/change.diff", "FIX.PATCH"])
+def test_a_patch_file_step_writes_the_diff_text_as_the_file(
+    tmp_path: Path, name: str
+) -> None:
+    (tmp_path / "a.py").write_text(OLD, encoding="utf-8", newline="\n")
+    _execute(tmp_path, Reply(PLAIN_OK), name)
+    assert (tmp_path / name).read_text(encoding="utf-8").startswith("--- a/a.py")
+    assert (tmp_path / "a.py").read_text(encoding="utf-8") == OLD
