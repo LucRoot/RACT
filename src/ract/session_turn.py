@@ -176,8 +176,14 @@ _HINTS: tuple[tuple[re.Pattern[str], str], ...] = (
         "block in ract.yaml if the server needs no key",
     ),
     (
-        # B-095 (S2 D1): a file reply cut off at the output limit; it is void
-        # and is not asked for again.
+        # A file reply stopped early by RACT's own limit from the window.
+        re.compile(r"reply for .+ was cut off \(stopped early", re.I),
+        "ask for a smaller change: the reply grew past what the model's "
+        "context window allows",
+    ),
+    (
+        # A file reply cut off at the output limit is void and is not asked
+        # for again.
         re.compile(r"reply for .+ was cut off \(", re.I),
         "ask for a smaller change, or set max_tokens in that provider's block "
         "in ract.yaml (a self-hosted server also has its own limit: "

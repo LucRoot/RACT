@@ -383,7 +383,7 @@ class Executor:
     planned_artifacts: frozenset[str] = frozenset()
     # B-061c: ``review`` from ract.yaml (off, advisory, retry); off reviews nothing.
     review_mode: str = "off"
-    # Retries the current step used (B-061d's review retry).
+    # Retries the current step used (the one retry after a review finding).
     _step_retries: int = 0
 
     def __init__(
@@ -1536,9 +1536,13 @@ class Executor:
                             f"was cut off ({cut}). It is void: nothing was "
                             "written, and RACT did not ask again."
                         )
+                        # A soft stop is RACT's own limit from the context
+                        # window, which max_tokens does not change.
                         advice = (
-                            "ask for a smaller change, or set max_tokens in that "
-                            "provider's block in ract.yaml"
+                            "ask for a smaller change"
+                            if cut.startswith("stopped early")
+                            else "ask for a smaller change, or set max_tokens in "
+                            "that provider's block in ract.yaml"
                         )
                     else:
                         words = (

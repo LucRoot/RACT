@@ -85,7 +85,7 @@ def test_a_cut_tool_call_turn_is_void_and_never_shown_as_an_answer(
     doc = json.loads(result.stdout)
     assert doc["verdict"] == "The turn failed."
     assert "src/ca" not in doc["final_text"]
-    assert doc["final_text"] != "Done."
+    assert doc["final_text"] == ""
 
 
 def test_a_complete_answer_with_read_tools_on_is_still_done(

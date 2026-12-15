@@ -1247,9 +1247,10 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
 - A reply the provider reports as cut at its output limit (finish
   `length` or `max_tokens`, in any case) is never used or applied as
   complete, and RACT does not ask for it again: a tool call in it is
-  not run, a file reply is void and nothing is written, and the error
-  says to ask for a smaller change or set `max_tokens` in that
-  provider's block in ract.yaml.
+  not run, a plan in it is not used even when its JSON closed, a file
+  reply is void and nothing is written, and the error says to ask for
+  a smaller change or set `max_tokens` in that provider's block in
+  ract.yaml.
 - A reply with no finish reason at all, or any word other than stop
   or end_turn, is not known to be complete. An answer is shown as it
   came. A `.py`, `.json`, `.yaml`, `.toml` or `.ini` file reply that

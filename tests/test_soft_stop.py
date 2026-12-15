@@ -385,6 +385,10 @@ def test_a_stopped_file_reply_gives_the_plain_error_and_the_advice(
     assert "was cut off" in result.error and "stopped early" in result.error
     assert "nothing was written" in result.error
     assert "ask for a smaller change" in (result.hint or "")
-    assert "max_tokens in that provider's block in ract.yaml" in (result.hint or "")
+    assert "max_tokens" not in (result.hint or "")
+    from ract.session_turn import hint_for
+
+    assert "max_tokens" not in hint_for(result.error)
+    assert "ask for a smaller change" in hint_for(result.error)
     assert adapter.calls == 1
     assert list((tmp_path / "real").iterdir()) == []
