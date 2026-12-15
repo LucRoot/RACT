@@ -17,9 +17,10 @@ def _payload(provider, requested: int = 1024) -> dict:
     )
 
 
-def test_hosted_provider_uses_the_callers_cap_by_default():
+def test_hosted_provider_sends_no_default_cap_but_keeps_a_bounded_one():
     provider = OpenAICompatibleProvider({"url": "http://x/v1", "api_key": "k"})
-    assert _payload(provider, 1024)["max_tokens"] == 1024
+    assert "max_tokens" not in _payload(provider, 1024)
+    assert _payload(provider, 200)["max_tokens"] == 200
 
 
 def test_local_provider_sends_no_cap_by_default():

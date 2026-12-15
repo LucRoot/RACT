@@ -1195,6 +1195,14 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
 
 ### Changed
 
+- A hosted provider no longer gets an output cap from RACT by
+  default. Before, plan, file, answer, brief and summary calls sent
+  a limit of 1024, 512, 256 or 4096, which a reasoning model could
+  spend on thinking. Now none is sent, as for a self-hosted server.
+  A `max_tokens` you set for a provider in ract.yaml is still sent
+  for every call. The small limits of the advisory reviewer, the
+  capability checks and the setup health check are still sent.
+  The code names no API that needs a cap, so none keeps a default.
 - The message for a reply cut off at the output limit no longer
   promises a retry that RACT does not make: it says RACT stopped
   and to raise or remove `max_tokens` for the provider.

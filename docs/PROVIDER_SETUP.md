@@ -65,9 +65,14 @@ providers:
     timeout: 900       # seconds; local_http defaults to 600
 ```
 
-For `local_http`, RACT sends no output limit unless you set one, so the server's
-own limit (`n-predict`, context size) applies. Hosted `openai` providers keep
-the per-call default unless you set `max_tokens`.
+RACT sends no output limit unless you set one, for `local_http` and for hosted
+`openai` providers alike, so the server's own limit (`n-predict`, context size,
+the provider's maximum) applies. RACT keeps the size of a request down by what
+it puts in, not by a cap on what comes back. Three calls keep a small limit of
+their own: the advisory reviewer, the checks of `ract doctor --check-providers`
+and the setup health check. If you set `max_tokens`, it is sent for every call.
+The code names no API that needs a limit on every request. If your provider
+rejects a request without one, set `max_tokens` for it.
 
 Reasoning models write their thinking first, then the
 answer. If the limit is reached during thinking, the response has no answer and

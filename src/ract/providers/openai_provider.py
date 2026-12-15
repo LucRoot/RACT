@@ -330,6 +330,16 @@ def _open_sockets(client: httpx.Client) -> list[Any]:
     return found
 
 
+# The output sizes the harness passes as defaults (plan, file and answer calls
+# 1024; the fence brief 256; the dialect brief 512; the compaction summary
+# 4096). A reasoning model counts its thinking inside a cap, and some servers
+# cut off and discard or empty the reply, so none of these is sent. A reply
+# that runs too long is stopped by the harness itself (the soft stop in the
+# executor), not by the provider. The small caps of the bounded calls (200,
+# 32 and 8) are not in this set.
+_HARNESS_DEFAULT_CAPS = frozenset({1024, 512, 256, 4096})
+
+
 class OpenAICompatibleProvider(ProviderAdapter):
     """Adapter for OpenAI-compatible HTTP endpoints."""
 
@@ -595,12 +605,23 @@ class OpenAICompatibleProvider(ProviderAdapter):
         """Decide the output cap for one request.
 
         An explicit ``max_tokens`` in the provider config always wins (``none``
-        removes the cap). Otherwise self-hosted adapters send no cap, and
-        hosted adapters use the caller's default.
+        removes the cap). Otherwise self-hosted adapters send no cap, and so
+        do hosted ones for the default sizes the harness passes (see
+        ``_HARNESS_DEFAULT_CAPS``): size is managed on the input side. The
+        small caps of the bounded calls (the advisory reviewer, the capability
+        probes, the setup health check) are still sent.
+
+        No adapter here is left without a cap its API requires: the code
+        names no API that rejects a request without ``max_tokens``, and it
+        does not know any model's largest output value. An adapter for such
+        an API must keep a cap at the model's documented largest output and
+        say so here.
         """
         if self._max_tokens_configured:
             return self._max_tokens_override
         if self._uncapped_by_default:
+            return None
+        if requested in _HARNESS_DEFAULT_CAPS:
             return None
         return requested
 
