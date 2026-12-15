@@ -610,8 +610,12 @@ class Executor:
     @staticmethod
     def _looks_like_diff(content: str) -> bool:
         """Return True if *content* appears to be a unified diff."""
-        return content.startswith("diff --git") or (
-            content.startswith("--- ") and "+++ " in content.splitlines()[:2]
+        if content.startswith("diff --git"):
+            return True
+        head = content.splitlines()[:2]
+        # A plain unified diff opens with a "--- " line and then a "+++ " line.
+        return (
+            len(head) == 2 and head[0].startswith("--- ") and head[1].startswith("+++ ")
         )
 
     def _apply_diff_if_needed(

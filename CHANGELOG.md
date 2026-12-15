@@ -16,6 +16,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   one. `max_output_tokens`, the word the OpenAI Responses API uses, now reads
   as a cut everywhere a cut reply is judged. Tests:
   `tests/test_cut_finish_sticky.py`.
+- A plain unified diff in a model reply (a `---` line then a `+++` line, no
+  `diff --git` line) is now recognised as a diff. The check used a list
+  membership test that never matched a real `+++ b/file` line, so such a diff
+  was treated as file text and the rule that a diff with no complete stop is
+  never applied did not cover it. Tests: `tests/test_plain_diff_detected.py`.
 
 ## [0.7.0] - 2026-12-14
 
