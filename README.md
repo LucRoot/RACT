@@ -15,14 +15,14 @@ can check, replay and compare, and a ship check says what passed, what
 failed and what could not run. Highlights:
 
 - A trace for every run: it holds digests and counts of what the model
-  saw, and the request text only when you ask to keep it. `ract trace
+  saw; the request text is kept beside it only when you ask. `ract trace
   inspect`, `verify`, `replay` and `ract eval compare` work on it.
 - Ship checks and outside verifiers; a gate that could not run is
   never a pass.
 - A governed extension seam: a hook or MCP server declares what it
   needs, and one that declares nothing is not run.
 - A terminal test for the verbs that record consent: without a person
-  at a terminal they print one line and change nothing.
+  at a terminal they change nothing (per-run consent flags still work).
 - An answer cut off at an output limit is never treated as complete.
 - The release rule: nothing in a run, a ship or a session publishes,
   pushes, tags, deploys or merges on its own.
