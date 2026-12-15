@@ -239,6 +239,25 @@ _QUEUED = object()
 # leaves a file reply unverified (see ``Executor._cut_off``).
 _COMPLETE_FINISH = frozenset({"stop", "end_turn"})
 
+# The soft stop's scale: characters to a token. It only turns the context
+# window (in tokens) into a size to count streamed text against.
+_CHARS_PER_TOKEN = 4
+
+# What an answer stopped by the soft stop ends with, and what notices say.
+_STOPPED_EARLY_REMARK = (
+    "the reply was stopped early by RACT because it ran past the size the "
+    "model's context window allows, so the answer is not complete"
+)
+_STOPPED_EARLY_MARKER = (
+    "\n\n[stopped early: the reply ran past the size the model's context "
+    "window allows, so it is not complete]"
+)
+
+
+def _stopped_early(raw: Any) -> bool:
+    """True when the soft stop ended this streamed reply."""
+    return isinstance(raw, dict) and bool(raw.get("_ract_stopped_early"))
+
 
 def _finish_word(choice: Any) -> str:
     """The finish reason of a reply's first choice, lower case, or ""."""
@@ -1046,6 +1065,25 @@ class Executor:
             )
             return False
 
+    def _soft_stop_chars(
+        self, adapter: Any, messages: list[dict[str, str]]
+    ) -> int | None:
+        """How many characters a streamed reply may reach before RACT stops it.
+
+        LR:: The harness sends no output cap, so a reply that never ends is
+        stopped here instead. The budget comes from the model's context
+        window (the probe's measure or the ``context_window`` ract.yaml
+        declares; no new setting): the room left after the request, at
+        ``_CHARS_PER_TOKEN`` characters a token, and never less than a quarter
+        of the window. No known window means no soft stop (None).
+        """
+        window = self._window_for(adapter)
+        if not isinstance(window, int) or isinstance(window, bool) or window <= 0:
+            return None
+        sent = sum(len(str(m.get("content") or "")) for m in messages)
+        room = window - sent // _CHARS_PER_TOKEN
+        return max(room, window // 4, 1) * _CHARS_PER_TOKEN
+
     def _stream_completion(
         self,
         adapter: Any,
@@ -1053,14 +1091,24 @@ class Executor:
         stream_callback: Callable[[str], None] | None,
         temperature: float = 0.3,
     ) -> Rooted[dict[str, Any]]:
-        """Collect a streaming completion into a synthetic raw response dict."""
+        """Collect a streaming completion into a synthetic raw response dict.
+
+        A reply past ``_soft_stop_chars`` (its thinking counts) is stopped: the
+        stream is closed so nothing more is read, what arrived is kept, and
+        the reply is marked cut off (finish ``length`` and ``_ract_stopped_early``)
+        so a file is never written from it.
+        """
         start = time.perf_counter()
         collected: list[str] = []
         thinking: list[str] = []
         final_reason = ""
-        for chunk_rooted in adapter.complete_stream(
+        limit = self._soft_stop_chars(adapter, messages)
+        received = 0
+        stopped_at = 0
+        chunks = adapter.complete_stream(
             messages, max_tokens=1024, temperature=temperature
-        ):
+        )
+        for chunk_rooted in chunks:
             if not chunk_rooted.is_ok():
                 if turn_context.cancelled():
                     # V7-X1d: the hard stop closed this stream; what arrived is
@@ -1083,6 +1131,15 @@ class Executor:
                 collected.append(delta)
                 if stream_callback is not None:
                     stream_callback(delta)
+            received += len(delta) + len(thought)
+            if limit is not None and received > limit:
+                # Stop reading and close the stream (the generator's exit
+                # closes the response); nothing after this point is read.
+                stopped_at = received
+                close = getattr(chunks, "close", None)
+                if callable(close):
+                    close()
+                break
 
         if turn_context.cancelled():
             # V7-X1d: the hard stop cut the reply in flight; what arrived is
@@ -1099,10 +1156,11 @@ class Executor:
                             "reasoning_content": "".join(thinking),
                         },
                         "delta": {"content": content},
-                        "finish_reason": final_reason,
+                        "finish_reason": "length" if stopped_at else final_reason,
                     }
                 ],
                 "_ract_latency_ms": latency_ms,
+                **({"_ract_stopped_early": stopped_at} if stopped_at else {}),
             },
             assumption="Streaming completion produced aggregated content.",
             confidence=1.0,
@@ -1484,6 +1542,9 @@ class Executor:
                                     "provider that reports why it stopped"
                                 )
                                 if "finish reason" in cut
+                                else "ask for a smaller change or split the step: the "
+                                "reply grew past what the model's context window allows"
+                                if "stopped early" in cut
                                 else (
                                     "raise max_tokens for this provider in ract.yaml "
                                     "(a self-hosted server also has its own limit: "
@@ -1506,6 +1567,16 @@ class Executor:
                 metrics = self._extract_step_metrics(adapter, raw)
                 self._note_cut_answer(raw, step, index)
                 self._note_unverified_file(raw, step, index)
+                if (
+                    _stopped_early(raw)
+                    and not step.expected_artifact
+                    and step.tool_call is None
+                ):
+                    # A visible plain marker, in the text and in what the
+                    # person watching the stream sees.
+                    content += _STOPPED_EARLY_MARKER
+                    if stream_callback is not None:
+                        stream_callback(_STOPPED_EARLY_MARKER)
                 return Rooted(
                     value=(raw, content, metrics),
                     assumption=f"Provider '{adapter.name}' executed step {index}.",
@@ -1901,12 +1972,15 @@ class Executor:
         if step.expected_artifact or step.tool_call is not None:
             return
         choice = (raw.get("choices") or [{}])[0] if isinstance(raw, dict) else {}
-        if _finish_word(choice) not in {"length", "max_tokens"}:
+        if _stopped_early(raw):
+            remark = _STOPPED_EARLY_REMARK
+        elif _finish_word(choice) in {"length", "max_tokens"}:
+            remark = (
+                "the reply was cut off by the provider's output limit, so the "
+                "answer is not complete"
+            )
+        else:
             return
-        remark = (
-            "the reply was cut off by the provider's output limit, so the "
-            "answer is not complete"
-        )
         # Kept on the step's assumption in the report, whether or not a
         # session is listening for notices.
         self._step_remark = remark
@@ -1932,6 +2006,9 @@ class Executor:
         raw = response.unwrap()
         choice = (raw.get("choices") or [{}])[0] if isinstance(raw, dict) else {}
         text = strip_reasoning((choice.get("message") or {}).get("content") or "")
+        if _stopped_early(raw):
+            # The soft stop ended this reply: it is never a complete file.
+            return "stopped early by RACT: the reply ran past the size the model's window allows"
         if not text.strip():
             # An empty reply (a reasoning model that spent the budget thinking)
             # is the empty-output refusal's case, with its own explanation.

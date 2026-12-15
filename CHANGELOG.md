@@ -1203,6 +1203,14 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   for every call. The small limits of the advisory reviewer, the
   capability checks and the setup health check are still sent.
   The code names no API that needs a cap, so none keeps a default.
+- A streamed reply that runs far past the model's context window is
+  now stopped by RACT, in place of the output cap. The limit is the
+  room the known window leaves after the request, thinking counted,
+  with no new setting; with no known window there is no stop. RACT
+  closes the stream and keeps what came. A file reply stopped this
+  way is never written (one more request, then the step is reported
+  as cut off). An answer ends with a plain line saying it was
+  stopped early, and a notice and the step's remark say so too.
 - The message for a reply cut off at the output limit no longer
   promises a retry that RACT does not make: it says RACT stopped
   and to raise or remove `max_tokens` for the provider.

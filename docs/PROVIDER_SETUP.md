@@ -74,6 +74,15 @@ and the setup health check. If you set `max_tokens`, it is sent for every call.
 The code names no API that needs a limit on every request. If your provider
 rejects a request without one, set `max_tokens` for it.
 
+RACT has its own stop for a streamed reply that runs on. When the model's
+context window is known (the capability probe measured it, or you set
+`context_window` for the provider), RACT counts what arrives, thinking
+included, against the room the window leaves after the request. Past that it
+closes the stream and keeps what came. A file reply stopped this way is never
+written: RACT asks once more, then reports the step as cut off. An answer is
+shown with a line at its end saying it was stopped early, and a notice says
+the same. With no known window there is no such stop.
+
 Reasoning models write their thinking first, then the
 answer. If the limit is reached during thinking, the response has no answer and
 `finish_reason` is `length`. RACT now says so, with the size of the reasoning it
