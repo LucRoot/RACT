@@ -58,7 +58,10 @@ def _brief(tmp_path: Path, provider: Provider):
     return LegacyWhisperer(tmp_path, provider).brief("add state")
 
 
-@pytest.mark.parametrize("finish", ["length", "max_tokens"])
+CUT_WORDS = ["length", "max_tokens", "MAX_TOKENS", "Length", "LENGTH"]
+
+
+@pytest.mark.parametrize("finish", CUT_WORDS)
 def test_a_cut_fence_brief_is_no_brief(finish: str, tmp_path: Path) -> None:
     result = _fence(tmp_path, Provider("It exists because of a race that", finish))
     assert not result.is_ok()
@@ -66,12 +69,30 @@ def test_a_cut_fence_brief_is_no_brief(finish: str, tmp_path: Path) -> None:
     assert "cut off at the output limit" in (result.error or "")
 
 
-@pytest.mark.parametrize("finish", ["length", "max_tokens"])
+@pytest.mark.parametrize("finish", CUT_WORDS)
 def test_a_cut_dialect_brief_is_no_brief(finish: str, tmp_path: Path) -> None:
     result = _brief(tmp_path, Provider("1. Imports are sorted and", finish))
     assert not result.is_ok()
     assert result.confidence == 0.0
     assert "cut off at the output limit" in (result.error or "")
+
+
+@pytest.mark.parametrize(
+    "word, expected",
+    [
+        ("MAX_TOKENS", "length"),
+        ("Length", "length"),
+        ("LENGTH", "length"),
+        ("STOP", "stop"),
+        ("Tool_Calls", "tool_calls"),
+        ("weird", "unknown"),
+    ],
+)
+def test_the_normalized_finish_word_ignores_case(word: str, expected: str) -> None:
+    from ract.providers.model_reply import normalize
+
+    body = {"choices": [{"message": {"content": "x"}, "finish_reason": word}]}
+    assert normalize(body).finish_reason == expected
 
 
 def test_an_empty_fence_reply_is_no_brief(tmp_path: Path) -> None:
@@ -84,7 +105,7 @@ def test_a_none_content_is_no_brief_not_a_crash(tmp_path: Path) -> None:
     assert not _brief(tmp_path, provider).is_ok()
 
 
-@pytest.mark.parametrize("finish", ["stop", None])
+@pytest.mark.parametrize("finish", ["stop", None, "STOP", "End_Turn"])
 def test_a_reply_that_stopped_is_unchanged(finish: str | None, tmp_path: Path) -> None:
     fence = _fence(tmp_path, Provider("Handles a race.", finish))
     assert fence.is_ok() and fence.unwrap() == "Handles a race."

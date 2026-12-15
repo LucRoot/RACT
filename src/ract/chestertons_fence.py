@@ -18,6 +18,7 @@ from typing import Any
 
 from ract.git_run import run_git
 from ract.providers.base import ProviderAdapter
+from ract.providers.model_reply import alias_finish
 from ract.rooted import Rooted
 from ract.workspace_path import resolve_workspace_path
 
@@ -182,7 +183,7 @@ class ChestertonsFence:
         content_response = (
             raw.get("choices", [{}])[0].get("message", {}).get("content", "") or ""
         ).strip()
-        if raw.get("choices", [{}])[0].get("finish_reason") in {"length", "max_tokens"}:
+        if alias_finish(raw.get("choices", [{}])[0].get("finish_reason")) == "length":
             # A cut brief is no brief: half a reason could mislead.
             return Rooted(
                 value="",
