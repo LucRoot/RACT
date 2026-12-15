@@ -1213,7 +1213,7 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
 - `ract eval replay` of a recording whose request had no output cap
   sends no cap, where a hosted adapter added its own default cap.
 - A file reply whose finish reason is empty, unknown or any word
-  other than stop is never taken for complete. A `.py`, `.json`,
+  other than stop or end_turn is never taken for complete. A `.py`, `.json`,
   `.yaml`, `.toml` or `.ini` reply that does not parse is treated
   as cut off: one retry, then nothing is written, and the notice
   names the cause. A reply that parses, and one of a type with no
@@ -1223,7 +1223,9 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   such a finish is never applied: it is treated as cut off, with
   one retry and then nothing applied, because a diff cannot be
   shown complete without a finish reason. A diff with a finish of
-  stop applies as before. A finish reason `max_tokens` is read as
+  stop or end_turn applies as before. A provider that never gives a
+  finish reason can therefore not apply diffs; its whole-file
+  replies are written and marked unverified. A finish reason `max_tokens` is read as
   `length`.
 - The advisory reviewer treats a reply cut at its small output
   limit, or an empty one, as void: the verdict is "failed", as for

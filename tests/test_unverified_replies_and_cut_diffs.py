@@ -117,6 +117,9 @@ def test_a_diff_with_no_recognised_stop_is_never_applied(
     assert not result.is_ok()
     assert "cut off twice" in (result.error or "")
     assert "the diff cannot be shown complete" in (result.error or "")
+    # The advice fits the cause: raising max_tokens cannot help here.
+    assert "did not say it finished" in (result.hint or "")
+    assert "max_tokens" not in (result.hint or "")
     assert target.read_text(encoding="utf-8") == BEFORE
     assert adapter.calls == 2  # the reply and one retry, as for any cut reply
 

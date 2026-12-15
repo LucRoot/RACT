@@ -1477,10 +1477,19 @@ class Executor:
                                 "Nothing was written."
                             ),
                             hint=(
-                                "raise max_tokens for this provider in ract.yaml (a "
-                                "self-hosted server also has its own limit: "
-                                "llama-server --n-predict, and its context size), "
-                                "or ask for a smaller change"
+                                (
+                                    "the provider did not say it finished, so RACT "
+                                    "cannot tell a whole reply from a cut one: ask "
+                                    "for the whole file instead of a diff, or use a "
+                                    "provider that reports why it stopped"
+                                )
+                                if "finish reason" in cut
+                                else (
+                                    "raise max_tokens for this provider in ract.yaml "
+                                    "(a self-hosted server also has its own limit: "
+                                    "llama-server --n-predict, and its context "
+                                    "size), or ask for a smaller change"
+                                )
                             ),
                         )
             except Exception as exc:  # noqa: BLE001
