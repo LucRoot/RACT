@@ -4,38 +4,38 @@
 ![Coverage](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/LucRoot/RACT/main/docs/coverage-badge.json)
 ![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-blue)
 ![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue)
-![Version](https://img.shields.io/badge/version-0.6.0-blue)
+![Version](https://img.shields.io/badge/version-0.7.0-blue)
 
 RACT is a model-agnostic, local-first agentic coding tool built around three ideas: signed provenance capabilities (*rootknots*) on every artifact (see `docs/PROVENANCE.md`), explicit assumptions for every plan step, and milestone-halting recursion instead of fixed iteration counts.
 
-## What 0.6.0 is
+## What 0.7.0 is
 
-v0.6.0 is the Interactive Session release: hand real coding work to a
-model, local or hosted, inside a policy you control, and show afterwards
-what changed, why, under which permission, and how to undo it. Highlights:
+v0.7.0 is the Evidence and Replay release: every run leaves a trace you
+can check, replay and compare, and a ship check says what passed, what
+failed and what could not run. Highlights:
 
-- `ract` on a terminal: intents, slash commands, plans before anything
-  runs, per-hunk review, `/diff`, `/undo`, checkpoints and rewind, and a
-  turn summary that labels unchecked claims.
-- The command on-ramp: setup offers a signed grant for the test command,
-  `/test` runs it through the tier-3 checks, `!<command>` runs what you
-  type, as you.
-- Honest surfaces: what the sandbox does not enforce, what a dead
-  endpoint means, what the model claimed versus what RACT verified.
-- Run identity: `RACT_RUN_ID` passes the run id to child processes.
-  It also marks a process RACT started, so with it set the verbs
-  that record consent, and `ract repl`, refuse; do not set it by
-  hand.
+- A trace for every run: it holds digests and counts of what the model
+  saw; the request text is kept beside it only when you ask. `ract trace
+  inspect`, `verify`, `replay` and `ract eval compare` work on it.
+- Ship checks and outside verifiers; a gate that could not run is
+  never a pass.
+- A governed extension seam: a hook or MCP server declares what it
+  needs, and one that declares nothing is not run.
+- A terminal test for the verbs that record consent: without a person
+  at a terminal they change nothing (per-run consent flags still work).
+- An answer cut off at an output limit is never treated as complete.
+- The release rule: nothing in a run, a ship or a session publishes,
+  pushes, tags, deploys or merges on its own.
 
-Full change list: [CHANGELOG.md](./CHANGELOG.md#060---2026-11-04).
-Release notes with the success-condition evidence:
-[docs/release/RELEASE_NOTES_0.6.0.md](./docs/release/RELEASE_NOTES_0.6.0.md).
-Migration: [docs/UPGRADING.md](./docs/UPGRADING.md).
+Full change list: [CHANGELOG.md](./CHANGELOG.md#070---2026-12-14).
+Release notes:
+[docs/release/RELEASE_NOTES_0.7.0.md](./docs/release/RELEASE_NOTES_0.7.0.md).
+Migration: [docs/UPGRADING.md](./docs/UPGRADING.md), "From 0.6 to 0.7".
 Instruction files such as AGENTS.md, and what RACT enforces in code:
 [docs/INSTRUCTION_FILES.md](./docs/INSTRUCTION_FILES.md).
 
-The previous release, v0.5.2 Deep-Audit Hardening, is described in
-[CHANGELOG.md](./CHANGELOG.md#052---2026-08-22--deep-audit-hardening).
+The previous release, v0.6.0 Interactive Session, is described in
+[CHANGELOG.md](./CHANGELOG.md#060---2026-11-04).
 
 ## What v0.5.0 changes
 

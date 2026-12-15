@@ -12,14 +12,16 @@ This page says what has been checked, by whom and when, what RACT trusts, and wh
 
 Open at the time of writing (each is a board finding, gated where the board says so):
 
-- Nothing has run on Linux or macOS in the record; the POSIX path of the terminal driver is untested (G-06).
+- Nothing ran on Linux or macOS in the audit record (G-06). Since then the
+  full suite has been run on Linux for 0.7.0 (see the release notes);
+  macOS is type-checked only.
 - A tier-2 action that requires a handshake is treated as allowed and no handshake is created (S-004).
 - The handshake file is not signed and is not locked (S-005).
 - Sandbox confinement is not enforced on Windows without WSL2 (see below).
 
 The audit records are kept in the project's coordination folder, which is not part of this repository. Each finding has an identifier on the project board. The board is the source of truth for status; this page is updated when a finding is closed.
 
-The records above are dated 2026-10-22. No record in this table covers a change made after that day: neither the later part of 0.6.0 nor anything listed under 0.7.0 in CHANGELOG.md.
+The records above are dated 2026-10-22. No record in this table covers a change made after that day: that includes the later part of 0.6.0 and all of 0.7.0, the release this page ships with (see CHANGELOG.md).
 
 ## What is trusted
 
