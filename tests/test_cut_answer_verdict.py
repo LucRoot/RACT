@@ -69,7 +69,7 @@ def test_a_cut_answer_with_read_tools_on_is_not_done(
     assert CUT_LINE in result.stderr + result.stdout
 
 
-def test_a_cut_tool_call_turn_is_asked_again_and_never_shown_as_an_answer(
+def test_a_cut_tool_call_turn_is_void_and_never_shown_as_an_answer(
     tmp_path: Path, fake_model_server: Any
 ) -> None:
     cut_call = '{"tool": "read_file", "arguments": {"path": "src/ca'
@@ -79,12 +79,13 @@ def test_a_cut_tool_call_turn_is_asked_again_and_never_shown_as_an_answer(
         {"kind": "text", "content": cut_call, "finish_reason": "length"},
     )
     result = _ract(ws, "-p", "explain it", "--output-format", "json")
-    # Unchanged: the cut call is refused and the model is asked once more
-    # (the scripted retry answers in full), so the turn is not a cut answer.
+    # A cut reply is void: the call is not run, the model is not asked again
+    # (the scripted second reply is never used), and the turn is not done.
+    assert result.returncode != 0, result.stdout + result.stderr
     doc = json.loads(result.stdout)
-    assert WORDS not in doc["verdict"]
+    assert doc["verdict"] == "The turn failed."
     assert "src/ca" not in doc["final_text"]
-    assert doc["final_text"] == "Done."
+    assert doc["final_text"] != "Done."
 
 
 def test_a_complete_answer_with_read_tools_on_is_still_done(

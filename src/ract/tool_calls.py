@@ -639,6 +639,17 @@ def extract(
     content = _content_text(message.get("content"))
     visible = strip_reasoning(content)
 
+    # A reply the provider reports as cut at its output limit is void, whatever
+    # it holds: a server that repairs cut arguments can turn a cut call into a
+    # valid shorter one, so no call in it is run and nothing in it is trusted.
+    if (
+        finish_reason(dict(response) if isinstance(response, Mapping) else None)
+        == "length"
+    ):
+        return _failure(
+            "truncated", content, explain_truncation(response, max_tokens=max_tokens)
+        )
+
     parsed: list[tuple[str, Any, str]] | None = None
     rung: Rung | None = None
     native = _native_calls(message)
@@ -697,15 +708,6 @@ def extract(
                 content,
                 reason + " It was not used as an answer. RACT asks the model "
                 "to restate it once.",
-            )
-        if (
-            finish_reason(dict(response) if isinstance(response, Mapping) else None)
-            == "length"
-        ):
-            return _failure(
-                "truncated",
-                content,
-                explain_truncation(response, max_tokens=max_tokens),
             )
         if not visible.strip():
             return _failure(
@@ -837,11 +839,10 @@ def next_action(
     Unreadable replies climb the whole ladder. Replies with a readable shape
     but bad arguments, or too many calls, get the reformat request only: a
     grammar retry would constrain the format, which was not the problem.
-    A reply cut off at the output limit with no readable call is not
-    retried: the loop stops and ``explain_truncation`` tells the person to
-    raise the limit. (A cut reply that holds partial call markup is
-    ``markup_unparsed`` and gets the one reformat request.) Unknown
-    tools go back to the model as a refusal it can correct.
+    A reply cut off at the output limit is never retried and none of its
+    calls run: the loop stops and ``explain_truncation`` tells the person to
+    raise the limit. Unknown tools go back to the model as a refusal it can
+    correct.
     """
     if extraction.outcome in {"invalid_arguments", "too_many_calls"}:
         return "fail" if reformat_tried else "reformat_request"
