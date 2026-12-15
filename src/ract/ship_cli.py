@@ -4,8 +4,9 @@ This build has ``ract ship init``, ``check``, ``report``, ``approve`` and
 ``verify``. ``check`` reads ``ract.ship.yaml`` (hostile input, D1), refuses it
 until the project is trusted (an unattended run refuses it without ``--trust-project``), runs the
 gates in phase order (D2) and prints one line per gate in the words of SCREEN_SPEC_SHIP.md, then
-``result: pass (exit 0)``, ``result: fail (exit 1)`` or ``manifest: ... (exit 2)``. No ``ract ship``
-command deploys, publishes, pushes, tags or merges (D6), and no model turn can start one.
+``result: pass (exit 0)``, ``result: fail (exit 1)`` or ``manifest: ... (exit 2)``. RACT's own ship
+code never deploys, publishes, pushes, tags or merges (D6), and no model turn can start a ship verb.
+A command gate runs the program its manifest names, only with ``--allow-commands`` (D6).
 """
 
 from __future__ import annotations
@@ -84,7 +85,9 @@ def ship_command(
         prog="ract ship",
         description=(
             "Ship gates (ADR-0052): run the checks ract.ship.yaml declares, in a fixed "
-            "phase order. Nothing here deploys, publishes, pushes, tags or merges."
+            "phase order. RACT's own ship code never deploys, publishes, pushes, tags "
+            "or merges; a command gate runs the program its manifest names, only with "
+            "--allow-commands."
         ),
     )
     verbs = parser.add_subparsers(dest="verb")

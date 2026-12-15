@@ -5,6 +5,24 @@ report of what they found, records a person's approval of that report, and
 checks a report later. It has five commands: `init`, `check`, `report`,
 `approve` and `verify`. Each takes `--json` and then prints one JSON document.
 
+No step of a run, a ship or a session publishes, pushes, tags, deploys or
+merges on its own. Any command a run runs that does is tier 3, off by default,
+and runs only under a rule the owner signed that names it. A push is asked
+every time, and through the git push tool it also needs a signed approval for
+that push. `ract release create` and the owner's release script
+(`scripts/github_release.py`) refuse unless a person is at a terminal; the
+script's `--dry-run` runs nothing and needs none. Programs RACT starts on the
+owner's say, such as the hooks, MCP servers and ship gates of a repository the
+owner trusted, the checks of a `--loop` run, and any program a signed rule
+names, are the repository's or the owner's own code: they run with the owner's
+rights, and RACT does not check what they do. A ship gate runs the program
+the manifest names, only when `--allow-commands` is passed, and that flag
+has no terminal test (tests:
+`tests/test_v7_23_ship_gates_more.py::test_no_ship_session_or_run_code_publishes_pushes_tags_deploys_or_merges`,
+`tests/test_v7_23_ship_gates_more.py::test_the_release_command_is_the_only_publisher_in_src`
+and
+`tests/test_v7_23_ship_gates_more.py::test_the_release_command_refuses_without_a_person_at_a_terminal`).
+
 RACT's own ship code never deploys, publishes, pushes, tags or merges, and
 opens no network client (test:
 `tests/test_v7_23_ship_gates_more.py::test_ship_never_runs_git_push_or_a_network_call_by_default`).

@@ -465,7 +465,9 @@ ract ship verify
 - `ract ship verify` checks the report against its commit. With `--require-approval` it exits 3 unless a signed approval of the report exists and verifies. A changed or stale report, a dirty tree or a blocking gate that did not pass exits 1 before that check is made.
 - Each `ract ship` command takes `--json` and prints one JSON document.
 
-Nothing in `ract ship` deploys, publishes, pushes, tags or merges.
+RACT's own ship code never deploys, publishes, pushes, tags or merges. A
+command gate runs the program its manifest names, and only with
+`--allow-commands`.
 
 [Ship checks](SHIP.md) says what each gate checks, why a gate says `not_run`, and what a pass means.
 

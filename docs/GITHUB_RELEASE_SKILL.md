@@ -63,10 +63,18 @@ ract release create \
 
 `ract release create` publishes a release on GitHub when you run
 it: it sends the notes and any `--asset` files to GitHub, and
-GitHub makes the tag if it does not exist. This is the one RACT
-command that publishes, and only because you run it. Nothing
-runs it on its own, and `ract ship` never does. The approval
-check below is opt-in.
+GitHub makes the tag if it does not exist. It refuses unless a
+person is at a terminal. Nothing in RACT runs it on its own, and a
+run's command matcher refuses it. The approval check below is
+opt-in.
+
+`scripts/github_release.py` is the owner's own script. It refuses
+(exit 2, nothing run) unless a person is at a terminal, the same
+test `ract release create` uses; only `--dry-run` skips it.
+RACT has no step that runs it. A program RACT starts on the
+owner's say (a hook, a ship gate run with `--allow-commands`, a
+program a signed rule names) could, and RACT does not check
+what such a program does.
 
 ### Require an approved ship report
 
