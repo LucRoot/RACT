@@ -15,8 +15,9 @@ script's `--dry-run` runs nothing and needs none. Programs RACT starts on the
 owner's say, such as the hooks, MCP servers and ship gates of a repository the
 owner trusted, the checks of a `--loop` run, and any program a signed rule
 names, are the repository's or the owner's own code: they run with the owner's
-rights, and RACT does not check what they do. A ship gate runs the program the manifest names, only when
-`--allow-commands` is passed, and that flag has no terminal test (tests:
+rights, and RACT does not check what they do. A ship gate runs the program
+the manifest names, only when `--allow-commands` is passed, and that flag
+has no terminal test (tests:
 `tests/test_v7_23_ship_gates_more.py::test_no_ship_session_or_run_code_publishes_pushes_tags_deploys_or_merges`,
 `tests/test_v7_23_ship_gates_more.py::test_the_release_command_is_the_only_publisher_in_src`
 and
