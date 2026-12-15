@@ -178,13 +178,22 @@ class ChestertonsFence:
                 error=f"Fence provider call failed: {result.error}",
             )
 
+        raw = result.unwrap()
         content_response = (
-            result.unwrap()
-            .get("choices", [{}])[0]
-            .get("message", {})
-            .get("content", "")
-            .strip()
-        )
+            raw.get("choices", [{}])[0].get("message", {}).get("content", "") or ""
+        ).strip()
+        if raw.get("choices", [{}])[0].get("finish_reason") in {"length", "max_tokens"}:
+            # A cut brief is no brief: half a reason could mislead.
+            return Rooted(
+                value="",
+                assumption="Provider returned a whole fence brief.",
+                confidence=0.0,
+                provenance=["chestertons_fence.inspect"],
+                error=(
+                    "The fence brief was cut off at the output limit, so it is "
+                    "not used."
+                ),
+            )
         if not content_response:
             return Rooted(
                 value="",

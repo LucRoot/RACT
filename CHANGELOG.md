@@ -1225,6 +1225,9 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   supported" or "failed", when a check's small output limit cut
   the reply or left it empty. The setup health check says "the
   model answered but cut" for such a reply.
+- The fence brief and the dialect brief are not used when the reply
+  was cut off at the output limit: there is no brief, with a plain
+  reason, where half a brief was used before.
 - `ract run --mode git` (and a session's `/set task git`)
   is refused before the run starts, with exit 2 and
   nothing written or sent to the model, when ract.yaml
