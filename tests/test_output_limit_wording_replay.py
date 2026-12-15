@@ -13,8 +13,8 @@ from ract.session_turn import hint_for
 from ract.trace.replay_run import Call, _run_call
 
 CUT_ERRORS = [
-    "Step 1's reply for a.py was cut off twice (finish reason length). "
-    "Nothing was written.",
+    "Step 1's reply for a.py was cut off (finish reason length). "
+    "It is void: nothing was written.",
     "The reply was cut off at the output limit: nothing was finished.",
     "The model hit its output limit (finish_reason=length) before finishing.",
 ]
@@ -26,6 +26,15 @@ def test_the_cut_hints_name_the_server_limit_and_max_tokens(error: str) -> None:
     assert "max_tokens" in hint
     assert "--n-predict" in hint
     assert "context size" in hint
+
+
+def test_the_no_finish_reason_hint_says_what_to_ask_for() -> None:
+    hint = hint_for(
+        "Step 1's reply for a.py was not used: the provider gave no finish "
+        "reason, so the diff cannot be shown complete. Nothing was written."
+    )
+    assert "ask for the whole file instead of a diff" in hint
+    assert "use a provider that reports why it stopped" in hint
 
 
 def _adapter(config: dict[str, Any]) -> tuple[OpenAICompatibleProvider, list[dict]]:
