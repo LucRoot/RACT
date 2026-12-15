@@ -44,6 +44,31 @@ def _fail(message: str) -> NoReturn:
     sys.exit(1)
 
 
+def _refuse_without_person() -> int | None:
+    """None when a person is at a terminal; else the plain refusal and exit code 2.
+
+    The same test ``ract release create`` uses (``ract.terminal_gate``). The
+    script finds ``ract`` through the installed package or, in a checkout,
+    through the ``src`` folder next to this script. When neither works the
+    script refuses: it never publishes on a test it could not run.
+    """
+    try:
+        from ract.terminal_gate import refuse_without_terminal
+    except ImportError:
+        src = Path(__file__).resolve().parent.parent / "src"
+        sys.path.insert(0, str(src))
+        try:
+            from ract.terminal_gate import refuse_without_terminal
+        except ImportError as exc:
+            print(
+                "[github-release] cannot check for a person at a terminal "
+                f"({exc}); nothing was changed.",
+                file=sys.stderr,
+            )
+            return 2
+    return refuse_without_terminal("cutting a release with this script")
+
+
 def _check_gh_auth() -> None:
     """Verify that the GitHub CLI is installed and authenticated."""
     try:
@@ -223,6 +248,13 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.version and args.bump:
         _fail("Use either --version or --bump, not both.")
+
+    # A dry run changes nothing and runs no git or gh command. Anything else
+    # tags, pushes and publishes, so a person must be at a terminal first.
+    if not args.dry_run:
+        refused = _refuse_without_person()
+        if refused is not None:
+            return refused
 
     current_version = _read_version(project_dir)
     if args.version:

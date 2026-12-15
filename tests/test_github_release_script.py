@@ -94,4 +94,73 @@ def test_main_refuses_version_and_bump_together(tmp_path):
         main(["--project-dir", str(tmp_path), "--version", "0.2.0", "--bump", "minor"])
 
 
+def _nothing_may_run(monkeypatch):
+    """Any process start or network call in the script fails the test."""
+    import socket
+    import subprocess
+
+    import github_release
+
+    def boom(*_a, **_k):
+        raise AssertionError("the script started a process or opened a socket")
+
+    monkeypatch.setattr(github_release, "_run", boom)
+    monkeypatch.setattr(subprocess, "run", boom)
+    monkeypatch.setattr(subprocess, "Popen", boom)
+    monkeypatch.setattr(socket, "create_connection", boom)
+    monkeypatch.setattr(socket.socket, "connect", boom)
+
+
+def _project(tmp_path):
+    (tmp_path / "pyproject.toml").write_text('version = "0.1.0"\n', encoding="utf-8")
+    return ["--project-dir", str(tmp_path), "--version", "0.2.0"]
+
+
+def test_the_script_refuses_when_the_run_marker_is_set(
+    tmp_path, monkeypatch, capsys
+):
+    _nothing_may_run(monkeypatch)
+    monkeypatch.setenv("RACT_RUN_ID", "RUN-COMMAND")
+    monkeypatch.setattr("ract.terminal_gate.stream_is_console", lambda _s: True)
+    assert main(_project(tmp_path)) == 2
+    assert "needs a person at a terminal" in capsys.readouterr().err
+    assert 'version = "0.1.0"' in (tmp_path / "pyproject.toml").read_text("utf-8")
+
+
+def test_the_script_refuses_when_stdin_and_stdout_are_not_a_console(
+    tmp_path, monkeypatch, capsys
+):
+    _nothing_may_run(monkeypatch)
+    monkeypatch.delenv("RACT_RUN_ID", raising=False)
+    monkeypatch.setattr("ract.terminal_gate.stream_is_console", lambda _s: False)
+    assert main(_project(tmp_path)) == 2
+    assert "needs a person at a terminal" in capsys.readouterr().err
+    assert not (tmp_path / "CHANGELOG.md").exists()
+
+
+def test_the_script_goes_past_the_gate_for_a_person(tmp_path, monkeypatch):
+    import github_release
+
+    monkeypatch.delenv("RACT_RUN_ID", raising=False)
+    monkeypatch.setattr("ract.terminal_gate.stream_is_console", lambda _s: True)
+    monkeypatch.setattr("ract.turn_context.has_reporter", lambda: False)
+
+    class PastTheGate(Exception):
+        pass
+
+    def stop(*_a, **_k):
+        raise PastTheGate
+
+    # The first thing after the gate; nothing after it runs.
+    monkeypatch.setattr(github_release, "_read_version", stop)
+    with pytest.raises(PastTheGate):
+        main(_project(tmp_path))
+
+
+def test_a_dry_run_needs_no_terminal(tmp_path, monkeypatch):
+    _nothing_may_run(monkeypatch)
+    monkeypatch.setattr("ract.terminal_gate.stream_is_console", lambda _s: False)
+    assert main([*_project(tmp_path), "--dry-run"]) == 0
+
+
 # RACT 0.1.1 - Trust and Tooling

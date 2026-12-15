@@ -68,9 +68,11 @@ person is at a terminal. Nothing runs it on its own, `ract ship`
 never does, and a run's command matcher refuses it. The approval
 check below is opt-in.
 
-`scripts/github_release.py` is the owner's own script, with no
-terminal test of its own: RACT never runs it except under a tier 3
-rule the owner signed that names it.
+`scripts/github_release.py` is the owner's own script. It refuses
+(exit 2, nothing run) unless a person is at a terminal, the same
+test `ract release create` uses; only `--dry-run` skips it.
+RACT never runs it except under a tier 3 rule the owner signed
+that names it.
 
 ### Require an approved ship report
 
