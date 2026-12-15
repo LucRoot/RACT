@@ -638,7 +638,8 @@ class OpenAICompatibleProvider(ProviderAdapter):
 
     def _cap_may_be_required(self) -> bool:
         """True when this adapter's host is one whose API may need a cap."""
-        host = (urlparse(self.url).hostname or "").lower()
+        # A trailing dot names the same host, so it is dropped first.
+        host = (urlparse(self.url).hostname or "").lower().rstrip(".")
         return host in _CAP_MAY_BE_REQUIRED_HOSTS
 
     def _build_payload(

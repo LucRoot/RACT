@@ -84,6 +84,21 @@ def test_the_anthropic_preset_keeps_the_harness_value(stream):
     assert _payload(provider, 4096, stream)["max_tokens"] == 4096
 
 
+@pytest.mark.parametrize(
+    ("url", "kept"),
+    [
+        ("https://api.anthropic.com./v1", True),
+        ("https://API.Anthropic.com/v1", True),
+        ("https://api.anthropic.com.evil.test/v1", False),
+        ("https://api.anthropic.com@evil.test/v1", False),
+    ],
+)
+def test_the_cap_host_check_reads_the_parsed_host(url, kept):
+    """A trailing dot or upper case names the same host; look-alikes do not."""
+    provider = OpenAICompatibleProvider({"url": url, "api_key": "k"})
+    assert ("max_tokens" in _payload(provider, 1024)) is kept
+
+
 def test_the_anthropic_host_still_obeys_a_configured_cap():
     slot = provider_presets.PRESETS["anthropic"]["providers"]["anthropic"]
     capped = _ADAPTER_CLASSES["openai"]({**slot, "api_key": "k", "max_tokens": 300})
