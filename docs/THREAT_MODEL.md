@@ -102,13 +102,17 @@ handshakes are enforcement, not opinion.
 ## What no run, ship or session does
 
 No step of a run, a ship or a session publishes, pushes, tags, deploys or
-merges on its own. Any command that does is tier 3, off by default, and runs
-only under a rule the owner signed that names it. A push is asked every time;
-through the git push tool it also needs a signed approval for that push. The
-owner's release command, `ract release create`, refuses unless a person is at a
-terminal, before it reads a token or makes a call. The owner's release script
-(`scripts/github_release.py`) is never run by RACT except under such a signed
-rule.
+merges on its own. Any command a run runs that does is tier 3, off by default,
+and runs only under a rule the owner signed that names it. A push is asked
+every time, and through the git push tool it also needs a signed approval for
+that push. `ract release create` and the owner's release script
+(`scripts/github_release.py`) refuse unless a person is at a terminal;
+`ract release create` does so before it reads a token or makes a call.
+Programs RACT starts on the owner's say (hooks and MCP servers of a repository
+the owner trusted, ship gates run with `--allow-commands`, the `--loop` test
+command, and any program a signed rule names) are the repository's or the
+owner's own code: they run with the owner's rights, and RACT does not check
+what they do.
 
 ## Refuse-list (default manifest instantiation)
 
@@ -457,7 +461,15 @@ decision for each item above.
 | T0 | `read_file`, `list_dir`, `glob`, `grep`, `repo_map`, git status, diff, log, show, blame | Allow |
 | T1 | `write_file`, `edit_file`, `apply_patch`, `delete_file`, `move_file`, `git_add` (step worktree only) | Allow with Rootknot, after review |
 | T2 | Writes to control files and executable configuration, `git_commit`, branch and worktree creation, `git init` | Ask in a session at a terminal (remembered approvals per session); refused in headless runs and under `--yolo` (the approver is left unset, so nobody can answer) |
-| T3 | `run_command`, `run_tests`, `build`, `lint`, `typecheck`, `format`, remote git, `web_fetch`, `web_search`, unmapped MCP tools | Refused unless a signed operator grant opens it for this project; then asked or matched against signed rules |
+| T3 | `run_tests`, `build`, `lint`, `typecheck`, `format`, `git_push`, `web_fetch`, `web_search` | Refused unless a signed operator grant opens it for this project; then asked or matched against signed rules |
+
+An MCP tool call is not tier 3 and needs no signed rule. The server starts
+only for a repository the owner trusted, and its tools are offered only after
+the owner pinned them at a terminal. Each call is then asked about, with its
+name and arguments shown, unless a step approval or `--yolo` already covered
+it (a call is asked every time once the session holds external content), and
+it is refused where nobody can be asked. RACT does not check what the server
+does with an approved call.
 
 ### Changes to the tier-3 rule
 

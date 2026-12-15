@@ -240,12 +240,17 @@ def test_a_blocking_not_run_gate_fails_the_check(tmp_path: Path) -> None:
 def test_ship_never_runs_git_push_or_a_network_call_by_default(tmp_path: Path) -> None:
     """Construction-site test: nothing in a run, a ship or a session publishes.
 
-    Nothing in a run, a ship or a session publishes, tags, deploys or merges.
-    A run pushes only through the git push tool, with tier 3 on, a signed allow
-    rule for git push and a signed approval for that push, and a push is asked
-    every time. The owner's release command (``ract release create``, and
-    ``scripts/github_release.py``) publishes only when the owner runs it, at a
-    person's terminal.
+    No step of a run, a ship or a session publishes, pushes, tags, deploys or
+    merges on its own. Any command a run runs that does is tier 3, off by
+    default, and runs only under a rule the owner signed that names it. A push
+    is asked every time, and through the git push tool it also needs a signed
+    approval for that push. ``ract release create`` and the owner's release
+    script (``scripts/github_release.py``) refuse unless a person is at a
+    terminal. Programs RACT starts on the owner's say (hooks and MCP servers of
+    a repository the owner trusted, ship gates run with ``--allow-commands``,
+    the ``--loop`` test command, and any program a signed rule names) are the
+    repository's or the owner's own code: they run with the owner's rights, and
+    RACT does not check what they do.
 
     The scan covers every module the ship verbs run through (ship_*, and the
     trust and bounded-parse helpers they lean on), matches an import of a
