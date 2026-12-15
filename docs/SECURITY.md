@@ -19,7 +19,7 @@ Open at the time of writing (each is a board finding, gated where the board says
 
 The audit records are kept in the project's coordination folder, which is not part of this repository. Each finding has an identifier on the project board. The board is the source of truth for status; this page is updated when a finding is closed.
 
-The records above are dated 2026-10-22. No record in this table covers a change made after that day: neither the later part of 0.6.0 nor anything listed under 0.7.0 in CHANGELOG.md.
+The records above are dated 2026-10-22. No record in this table covers a change made after that day: that includes the later part of 0.6.0 and all of 0.7.0, the release this page ships with (see CHANGELOG.md).
 
 ## What is trusted
 
