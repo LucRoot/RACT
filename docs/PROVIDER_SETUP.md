@@ -65,9 +65,32 @@ providers:
     timeout: 900       # seconds; local_http defaults to 600
 ```
 
-For `local_http`, RACT sends no output limit unless you set one, so the server's
-own limit (`n-predict`, context size) applies. Hosted `openai` providers keep
-the per-call default unless you set `max_tokens`.
+RACT sends no output limit unless you set one, for `local_http` and for hosted
+`openai` providers alike, so the server's own limit (`n-predict`, context size,
+the provider's maximum) applies. RACT keeps the size of a request down by what
+it puts in, not by a cap on what comes back. Three calls keep a small limit of
+their own: the advisory reviewer, the checks of `ract doctor --check-providers`
+and the setup health check. If you set `max_tokens`, it is sent for every call.
+When no `max_tokens` is set, the provider's own default applies, and some
+servers default to a small number. A reply cut by that default is reported as
+cut, never used as complete, and setting `max_tokens` raises it.
+
+One host is an exception: `api.anthropic.com`, the `anthropic` preset. Its own
+API needs a limit on every request, and RACT cannot tell whether the
+compatible layer at `/v1` supplies one or what the largest output of your
+model is. So for that host RACT still sends its per-call value (1024, 512, 256
+or 4096) unless you set `max_tokens`. Set it to the model's largest output to
+lift the limit. The code names no other API that needs a limit. If your
+provider rejects a request without one, set `max_tokens` for it.
+
+RACT has its own stop for a streamed reply that runs on. When the model's
+context window is known (the capability probe measured it, or you set
+`context_window` for the provider), RACT counts what arrives, thinking
+included, against the room the window leaves after the request. Past that it
+closes the stream and keeps what came. A file reply stopped this way is never
+written: RACT asks once more, then reports the step as cut off. An answer is
+shown with a line at its end saying it was stopped early, and a notice says
+the same. With no known window there is no such stop.
 
 Reasoning models write their thinking first, then the
 answer. If the limit is reached during thinking, the response has no answer and

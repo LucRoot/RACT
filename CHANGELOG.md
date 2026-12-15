@@ -1195,6 +1195,29 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
 
 ### Changed
 
+- A hosted provider no longer gets an output cap from RACT by
+  default. Before, plan, file, answer, brief and summary calls sent
+  a limit of 1024, 512, 256 or 4096, which a reasoning model could
+  spend on thinking. Now none is sent, as for a self-hosted server.
+  A `max_tokens` you set for a provider in ract.yaml is still sent
+  for every call. The small limits of the advisory reviewer, the
+  capability checks and the setup health check are still sent.
+  One host keeps the per-call value: `api.anthropic.com` (the
+  `anthropic` preset), whose API needs a cap and whose compatible
+  layer the code cannot show to supply one; set `max_tokens` there
+  to the model's largest output. The code names no other API that
+  needs a cap.
+- A replay of a run recorded with the old 1024 limit sends 1024 again,
+  so it still matches the recording. An answer step cut at a limit
+  names `max_tokens` in the provider's block as the setting to raise.
+- A streamed reply that runs far past the model's context window is
+  now stopped by RACT, in place of the output cap. The limit is the
+  room the known window leaves after the request, thinking counted,
+  with no new setting; with no known window there is no stop. RACT
+  closes the stream and keeps what came. A file reply stopped this
+  way is never written (one more request, then the step is reported
+  as cut off). An answer ends with a plain line saying it was
+  stopped early, and a notice and the step's remark say so too.
 - The message for a reply cut off at the output limit no longer
   promises a retry that RACT does not make: it says RACT stopped
   and to raise or remove `max_tokens` for the provider.

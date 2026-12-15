@@ -15,6 +15,7 @@ import sys
 import time
 from collections.abc import Iterator
 from typing import Any
+from urllib.parse import urlparse
 
 from typing import TYPE_CHECKING
 
@@ -330,6 +331,24 @@ def _open_sockets(client: httpx.Client) -> list[Any]:
     return found
 
 
+# The output sizes the harness passes as defaults (plan, file and answer calls
+# 1024; the fence brief 256; the dialect brief 512; the compaction summary
+# 4096). A reasoning model counts its thinking inside a cap, and some servers
+# cut off and discard or empty the reply, so none of these is sent. A reply
+# that runs too long is stopped by the harness itself (the soft stop in the
+# executor), not by the provider. The small caps of the bounded calls (200,
+# 32 and 8) are not in this set.
+_HARNESS_DEFAULT_CAPS = frozenset({1024, 512, 256, 4096})
+
+# Hosts whose API may require a maximum on every request. api.anthropic.com is
+# the one host in the presets whose native form requires ``max_tokens``; the
+# code cannot show that its OpenAI-compatible layer supplies a default, and it
+# does not know the model's largest output value (which would be the right
+# cap). So for these hosts the harness value is still sent, as before. A
+# ``max_tokens`` in the provider block still wins, and ``none`` removes it.
+_CAP_MAY_BE_REQUIRED_HOSTS = frozenset({"api.anthropic.com"})
+
+
 class OpenAICompatibleProvider(ProviderAdapter):
     """Adapter for OpenAI-compatible HTTP endpoints."""
 
@@ -595,14 +614,33 @@ class OpenAICompatibleProvider(ProviderAdapter):
         """Decide the output cap for one request.
 
         An explicit ``max_tokens`` in the provider config always wins (``none``
-        removes the cap). Otherwise self-hosted adapters send no cap, and
-        hosted adapters use the caller's default.
+        removes the cap). Otherwise self-hosted adapters send no cap, and so
+        do hosted ones for the default sizes the harness passes (see
+        ``_HARNESS_DEFAULT_CAPS``): size is managed on the input side. The
+        small caps of the bounded calls (the advisory reviewer, the capability
+        probes, the setup health check) are still sent.
+
+        An endpoint whose API may require a cap (``_CAP_MAY_BE_REQUIRED_HOSTS``)
+        keeps the previous behaviour: the harness value is sent, because the
+        code does not know that endpoint accepts a request without one, nor
+        the model's largest output value that a better default would be. No
+        other adapter here has a cap its API requires: the code names no such
+        API. An adapter for one must keep a cap at the model's documented
+        largest output and say so here.
         """
         if self._max_tokens_configured:
             return self._max_tokens_override
         if self._uncapped_by_default:
             return None
+        if requested in _HARNESS_DEFAULT_CAPS and not self._cap_may_be_required():
+            return None
         return requested
+
+    def _cap_may_be_required(self) -> bool:
+        """True when this adapter's host is one whose API may need a cap."""
+        # A trailing dot names the same host, so it is dropped first.
+        host = (urlparse(self.url).hostname or "").lower().rstrip(".")
+        return host in _CAP_MAY_BE_REQUIRED_HOSTS
 
     def _build_payload(
         self,
