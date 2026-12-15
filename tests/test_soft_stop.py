@@ -15,7 +15,6 @@ import pytest
 from ract import turn_context
 from ract.executor import Executor
 from ract.executor.steps import _stopped_early
-from ract.executor.steps import _stopped_early
 from ract.manager import Plan, Step
 from ract.mcp_adapter import McpToolRegistry
 from ract.rooted import Rooted

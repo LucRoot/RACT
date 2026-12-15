@@ -84,16 +84,12 @@ def test_the_loop_runs_no_call_from_a_cut_reply_and_says_so(
 
     def model(messages: list[dict[str, Any]]) -> Rooted[dict[str, Any]]:
         requests.append(messages)
-        return Rooted(
-            value=_reply(finish), assumption="scripted", confidence=1.0
-        )
+        return Rooted(value=_reply(finish), assumption="scripted", confidence=1.0)
 
     events: list[tuple[str, dict]] = []
     turn_context.bind(None, lambda kind, data: events.append((kind, data)))
     try:
-        result = answer_with_tools(
-            model, "write it", tmp_path, budgets=LoopBudgets()
-        )
+        result = answer_with_tools(model, "write it", tmp_path, budgets=LoopBudgets())
     finally:
         turn_context.bind(None)
     assert not result.is_ok()
