@@ -23,7 +23,19 @@ FINISH_REASONS: tuple[str, ...] = (
     "unknown",
 )
 MAX_BODY_BYTES = 1024 * 1024
-_FINISH_ALIASES = {"function_call": "tool_calls"}
+_FINISH_ALIASES = {"function_call": "tool_calls", "max_tokens": "length"}
+
+
+def alias_finish(value: object) -> str:
+    """A provider's finish word in lower case with the alias map applied.
+
+    ``max_tokens`` reads as ``length`` everywhere a cut reply is judged. A
+    missing or non-text value is "". Other words are kept, not judged here.
+    """
+    if not isinstance(value, str):
+        return ""
+    word = value.strip().lower()
+    return _FINISH_ALIASES.get(word, word)
 
 
 class ModelReplyError(ValueError):

@@ -275,13 +275,22 @@ class LegacyWhisperer:
                 error=f"Whisperer provider call failed: {result.error}",
             )
 
+        raw = result.unwrap()
         content = (
-            result.unwrap()
-            .get("choices", [{}])[0]
-            .get("message", {})
-            .get("content", "")
-            .strip()
-        )
+            raw.get("choices", [{}])[0].get("message", {}).get("content", "") or ""
+        ).strip()
+        if raw.get("choices", [{}])[0].get("finish_reason") in {"length", "max_tokens"}:
+            # A cut brief is no brief: half a list of conventions could mislead.
+            return Rooted(
+                value="",
+                assumption="Provider returned a whole codebase dialect brief.",
+                confidence=0.0,
+                provenance=["legacy_whisperer.brief"],
+                error=(
+                    "The dialect brief was cut off at the output limit, so it "
+                    "is not used."
+                ),
+            )
         if not content:
             return Rooted(
                 value="",

@@ -17,6 +17,7 @@ from typing import Any
 from ract import egress_ledger, hidden_text
 from ract.model_output import describe_output_problem, strip_reasoning
 from ract.providers.base import ProviderAdapter
+from ract.providers.model_reply import alias_finish
 from ract.rooted import DEFAULT_CONFIDENCE_FLOOR, Rooted
 from ract.temperature_router import TemperatureRouter
 
@@ -100,8 +101,13 @@ def _extract_json(text: str) -> dict[str, Any] | None:
     Uses json.JSONDecoder.raw_decode from each '{' position so trailing prose
     after the object does not break parsing. Falls back to a balanced-brace scan
     if the decoder cannot find a valid object.
+
+    An object found after the first '{' counts only when it has a "steps" key:
+    a plan cut inside a step otherwise yields a complete inner step object,
+    which is not the plan.
     """
     decoder = json.JSONDecoder()
+    first = text.find("{")
     start = 0
     while True:
         brace = text.find("{", start)
@@ -109,7 +115,7 @@ def _extract_json(text: str) -> dict[str, Any] | None:
             break
         try:
             obj, _idx = decoder.raw_decode(text, brace)
-            if isinstance(obj, dict):
+            if isinstance(obj, dict) and (brace == first or "steps" in obj):
                 return obj
         except json.JSONDecodeError:
             pass
@@ -127,8 +133,14 @@ def _extract_json(text: str) -> dict[str, Any] | None:
             depth -= 1
             if depth == 0 and brace_start is not None:
                 try:
-                    return json.loads(text[brace_start : i + 1])
+                    obj = json.loads(text[brace_start : i + 1])
                 except json.JSONDecodeError:
+                    brace_start = None
+                else:
+                    if isinstance(obj, dict) and (
+                        brace_start == first or "steps" in obj
+                    ):
+                        return obj
                     brace_start = None
     return None
 
@@ -313,15 +325,18 @@ class Manager:
         self._last_raw = raw
         # Inline <think> blocks can contain JSON-looking fragments; parse only
         # what the model presented as its answer.
+        finish = alias_finish(raw.get("choices", [{}])[0].get("finish_reason"))
         parsed = _extract_json(strip_reasoning(content))
+        if finish == "length" and parsed is not None and "steps" not in parsed:
+            # A reply cut at the limit is a plan only when a whole object with
+            # steps came out of it (a plan cut after its closing brace still
+            # parses); a lone complete object from a cut plan is not one.
+            parsed = None
         if parsed is None:
             # Prose that holds no plan: the caller asks once more (B-086). An
-            # empty reply or one cut off at the limit keeps its own diagnosis.
-            finish = str(raw.get("choices", [{}])[0].get("finish_reason") or "")
-            prose = bool(strip_reasoning(content).strip()) and finish not in {
-                "length",
-                "max_tokens",
-            }
+            # empty reply or one cut off at the limit keeps its own diagnosis
+            # and is not asked again at the same limit.
+            prose = bool(strip_reasoning(content).strip()) and finish != "length"
             return Rooted(
                 value=None,
                 assumption="The management LM returns a JSON plan matching the expected schema.",

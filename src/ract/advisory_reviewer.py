@@ -326,6 +326,12 @@ def parse_reply(raw: Any) -> tuple[bool, str]:
         raise ValueError(str(exc)) from None
     if reply.tool_calls:
         raise ValueError("the reply called a tool")
+    # A cut reply or an empty one (a model that spent the small cap thinking)
+    # is a void reply: the verdict is "failed", never a flag or an allow.
+    if reply.finish_reason == "length":
+        raise ValueError("the reply was cut off at the output limit")
+    if not reply.text.strip():
+        raise ValueError("the reply was empty")
     try:
         data = json.loads(reply.text.strip(), object_pairs_hook=_no_repeats)
     except json.JSONDecodeError:

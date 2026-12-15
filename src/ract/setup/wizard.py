@@ -236,8 +236,33 @@ def health_check(config_path: Path) -> Health:
         provider.close()
     seconds = time.perf_counter() - started
     if result.is_ok():
+        if _void_reply(result.unwrap()):
+            # The server answered, but the reply is cut or has no text: the
+            # check's 8 tokens may have run out on a model that thinks first.
+            return Health(
+                True,
+                seconds,
+                "the model answered but cut (the reply hit this check's 8 "
+                "token limit or had no text)",
+            )
         return Health(True, seconds, "the model answered")
     return Health(False, seconds, result.error or "the request failed")
+
+
+def _void_reply(raw: Any) -> bool:
+    """True when a health-check reply was cut at the limit or holds no text."""
+    choice: Any = None
+    if isinstance(raw, dict):
+        choices = raw.get("choices")
+        choice = choices[0] if isinstance(choices, list) and choices else None
+    if not isinstance(choice, dict):
+        return False
+    message = choice.get("message")
+    text = message.get("content") if isinstance(message, dict) else None
+    empty = not isinstance(text, str) or not text.strip()
+    from ract.providers.model_reply import alias_finish  # noqa: PLC0415
+
+    return empty or alias_finish(choice.get("finish_reason")) == "length"
 
 
 def _is_git_repository(directory: Path) -> bool:

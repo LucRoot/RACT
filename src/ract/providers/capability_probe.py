@@ -31,6 +31,7 @@ else:
     httpx = lazy_module("httpx")  # B-087b: imported at first use, not at start
 
 from ract import egress_ledger, egress_scan, redaction
+from ract.providers.model_reply import alias_finish
 from ract.providers.openai_provider import (
     SCHEME_REFUSED,
     OpenAICompatibleProvider,
@@ -73,6 +74,24 @@ CONTEXT_NEXT_STEP = (
     "Set context_budget_tokens in ract.yaml to the size the server runs with."
 )
 NOT_TRIED = "not tried"
+# A probe's output limit is a few tokens: a reply cut by it, or an empty one, says
+# nothing about what the server can do, so the finding is "unknown".
+CUT_NEXT_STEP = (
+    "the small output limit of this check cut the reply, as a model that thinks "
+    "first can; this is not a missing feature, so check it in a real run"
+)
+
+
+class _VoidReply(Exception):
+    """A reply with no text because it was cut off: nothing is known from it."""
+
+
+def _finish(reply: dict[str, Any]) -> str:
+    """The finish reason of a probe reply's first choice, or ""."""
+    choice = reply["choices"][0]
+    return alias_finish(
+        choice.get("finish_reason") if isinstance(choice, dict) else None
+    )
 
 
 @dataclass(frozen=True)
@@ -154,9 +173,15 @@ def _run_probes(name: str, adapter: Any, *, url: str, model: str) -> ProviderPro
         reply = _post(adapter, name, _chat_payload(model, CHAT_PROMPT, 8))
         content = _message(reply).get("content")
         if not isinstance(content, str) or not content.strip():
+            if _finish(reply) == "length":
+                raise _VoidReply("the reply was cut off before any text")
             raise ValueError("no chat content")
         chat_ms = int((time.perf_counter() - started) * 1000)
         probe.findings.append(Finding("chat", "works", f"{chat_ms / 1000:.1f} s"))
+    except _VoidReply as exc:
+        # The server answered, but the check's 8 tokens ran out first: the chat
+        # is unknown, not failed, and the other checks still run.
+        probe.findings.append(Finding("chat", "unknown", str(exc), CUT_NEXT_STEP))
     except Exception as exc:  # noqa: BLE001 - every failure becomes a finding
         probe.findings.append(
             Finding(
@@ -291,6 +316,7 @@ def _probe_streaming(adapter: Any, name: str, model: str, scrub: _Scrubber) -> F
     )
     try:
         deltas = 0
+        cut = False
         for item in adapter.complete_stream(
             [{"role": "user", "content": CHAT_PROMPT}], max_tokens=8, temperature=0
         ):
@@ -299,9 +325,18 @@ def _probe_streaming(adapter: Any, name: str, model: str, scrub: _Scrubber) -> F
             choices = (item.unwrap() or {}).get("choices") or [{}]
             if (choices[0].get("delta") or {}).get("content"):
                 deltas += 1
+            if alias_finish(choices[0].get("finish_reason")) == "length":
+                cut = True
         if deltas:
             noun = "text piece" if deltas == 1 else "text pieces"
             return Finding("streaming", "works", f"{deltas} {noun}")
+        if cut:
+            return Finding(
+                "streaming",
+                "unknown",
+                "the stream was cut off before any text",
+                CUT_NEXT_STEP,
+            )
         return Finding(
             "streaming",
             "failed",
@@ -342,6 +377,18 @@ def _probe_tools(adapter: Any, name: str, model: str, scrub: _Scrubber) -> Findi
         return Finding("tool calling", "failed", _explain(exc, adapter, scrub))
 
     calls = _message(reply).get("tool_calls")
+    content = _message(reply).get("content")
+    no_text = not isinstance(content, str) or not content.strip()
+    cut = _finish(reply) == "length"
+    if (not isinstance(calls, list) or not calls) and (cut or no_text):
+        # A reply with no call and no text, or one cut at the check's 32 tokens,
+        # is void: it does not show that the server lacks tool calls.
+        return Finding(
+            "tool calling",
+            "unknown",
+            "the reply was cut off or empty, with no tool call",
+            CUT_NEXT_STEP,
+        )
     if not isinstance(calls, list) or not calls:
         return Finding(
             "tool calling",
@@ -356,6 +403,13 @@ def _probe_tools(adapter: Any, name: str, model: str, scrub: _Scrubber) -> Findi
         arguments = None
     if (function or {}).get("name") == "echo" and isinstance(arguments, dict):
         return Finding("tool calling", "works")
+    if cut:
+        return Finding(
+            "tool calling",
+            "unknown",
+            "the tool call was cut off before its arguments were complete",
+            CUT_NEXT_STEP,
+        )
     return Finding(
         "tool calling",
         "not supported",

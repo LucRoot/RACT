@@ -383,3 +383,70 @@ def test_plan_rejects_non_finite_confidence(literal):
     plan_rooted = manager.plan("write tests")
     assert not plan_rooted.is_ok()
     assert "finite" in (plan_rooted.error or "").lower()
+
+
+# Output limits: a cut plan is never read as a plan.
+
+_CUT_PLAN = (
+    '{"assumption": "ok", "confidence": 0.9, "steps": ['
+    '{"action": "one", "provider_hint": "chat", "expected_artifact": "a.py"}, '
+    '{"action": "two", "provider_hint": "chat", "expected_art'
+)
+_WHOLE_PLAN = (
+    '{"assumption": "ok", "confidence": 0.9, "steps": ['
+    '{"action": "one", "provider_hint": "chat", "expected_artifact": "a.py"}]}'
+)
+
+
+def _reply_provider(content: str, finish: str | None):
+    provider = MagicMock()
+    choice: dict = {"message": {"content": content}}
+    if finish is not None:
+        choice["finish_reason"] = finish
+    provider.complete.return_value = Rooted(
+        value={"choices": [choice]}, assumption="ok", confidence=1.0
+    )
+    return provider
+
+
+def test_extract_json_skips_an_inner_object_without_steps():
+    assert _extract_json(_CUT_PLAN) is None
+
+
+def test_a_stray_brace_before_a_complete_plan_is_no_false_length_stop():
+    provider = _reply_provider("Use {x} here. " + _WHOLE_PLAN, "length")
+    plan_rooted = Manager(provider, "You are the manager.").plan("write tests")
+    assert plan_rooted.is_ok()
+    assert provider.complete.call_count == 1
+
+
+def test_a_lone_complete_object_in_a_cut_plan_is_not_the_plan():
+    provider = _reply_provider('Note {"a": 1}. ' + _CUT_PLAN, "length")
+    plan_rooted = Manager(provider, "You are the manager.").plan("write tests")
+    assert not plan_rooted.is_ok()
+    assert "output limit" in (plan_rooted.error or "").lower()
+    assert provider.complete.call_count == 1
+
+
+def test_max_tokens_is_read_as_the_length_stop_for_a_plan():
+    provider = _reply_provider(_CUT_PLAN, "max_tokens")
+    plan_rooted = Manager(provider, "You are the manager.").plan("write tests")
+    assert not plan_rooted.is_ok()
+    assert "output limit" in (plan_rooted.error or "").lower()
+    assert provider.complete.call_count == 1
+
+
+def test_plan_cut_inside_step_two_gives_the_length_error_and_one_request():
+    provider = _reply_provider(_CUT_PLAN, "length")
+    plan_rooted = Manager(provider, "You are the manager.").plan("write tests")
+    assert not plan_rooted.is_ok()
+    assert "output limit" in (plan_rooted.error or "").lower()
+    assert "no steps" not in (plan_rooted.error or "").lower()
+    assert provider.complete.call_count == 1
+
+
+def test_plan_cut_after_the_closing_brace_still_parses():
+    provider = _reply_provider(_WHOLE_PLAN + "\nHere is the rest of my", "length")
+    plan_rooted = Manager(provider, "You are the manager.").plan("write tests")
+    assert plan_rooted.is_ok()
+    assert provider.complete.call_count == 1

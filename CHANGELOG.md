@@ -1207,6 +1207,46 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   programs RACT starts on the owner's say, such as the hooks, MCP servers and
   ship gates of a repository the owner trusted and the checks of a `--loop`
   run, run with the owner's rights and are not checked.
+- A plan reply cut off at the output limit now says so, in one
+  request, instead of "Plan contains no steps" after a second
+  request at the same limit. An object inside a cut plan is no
+  longer taken for the plan.
+- An answer cut off at the provider's output limit, with the
+  single-completion answer step (`agent.read_tools: false`), now
+  shows one notice that the answer is not complete. Before, the cut
+  text was shown as a whole answer. The step's assumption in the
+  report also says the answer was cut off.
+- The hint for a reply cut at the output limit also names a
+  self-hosted server's own limit (llama-server `--n-predict`) and
+  its context size, so the advice holds when RACT sends no cap.
+- `ract eval replay` of a recording whose request had no output cap
+  sends no cap, where a hosted adapter added its own default cap.
+- A file reply whose finish reason is empty, unknown or any word
+  other than stop or end_turn is never taken for complete. A
+  `.py`, `.json`, `.yaml`, `.toml` or `.ini` reply that does not
+  parse is treated
+  as cut off: one retry, then nothing is written, and the notice
+  names the cause. A reply that parses, and one of a type with no
+  parser such as markdown, is written but always marked
+  "unverified: the provider gave no finish reason", in the notice
+  and in the step's assumption in the report. A diff reply with
+  such a finish is never applied: it is treated as cut off, with
+  one retry and then nothing applied, because a diff cannot be
+  shown complete without a finish reason. A diff with a finish of
+  stop or end_turn applies as before. A provider that never gives a
+  finish reason can therefore not apply diffs; its whole-file
+  replies are written and marked unverified. A finish reason
+  `max_tokens` is read as `length`.
+- The advisory reviewer treats a reply cut at its small output
+  limit, or an empty one, as void: the verdict is "failed", as for
+  any other reply it cannot read.
+- `ract doctor --check-providers` reports "unknown", not "not
+  supported" or "failed", when a check's small output limit cut
+  the reply or left it empty. The setup health check says "the
+  model answered but cut" for such a reply.
+- The fence brief and the dialect brief are not used when the reply
+  was cut off at the output limit: there is no brief, with a plain
+  reason, where half a brief was used before.
 - `ract run --mode git` (and a session's `/set task git`)
   is refused before the run starts, with exit 2 and
   nothing written or sent to the model, when ract.yaml

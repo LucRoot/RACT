@@ -16,7 +16,7 @@ import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, cast
 
 from ract.core.module_identity import _module_knot, register_module_knot
@@ -235,6 +235,27 @@ _QUEUED = object()
 # V7-X1d: the words a step carries when the hard stop (a second Ctrl-C, or the
 # cancel set while a request was in flight mid-step) cut its model reply. The
 # step's outcome reads ``interrupted`` from these words, never done.
+# Finish reasons that mean the reply ended by itself. Any other word, or none,
+# leaves a file reply unverified (see ``Executor._cut_off``).
+_COMPLETE_FINISH = frozenset({"stop", "end_turn"})
+
+
+def _finish_word(choice: Any) -> str:
+    """The finish reason of a reply's first choice, lower case, or ""."""
+    from ract.providers.model_reply import alias_finish  # noqa: PLC0415
+
+    return alias_finish(
+        choice.get("finish_reason") if isinstance(choice, dict) else None
+    )
+
+
+def _finish_given(reason: str) -> str:
+    """The provider's finish reason in a plain phrase for a notice."""
+    if reason in {"", "unknown"}:
+        return "the provider gave no finish reason"
+    return f"the provider's finish reason was {reason!r}"
+
+
 _REPLY_DISCARDED = (
     "Interrupted mid-reply; the reply in flight was discarded and nothing was written."
 )
@@ -265,6 +286,10 @@ class Executor:
     # release_held_step when the step's report is held), reset at each
     # step start.
     _stripped_chars: int | None = None
+    # What the step's reply left unproven: a cut answer, or a file written with
+    # no finish reason. Set by the notes on the reply, reset at each step start,
+    # and added to the step's assumption in the report (no session needed).
+    _step_remark: str = ""
     # B-011a: the budgets of the read-only tools loop for answer steps, set by
     # the harness from ract.yaml (``agent``); None keeps the single completion.
     read_tools: Any = None
@@ -1452,8 +1477,19 @@ class Executor:
                                 "Nothing was written."
                             ),
                             hint=(
-                                "raise max_tokens for this provider in ract.yaml, or "
-                                "ask for a smaller change"
+                                (
+                                    "the provider did not say it finished, so RACT "
+                                    "cannot tell a whole reply from a cut one: ask "
+                                    "for the whole file instead of a diff, or use a "
+                                    "provider that reports why it stopped"
+                                )
+                                if "finish reason" in cut
+                                else (
+                                    "raise max_tokens for this provider in ract.yaml "
+                                    "(a self-hosted server also has its own limit: "
+                                    "llama-server --n-predict, and its context "
+                                    "size), or ask for a smaller change"
+                                )
                             ),
                         )
             except Exception as exc:  # noqa: BLE001
@@ -1468,6 +1504,8 @@ class Executor:
                     raw.get("choices", [{}])[0].get("message", {}).get("content", "")
                 )
                 metrics = self._extract_step_metrics(adapter, raw)
+                self._note_cut_answer(raw, step, index)
+                self._note_unverified_file(raw, step, index)
                 return Rooted(
                     value=(raw, content, metrics),
                     assumption=f"Provider '{adapter.name}' executed step {index}.",
@@ -1816,6 +1854,68 @@ class Executor:
             )
         return content
 
+    def _note_unverified_file(self, raw: Any, step: Step, index: int) -> None:
+        """Mark a file reply that is not known to be complete and cannot be parsed.
+
+        LR:: A provider that gives no finish reason (or a word that does not
+        mean "complete") leaves a cut file looking whole. A type with a parser
+        is checked in ``_cut_off``; for markdown, text and the like the file is
+        written, and this notice says it is unverified. The notice is the
+        existing ``notice`` event; the finish reason is in the trace with the
+        reply.
+        """
+        if not step.expected_artifact or step.tool_call is not None:
+            return
+        choice = (raw.get("choices") or [{}])[0] if isinstance(raw, dict) else {}
+        reason = _finish_word(choice)
+        if reason in _COMPLETE_FINISH or reason in {"length", "max_tokens"}:
+            return
+        text = strip_reasoning((choice.get("message") or {}).get("content") or "")
+        if not text.strip():
+            return
+        # A finish that is empty or unknown never proves the file is whole, so
+        # a file that parses (and a diff whose hunks are whole) is written but
+        # always marked; one that does not parse was refused in ``_cut_off``.
+        remark = (
+            f"{step.expected_artifact} is unverified: {_finish_given(reason)}, "
+            "so RACT cannot tell whether the file is complete"
+        )
+        self._step_remark = remark
+        if turn_context.has_reporter():
+            turn_context.report(
+                "notice",
+                {
+                    "level": "warning",
+                    "text": f"step {self._shown(index)}: {remark}",
+                },
+            )
+
+    def _note_cut_answer(self, raw: Any, step: Step, index: int) -> None:
+        """Say so when a plain answer was cut off at the provider's output limit.
+
+        LR:: An answer step has no file to refuse, so the cut reply is still
+        shown; the user is told in one plain line that it is not complete.
+        The line is a ``notice`` event (level and text); the provider's finish
+        reason is already in the trace with the reply.
+        """
+        if step.expected_artifact or step.tool_call is not None:
+            return
+        choice = (raw.get("choices") or [{}])[0] if isinstance(raw, dict) else {}
+        if _finish_word(choice) not in {"length", "max_tokens"}:
+            return
+        remark = (
+            "the reply was cut off by the provider's output limit, so the "
+            "answer is not complete"
+        )
+        # Kept on the step's assumption in the report, whether or not a
+        # session is listening for notices.
+        self._step_remark = remark
+        if turn_context.has_reporter():
+            turn_context.report(
+                "notice",
+                {"level": "warning", "text": f"step {self._shown(index)}: {remark}"},
+            )
+
     def _cut_off(self, response: Rooted, step: Step) -> str:
         """Why a file step's reply is cut off, or "" (B-095, S2 D1).
 
@@ -1836,12 +1936,29 @@ class Executor:
             # An empty reply (a reasoning model that spent the budget thinking)
             # is the empty-output refusal's case, with its own explanation.
             return ""
-        reason = str(choice.get("finish_reason") or "")
+        reason = _finish_word(choice)
         if reason in {"length", "max_tokens"}:
             return f"finish reason {reason}"
+        text = self._normalize_model_output(text, step.expected_artifact)
+        if reason not in _COMPLETE_FINISH and self._looks_like_diff(text):
+            # No recognised stop: a diff is never applied. Hunk counts cannot
+            # show a diff whole (a header may give none, and a cut can land
+            # inside the last line or between hunks), so it takes the cut-off
+            # path: one retry, then nothing applied.
+            return f"{_finish_given(reason)}, so the diff cannot be shown complete"
+        elif reason not in _COMPLETE_FINISH:
+            # No finish reason, or a word that does not say "complete": the
+            # reply is not known to be whole, so it must at least parse as
+            # its type. A file that parses is written and marked unverified.
+            if write_gate.parses_as_its_type(step.expected_artifact, text) is False:
+                suffix = PurePosixPath(
+                    step.expected_artifact.replace("\\", "/")
+                ).suffix.lstrip(".")
+                return (
+                    f"{_finish_given(reason)} and the text does not parse as {suffix}"
+                )
         if not step.expected_artifact.lower().endswith(".py"):
             return ""
-        text = self._normalize_model_output(text, step.expected_artifact)
         error = write_gate.python_error(text)
         if error is None:
             return ""
@@ -2985,6 +3102,7 @@ class Executor:
         approval_notice.at_step(n)
         self._open_step = (n, step, time.monotonic())
         self._stripped_chars = None
+        self._step_remark = ""
         turn_context.report(
             "step.started",
             {"n": n, "action": step.action, "target": step.expected_artifact or None},
@@ -3412,7 +3530,8 @@ class Executor:
                 )
                 self._step_done(None)
                 assumptions.append(
-                    f"Step {self._shown(index)} ({step.action}) answered."
+                    f"Step {self._shown(index)} ({step.action}) answered"
+                    + (f", but {self._step_remark}." if self._step_remark else ".")
                 )
                 continue
             before_text = (
@@ -3450,6 +3569,7 @@ class Executor:
             self._step_done(None)  # the executor has no per-step confidence yet
             assumptions.append(
                 f"Step {self._shown(index)} ({step.action}) produced artifact: {step.expected_artifact}"
+                + (f" ({self._step_remark})" if self._step_remark else "")
             )
             if self.review_mode != "off" and self.project_dir is not None:
                 # B-061c: advice only; the step is already done or not.

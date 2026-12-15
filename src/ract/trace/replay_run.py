@@ -128,7 +128,8 @@ class Call:
     requests: list[Recorded]
     messages: list[dict[str, Any]] = field(default_factory=list)
     temperature: float = 0.3
-    max_tokens: int = 512
+    # None: the recorded body carried no cap, so the replay sends none either.
+    max_tokens: int | None = 512
     stream: bool = False
     effort: str = "off"
     slot: str | None = None
@@ -514,10 +515,10 @@ def _calls(run_hex: str, recorded: list[Recorded], key: bytes) -> list[Call]:
             )
         call.messages = messages
         temperature = body.get("temperature", 0.3)
-        tokens = body.get("max_tokens", 512)
+        tokens = body.get("max_tokens")
         stream = body.get("stream", False)
         effort = reasoning.normalise(body.get(reasoning.FIELD, "off"))
-        kinds_hold = _number(temperature) and type(tokens) is int
+        kinds_hold = _number(temperature) and (tokens is None or type(tokens) is int)
         if not kinds_hold or not isinstance(stream, bool) or effort is None:
             raise ReplayRefused(
                 f"request {r.number:,}: the kept body's temperature, output cap, "
@@ -745,15 +746,39 @@ def _divergence(
 
 
 def _run_call(call: Call, adapter: Any) -> bool:
-    """Ask one call of the current provider code; True when the call ends in an error."""
+    """Ask one call of the current provider code; True when the call ends in an error.
+
+    A recording whose body had no output cap is asked with no cap: the adapter's
+    cap setting is set to "none" for this call and put back after it, so a
+    hosted adapter does not add its literal default. A cap the provider block
+    sets is the current code's own choice and is kept, so a replay shows it as
+    the divergence it is.
+    """
+    if (
+        call.max_tokens is not None
+        or getattr(adapter, "_max_tokens_configured", True) is not False
+    ):
+        return _ask(call, adapter)
+    kept = (adapter._max_tokens_configured, adapter._max_tokens_override)
+    adapter._max_tokens_configured, adapter._max_tokens_override = True, None
+    try:
+        return _ask(call, adapter)
+    finally:
+        adapter._max_tokens_configured, adapter._max_tokens_override = kept
+
+
+def _ask(call: Call, adapter: Any) -> bool:
+    """One request of a call, as the harness makes it."""
     from ract.providers import reasoning  # noqa: PLC0415
 
+    # The adapter ignores this number while its cap setting is "none".
+    tokens = 512 if call.max_tokens is None else call.max_tokens
     reasoning.set_session_effort(call.effort)
     if call.stream:
         # As the harness reads a stream (executor.steps._stream_completion):
         # it stops at the first chunk that is an error, which closes the stream.
         chunks = adapter.complete_stream(
-            call.messages, max_tokens=call.max_tokens, temperature=call.temperature
+            call.messages, max_tokens=tokens, temperature=call.temperature
         )
         try:
             for chunk in chunks:
@@ -763,7 +788,7 @@ def _run_call(call: Call, adapter: Any) -> bool:
         finally:
             chunks.close()
     result = adapter.complete(
-        call.messages, max_tokens=call.max_tokens, temperature=call.temperature
+        call.messages, max_tokens=tokens, temperature=call.temperature
     )
     return not result.is_ok()
 

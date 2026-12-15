@@ -178,7 +178,9 @@ _HINTS: tuple[tuple[re.Pattern[str], str], ...] = (
     (
         # B-095 (S2 D1): a reply cut off at the output limit, twice.
         re.compile(r"was cut off twice", re.I),
-        "raise max_tokens for this provider in ract.yaml, or ask for a smaller change",
+        "raise max_tokens for this provider in ract.yaml (a self-hosted server "
+        "also has its own limit: llama-server --n-predict, and its context "
+        "size), or ask for a smaller change",
     ),
     (
         # B-095 (S2 D2): a new file that does not parse.
@@ -253,7 +255,9 @@ _HINTS: tuple[tuple[re.Pattern[str], str], ...] = (
     ),
     (
         re.compile(r"finish_reason=length|output limit", re.I),
-        "raise or remove `max_tokens` for this provider in ract.yaml",
+        "raise or remove `max_tokens` for this provider in ract.yaml; a "
+        "self-hosted server sends no cap from RACT and has its own limit "
+        "(llama-server --n-predict) and context size",
     ),
     (
         re.compile(r"Configuration file not found", re.I),

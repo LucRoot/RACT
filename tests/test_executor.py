@@ -44,7 +44,9 @@ class FakeAdapter:
         *,
         input_cost: float | None = None,
         output_cost: float | None = None,
+        finish_reason: str | None = None,
     ) -> None:
+        self._finish_reason = finish_reason
         self._name = name
         self._response_content = response_content
         self._input_cost = input_cost
@@ -72,8 +74,11 @@ class FakeAdapter:
         temperature: float = 0.3,
     ) -> Rooted[dict[str, Any]]:
         self.last_temperature = temperature
+        choice: dict[str, Any] = {"message": {"content": self._response_content}}
+        if self._finish_reason is not None:
+            choice["finish_reason"] = self._finish_reason
         return Rooted(
-            value={"choices": [{"message": {"content": self._response_content}}]},
+            value={"choices": [choice]},
             assumption="fake adapter responds",
             confidence=1.0,
             provenance=["fake_adapter.complete"],
@@ -613,7 +618,8 @@ def test_executor_applies_diff_to_existing_file(tmp_path):
         "+line2_changed\n"
         " line3\n"
     )
-    adapter = FakeAdapter("mock", response_content=diff)
+    # A diff is applied only when the provider says it stopped.
+    adapter = FakeAdapter("mock", response_content=diff, finish_reason="stop")
     router = FakeRouter(adapter)
     executor = Executor(
         router, project_dir=tmp_path, diff_applier=DiffApplier(tmp_path)
@@ -641,7 +647,8 @@ def test_executor_fails_when_diff_applier_missing(tmp_path):
         "+line2_changed\n"
         " line3\n"
     )
-    adapter = FakeAdapter("mock", response_content=diff)
+    # A diff is applied only when the provider says it stopped.
+    adapter = FakeAdapter("mock", response_content=diff, finish_reason="stop")
     router = FakeRouter(adapter)
     executor = Executor(router, project_dir=tmp_path)
     plan = _make_plan(
@@ -761,7 +768,8 @@ def test_executor_diff_targets_missing_file_returns_error(tmp_path):
         "+line2_changed\n"
         " line3\n"
     )
-    adapter = FakeAdapter("mock", response_content=diff)
+    # A diff is applied only when the provider says it stopped.
+    adapter = FakeAdapter("mock", response_content=diff, finish_reason="stop")
     router = FakeRouter(adapter)
     executor = Executor(
         router, project_dir=tmp_path, diff_applier=DiffApplier(tmp_path)
@@ -1038,7 +1046,8 @@ def test_executor_surfaces_diff_apply_failure(tmp_path):
         "+line2_changed\n"
         " line3\n"
     )
-    adapter = FakeAdapter("mock", response_content=diff)
+    # A diff is applied only when the provider says it stopped.
+    adapter = FakeAdapter("mock", response_content=diff, finish_reason="stop")
     router = FakeRouter(adapter)
     executor = Executor(
         router, project_dir=tmp_path, diff_applier=FakeDiffApplier("bad hunk")
