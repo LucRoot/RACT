@@ -1920,16 +1920,12 @@ class Executor:
             # its type (a diff is applied hunk by hunk, not parsed as the
             # file). A type with no parser is written and marked unverified
             # (``_note_unverified_file``).
-            if (
-                write_gate.parses_as_its_type(step.expected_artifact, text)
-                is False
-            ):
+            if write_gate.parses_as_its_type(step.expected_artifact, text) is False:
                 suffix = PurePosixPath(
                     step.expected_artifact.replace("\\", "/")
                 ).suffix.lstrip(".")
                 return (
-                    f"{_finish_given(reason)} and the text does not parse as "
-                    f"{suffix}"
+                    f"{_finish_given(reason)} and the text does not parse as {suffix}"
                 )
         if not step.expected_artifact.lower().endswith(".py"):
             return ""

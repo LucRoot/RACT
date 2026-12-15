@@ -35,9 +35,7 @@ def _plan(name: str) -> str:
     )
 
 
-def _run(
-    tmp_path: Path, fake_model_server: Any, name: str, *replies: dict[str, Any]
-):
+def _run(tmp_path: Path, fake_model_server: Any, name: str, *replies: dict[str, Any]):
     turns = [{"reply": {"kind": "text", "content": _plan(name)}}]
     turns += [{"reply": r} for r in replies]
     turns += [{"reply": {"kind": "text", "content": "Done."}}] * 3
@@ -81,9 +79,7 @@ def test_a_cut_file_with_no_finish_reason_is_not_written(
 def test_a_complete_file_with_no_finish_reason_is_written(
     name: str, tmp_path: Path, fake_model_server: Any
 ) -> None:
-    ws, result, _ = _run(
-        tmp_path, fake_model_server, name, _no_finish(WHOLE[name])
-    )
+    ws, result, _ = _run(tmp_path, fake_model_server, name, _no_finish(WHOLE[name]))
     assert result.returncode == 0, result.stdout + result.stderr
     assert (ws / name).read_text(encoding="utf-8") == WHOLE[name]
     assert "unverified" not in result.stdout + result.stderr

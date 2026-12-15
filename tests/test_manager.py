@@ -416,7 +416,7 @@ def test_extract_json_skips_an_inner_object_without_steps():
 def test_extract_json_outer_only_takes_only_the_first_object():
     text = 'intro {"a": 1} then ' + _WHOLE_PLAN
     assert _extract_json(text, outer_only=True) == {"a": 1}
-    assert _extract_json('x {oops} ' + _WHOLE_PLAN, outer_only=True) is None
+    assert _extract_json("x {oops} " + _WHOLE_PLAN, outer_only=True) is None
 
 
 def test_plan_cut_inside_step_two_gives_the_length_error_and_one_request():

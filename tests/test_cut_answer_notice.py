@@ -65,7 +65,11 @@ ANSWER_PLAN = json.dumps(
         "assumption": "A question.",
         "confidence": 0.8,
         "steps": [
-            {"action": "Explain the module", "provider_hint": "local", "expected_artifact": ""}
+            {
+                "action": "Explain the module",
+                "provider_hint": "local",
+                "expected_artifact": "",
+            }
         ],
     }
 )

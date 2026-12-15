@@ -15,8 +15,16 @@ from ract.providers.capability_probe import ProviderProbe, probe_provider
 from ract.setup import wizard
 from tests.test_capability_probe import MODEL, URL, _finding, _provider, _reply, _sse
 
-CUT = {"choices": [{"message": {"role": "assistant", "content": ""}, "finish_reason": "length"}]}
-EMPTY = {"choices": [{"message": {"role": "assistant", "content": ""}, "finish_reason": "stop"}]}
+CUT = {
+    "choices": [
+        {"message": {"role": "assistant", "content": ""}, "finish_reason": "length"}
+    ]
+}
+EMPTY = {
+    "choices": [
+        {"message": {"role": "assistant", "content": ""}, "finish_reason": "stop"}
+    ]
+}
 CUT_CALL = {
     "choices": [
         {
@@ -42,7 +50,9 @@ def _cut_stream() -> bytes:
     return f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n".encode()
 
 
-def _probe(*, chat: Any, stream: bytes | None = None, tools: Any = None) -> ProviderProbe:
+def _probe(
+    *, chat: Any, stream: bytes | None = None, tools: Any = None
+) -> ProviderProbe:
     def handler(request: httpx.Request) -> httpx.Response:
         if request.method == "GET":
             return httpx.Response(200, json={"data": [{"id": MODEL}]})
@@ -83,7 +93,10 @@ def test_a_tool_reply_cut_with_no_call_is_unknown_not_unsupported() -> None:
 
 
 def test_an_empty_tool_reply_is_unknown_not_unsupported() -> None:
-    assert _finding(_probe(chat=_reply("ok"), tools=EMPTY), "tool calling").status == "unknown"
+    assert (
+        _finding(_probe(chat=_reply("ok"), tools=EMPTY), "tool calling").status
+        == "unknown"
+    )
 
 
 def test_a_tool_call_cut_in_its_arguments_is_unknown() -> None:

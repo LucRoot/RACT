@@ -38,9 +38,7 @@ def _adapter(config: dict[str, Any]) -> tuple[OpenAICompatibleProvider, list[dic
         return httpx.Response(
             200,
             json={
-                "choices": [
-                    {"message": {"content": "ok"}, "finish_reason": "stop"}
-                ],
+                "choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}],
                 "usage": {"prompt_tokens": 1, "completion_tokens": 1},
             },
         )
@@ -75,7 +73,9 @@ def test_a_replay_of_a_capped_recording_sends_the_recorded_cap() -> None:
     assert sent[0]["max_tokens"] == 300
 
 
-def test_a_cap_set_in_the_provider_block_is_still_sent_so_it_shows_as_divergence() -> None:
+def test_a_cap_set_in_the_provider_block_is_still_sent_so_it_shows_as_divergence() -> (
+    None
+):
     adapter, sent = _adapter({"max_tokens": 50})
     _run_call(_call(None), adapter)
     assert sent[0]["max_tokens"] == 50
