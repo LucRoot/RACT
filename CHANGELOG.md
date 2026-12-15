@@ -1218,6 +1218,13 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   cause. A type with no parser, such as markdown, is written with a
   notice that it is unverified. A finish reason `max_tokens` is
   recorded as `length`.
+- The advisory reviewer treats a reply cut at its small output
+  limit, or an empty one, as void: the verdict is "failed", as for
+  any other reply it cannot read.
+- `ract doctor --check-providers` reports "unknown", not "not
+  supported" or "failed", when a check's small output limit cut
+  the reply or left it empty. The setup health check says "the
+  model answered but cut" for such a reply.
 - `ract run --mode git` (and a session's `/set task git`)
   is refused before the run starts, with exit 2 and
   nothing written or sent to the model, when ract.yaml

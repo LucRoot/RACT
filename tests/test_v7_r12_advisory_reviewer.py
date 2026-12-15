@@ -44,6 +44,15 @@ def _reply(content: Any) -> Rooted[dict[str, Any]]:
     )
 
 
+def _reply_with_finish(text: str, finish: str) -> Rooted[dict[str, Any]]:
+    return Rooted(
+        value={"choices": [{"message": {"content": text}, "finish_reason": finish}]},
+        assumption="test reply",
+        confidence=1.0,
+        provenance=["test"],
+    )
+
+
 class FakeAdapter:
     def __init__(self, answer: Any = None, *, raises: bool = False, sleep: float = 0):
         self.answer = answer
@@ -173,8 +182,23 @@ def test_the_reviewer_cannot_approve(monkeypatch, capsys, events, answer) -> Non
                 value=None, assumption="", confidence=0.0, provenance=[], error="503"
             )
         ),
+        # A reply cut at the small cap, even one that parses, is void.
+        FakeAdapter(_reply_with_finish('{"flag": false, "reason": "fine"}', "length")),
+        FakeAdapter(_reply_with_finish("", "length")),
+        FakeAdapter(_reply_with_finish("", "stop")),
     ],
-    ids=["error", "timeout", "junk", "wrong-type", "too-long", "list", "refused"],
+    ids=[
+        "error",
+        "timeout",
+        "junk",
+        "wrong-type",
+        "too-long",
+        "list",
+        "refused",
+        "cut",
+        "cut-empty",
+        "empty",
+    ],
 )
 def test_a_reviewer_failure_is_a_denial_to_the_human_not_an_allow(
     monkeypatch, capsys, events, adapter
