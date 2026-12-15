@@ -240,10 +240,12 @@ def test_a_blocking_not_run_gate_fails_the_check(tmp_path: Path) -> None:
 def test_ship_never_runs_git_push_or_a_network_call_by_default(tmp_path: Path) -> None:
     """Construction-site test: nothing in a run, a ship or a session publishes.
 
-    Nothing in a run, a ship or a session publishes, pushes, tags, deploys or
-    merges. The owner's release command (``ract release create``, and
-    ``scripts/github_release.py``) does so only when the owner runs it, and
-    only with a person at a terminal.
+    Nothing in a run, a ship or a session publishes, tags, deploys or merges.
+    A run pushes only through the git push tool, with tier 3 on, a signed allow
+    rule for git push and a signed approval for that push, and a push is asked
+    every time. The owner's release command (``ract release create``, and
+    ``scripts/github_release.py``) publishes only when the owner runs it, at a
+    person's terminal.
 
     The scan covers every module the ship verbs run through (ship_*, and the
     trust and bounded-parse helpers they lean on), matches an import of a
@@ -346,14 +348,56 @@ def test_the_release_command_is_the_only_publisher_in_src() -> None:
     assert posting <= {"github_release.py"}, posting
     # The release script exists for the owner to run.
     assert (src.parents[1] / "scripts" / "github_release.py").is_file()
-    # The one other module that can run a git push is the tier-3 tool, which
-    # needs a grant, a rule for it and a person's signed approval per push.
+    # The push path is the git push tool and nothing else.
     pushing = {
         path.relative_to(src).as_posix()
         for path in src.rglob("*.py")
         if '"git", *hardening, "push"' in path.read_text(encoding="utf-8")
     }
-    assert pushing <= {"tools/git_tools.py"}, pushing
+    assert pushing == {"tools/git_tools.py"}, pushing
+
+
+def test_a_run_pushes_only_through_the_gated_git_push_tool() -> None:
+    """git_push is tier 3 and refuses without a grant, a rule and a signed approval."""
+    import inspect
+
+    from ract.policy import matcher
+    from ract.tools import git_tools
+
+    # The tool is registered at tier 3 and nowhere else pushes.
+    spec = next(s for s in git_tools.GIT_TOOLS if s.name == "git_push")
+    assert spec.tier.name == "TIER_3_EXTERNAL", spec.tier
+    names = [s.name for s in git_tools.GIT_TOOLS]
+    assert [n for n in names if "push" in n] == ["git_push"], names
+
+    # Source order inside the tool: tier 3 first, then the signed allow rule,
+    # then the signed per-push approval, and only then the run.
+    text = inspect.getsource(git_tools.git_push)
+    order = [
+        text.index("tier3_context()"),
+        text.index("no rule for git push"),
+        text.index("is_approved(handshake)"),
+        text.index("run_under_rule("),
+    ]
+    assert order == sorted(order), order
+    assert "raise ToolDenied" in text[order[2] : order[3]]
+
+    # A push is asked every time: remote git always asks, and push is remote git.
+    assert "push" in matcher._REMOTE_GIT
+    assert "remote git always asks" in inspect.getsource(matcher)
+
+    # The behaviour is driven by the red-team push tests; they must exist.
+    driven = (
+        Path(__file__).resolve().parent / "security" / "redteam" / "test_git_push.py"
+    ).read_text(encoding="utf-8")
+    for name in (
+        "test_no_rule_no_push",
+        "test_no_handshake_no_push",
+        "test_an_unsigned_handshake_approval_is_no_handshake",
+        "test_remote_git_asks_even_in_allowlist_and_a_no_runs_nothing",
+        "test_nobody_to_answer_never_pushes",
+    ):
+        assert f"def {name}(" in driven, name
 
 
 def test_the_release_command_refuses_without_a_person_at_a_terminal() -> None:
