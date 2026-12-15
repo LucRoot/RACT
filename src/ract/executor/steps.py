@@ -1394,7 +1394,7 @@ class Executor:
             and step.tool_call is None
         ):
             return self._answer_with_read_tools(
-                candidates, user_content, index, temperature, stream_callback
+                candidates, user_content, index, temperature, stream_callback, step
             )
         if (
             self.step_tools is not None
@@ -2868,6 +2868,7 @@ class Executor:
         index: int,
         temperature: float,
         stream_callback: Callable[[str], None] | None,
+        step: Step,
     ) -> Rooted[tuple[dict[str, Any], str, dict[str, Any]]]:
         """An answer step that may read the project with the tier-0 tools (B-011a).
 
@@ -2875,7 +2876,11 @@ class Executor:
         provider failure moves to the next one. A refusal of the loop itself
         (a budget, a plan instead of an answer) ends the step with its hint.
         The answer reaches the session through ``stream_callback`` once.
+        The finish reason of the last reply (the final answer's) is kept on
+        the raw reply. A plain-text reply cut at the output limit, which the
+        loop refuses, is shown as the step's answer and marked as cut.
         """
+        from ract.tool_calls import contains_tool_markup
         from ract.tools.loop import answer_with_tools
 
         errors: list[str] = []
@@ -2883,11 +2888,15 @@ class Executor:
         for adapter in candidates:
             if turn_context.cancelled():
                 break
+            last: dict[str, Any] = {}
 
-            def complete(messages, _adapter=adapter):
-                return _adapter.complete(
+            def complete(messages, _adapter=adapter, _last=last):
+                reply = _adapter.complete(
                     messages, max_tokens=1024, temperature=temperature
                 )
+                if reply.is_ok() and isinstance(reply.value, dict):
+                    _last["raw"] = reply.value
+                return reply
 
             try:
                 answered = answer_with_tools(
@@ -2905,11 +2914,42 @@ class Executor:
                 errors.append(f"{adapter.name}: {info.category} {info.message}")
                 hints.append(info.category)
                 continue
-            if answered.is_ok():
-                answer = answered.unwrap()
+            last_raw = last.get("raw")
+            last_choice = (
+                (last_raw.get("choices") or [{}])[0]
+                if isinstance(last_raw, dict)
+                else {}
+            )
+            last_message = (
+                last_choice.get("message") if isinstance(last_choice, dict) else None
+            ) or {}
+            cut_partial = ""
+            if (
+                not answered.is_ok()
+                and _finish_word(last_choice) in {"length", "max_tokens"}
+                and not last_message.get("tool_calls")
+                and answered.hint not in {"interrupted", "provider"}
+            ):
+                partial = strip_reasoning(last_message.get("content") or "").strip()
+                if partial and not contains_tool_markup(partial):
+                    cut_partial = partial
+            if answered.is_ok() or cut_partial:
+                answer = cut_partial if cut_partial else answered.unwrap()
                 if stream_callback is not None:
                     stream_callback(answer)
-                raw = {"choices": [{"message": {"content": answer}}]}
+                cut = bool(cut_partial) or _finish_word(last_choice) in {
+                    "length",
+                    "max_tokens",
+                }
+                raw = {
+                    "choices": [
+                        {
+                            "message": {"content": answer},
+                            "finish_reason": "length" if cut else "stop",
+                        }
+                    ]
+                }
+                self._note_cut_answer(raw, step, index)
                 return Rooted(
                     value=(raw, answer, {}),
                     assumption=f"Provider '{adapter.name}' answered step {index}.",

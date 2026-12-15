@@ -43,6 +43,63 @@ def _workspace(tmp_path: Path, fake_model_server: Any, reply: dict[str, Any]) ->
     return ws
 
 
+def _default_workspace(
+    tmp_path: Path, fake_model_server: Any, reply: dict[str, Any]
+) -> Path:
+    """The same, with agent.read_tools left at its default (on)."""
+    server = fake_model_server(_scenario(reply))
+    return _repo(tmp_path, server.base_url)
+
+
+@pytest.mark.parametrize("finish", ["length", "max_tokens"])
+def test_a_cut_answer_with_read_tools_on_is_not_done(
+    finish: str, tmp_path: Path, fake_model_server: Any
+) -> None:
+    ws = _default_workspace(
+        tmp_path,
+        fake_model_server,
+        {"kind": "text", "content": PARTIAL, "finish_reason": finish},
+    )
+    result = _ract(ws, "-p", "explain it", "--output-format", "json")
+    assert result.returncode == 1, result.stdout + result.stderr
+    doc = json.loads(result.stdout)
+    assert doc["verdict"].startswith("Not done")
+    assert WORDS in doc["verdict"]
+    assert PARTIAL in doc["final_text"]
+    assert CUT_LINE in result.stderr + result.stdout
+
+
+def test_a_cut_tool_call_turn_is_asked_again_and_never_shown_as_an_answer(
+    tmp_path: Path, fake_model_server: Any
+) -> None:
+    cut_call = '{"tool": "read_file", "arguments": {"path": "src/ca'
+    ws = _default_workspace(
+        tmp_path,
+        fake_model_server,
+        {"kind": "text", "content": cut_call, "finish_reason": "length"},
+    )
+    result = _ract(ws, "-p", "explain it", "--output-format", "json")
+    # Unchanged: the cut call is refused and the model is asked once more
+    # (the scripted retry answers in full), so the turn is not a cut answer.
+    doc = json.loads(result.stdout)
+    assert WORDS not in doc["verdict"]
+    assert "src/ca" not in doc["final_text"]
+    assert doc["final_text"] == "Done."
+
+
+def test_a_complete_answer_with_read_tools_on_is_still_done(
+    tmp_path: Path, fake_model_server: Any
+) -> None:
+    ws = _default_workspace(
+        tmp_path,
+        fake_model_server,
+        {"kind": "text", "content": "The module does one thing."},
+    )
+    result = _ract(ws, "-p", "explain it", "--output-format", "json")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert json.loads(result.stdout)["verdict"].startswith("Done")
+
+
 @pytest.mark.parametrize("finish", ["length", "max_tokens"])
 def test_a_cut_answer_is_not_done_and_exits_one(
     finish: str, tmp_path: Path, fake_model_server: Any
