@@ -159,12 +159,14 @@ together with an enforcing sandbox.
   source digest, which wait for the release. macOS is type-checked only.
 - RACT is licensed under the PolyForm Noncommercial License 1.0.0. Commercial
   use needs a separate agreement; see `COMMERCIAL.md`.
-- Nothing in a run, a ship or a session publishes, tags, deploys or merges,
-  and no step of the release checklist does. A run pushes only through the
-  git push tool, with tier 3 on, a signed allow rule for git push and a
-  signed approval for that push, and a push is asked every time. The owner's
-  release command (`ract release create`, and `scripts/github_release.py`)
-  publishes only when the owner runs it, at a person's terminal.
+- No step of a run, a ship or a session publishes, pushes, tags, deploys or
+  merges on its own, and no step of the release checklist does. Any command
+  that does is tier 3, off by default, and runs only under a rule the owner
+  signed that names it. A push is asked every time; through the git push tool
+  it also needs a signed approval for that push. The owner's release command,
+  `ract release create`, refuses unless a person is at a terminal. The
+  owner's release script (`scripts/github_release.py`) is never run by RACT
+  except under such a signed rule.
 - Nothing in this release needs the owner's signing key. An approval is signed
   where an operator key exists, and an unsigned one is labelled unsigned.
 

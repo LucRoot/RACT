@@ -1196,10 +1196,10 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
 ### Changed
 
 - The rule that no RACT command publishes now reads to match the code: nothing
-  in a run, a ship or a session publishes, tags, deploys or merges; a run
-  pushes only through the git push tool (tier 3, a signed allow rule, a signed
-  approval for that push, asked every time); and the owner's release command
-  publishes only when the owner runs it, at a person's terminal.
+  in a run, a ship or a session publishes, pushes, tags, deploys or merges on
+  its own; any command that does is tier 3, off by default, and runs only under
+  a rule the owner signed; a push is asked every time; and `ract release
+  create` refuses unless a person is at a terminal.
 - `ract run --mode git` (and a session's `/set task git`)
   is refused before the run starts, with exit 2 and
   nothing written or sent to the model, when ract.yaml

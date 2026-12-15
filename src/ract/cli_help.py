@@ -110,7 +110,7 @@ VERB_DESCRIPTIONS: dict[str, str] = {
     "undo": "Reverse the last RACT turn: restore the files it replaced, remove the files it created.",
     "redo": "Reverse the last undo.",
     "setup": "Check this machine, choose a local or cloud model, and write a working ract.yaml.",
-    "ship": "Write a starter ract.ship.yaml (`init`), run the gates in it (`check`), write the evidence `report`, record a person's `approve` at a terminal, and `verify` a report with or without its approval; never deploys, publishes or pushes.",
+    "ship": "Write a starter ract.ship.yaml (`init`), run the gates in it (`check`), write the evidence `report`, record a person's `approve` at a terminal, and `verify` a report with or without its approval; nothing in a ship deploys, publishes, pushes, tags or merges.",
     "sketch": "Make a change as a sketch: held, not applied, and labelled unverified until it is promoted.",
     "promote": "Run the built-in ship gates on a held sketch and its base, then apply what passes through the review; --accept-unverified --reason works at a terminal only.",
     "trust": "Trust this repository's own commands and endpoints (hooks, MCP servers, gates), or list and remove trust.",

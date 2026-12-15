@@ -329,6 +329,154 @@ def test_no_ship_session_or_run_code_publishes_pushes_tags_deploys_or_merges() -
         assert "GitHubReleaseClient" not in text, f"{path} reaches the release client"
 
 
+_GIT_PUBLISH_SUBS = {"push", "tag", "merge"}
+_PUBLISH_SHELL = r"\bgit\s+(-\S+\s+)*(push|tag|merge)\b|\bgh\s+release\b"
+_RELEASE_NAMES = {"GitHubReleaseClient", "GitHubReleaseError", "github_release"}
+
+
+def _publishing_shapes(source: str) -> list[tuple[int, str]]:
+    """Every place the source builds a git publish or reaches the release client.
+
+    Read from the syntax tree, so a list or tuple literal, an argument spread
+    over lines, a call's arguments and a shell string are all seen, and a
+    docstring is not. A git argv is a list or tuple whose first item is the
+    string "git" and that holds push, tag or merge.
+    """
+    import ast
+    import re
+
+    tree = ast.parse(source)
+    docstrings: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(
+            node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+        ):
+            first = node.body[0] if node.body else None
+            if (
+                isinstance(first, ast.Expr)
+                and isinstance(first.value, ast.Constant)
+                and isinstance(first.value.value, str)
+            ):
+                docstrings.add(id(first.value))
+    shell = re.compile(_PUBLISH_SHELL)
+    found: list[tuple[int, str]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.List, ast.Tuple)):
+            words = [
+                e.value
+                for e in node.elts
+                if isinstance(e, ast.Constant) and isinstance(e.value, str)
+            ]
+            if words[:1] == ["git"] and _GIT_PUBLISH_SUBS & set(words[1:]):
+                found.append((node.lineno, f"git argv {words}"))
+        elif isinstance(node, ast.Call):
+            name = getattr(node.func, "id", getattr(node.func, "attr", ""))
+            consts = [
+                a.value
+                for a in node.args
+                if isinstance(a, ast.Constant) and isinstance(a.value, str)
+            ]
+            if "git" in name.lower() and _GIT_PUBLISH_SUBS & set(consts):
+                found.append((node.lineno, f"{name}({consts})"))
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            if id(node) not in docstrings and shell.search(node.value):
+                found.append((node.lineno, f"shell string {node.value[:40]!r}"))
+        elif isinstance(node, ast.JoinedStr):
+            text = "".join(
+                v.value
+                for v in node.values
+                if isinstance(v, ast.Constant) and isinstance(v.value, str)
+            )
+            if shell.search(text):
+                found.append((node.lineno, f"shell string {text[:40]!r}"))
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            names = {a.name.split(".")[-1] for a in node.names}
+            module = getattr(node, "module", "") or ""
+            if _RELEASE_NAMES & names or module.endswith("github_release"):
+                found.append((node.lineno, "release client import"))
+        elif isinstance(node, ast.Name) and node.id in _RELEASE_NAMES:
+            found.append((node.lineno, f"release client name {node.id}"))
+    return found
+
+
+def test_the_syntax_scan_sees_each_publishing_shape() -> None:
+    """The guard's own scan fires on every shape it must catch, not on prose."""
+    shapes = (
+        'run(["git", "push", "origin"])\n',
+        'x = ("git", "-C", ".", "tag", "v1")\n',
+        'subprocess.run(["git",\n    "merge", "b"])\n',
+        'run_git("push", cwd=root)\n',
+        'import os\nos.system("git push origin main")\n',
+        'os.system(f"gh release create {tag}")\n',
+        "from ract.github_release import GitHubReleaseClient\n",
+    )
+    for source in shapes:
+        assert _publishing_shapes(source), source
+    quiet = 'def f():\n    """Never runs git push or git tag."""\n    return ["git", "status"]\n'
+    assert _publishing_shapes(quiet) == []
+
+
+def test_no_ship_session_or_run_code_builds_a_publishing_argv() -> None:
+    """No ship, session or run module builds a git push, tag or merge or a release call."""
+    paths = _run_and_session_paths()
+    assert len(paths) >= 30 and all(path.is_file() for path in paths), paths
+    for path in paths:
+        hits = _publishing_shapes(path.read_text(encoding="utf-8"))
+        assert not hits, f"{path}: {hits}"
+
+
+def test_a_signed_rule_for_git_push_still_asks_and_the_release_verbs_refuse(
+    tmp_path: Path,
+) -> None:
+    """Driven through the matcher: a push asks even with a rule; release verbs refuse."""
+    import os
+    import stat
+    from datetime import datetime, timedelta, timezone
+
+    from ract.policy.grant import parse_policy
+    from ract.policy.matcher import classify
+
+    now = datetime(2026, 10, 30, 12, 0, tzinfo=timezone.utc)
+    project = tmp_path / "project"
+    project.mkdir()
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for tool in ("git", "gh", "ract", "twine", "python"):
+        path = bin_dir / (f"{tool}.exe" if os.name == "nt" else tool)
+        path.write_text("", encoding="utf-8")
+        path.chmod(path.stat().st_mode | stat.S_IEXEC)
+    path_env = os.pathsep.join([str(project), str(bin_dir)])
+    policy = parse_policy(
+        "version: 1\n"
+        f"binding:\n  project_root: '{os.path.realpath(project)}'\n"
+        f"issued_at: {now:%Y-%m-%dT%H:%M:%SZ}\n"
+        f"expires_at: {now + timedelta(days=30):%Y-%m-%dT%H:%M:%SZ}\n"
+        "key_id: ed25519:0123456789abcdef\n"
+        "sandbox: best_effort\n"
+        "commands:\n"
+        "  allow:\n"
+        "    - id: push\n"
+        "      argv: [git, push]\n"
+        "    - id: tag\n"
+        "      argv: [git, tag]\n"
+    )
+
+    def outcome(argv: list[str], with_policy: object = policy):
+        return classify(argv, with_policy, project, path_env=path_env)
+
+    # A rule that names git push never lets it run unasked: remote git always asks.
+    pushed = outcome(["git", "push", "origin", "main"])
+    assert pushed.outcome == "asks" and "remote git always asks" in pushed.reason
+    assert outcome(["git", "push"], None).outcome == "asks"
+    # A rule that names git tag is what lets a tag through; without one it asks.
+    assert outcome(["git", "tag", "v1"]).outcome == "matches"
+    assert outcome(["git", "tag", "v1"], None).outcome == "asks"
+    # The release verbs and package publishes are refused inside a run.
+    assert outcome(["ract", "release", "create"]).outcome == "refused"
+    assert outcome(["gh", "release", "create", "v1"]).outcome == "refused"
+    assert outcome(["twine", "upload", "dist/x"]).outcome == "refused"
+
+
 def test_the_release_command_is_the_only_publisher_in_src() -> None:
     """Only the release command reaches the release client; git push stays gated."""
     src = Path(__file__).resolve().parents[1] / "src" / "ract"
