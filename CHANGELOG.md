@@ -1206,6 +1206,11 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   single-completion answer step (`agent.read_tools: false`), now
   shows one notice that the answer is not complete. Before, the cut
   text was shown as a whole answer.
+- The hint for a reply cut at the output limit also names a
+  self-hosted server's own limit (llama-server `--n-predict`) and
+  its context size, so the advice holds when RACT sends no cap.
+- `ract eval replay` of a recording whose request had no output cap
+  sends no cap, where a hosted adapter added its own default cap.
 - `ract run --mode git` (and a session's `/set task git`)
   is refused before the run starts, with exit 2 and
   nothing written or sent to the model, when ract.yaml

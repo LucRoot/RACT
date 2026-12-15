@@ -1452,8 +1452,10 @@ class Executor:
                                 "Nothing was written."
                             ),
                             hint=(
-                                "raise max_tokens for this provider in ract.yaml, or "
-                                "ask for a smaller change"
+                                "raise max_tokens for this provider in ract.yaml (a "
+                                "self-hosted server also has its own limit: "
+                                "llama-server --n-predict, and its context size), "
+                                "or ask for a smaller change"
                             ),
                         )
             except Exception as exc:  # noqa: BLE001
