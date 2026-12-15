@@ -12,7 +12,7 @@ This page says what has been checked, by whom and when, what RACT trusts, and wh
 
 Open at the time of writing (each is a board finding, gated where the board says so):
 
-- Nothing ran on Linux or macOS in the audit record (G-06). Since then the
+- Nothing ran on Linux or macOS in the audit record. Since then the
   full suite has been run on Linux for 0.7.0 (see the release notes);
   macOS is type-checked only.
 - A tier-2 action that requires a handshake is treated as allowed and no handshake is created (S-004).
