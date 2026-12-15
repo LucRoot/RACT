@@ -71,6 +71,19 @@ class StepResult:
     content: str
     metrics: dict[str, Any] = field(default_factory=dict)
 
+    def is_cut_answer(self) -> bool:
+        """True for a plain answer step whose reply stopped at the output limit.
+
+        LR:: The one check every caller uses (the turn verdict, ``ract run``,
+        the loop controller, the history line), so a cut answer is never
+        taken as complete in one place and judged in another.
+        """
+        if self.step.expected_artifact or self.step.tool_call is not None:
+            return False
+        raw = self.raw_response
+        choice = (raw.get("choices") or [{}])[0] if isinstance(raw, dict) else {}
+        return _finish_word(choice) in {"length", "max_tokens"}
+
     def outcome(self, limit: int = 400) -> str:
         """One line for history: the file written, or the answer, bounded (B-042)."""
         if self.step.expected_artifact:
@@ -78,7 +91,19 @@ class StepResult:
         answer = " ".join(self.content.split())
         if len(answer) > limit:
             answer = answer[:limit].rstrip() + " [...]"
+        if self.is_cut_answer():
+            answer += f" [{CUT_ANSWER_WORDS}]"
         return f"{self.step.action} -> answered: {answer}"
+
+
+# One phrase for the step notice, the step's assumption, the turn verdict and
+# the history line of an answer cut off at the provider's output limit.
+CUT_ANSWER_WORDS = "the model hit its output limit; this reply is cut off"
+
+
+def cut_answer_steps(step_results: Any) -> list[StepResult]:
+    """The answer steps of a run whose reply was cut off at the output limit."""
+    return [item for item in step_results if item.is_cut_answer()]
 
 
 @dataclass(frozen=True)
@@ -1452,7 +1477,7 @@ class Executor:
             and step.tool_call is None
         ):
             return self._answer_with_read_tools(
-                candidates, user_content, index, temperature, stream_callback
+                candidates, user_content, index, temperature, stream_callback, step
             )
         if (
             self.step_tools is not None
@@ -1974,9 +1999,9 @@ class Executor:
         if _stopped_early(raw):
             remark = _STOPPED_EARLY_REMARK
         elif _finish_word(choice) in {"length", "max_tokens"}:
+            # The one phrase the verdict also uses, then how to raise the limit.
             remark = (
-                "the reply was cut off by the provider's output limit, so the "
-                "answer is not complete; to raise the limit set max_tokens in "
+                f"{CUT_ANSWER_WORDS}; to raise the limit set max_tokens in "
                 "that provider's block in ract.yaml"
             )
         else:
@@ -2951,6 +2976,7 @@ class Executor:
         index: int,
         temperature: float,
         stream_callback: Callable[[str], None] | None,
+        step: Step,
     ) -> Rooted[tuple[dict[str, Any], str, dict[str, Any]]]:
         """An answer step that may read the project with the tier-0 tools (B-011a).
 
@@ -2958,7 +2984,11 @@ class Executor:
         provider failure moves to the next one. A refusal of the loop itself
         (a budget, a plan instead of an answer) ends the step with its hint.
         The answer reaches the session through ``stream_callback`` once.
+        The finish reason of the last reply (the final answer's) is kept on
+        the raw reply. A plain-text reply cut at the output limit, which the
+        loop refuses, is shown as the step's answer and marked as cut.
         """
+        from ract.tool_calls import contains_tool_markup
         from ract.tools.loop import answer_with_tools
 
         errors: list[str] = []
@@ -2966,11 +2996,15 @@ class Executor:
         for adapter in candidates:
             if turn_context.cancelled():
                 break
+            last: dict[str, Any] = {}
 
-            def complete(messages, _adapter=adapter):
-                return _adapter.complete(
+            def complete(messages, _adapter=adapter, _last=last):
+                reply = _adapter.complete(
                     messages, max_tokens=1024, temperature=temperature
                 )
+                if reply.is_ok() and isinstance(reply.value, dict):
+                    _last["raw"] = reply.value
+                return reply
 
             try:
                 answered = answer_with_tools(
@@ -2988,11 +3022,42 @@ class Executor:
                 errors.append(f"{adapter.name}: {info.category} {info.message}")
                 hints.append(info.category)
                 continue
-            if answered.is_ok():
-                answer = answered.unwrap()
+            last_raw = last.get("raw")
+            last_choice = (
+                (last_raw.get("choices") or [{}])[0]
+                if isinstance(last_raw, dict)
+                else {}
+            )
+            last_message = (
+                last_choice.get("message") if isinstance(last_choice, dict) else None
+            ) or {}
+            cut_partial = ""
+            if (
+                not answered.is_ok()
+                and _finish_word(last_choice) in {"length", "max_tokens"}
+                and not last_message.get("tool_calls")
+                and answered.hint == "output_limit"
+            ):
+                partial = strip_reasoning(last_message.get("content") or "").strip()
+                if partial and not contains_tool_markup(partial):
+                    cut_partial = partial
+            if answered.is_ok() or cut_partial:
+                answer = cut_partial if cut_partial else answered.unwrap()
                 if stream_callback is not None:
                     stream_callback(answer)
-                raw = {"choices": [{"message": {"content": answer}}]}
+                cut = bool(cut_partial) or _finish_word(last_choice) in {
+                    "length",
+                    "max_tokens",
+                }
+                raw = {
+                    "choices": [
+                        {
+                            "message": {"content": answer},
+                            "finish_reason": "length" if cut else "stop",
+                        }
+                    ]
+                }
+                self._note_cut_answer(raw, step, index)
                 return Rooted(
                     value=(raw, answer, {}),
                     assumption=f"Provider '{adapter.name}' answered step {index}.",

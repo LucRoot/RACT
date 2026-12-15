@@ -6658,6 +6658,15 @@ def _single_run_outcome(
         )
     score = QualityScorecard().compute_score(report.plan)
     console.direct(f"quality score: {score}")
+    from ract.executor.steps import CUT_ANSWER_WORDS, cut_answer_steps
+
+    if cut_answer_steps(report.step_results):
+        # A cut-off answer is shown, but it is not a finished run: the
+        # failed-run exit code, as a session turn gives it.
+        from ract.session_turn import exit_code_for
+
+        console.error_folded(f"failed: {CUT_ANSWER_WORDS}")
+        return exit_code_for(CUT_ANSWER_WORDS)
     return 0
 
 

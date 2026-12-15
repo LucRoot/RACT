@@ -191,7 +191,8 @@ def test_a_cut_answer_is_recorded_as_cut_in_the_report(tmp_path: Path) -> None:
     turn_context.bind(None, None)
     result, _ = _run(tmp_path, "", "The module does one thing and", "length")
     assert result.is_ok(), result.error
-    assert "answered, but the reply was cut off" in _assumptions(result)
+    # The one phrase the notice and the verdict use.
+    assert "this reply is cut off" in _assumptions(result)
 
 
 def test_an_answer_that_stopped_is_recorded_plainly(tmp_path: Path) -> None:

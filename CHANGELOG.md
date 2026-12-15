@@ -1524,6 +1524,11 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
 
 ### Fixed
 
+- A plain answer cut off at the model's output limit no longer ends
+  as Done with exit 0: the turn says "Not done", "the model hit its
+  output limit; this reply is cut off", and exits 1 like a failed
+  run, in `ract -p`, a session, `ract run` and `--loop`. The partial
+  answer is still shown and marked.
 - Every `--json` trace verb (`replay`, `fork`, `diff`,
   `to-test`, `repair`, `verify`) and `ract verify --run
   --json` prints one JSON document: hostile strings are
