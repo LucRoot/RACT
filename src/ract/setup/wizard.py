@@ -260,7 +260,9 @@ def _void_reply(raw: Any) -> bool:
     message = choice.get("message")
     text = message.get("content") if isinstance(message, dict) else None
     empty = not isinstance(text, str) or not text.strip()
-    return empty or choice.get("finish_reason") == "length"
+    from ract.providers.model_reply import alias_finish  # noqa: PLC0415
+
+    return empty or alias_finish(choice.get("finish_reason")) == "length"
 
 
 def _is_git_repository(directory: Path) -> bool:

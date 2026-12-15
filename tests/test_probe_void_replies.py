@@ -114,6 +114,17 @@ def test_the_health_check_says_answered_but_cut_for_a_cut_or_empty_reply() -> No
     assert wizard._void_reply(EMPTY) is True
     assert wizard._void_reply(_reply("ready")) is False
     assert wizard._void_reply(None) is False
+    # A server that says max_tokens means length.
+    cut = {"choices": [{"message": {"content": "re"}, "finish_reason": "max_tokens"}]}
+    assert wizard._void_reply(cut) is True
+
+
+def test_max_tokens_is_a_length_stop_for_the_probe_and_the_diagnosis() -> None:
+    from ract.model_output import describe_output_problem
+
+    chat = {"choices": [{"message": {"content": ""}, "finish_reason": "max_tokens"}]}
+    assert _finding(_probe(chat=chat), "chat").status == "unknown"
+    assert "output limit" in describe_output_problem(chat, wanted="JSON plan")
 
 
 def test_the_health_check_text_for_a_cut_reply(tmp_path, monkeypatch) -> None:

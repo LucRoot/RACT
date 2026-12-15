@@ -413,10 +413,27 @@ def test_extract_json_skips_an_inner_object_without_steps():
     assert _extract_json(_CUT_PLAN) is None
 
 
-def test_extract_json_outer_only_takes_only_the_first_object():
-    text = 'intro {"a": 1} then ' + _WHOLE_PLAN
-    assert _extract_json(text, outer_only=True) == {"a": 1}
-    assert _extract_json("x {oops} " + _WHOLE_PLAN, outer_only=True) is None
+def test_a_stray_brace_before_a_complete_plan_is_no_false_length_stop():
+    provider = _reply_provider("Use {x} here. " + _WHOLE_PLAN, "length")
+    plan_rooted = Manager(provider, "You are the manager.").plan("write tests")
+    assert plan_rooted.is_ok()
+    assert provider.complete.call_count == 1
+
+
+def test_a_lone_complete_object_in_a_cut_plan_is_not_the_plan():
+    provider = _reply_provider('Note {"a": 1}. ' + _CUT_PLAN, "length")
+    plan_rooted = Manager(provider, "You are the manager.").plan("write tests")
+    assert not plan_rooted.is_ok()
+    assert "output limit" in (plan_rooted.error or "").lower()
+    assert provider.complete.call_count == 1
+
+
+def test_max_tokens_is_read_as_the_length_stop_for_a_plan():
+    provider = _reply_provider(_CUT_PLAN, "max_tokens")
+    plan_rooted = Manager(provider, "You are the manager.").plan("write tests")
+    assert not plan_rooted.is_ok()
+    assert "output limit" in (plan_rooted.error or "").lower()
+    assert provider.complete.call_count == 1
 
 
 def test_plan_cut_inside_step_two_gives_the_length_error_and_one_request():

@@ -82,7 +82,10 @@ def test_a_complete_file_with_no_finish_reason_is_written(
     ws, result, _ = _run(tmp_path, fake_model_server, name, _no_finish(WHOLE[name]))
     assert result.returncode == 0, result.stdout + result.stderr
     assert (ws / name).read_text(encoding="utf-8") == WHOLE[name]
-    assert "unverified" not in result.stdout + result.stderr
+    # A finish that is empty never proves the file whole: it is written, marked.
+    assert "unverified: the provider gave no finish reason" in (
+        result.stdout + result.stderr
+    )
 
 
 def test_a_markdown_file_with_no_finish_reason_is_written_and_marked_unverified(

@@ -80,7 +80,8 @@ def test_an_empty_fence_reply_is_no_brief(tmp_path: Path) -> None:
 
 
 def test_a_none_content_is_no_brief_not_a_crash(tmp_path: Path) -> None:
-    assert not _brief(tmp_path, Provider(None, "stop")).is_ok()  # type: ignore[arg-type]
+    provider = Provider(None, "stop")  # type: ignore[arg-type]
+    assert not _brief(tmp_path, provider).is_ok()
 
 
 @pytest.mark.parametrize("finish", ["stop", None])

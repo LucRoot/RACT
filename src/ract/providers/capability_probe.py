@@ -31,6 +31,7 @@ else:
     httpx = lazy_module("httpx")  # B-087b: imported at first use, not at start
 
 from ract import egress_ledger, egress_scan, redaction
+from ract.providers.model_reply import alias_finish
 from ract.providers.openai_provider import (
     SCHEME_REFUSED,
     OpenAICompatibleProvider,
@@ -88,8 +89,9 @@ class _VoidReply(Exception):
 def _finish(reply: dict[str, Any]) -> str:
     """The finish reason of a probe reply's first choice, or ""."""
     choice = reply["choices"][0]
-    value = choice.get("finish_reason") if isinstance(choice, dict) else None
-    return value if isinstance(value, str) else ""
+    return alias_finish(
+        choice.get("finish_reason") if isinstance(choice, dict) else None
+    )
 
 
 @dataclass(frozen=True)
@@ -323,7 +325,7 @@ def _probe_streaming(adapter: Any, name: str, model: str, scrub: _Scrubber) -> F
             choices = (item.unwrap() or {}).get("choices") or [{}]
             if (choices[0].get("delta") or {}).get("content"):
                 deltas += 1
-            if choices[0].get("finish_reason") == "length":
+            if alias_finish(choices[0].get("finish_reason")) == "length":
                 cut = True
         if deltas:
             noun = "text piece" if deltas == 1 else "text pieces"

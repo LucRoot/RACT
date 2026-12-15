@@ -240,6 +240,15 @@ _QUEUED = object()
 _COMPLETE_FINISH = frozenset({"stop", "end_turn"})
 
 
+def _finish_word(choice: Any) -> str:
+    """The finish reason of a reply's first choice, lower case, or ""."""
+    from ract.providers.model_reply import alias_finish  # noqa: PLC0415
+
+    return alias_finish(
+        choice.get("finish_reason") if isinstance(choice, dict) else None
+    )
+
+
 def _finish_given(reason: str) -> str:
     """The provider's finish reason in a plain phrase for a notice."""
     if reason in {"", "unknown"}:
@@ -277,6 +286,10 @@ class Executor:
     # release_held_step when the step's report is held), reset at each
     # step start.
     _stripped_chars: int | None = None
+    # What the step's reply left unproven: a cut answer, or a file written with
+    # no finish reason. Set by the notes on the reply, reset at each step start,
+    # and added to the step's assumption in the report (no session needed).
+    _step_remark: str = ""
     # B-011a: the budgets of the read-only tools loop for answer steps, set by
     # the harness from ract.yaml (``agent``); None keeps the single completion.
     read_tools: Any = None
@@ -1845,25 +1858,26 @@ class Executor:
         if not step.expected_artifact or step.tool_call is not None:
             return
         choice = (raw.get("choices") or [{}])[0] if isinstance(raw, dict) else {}
-        reason = str(choice.get("finish_reason") or "")
+        reason = _finish_word(choice)
         if reason in _COMPLETE_FINISH or reason in {"length", "max_tokens"}:
             return
         text = strip_reasoning((choice.get("message") or {}).get("content") or "")
         if not text.strip():
             return
-        text = self._normalize_model_output(text, step.expected_artifact)
-        if self._looks_like_diff(text):
-            return
-        if write_gate.parses_as_its_type(step.expected_artifact, text) is not None:
-            return
+        # A finish that is empty or unknown never proves the file is whole, so
+        # a file that parses (and a diff whose hunks are whole) is written but
+        # always marked; one that does not parse was refused in ``_cut_off``.
+        remark = (
+            f"{step.expected_artifact} is unverified: {_finish_given(reason)}, "
+            "so RACT cannot tell whether the file is complete"
+        )
+        self._step_remark = remark
         if turn_context.has_reporter():
             turn_context.report(
                 "notice",
                 {
                     "level": "warning",
-                    "text": f"step {self._shown(index)}: {step.expected_artifact} "
-                    f"is unverified: {_finish_given(reason)}, so RACT cannot "
-                    "tell whether the file is complete",
+                    "text": f"step {self._shown(index)}: {remark}",
                 },
             )
 
@@ -1878,16 +1892,19 @@ class Executor:
         if step.expected_artifact or step.tool_call is not None:
             return
         choice = (raw.get("choices") or [{}])[0] if isinstance(raw, dict) else {}
-        if str(choice.get("finish_reason") or "") not in {"length", "max_tokens"}:
+        if _finish_word(choice) not in {"length", "max_tokens"}:
             return
+        remark = (
+            "the reply was cut off by the provider's output limit, so the "
+            "answer is not complete"
+        )
+        # Kept on the step's assumption in the report, whether or not a
+        # session is listening for notices.
+        self._step_remark = remark
         if turn_context.has_reporter():
             turn_context.report(
                 "notice",
-                {
-                    "level": "warning",
-                    "text": f"step {self._shown(index)}: the reply was cut off "
-                    "by the provider's output limit, so the answer is not complete",
-                },
+                {"level": "warning", "text": f"step {self._shown(index)}: {remark}"},
             )
 
     def _cut_off(self, response: Rooted, step: Step) -> str:
@@ -1910,16 +1927,26 @@ class Executor:
             # An empty reply (a reasoning model that spent the budget thinking)
             # is the empty-output refusal's case, with its own explanation.
             return ""
-        reason = str(choice.get("finish_reason") or "")
+        reason = _finish_word(choice)
         if reason in {"length", "max_tokens"}:
             return f"finish reason {reason}"
         text = self._normalize_model_output(text, step.expected_artifact)
-        if reason not in _COMPLETE_FINISH and not self._looks_like_diff(text):
+        if reason not in _COMPLETE_FINISH and self._looks_like_diff(text):
+            # No recognised stop: a diff is applied only when every hunk has
+            # the lines its header gives and the text ends on a hunk boundary;
+            # a diff cut inside a hunk would otherwise apply in part. A header
+            # with no counts cannot be checked, and the file is then marked
+            # unverified (``_note_unverified_file``).
+            checker = getattr(self.diff_applier, "cut_problem", None)
+            if checker is None and self.project_dir is not None:
+                checker = DiffApplier(self.project_dir).cut_problem
+            problem = checker(text) if checker is not None else None
+            if problem is not None:
+                return f"{_finish_given(reason)} and the diff is incomplete"
+        elif reason not in _COMPLETE_FINISH:
             # No finish reason, or a word that does not say "complete": the
             # reply is not known to be whole, so it must at least parse as
-            # its type (a diff is applied hunk by hunk, not parsed as the
-            # file). A type with no parser is written and marked unverified
-            # (``_note_unverified_file``).
+            # its type. A file that parses is written and marked unverified.
             if write_gate.parses_as_its_type(step.expected_artifact, text) is False:
                 suffix = PurePosixPath(
                     step.expected_artifact.replace("\\", "/")
@@ -3072,6 +3099,7 @@ class Executor:
         approval_notice.at_step(n)
         self._open_step = (n, step, time.monotonic())
         self._stripped_chars = None
+        self._step_remark = ""
         turn_context.report(
             "step.started",
             {"n": n, "action": step.action, "target": step.expected_artifact or None},
@@ -3499,7 +3527,8 @@ class Executor:
                 )
                 self._step_done(None)
                 assumptions.append(
-                    f"Step {self._shown(index)} ({step.action}) answered."
+                    f"Step {self._shown(index)} ({step.action}) answered"
+                    + (f", but {self._step_remark}." if self._step_remark else ".")
                 )
                 continue
             before_text = (
@@ -3537,6 +3566,7 @@ class Executor:
             self._step_done(None)  # the executor has no per-step confidence yet
             assumptions.append(
                 f"Step {self._shown(index)} ({step.action}) produced artifact: {step.expected_artifact}"
+                + (f" ({self._step_remark})" if self._step_remark else "")
             )
             if self.review_mode != "off" and self.project_dir is not None:
                 # B-061c: advice only; the step is already done or not.

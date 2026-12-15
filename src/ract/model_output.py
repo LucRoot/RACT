@@ -38,7 +38,9 @@ def _first_choice(raw: dict[str, Any] | None) -> dict[str, Any]:
 
 
 def finish_reason(raw: dict[str, Any] | None) -> str:
-    return str(_first_choice(raw).get("finish_reason") or "")
+    from ract.providers.model_reply import alias_finish  # noqa: PLC0415
+
+    return alias_finish(_first_choice(raw).get("finish_reason"))
 
 
 def reasoning_length(raw: dict[str, Any] | None) -> int:

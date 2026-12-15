@@ -183,6 +183,13 @@ def parses_as_its_type(path: str, text: str) -> bool | None:
         return None
     if kind == "python":
         return python_error(text) is None
+    if kind == "yaml":
+        # A file of several documents (`---` between them) is valid yaml.
+        try:
+            list(yaml.safe_load_all(text))
+        except yaml.YAMLError:
+            return False
+        return True
     return _parses(kind, text)
 
 

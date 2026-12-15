@@ -1205,19 +1205,26 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
 - An answer cut off at the provider's output limit, with the
   single-completion answer step (`agent.read_tools: false`), now
   shows one notice that the answer is not complete. Before, the cut
-  text was shown as a whole answer.
+  text was shown as a whole answer. The step's assumption in the
+  report also says the answer was cut off.
 - The hint for a reply cut at the output limit also names a
   self-hosted server's own limit (llama-server `--n-predict`) and
   its context size, so the advice holds when RACT sends no cap.
 - `ract eval replay` of a recording whose request had no output cap
   sends no cap, where a hosted adapter added its own default cap.
-- A file reply from a provider that gives no finish reason (or a
-  word other than stop) is no longer written as complete. A `.py`,
-  `.json`, `.yaml`, `.toml` or `.ini` reply that does not parse is
-  treated as cut off: nothing is written and the notice names the
-  cause. A type with no parser, such as markdown, is written with a
-  notice that it is unverified. A finish reason `max_tokens` is
-  recorded as `length`.
+- A file reply whose finish reason is empty, unknown or any word
+  other than stop is never taken for complete. A `.py`, `.json`,
+  `.yaml`, `.toml` or `.ini` reply that does not parse is treated
+  as cut off: one retry, then nothing is written, and the notice
+  names the cause. A reply that parses, and one of a type with no
+  parser such as markdown, is written but always marked
+  "unverified: the provider gave no finish reason", in the notice
+  and in the step's assumption in the report. A diff with such a
+  finish is applied only if every hunk has the lines its header
+  gives and the text ends on a hunk boundary; otherwise it is
+  treated as cut off and nothing is applied. A header with no
+  counts cannot be checked, so that diff is applied and marked.
+  A finish reason `max_tokens` is read as `length`.
 - The advisory reviewer treats a reply cut at its small output
   limit, or an empty one, as void: the verdict is "failed", as for
   any other reply it cannot read.
