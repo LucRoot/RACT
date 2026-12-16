@@ -120,13 +120,13 @@ def test_a_retry_cannot_touch_a_file_the_step_did_not_change(
 def test_retry_budget_used_shows_findings_without_a_retry(
     tmp_path: Path, fake_model_server: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # B-095's cut-off retry uses the step's only retry here (bound lowered to 1).
-    monkeypatch.setattr(stage, "MAX_STEP_RETRIES", 1)
+    # A reply cut at its output limit is never retried, so nothing else uses a
+    # retry: the bound is lowered to 0 to make the budget used from the start.
+    monkeypatch.setattr(stage, "MAX_STEP_RETRIES", 0)
     review = {"findings": [_finding("src/calc.py", 2, "return a * b")]}
     ws, server, events = _turn(
         tmp_path,
         fake_model_server,
-        {"kind": "truncated", "content": "def add(a, b):\n    return '''cut"},
         _text(FIRST),
         _text(json.dumps(review)),
     )
