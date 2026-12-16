@@ -1079,10 +1079,11 @@ class LoopController:
                         error=error,
                         assumptions=assumptions,
                         repair_attempt=True,
-                        metrics=(
+                        metrics=self._with_tokens_used(
                             report.metrics
                             if isinstance(report, ExecutionReport)
-                            else {}
+                            else {},
+                            tokens_used,
                         ),
                         content_snapshot=dict(self._previous_snapshot),
                     )

@@ -306,3 +306,26 @@ def test_the_headless_flag_reaches_the_turn_request(
         stderr=io.StringIO(),
     )
     assert code == 0 and seen == [500]
+
+
+def test_cumulative_stream_usage_is_counted_once_in_tally_and_budget() -> None:
+    def body() -> bytes:
+        lines = []
+        for done in (10, 20, 30):
+            chunk = {
+                "choices": [{"delta": {"content": "ok"}}],
+                "usage": {"prompt_tokens": 100, "completion_tokens": done},
+            }
+            lines.append(f"data: {json.dumps(chunk)}\n\n")
+        return ("".join(lines) + "data: [DONE]\n\n").encode()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=body(), request=request)
+
+    provider = _provider(handler)
+    before = token_budget.tally()
+    with token_budget.run_budget(10_000) as budget:
+        list(provider.complete_stream(MESSAGES))
+    after = token_budget.tally()
+    assert (after[0] - before[0], after[1] - before[1]) == (100, 30)
+    assert budget is not None and budget.used == 130

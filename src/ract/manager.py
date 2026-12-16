@@ -167,6 +167,8 @@ class Manager:
         """Return the system prompt with optional MCP tools appendix."""
         if self.tools_description:
             return f"{self.system_prompt}\n\n{self.tools_description}"
+        # A line is dropped whole: in a custom prompt, a line that mixes
+        # tool_call with other fields goes too.
         # No tools: the prompt must not offer tool_call steps at all. Lines
         # that describe them are left out, so the one notice below is the
         # only mention, and a model is not led to plan a step that is refused.

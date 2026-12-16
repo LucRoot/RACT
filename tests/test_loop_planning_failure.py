@@ -196,3 +196,39 @@ def test_another_failure_is_still_a_regression(tmp_path: Path) -> None:
     with patch("ract.loop_controller.run_ract", failing):
         result = controller.run("add a feature")
     assert result.cause is TerminationCause.REGRESSED
+
+
+def test_a_preflight_repair_iteration_keeps_its_tokens(tmp_path: Path) -> None:
+    from ract.loop_controller import LoopController as Controller
+    from tests.test_loop_controller import _make_report
+
+    provider = _provider()
+    calls = [0]
+
+    def run(config: Path, intent: str, **kwargs: Any) -> Rooted[Any]:
+        calls[0] += 1
+        provider.complete([{"role": "user", "content": "plan"}])
+        return Rooted(
+            value=_make_report({"a.py": "x = 1\n"}, project_dir=tmp_path),
+            assumption="ok",
+            confidence=0.9,
+        )
+
+    controller = Controller(_config(tmp_path), max_iterations=2)
+    controller.repair_attempts_remaining = 1
+    issue = object()
+    with (
+        patch("ract.loop_controller.run_ract", run),
+        patch.object(
+            controller,
+            "_preflight_validate_tests",
+            side_effect=lambda report: [issue] if calls[0] == 1 else [],
+        ),
+        patch.object(controller, "_format_preflight_issues", return_value="bad"),
+        patch.object(controller, "_build_preflight_repair_prompt", return_value="fix"),
+        patch.object(controller, "_run_tests", return_value=(0, "1 passed", "")),
+    ):
+        result = controller.run("add a feature")
+    first = result.iterations[0]
+    assert first.test_summary == "preflight validation failed"
+    assert first.metrics["total_tokens"] == 150

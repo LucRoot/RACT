@@ -1041,8 +1041,6 @@ class OpenAICompatibleProvider(ProviderAdapter):
                                 ):
                                     # A cut-off finish word is sticky across chunks.
                                     finish = choice["finish_reason"]
-                            if chunk_usage:
-                                token_budget.record(chunk_usage, self.name)
                             yield Rooted(
                                 value=chunk,
                                 assumption="The provider returned a valid streaming chunk.",
@@ -1061,6 +1059,9 @@ class OpenAICompatibleProvider(ProviderAdapter):
                 reply: dict[str, Any] = {"choices": [{"finish_reason": finish}]}
                 if usage is not None:
                     reply["usage"] = usage
+                    # The last usage seen, once: a server that repeats a
+                    # running total on every chunk is not counted again.
+                    token_budget.record(usage, self.name)
                 model_record.record_response(bytes(received), reply, status=seen_status)
                 responded = True
                 return
