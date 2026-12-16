@@ -1059,9 +1059,6 @@ class OpenAICompatibleProvider(ProviderAdapter):
                 reply: dict[str, Any] = {"choices": [{"finish_reason": finish}]}
                 if usage is not None:
                     reply["usage"] = usage
-                    # The last usage seen, once: a server that repeats a
-                    # running total on every chunk is not counted again.
-                    token_budget.record(usage, self.name)
                 model_record.record_response(bytes(received), reply, status=seen_status)
                 responded = True
                 return
@@ -1101,6 +1098,12 @@ class OpenAICompatibleProvider(ProviderAdapter):
                     yield self._stream_failure(exc)
                     return
             finally:
+                # The last usage seen, once, however the stream ends (done, cut,
+                # abandoned or broken): a spend control must not undercount, and
+                # a server that repeats a running total on every chunk is not
+                # counted again.
+                if usage is not None:
+                    token_budget.record(usage, self.name)
                 # A broken stream, a failed attempt or a caller that stops reading
                 # still leaves a reply in the trace, recorded as an error.
                 if not responded:
