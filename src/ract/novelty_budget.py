@@ -256,6 +256,21 @@ class NoveltyBudget:
             self._state.charges.append(asdict(charge))
         self.save()
 
+    def exhausted_words(self, charges: list[NoveltyCharge]) -> str:
+        """What the step adds and what is left, in words, for a refusal."""
+        names = sum(1 for c in charges if c.category == "new_public_symbol")
+        parts: list[str] = []
+        if names:
+            parts.append(f"{names} new public name{'s' if names != 1 else ''}")
+        others = len(charges) - names
+        if others:
+            parts.append(f"{others} other new thing{'s' if others != 1 else ''}")
+        points = sum(c.points for c in charges)
+        return (
+            f"this step adds {' and '.join(parts)} ({points} points); "
+            f"budget {self._state.budget}, {self.remaining} left"
+        )
+
     def would_exceed(self, charges: list[NoveltyCharge]) -> bool:
         """Return True if applying *charges* would exceed the remaining budget."""
         return sum(c.points for c in charges) > self.remaining

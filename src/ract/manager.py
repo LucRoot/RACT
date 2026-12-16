@@ -167,8 +167,14 @@ class Manager:
         """Return the system prompt with optional MCP tools appendix."""
         if self.tools_description:
             return f"{self.system_prompt}\n\n{self.tools_description}"
+        # No tools: the prompt must not offer tool_call steps at all. Lines
+        # that describe them are left out, so the one notice below is the
+        # only mention, and a model is not led to plan a step that is refused.
+        base = "\n".join(
+            line for line in self.system_prompt.splitlines() if "tool_call" not in line
+        )
         return (
-            f"{self.system_prompt}\n\n"
+            f"{base}\n\n"
             "No MCP tools are configured for this project. Do not emit tool_call "
             "steps. Use normal provider steps with provider_hint values like 'local', "
             "'openai', or 'code'."

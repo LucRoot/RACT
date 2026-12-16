@@ -783,8 +783,8 @@ class OpenAICompatibleProvider(ProviderAdapter):
             )
         latency_ms = int((time.perf_counter() - start) * 1000)
 
-        if last_error is None and budget is not None and data is not None:
-            budget.add_usage(data.get("usage"), self.name)
+        if last_error is None and data is not None:
+            token_budget.record(data.get("usage"), self.name)
 
         if last_error is not None:
             from ract.trace.model_record import RequestRefused  # noqa: PLC0415
@@ -1041,8 +1041,8 @@ class OpenAICompatibleProvider(ProviderAdapter):
                                 ):
                                     # A cut-off finish word is sticky across chunks.
                                     finish = choice["finish_reason"]
-                            if budget is not None and chunk_usage:
-                                budget.add_usage(chunk_usage, self.name)
+                            if chunk_usage:
+                                token_budget.record(chunk_usage, self.name)
                             yield Rooted(
                                 value=chunk,
                                 assumption="The provider returned a valid streaming chunk.",

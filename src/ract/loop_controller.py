@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from ract import external_content, redaction
+from ract import run_token_budget as token_budget
 from ract.core.loop import (
     LoopState,
     TerminationCause,
@@ -1020,9 +1021,18 @@ class LoopController:
                 intent, iterations, current_milestone
             )
 
+            tokens_before = token_budget.tally()
             result = self._run_with_timeout(iteration_intent)
+            tokens_used = tuple(
+                now - then for now, then in zip(token_budget.tally(), tokens_before)
+            )
 
             report = result.unwrap() if result.is_ok() else None
+            novelty_words = (
+                self._novelty_words(result.error or "")
+                if not result.is_ok() and result.hint == "novelty-budget"
+                else ""
+            )
             cut_error: str | None = None
             if isinstance(report, ExecutionReport) and cut_answer_steps(
                 report.step_results
@@ -1102,6 +1112,7 @@ class LoopController:
             )
 
             metrics = report.metrics if isinstance(report, ExecutionReport) else {}
+            metrics = self._with_tokens_used(metrics, tokens_used)
 
             iteration = LoopIteration(
                 index=index,
@@ -1167,6 +1178,17 @@ class LoopController:
                     decision, index, intent
                 )
                 continue
+
+            if novelty_words and decision == "regression":
+                # The guard refused the step: the loop did not get worse, it
+                # ran out of its novelty allowance (T5), as the words say.
+                return LoopResult(
+                    iterations=iterations,
+                    final_decision="stop",
+                    cause=TerminationCause.BUDGET_EXHAUSTED,
+                    summary=f"stopped by the novelty guard: {novelty_words}",
+                    handshake_milestones=list(self.handshake_milestones),
+                )
 
             if decision in {"done", "stop", "regression"}:
                 at_limit = decision == "stop" and iteration.index >= self.max_iterations
@@ -2589,6 +2611,34 @@ class LoopController:
             if artifact:
                 pairs.append((artifact, step_result.content))
         return tuple(sorted(pairs))
+
+    @staticmethod
+    def _novelty_words(error: str) -> str:
+        """The words the novelty guard gave for its refusal, or ""."""
+        prefix = "Novelty budget exhausted: "
+        if not error.startswith(prefix):
+            return ""
+        return error[len(prefix) :].partition(". Set `")[0].strip()
+
+    @staticmethod
+    def _with_tokens_used(
+        metrics: dict[str, Any], used: tuple[int, ...]
+    ) -> dict[str, Any]:
+        """*metrics* with the tokens the model calls of the iteration used.
+
+        A run that failed while planning has no report, so no step metrics,
+        yet its model call was made and counts. The larger of the report's
+        count and the counted usage wins; nothing is added twice.
+        """
+        tin, tout = used
+        if tin + tout <= (metrics.get("total_tokens") or 0):
+            return metrics
+        return {
+            **metrics,
+            "total_input_tokens": tin,
+            "total_output_tokens": tout,
+            "total_tokens": tin + tout,
+        }
 
     def _cause_of(self, decision: str, iteration: LoopIteration) -> TerminationCause:
         """The termination cause of a stop that ``_decide`` chose (B-122).

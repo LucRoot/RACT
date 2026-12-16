@@ -1819,9 +1819,6 @@ class Executor:
         ):
             charges = self.novelty_budget.assess(step.expected_artifact, content)
             if charges and self.novelty_budget.would_exceed(charges):
-                summary = "; ".join(
-                    f"{c.category} ({c.points}pts)" for c in charges[:3]
-                )
                 return Rooted(
                     value=None,
                     assumption=(
@@ -1831,8 +1828,10 @@ class Executor:
                     confidence=0.0,
                     provenance=[f"executor.step:{index}"],
                     error=(
-                        f"Novelty budget exhausted: {summary}. "
-                        "Increase budget in ract.yaml or pass --allow-novelty-overrun."
+                        "Novelty budget exhausted: "
+                        f"{self.novelty_budget.exhausted_words(charges)}. "
+                        "Set `novelty_budget: {budget: <n>}` in ract.yaml, "
+                        "or pass `--allow-novelty-overrun` for this run."
                     ),
                     hint="novelty-budget",
                 )
