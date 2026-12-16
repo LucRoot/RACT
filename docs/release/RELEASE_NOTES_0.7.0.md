@@ -22,8 +22,8 @@ a feature changes before the release is cut.
   on `PATH`, the gate is `not_run`. A definition records the tool's own
   licence as a label, and RACT does not check it.
   The bundled definitions were tested only on output samples built by hand
-  from each tool's documented format, never against the real tools. The
-  claim here is one adapter plus the contract-test fixture.
+  from each tool's documented format, never against the real tools. Two
+  tool definitions and a contract-test fixture are bundled.
 - **Ship report, approval and verify.** `ract ship report` writes a report with
   the commit, the gate results and a digest. `ract ship approve` records a
   person's approval at a terminal. `ract ship verify` checks the report against
@@ -38,8 +38,9 @@ a feature changes before the release is cut.
   `--keep-prompts` or set `trace.keep_prompts`; the kept body is redacted and
   sits in the user state folder, not in the trace. `ract verify --run <run_id>`
   checks a trace. See "Where a run's trace is kept" below.
-- **Stopping a turn with Ctrl-C.** The first Ctrl-C stops a session turn at its
-  next checkpoint, and the screen says so at once. The model call or tool
+- **Stopping a turn with Ctrl-C.** The first Ctrl-C stops a session turn,
+  `ract -p` or a plain `ract run` at its next checkpoint, and the screen says
+  so at once. The model call or tool
   already running finishes and its result is kept. The second Ctrl-C stops
   writing now, and a model reply still on its way is discarded. A question
   open at the first Ctrl-C is asked again when the question is read at a
@@ -147,9 +148,9 @@ together with an enforcing sandbox.
   `test_a_security_variable_cannot_relax_a_control` in
   `tests/test_v7_0g_security_class.py`. The other two security variables,
   `RACT_NO_NETWORK` and `RACT_FAKE_RUNNER`, only tighten.
-- A trace is capped at 64 MiB, and a trace made of very short lines can take
-  25 to 113 seconds to load at that size. Loading has a size cap and a line
-  cap but no time limit.
+- A trace is capped at 64 MiB, and a trace made of very short lines took 25
+  to 113 seconds to load at that size on the test machine (an ARM64 laptop
+  under load). Loading has a size cap and a line cap but no time limit.
 - `--loop` starts the next iteration after an iteration whose answer was cut
   off at the output limit. The cut reply itself is not retried and is not used.
 - The test of a cut tool-call reply
@@ -159,9 +160,9 @@ together with an enforcing sandbox.
 - A diff in a model reply is applied only when every hunk changes the step's
   own file. A diff with a hunk for any other file, or with no hunk at all, is
   refused whole and nothing is applied, even when the step's own hunks are
-  good. A hunk that does not match the file fails the step, but hunks applied
-  before it stay written. A step whose own file is a `.patch` or `.diff` gets
-  the reply's text as that file.
+  good. A hunk that does not match the file fails the step, but the hunks
+  that matched stay written, those after the failing one included. A step
+  whose own file is a `.patch` or `.diff` gets the reply's text as that file.
 - On a streamed reply, once the server reports a cut-off finish, a later
   finish word does not change it: the reply stays cut and is never used as
   complete.
@@ -225,7 +226,9 @@ together with an enforcing sandbox.
   there is nothing to compare.
 - Adding or changing `ract.ship.yaml` makes the repository untrusted until you
   run `ract trust` again.
-- Nothing in `ract ship` deploys, publishes, pushes, tags or merges.
+- RACT's own ship code never deploys, publishes, pushes, tags or merges. A
+  command gate or a repository's adapter runs a program the repository
+  names, only with `--allow-commands`, and RACT does not check what it does.
 - A hook or MCP server that declares no `permissions` no longer runs. Add a
   declaration to keep it. A notify hook in `.ract/hooks/notify_notes.json`
   that reads Markdown files and runs a program looks like this (a notify

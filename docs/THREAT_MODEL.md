@@ -125,8 +125,9 @@ what they do.
   `test_a_security_variable_cannot_relax_a_control` in
   `tests/test_v7_0g_security_class.py`. `RACT_NO_NETWORK` and
   `RACT_FAKE_RUNNER` only tighten.
-- A trace can be up to 64 MiB, and a trace of very short lines can take 25 to
-  113 seconds to load at that size. The loader has a size cap and a line cap,
+- A trace can be up to 64 MiB, and a trace of very short lines took 25 to 113
+  seconds to load at that size on the test machine (an ARM64 laptop under
+  load). The loader has a size cap and a line cap,
   and no time limit, so a hostile trace can hold a reader that long.
 
 ## Refuse-list (default manifest instantiation)

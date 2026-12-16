@@ -8,30 +8,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-### Fixed
-
-- A diff in a model reply may name only the step's own file. The write hold and
-  the protected-file rules judge the step's file, so a diff (plain or
-  `diff --git`) that named any other file, such as a test file, `AGENTS.md` or a
-  workflow, was applied without the hold. It is now refused whole and nothing
-  is applied. The files are read with the diff applier's own parser, so what
-  is checked and what is written cannot disagree (a look-alike `diff --git-x`
-  line or a `+++ a/...` header cannot retarget a hunk). A diff that would change
-  no file is refused too. A step whose own file is a `.patch` or `.diff` file
-  writes the diff text as that file and is not treated as a change. Tests: `tests/test_stream_cut_sticky_and_diff_target.py`.
-- A streamed reply that reports a cut-off finish reason (`length`,
-  `max_tokens`, `max_output_tokens`) and then a later chunk with `stop` stays
-  cut, on the live stream path as well as in the helper that assembles a
-  stream: a misbehaving server can no longer turn a cut file reply into a
-  complete one. `max_output_tokens`, the word the OpenAI Responses API uses,
-  now reads as a cut everywhere a cut reply is judged. Tests:
-  `tests/test_cut_finish_sticky.py` and the stream tests in the file above.
-- A plain unified diff in a model reply (a `---` line then a `+++` line, no
-  `diff --git` line) is now recognised as a diff. The check used a list
-  membership test that never matched a real `+++ b/file` line, so such a diff
-  was treated as file text and the rule that a diff with no complete stop is
-  never applied did not cover it. Tests: `tests/test_plain_diff_detected.py`.
-
 ## [0.7.0] - 2026-12-14
 
 The record of what the model saw, replay and comparison of runs, ship
@@ -148,9 +124,11 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   `--catalog` and `--rollback` join the flags only a person may
   choose, since each writes, fetches or restores at a place the
   caller names. Only the command check stops `session backup
-  --backup-dir`, `trace export --otel` and `--catalog`: the code does
-  not confine them (`docs generate --output-dir` is confined when no
-  person is at a terminal). The reason
+  --backup-dir` and `--catalog`: the code does not confine them.
+  `trace export --otel` writes only a new local file outside the
+  project and RACT's own folders, but is not kept to the current
+  folder (`docs generate --output-dir` is confined when no person
+  is at a terminal). The reason
   given for `--auto` is corrected: it only asks more, and stays
   in the set so that a model's command is refused instead of
   started to wait for an answer.
@@ -702,8 +680,9 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   keeps only part of it, that part is not gated on its own,
   the screen says so, and the record keeps each hunk's
   answer. When the review keeps nothing, or nothing can be
-  applied, the change stays held (exit 1). Without a
-  terminal it is refused unless `--yolo` is given. A change
+  applied, the change stays held (exit 1). Without a person
+  at a terminal it is refused, with or without `--yolo`;
+  `--yolo` skips only the per-hunk review. A change
   whose blocking gates did not pass is applied only with
   `--accept-unverified --reason "<text>"`, by a person at a
   terminal; this is refused headless and under `--yolo`
@@ -734,9 +713,9 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   fails, 1 when the report does not hold (stale, changed,
   made from a dirty tree, or with a blocking gate that did
   not pass), and 3 without a signed approval that verifies;
-  each refusal gives a cause, and the exit 1 refusal says
-  stale, changed or made from a dirty tree, also when the
-  cause was a blocking gate. A bad value in either file, or a
+  each refusal gives a cause, and the exit 1 refusal names a
+  blocking gate that did not pass when that is the cause. A
+  bad value in either file, or a
   `--config` that loads another file while the current
   folder's project turns the check on, stops it with exit 2.
   Right before the release is sent the tree is checked again,
@@ -1554,6 +1533,28 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
 
 ### Fixed
 
+- A diff in a model reply may name only the step's own file. The write hold and
+  the protected-file rules judge the step's file, so a diff (plain or
+  `diff --git`) that named any other file, such as a test file, `AGENTS.md` or a
+  workflow, was applied without the hold. It is now refused whole and nothing
+  is applied. The files are read with the diff applier's own parser, so what
+  is checked and what is written cannot disagree (a look-alike `diff --git-x`
+  line or a `+++ a/...` header cannot retarget a hunk). A diff that would change
+  no file is refused too. A step whose own file is a `.patch` or `.diff` file
+  writes the diff text as that file and is not treated as a change. Tests:
+  `tests/test_stream_cut_sticky_and_diff_target.py`.
+- A streamed reply that reports a cut-off finish reason (`length`,
+  `max_tokens`, `max_output_tokens`) and then a later chunk with `stop` stays
+  cut, on the live stream path as well as in the helper that assembles a
+  stream: a misbehaving server can no longer turn a cut file reply into a
+  complete one. `max_output_tokens`, the word the OpenAI Responses API uses,
+  now reads as a cut everywhere a cut reply is judged. Tests:
+  `tests/test_cut_finish_sticky.py` and the stream tests in the file above.
+- A plain unified diff in a model reply (a `---` line then a `+++` line, no
+  `diff --git` line) is now recognised as a diff. The check used a list
+  membership test that never matched a real `+++ b/file` line, so such a diff
+  was treated as file text and the rule that a diff with no complete stop is
+  never applied did not cover it. Tests: `tests/test_plain_diff_detected.py`.
 - A plain answer cut off at the model's output limit no longer ends
   as Done with exit 0: the turn says "Not done", "the model hit its
   output limit; this reply is cut off", and exits 1 like a failed
