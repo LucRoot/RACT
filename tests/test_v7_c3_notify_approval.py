@@ -806,6 +806,7 @@ NOT_IN_A_RUN = {
     "mcp_adapter.py:SseMcpClient._rpc": "a server reply, not a person",
     "mcp_serve.py:serve": "a client request, not a person",
     "trace/checklist.py:run_checklist": "a file read",
+    "trace/replay_run.py:_run_call": "its _ask is one model request of a replay",
 }
 
 READERS = {
