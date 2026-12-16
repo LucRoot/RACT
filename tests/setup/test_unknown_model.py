@@ -395,9 +395,14 @@ def test_the_rewrite_keeps_windows_line_ends(tmp_path: Path) -> None:
 
     assert wizard._rewrite_model(path, "old-model", "new-model") is True
 
-    assert path.read_bytes() == (
-        CONFIG.format(tail="").replace("old-model", "new-model").replace("\n", "\r\n")
-    ).encode()
+    assert (
+        path.read_bytes()
+        == (
+            CONFIG.format(tail="")
+            .replace("old-model", "new-model")
+            .replace("\n", "\r\n")
+        ).encode()
+    )
 
 
 def test_the_rewrite_keeps_a_comment_on_the_model_line(tmp_path: Path) -> None:
@@ -406,9 +411,9 @@ def test_the_rewrite_keeps_a_comment_on_the_model_line(tmp_path: Path) -> None:
 
     assert wizard._rewrite_model(path, "old-model", "new-model") is True
 
-    assert path.read_text(encoding="utf-8") == CONFIG.format(
-        tail="  # keep"
-    ).replace("old-model", "new-model")
+    assert path.read_text(encoding="utf-8") == CONFIG.format(tail="  # keep").replace(
+        "old-model", "new-model"
+    )
 
 
 def test_the_rewrite_leaves_an_anchored_model_line_alone(tmp_path: Path) -> None:
