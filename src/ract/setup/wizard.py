@@ -324,14 +324,24 @@ def _rewrite_model(path: Path, old: str, new: str) -> bool:
     """Replace the one ``model:`` line holding *old*; every other byte stays.
 
     Returns False, writing nothing, unless exactly one line matches and the
-    result still reads as the same config with only that value changed.
+    result still reads as the same config with only that value changed. The
+    file's own line ends and a comment after the value are kept; a value with
+    a YAML anchor or alias is left alone.
     """
-    text = path.read_text(encoding="utf-8")
-    pattern = re.compile(r"(?m)^(\s+model:[ \t]+)(\S.*?)([ \t\r]*)$")
+    try:
+        text = path.read_bytes().decode("utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        print(f"[setup] model line not changed: {type(exc).__name__}", flush=True)
+        return False
+    pattern = re.compile(
+        r"(?m)^([ \t]+model:[ \t]+)([^\s#][^#\r\n]*?)([ \t]*(?:#[^\r\n]*)?\r?)$"
+    )
     hits = [m for m in pattern.finditer(text) if _scalar(m.group(2)) == old]
     if len(hits) != 1:
         return False
     hit = hits[0]
+    if hit.group(2).startswith(("&", "*", "!")):
+        return False
     value = yaml.safe_dump(new, width=10_000).splitlines()[0]
     changed = text[: hit.start(2)] + value + text[hit.end(2) :]
     try:
@@ -344,7 +354,11 @@ def _rewrite_model(path: Path, old: str, new: str) -> bool:
         return False
     if after != before:
         return False
-    _atomic_write(path, changed)
+    try:
+        _atomic_write(path, changed)
+    except OSError as exc:
+        print(f"[setup] model line not changed: {type(exc).__name__}", flush=True)
+        return False
     return True
 
 

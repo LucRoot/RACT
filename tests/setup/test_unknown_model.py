@@ -381,3 +381,70 @@ def test_the_rewrite_changes_only_the_model_line(
     after = (tmp_path / "ract.yaml").read_text(encoding="utf-8")
     assert after == before[0].replace("claude-sonnet-5-5", "claude-sonnet-6")
     assert after.startswith("# my note\n")
+
+
+CONFIG = (
+    "project:\n  name: p\nmanager_provider: x\nproviders:\n"
+    "  x:\n    adapter: openai\n    model: old-model{tail}\n"
+)
+
+
+def test_the_rewrite_keeps_windows_line_ends(tmp_path: Path) -> None:
+    path = tmp_path / "ract.yaml"
+    path.write_bytes(CONFIG.format(tail="").replace("\n", "\r\n").encode())
+
+    assert wizard._rewrite_model(path, "old-model", "new-model") is True
+
+    assert path.read_bytes() == (
+        CONFIG.format(tail="").replace("old-model", "new-model").replace("\n", "\r\n")
+    ).encode()
+
+
+def test_the_rewrite_keeps_a_comment_on_the_model_line(tmp_path: Path) -> None:
+    path = tmp_path / "ract.yaml"
+    path.write_text(CONFIG.format(tail="  # keep"), encoding="utf-8")
+
+    assert wizard._rewrite_model(path, "old-model", "new-model") is True
+
+    assert path.read_text(encoding="utf-8") == CONFIG.format(
+        tail="  # keep"
+    ).replace("old-model", "new-model")
+
+
+def test_the_rewrite_leaves_an_anchored_model_line_alone(tmp_path: Path) -> None:
+    path = tmp_path / "ract.yaml"
+    text = CONFIG.replace("model: old-model{tail}", "model: &m old-model")
+    path.write_text(text, encoding="utf-8")
+
+    assert wizard._rewrite_model(path, "old-model", "new-model") is False
+
+    assert path.read_text(encoding="utf-8") == text
+
+
+def test_the_rewrite_reports_a_file_it_cannot_read(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "ract.yaml"
+    path.write_bytes(b"\xff\xfe not text")
+
+    assert wizard._rewrite_model(path, "old-model", "new-model") is False
+
+    assert "model line not changed" in capsys.readouterr().out
+    assert path.read_bytes() == b"\xff\xfe not text"
+
+
+def test_the_rewrite_reports_a_file_it_cannot_write(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    path = tmp_path / "ract.yaml"
+    path.write_text(CONFIG.format(tail=""), encoding="utf-8")
+
+    def refuse(target: Path, text: str) -> None:
+        raise PermissionError("locked")
+
+    monkeypatch.setattr(wizard, "_atomic_write", refuse)
+
+    assert wizard._rewrite_model(path, "old-model", "new-model") is False
+    assert "model line not changed" in capsys.readouterr().out
