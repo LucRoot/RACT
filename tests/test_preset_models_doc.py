@@ -61,7 +61,9 @@ def test_every_cloud_preset_default_is_listed_with_a_date() -> None:
     for name, model in defaults.items():
         assert name in rows, f"{name} is missing from docs/PRESET_MODELS.md"
         assert rows[name][0] == model, f"{name}: the document lists another id"
-        assert DATE.search(rows[name][1]), f"{name}: no date in the last confirmed column"
+        assert DATE.search(rows[name][1]), (
+            f"{name}: no date in the status and date column"
+        )
     assert set(rows) == set(defaults), "the document lists a preset that is not cloud"
 
 

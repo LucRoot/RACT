@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import difflib
 import os
+import re
 import sys
 import time
 from collections.abc import Callable
@@ -284,32 +285,75 @@ def _offer_listed_model(
 ) -> None:
     """Ask the provider's model list once; offer the nearest id if ours is absent.
 
-    Only a person at a terminal can confirm a change. Otherwise the suggestion
-    is printed and ract.yaml stays as written.
+    Only a person at a terminal can confirm a change (not a run a session
+    drives). Otherwise the suggestion is printed and ract.yaml stays as
+    written. Ids from the provider are shown escaped and never written
+    unless they are plain text.
     """
+    from ract import terminal_gate
+    from ract.session_events import safe_text
     from ract.setup import model_check
 
     model = str(settings.get("model", ""))
     ids = model_check.list_ids(settings)
     if not ids or model in ids:
         return
+    shown = safe_text(redaction.redact(model))
+    io.say(f"  note: the provider's list does not include `{shown}`.")
     nearest = model_check.nearest_id(model, ids)
     if nearest is None:
+        io.say("  Nothing in that list is close to it.")
+        io.say(f"  To pick one: {model_check.NEXT_STEP}")
         return
-    shown = redaction.redact(model)
-    io.say(f"  note: the provider's list does not include `{shown}`.")
-    if interactive:
-        reply = io.ask(f"Use `{nearest}` in {CONFIG_NAME} instead? [y/N] ")
-        if not _yes(reply, False):
+    suggestion = safe_text(nearest)
+    if interactive and terminal_gate.person_at_terminal():
+        try:
+            reply = io.ask(f"Use `{suggestion}` in {CONFIG_NAME} instead? [y/N] ")
+        except EOFError:
+            reply = ""
+        if _yes(reply, False) and _rewrite_model(path, model, nearest):
+            io.say(f"  changed model to `{suggestion}` in {CONFIG_NAME}.")
+        else:
             io.say(f"  {CONFIG_NAME} keeps `{shown}`.")
-            return
-        config = yaml.safe_load(path.read_text(encoding="utf-8"))
-        config["providers"][config["manager_provider"]]["model"] = nearest
-        _atomic_write(path, yaml.safe_dump(config, sort_keys=False))
-        io.say(f"  changed model to `{nearest}` in {CONFIG_NAME}.")
         return
-    io.say(f"  nearest listed id: `{nearest}`. {CONFIG_NAME} keeps `{shown}`.")
+    io.say(f"  nearest listed id: `{suggestion}`. {CONFIG_NAME} keeps `{shown}`.")
     io.say(f"  To use it: {model_check.NEXT_STEP}")
+
+
+def _rewrite_model(path: Path, old: str, new: str) -> bool:
+    """Replace the one ``model:`` line holding *old*; every other byte stays.
+
+    Returns False, writing nothing, unless exactly one line matches and the
+    result still reads as the same config with only that value changed.
+    """
+    text = path.read_text(encoding="utf-8")
+    pattern = re.compile(r"(?m)^(\s+model:[ \t]+)(\S.*?)([ \t\r]*)$")
+    hits = [m for m in pattern.finditer(text) if _scalar(m.group(2)) == old]
+    if len(hits) != 1:
+        return False
+    hit = hits[0]
+    value = yaml.safe_dump(new, width=10_000).splitlines()[0]
+    changed = text[: hit.start(2)] + value + text[hit.end(2) :]
+    try:
+        before = yaml.safe_load(text)
+        after = yaml.safe_load(changed)
+        provider = before["manager_provider"]
+        before["providers"][provider]["model"] = new
+    except (yaml.YAMLError, KeyError, TypeError) as exc:
+        print(f"[setup] model line not changed: {type(exc).__name__}", flush=True)
+        return False
+    if after != before:
+        return False
+    _atomic_write(path, changed)
+    return True
+
+
+def _scalar(raw: str) -> object:
+    try:
+        return yaml.safe_load(raw)
+    except yaml.YAMLError as exc:
+        print(f"[setup] model value not read: {type(exc).__name__}", flush=True)
+        return None
 
 
 def _is_git_repository(directory: Path) -> bool:
