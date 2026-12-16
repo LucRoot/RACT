@@ -52,6 +52,31 @@ from ract.rooted import Rooted
 _NO_CAP_WORDS = {"none", "null", "off", "unlimited", "unbounded", "no"}
 
 
+def _merge_usage(seen: object, new: dict[str, Any]) -> dict[str, Any]:
+    """The usage of a stream so far, joined with one more chunk's usage.
+
+    Servers send usage once at the end, or repeat a running total on every
+    chunk; some split the input and output counts over chunks. Each count is
+    the largest seen, so a repeated total is not added again, a split usage is
+    counted whole, and a later smaller number never lowers it. A server that
+    sent per-chunk increments would be undercounted; none is known to.
+    """
+    merged: dict[str, Any] = dict(seen) if isinstance(seen, dict) else {}
+    for key, value in new.items():
+        old = merged.get(key)
+        numbers = (int, float)
+        if (
+            isinstance(value, numbers)
+            and not isinstance(value, bool)
+            and isinstance(old, numbers)
+            and not isinstance(old, bool)
+        ):
+            merged[key] = max(old, value)
+        else:
+            merged[key] = value
+    return merged
+
+
 def _parse_max_tokens(raw: Any) -> int | None:
     """Return the configured output cap, or ``None`` for "no cap".
 
@@ -1031,7 +1056,7 @@ class OpenAICompatibleProvider(ProviderAdapter):
                             if not isinstance(chunk_usage, dict):
                                 chunk_usage = None
                             if chunk_usage:
-                                usage = chunk_usage
+                                usage = _merge_usage(usage, chunk_usage)
                             choices = chunk.get("choices")
                             for choice in choices if isinstance(choices, list) else []:
                                 if (

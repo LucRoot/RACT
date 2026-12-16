@@ -369,6 +369,52 @@ def test_a_stream_that_breaks_after_usage_still_counts_it_once() -> None:
     assert budget is not None and budget.used == 120
 
 
+def _sse(chunks: list[dict[str, Any]]) -> bytes:
+    lines = "".join(f"data: {json.dumps(c)}\n\n" for c in chunks)
+    return (lines + "data: [DONE]\n\n").encode()
+
+
+def test_usage_split_across_chunks_is_counted_whole() -> None:
+    body = _sse(
+        [
+            {"choices": [{"delta": {"content": "o"}}], "usage": {"prompt_tokens": 100}},
+            {
+                "choices": [{"delta": {"content": "k"}}],
+                "usage": {"completion_tokens": 30},
+            },
+        ]
+    )
+    provider = _provider(lambda r: httpx.Response(200, content=body, request=r))
+    before = token_budget.tally()
+    with token_budget.run_budget(10_000) as budget:
+        list(provider.complete_stream(MESSAGES))
+    after = token_budget.tally()
+    assert (after[0] - before[0], after[1] - before[1]) == (100, 30)
+    assert budget is not None and budget.used == 130
+
+
+def test_a_later_smaller_usage_never_lowers_the_count() -> None:
+    body = _sse(
+        [
+            {
+                "choices": [{"delta": {"content": "o"}}],
+                "usage": {"prompt_tokens": 100, "completion_tokens": 30},
+            },
+            {
+                "choices": [{"delta": {"content": "k"}}],
+                "usage": {"prompt_tokens": 100, "completion_tokens": 5},
+            },
+        ]
+    )
+    provider = _provider(lambda r: httpx.Response(200, content=body, request=r))
+    before = token_budget.tally()
+    with token_budget.run_budget(10_000) as budget:
+        list(provider.complete_stream(MESSAGES))
+    after = token_budget.tally()
+    assert (after[0] - before[0], after[1] - before[1]) == (100, 30)
+    assert budget is not None and budget.used == 130
+
+
 def test_a_stream_with_no_usage_adds_nothing() -> None:
     chunk = {"choices": [{"delta": {"content": "ok"}}]}
     body = f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n".encode()
