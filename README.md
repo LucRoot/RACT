@@ -23,7 +23,8 @@ failed and what could not run. Highlights:
   needs, and one that declares nothing is not run.
 - A terminal test for the verbs that record consent: without a person
   at a terminal they change nothing (per-run consent flags still work).
-  Set, `RACT_RUN_ID` marks a process RACT started: those verbs refuse.
+  With `RACT_RUN_ID` set, a process counts as RACT-started: those verbs
+  refuse.
 - A reply the provider reports as cut at its output limit is never used or
   applied as complete; a reply with no finish reason is shown as it came for
   answers, a file reply that parses is written marked unverified, and a diff
