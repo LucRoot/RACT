@@ -149,8 +149,9 @@ together with an enforcing sandbox.
   `tests/test_v7_0g_security_class.py`. The other two security variables,
   `RACT_NO_NETWORK` and `RACT_FAKE_RUNNER`, only tighten.
 - A trace is capped at 64 MiB, and a trace made of very short lines took 25
-  to 113 seconds to load at that size on the ARM64 test machine. Loading has
-  a size cap and a line cap but no time limit.
+  to 113 seconds to load at that size on the ARM64 test machine. Loading caps
+  the file at 64 MiB and each line at 1 MiB, but not the number of lines, and
+  has no time limit.
 - The test of a cut tool-call reply
   (`test_a_cut_tool_call_turn_is_void_and_never_shown_as_an_answer`) does not
   assert how many requests were sent; the tests in
