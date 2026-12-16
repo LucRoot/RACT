@@ -265,6 +265,53 @@ def _void_reply(raw: Any) -> bool:
     return empty or alias_finish(choice.get("finish_reason")) == "length"
 
 
+def _say_failed(io: Io, health: Health, model: str) -> None:
+    """The failed health check in words; a model the provider lacks is named."""
+    from ract.session_turn import hint_for
+    from ract.setup import model_check
+
+    detail = redaction.redact(health.detail)  # B-165: a server may echo the key
+    if model_check.is_unknown_model(detail, model):
+        io.say(f"  failed: {model_check.unknown_model_message(model)}")
+        io.say(f"  hint: {model_check.NEXT_STEP}")
+        return
+    io.say(f"  failed: {detail}")
+    io.say(f"  hint: {hint_for(detail)}")
+
+
+def _offer_listed_model(
+    path: Path, settings: dict[str, Any], interactive: bool, io: Io
+) -> None:
+    """Ask the provider's model list once; offer the nearest id if ours is absent.
+
+    Only a person at a terminal can confirm a change. Otherwise the suggestion
+    is printed and ract.yaml stays as written.
+    """
+    from ract.setup import model_check
+
+    model = str(settings.get("model", ""))
+    ids = model_check.list_ids(settings)
+    if not ids or model in ids:
+        return
+    nearest = model_check.nearest_id(model, ids)
+    if nearest is None:
+        return
+    shown = redaction.redact(model)
+    io.say(f"  note: the provider's list does not include `{shown}`.")
+    if interactive:
+        reply = io.ask(f"Use `{nearest}` in {CONFIG_NAME} instead? [y/N] ")
+        if not _yes(reply, False):
+            io.say(f"  {CONFIG_NAME} keeps `{shown}`.")
+            return
+        config = yaml.safe_load(path.read_text(encoding="utf-8"))
+        config["providers"][config["manager_provider"]]["model"] = nearest
+        _atomic_write(path, yaml.safe_dump(config, sort_keys=False))
+        io.say(f"  changed model to `{nearest}` in {CONFIG_NAME}.")
+        return
+    io.say(f"  nearest listed id: `{nearest}`. {CONFIG_NAME} keeps `{shown}`.")
+    io.say(f"  To use it: {model_check.NEXT_STEP}")
+
+
 def _is_git_repository(directory: Path) -> bool:
     out = run_git(
         "rev-parse",
@@ -696,12 +743,10 @@ def _run(
         if health.ok:
             io.say(f"  ok: {health.detail} in {health.seconds:.1f} s")
         else:
-            from ract.session_turn import hint_for
-
-            detail = redaction.redact(health.detail)  # B-165: a server may echo the key
-            io.say(f"  failed: {detail}")
-            io.say(f"  hint: {hint_for(detail)}")
+            _say_failed(io, health, str(settings.get("model", "")))
             code = EXIT_PROVIDER
+        if answers.provider == "cloud":
+            _offer_listed_model(path, settings, interactive, io)
 
     if not _is_git_repository(directory):
         io.say(
@@ -931,11 +976,7 @@ def _add_provider(directory: Path, answers: Answers, interactive: bool, io: Io) 
         io.say(f"  ok: {health.detail} in {health.seconds:.1f} s")
         io.say("Both are listed by: ract doctor --check-providers")
         return EXIT_OK
-    from ract.session_turn import hint_for
-
-    detail = redaction.redact(health.detail)  # B-165: a server may echo the key
-    io.say(f"  failed: {detail}")
-    io.say(f"  hint: {hint_for(detail)}")
+    _say_failed(io, health, str(entry.get("model", "")))
     return EXIT_PROVIDER
 
 
