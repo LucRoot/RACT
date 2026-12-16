@@ -151,8 +151,6 @@ together with an enforcing sandbox.
 - A trace is capped at 64 MiB, and a trace made of very short lines took 25
   to 113 seconds to load at that size on the ARM64 test machine. Loading has
   a size cap and a line cap but no time limit.
-- `--loop` starts the next iteration after an iteration whose answer was cut
-  off at the output limit. The cut reply itself is not retried and is not used.
 - The test of a cut tool-call reply
   (`test_a_cut_tool_call_turn_is_void_and_never_shown_as_an_answer`) does not
   assert how many requests were sent; the tests in
