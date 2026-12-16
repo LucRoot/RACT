@@ -863,7 +863,7 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   warning). A finding names a path and a line, never the text, and a gate that could not read a
   file says `warn` with the count, never `pass`. Each parse of a tracked file runs in a separate
   process that is stopped after 5 seconds (the file then counts as unread), and each gate has a
-  five-minute budget after which it says `not_run`. Nothing in `ract ship` deploys, publishes,
+  five-minute budget after which it says `not_run`. RACT's own ship code never deploys, publishes,
   pushes, tags or merges.
   The other six built-in gates are `secrets` (the secret-shaped patterns over
   tracked files, reporting the path, the line and the pattern id; the value itself is never printed

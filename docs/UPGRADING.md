@@ -10,7 +10,7 @@ What you must change, from the 0.7.0 section of CHANGELOG.md:
   change nothing: `ract trust` (not `--list` or `--remove`),
   `ract setup --add-provider`, `ract skills install`, `ract promote`,
   `ract consolidate apply` and the others the CHANGELOG lists. Run them
-  yourself at a terminal (`ract promote --accept-unverified` exits 3, and
+  yourself at a terminal (`ract promote --accept-unverified --reason` exits 3, and
   `ract skills install --dry-run` needs no terminal). The per-run flags such as
   `--trust-project` and `--allow-commands` still work without a terminal.
 - `RACT_RUN_ID` is now set for every command a model proposes and for the

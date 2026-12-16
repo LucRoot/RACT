@@ -149,8 +149,8 @@ together with an enforcing sandbox.
   `tests/test_v7_0g_security_class.py`. The other two security variables,
   `RACT_NO_NETWORK` and `RACT_FAKE_RUNNER`, only tighten.
 - A trace is capped at 64 MiB, and a trace made of very short lines took 25
-  to 113 seconds to load at that size on the test machine (an ARM64 laptop
-  under load). Loading has a size cap and a line cap but no time limit.
+  to 113 seconds to load at that size on the ARM64 test machine. Loading has
+  a size cap and a line cap but no time limit.
 - `--loop` starts the next iteration after an iteration whose answer was cut
   off at the output limit. The cut reply itself is not retried and is not used.
 - The test of a cut tool-call reply
