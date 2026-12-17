@@ -130,6 +130,10 @@ class Health:
     ok: bool
     seconds: float
     detail: str
+    # The tool-calling probe after a successful check: "yes" (the model
+    # called the tool), "no" (it answered without one) or "" (not tried, or
+    # it could not run).
+    tools: str = ""
 
 
 # --------------------------------------------------------------- config
@@ -227,15 +231,18 @@ def health_check(config_path: Path) -> Health:
         else OpenAICompatibleProvider(settings)
     )
     started = time.perf_counter()
+    tools = ""
     try:
         result = provider.complete(
             [{"role": "user", "content": "Reply with the single word: ready"}],
             max_tokens=8,
             temperature=0.0,
         )
+        seconds = time.perf_counter() - started
+        if result.is_ok():
+            tools = _tool_check(name, provider, str(settings.get("model", "")))
     finally:
         provider.close()
-    seconds = time.perf_counter() - started
     if result.is_ok():
         if _void_reply(result.unwrap()):
             # The server answered, but the reply is cut or has no text: the
@@ -245,9 +252,47 @@ def health_check(config_path: Path) -> Health:
                 seconds,
                 "the model answered but cut (the reply hit this check's 8 "
                 "token limit or had no text)",
+                tools,
             )
-        return Health(True, seconds, "the model answered")
+        return Health(True, seconds, "the model answered", tools)
     return Health(False, seconds, result.error or "the request failed")
+
+
+STEP_TOOLS_ON = (
+    "The model can call tools, so the step agent loop is on (agent.step_tools: true)."
+)
+STEP_TOOLS_OFF = (
+    "The model did not call a tool, so the step agent loop is off; turn it on "
+    f"with agent.step_tools: true in {CONFIG_NAME}."
+)
+STEP_TOOLS_UNKNOWN = (
+    "The step agent loop is off because the tool check could not run; turn it "
+    f"on with agent.step_tools: true in {CONFIG_NAME}."
+)
+
+
+def _set_step_tools(path: Path, tools: str, io: Io) -> None:
+    """Turn the step agent loop on when the probe saw a tool call; say which."""
+    if tools == "yes":
+        text = path.read_text(encoding="utf-8")
+        if not text.endswith("\n"):
+            text += "\n"
+        _atomic_write(path, text + "agent:\n  step_tools: true\n")
+        io.say(STEP_TOOLS_ON)
+    elif tools == "no":
+        io.say(STEP_TOOLS_OFF)
+    else:
+        io.say(STEP_TOOLS_UNKNOWN)
+
+
+def _tool_check(name: str, provider: Any, model: str) -> str:
+    """The one tool-calling probe request: "yes", "no", or "" when it could not run."""
+    from ract.providers.capability_probe import probe_tool_calling
+
+    finding = probe_tool_calling(name, provider, model=model)
+    if finding.status == "works":
+        return "yes"
+    return "no" if finding.status == "not supported" else ""
 
 
 def _void_reply(raw: Any) -> bool:
@@ -789,6 +834,7 @@ def _run(
         answers.provider == "cloud"
         and _ENV_VARS[answers.cloud_preset] not in io.environ
     )
+    tools = ""
     if not answers.check:
         io.say("Skipped the health check (check: false).")
     elif key_missing:
@@ -800,11 +846,13 @@ def _run(
         health = io.health(path)
         if health.ok:
             io.say(f"  ok: {health.detail} in {health.seconds:.1f} s")
+            tools = health.tools
         else:
             _say_failed(io, health, str(settings.get("model", "")))
             code = EXIT_PROVIDER
         if answers.provider == "cloud":
             _offer_listed_model(path, settings, interactive, io)
+    _set_step_tools(path, tools, io)
 
     if not _is_git_repository(directory):
         io.say(

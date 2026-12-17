@@ -4597,6 +4597,8 @@ def _config_command(args: list[str]) -> int:
             )
             print(f"[ract] wrote default prompt to {prompt_file}")
         print(f"[ract] wrote ract.yaml using the '{parsed.provider}' preset")
+        print("[ract] the step agent loop is off; turn it on with")
+        print("[ract] agent.step_tools: true in ract.yaml if the model can call tools")
         print("[ract] set the required environment variables, then check that")
         print("[ract] the provider answers and try a dry run:")
         print("  ract doctor --check-providers")
@@ -6192,6 +6194,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"[ract] wrote default prompt to {prompt_file}")
 
         print(f"[ract] wrote {init_target} using the '{args.init_provider}' preset")
+        print("[ract] the step agent loop is off; turn it on with")
+        print("[ract] agent.step_tools: true in ract.yaml if the model can call tools")
         print("[ract] set the required environment variables, then check that")
         print("[ract] the provider answers and try a dry run:")
         print("  ract doctor --check-providers")

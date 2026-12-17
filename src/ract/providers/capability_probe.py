@@ -155,6 +155,16 @@ def not_tried(
     return probe
 
 
+def probe_tool_calling(name: str, adapter: Any, *, model: str) -> Finding:
+    """The tool-calling probe alone: one request, no retry (setup uses it).
+
+    Recorded in the egress ledger with the purpose "probe", like the full probe.
+    """
+    with egress_ledger.purpose("probe"):
+        scrub = _Scrubber(getattr(adapter, "api_key", ""))
+        return _probe_tools(adapter, name, model, scrub)
+
+
 def probe_provider(name: str, adapter: Any, *, url: str, model: str) -> ProviderProbe:
     """Send the probe requests to one OpenAI-compatible provider.
 
