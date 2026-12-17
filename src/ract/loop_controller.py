@@ -105,24 +105,25 @@ class LoopResult:
     # records of those turns, and how many turns that was. None when not known.
     applied: list[str] | None = None
     applied_turns: int = 0
+    # False when a turn that is not the loop's is newer than some of its turns.
+    applied_undo_in_order: bool = True
 
 
-def _undo_turn_ids(project_dir: Path) -> set[str]:
-    """The ids of the turns the undo record already holds for this project."""
-    from ract import undo_backup
-
-    try:
-        return {str(row["turn"]) for row in undo_backup.checkpoints(project_dir)}
-    except OSError as exc:
-        print(f"[loop] undo record not read: {exc}", flush=True)
-        return set()
+def _is_sidecar(name: str) -> bool:
+    """RACT's own record file of a written file (``.calc.py.rootknot.json``)."""
+    base = name.rpartition("/")[2]
+    return base.startswith(".") and base.endswith(".rootknot.json")
 
 
-def _applied_since(project_dir: Path, before: set[str]) -> tuple[list[str], int]:
-    """``(files, turns)`` the turns recorded after *before* wrote and left.
+def _applied_by(project_dir: Path, own: list[str]) -> tuple[list[str], int, bool]:
+    """``(files, turns, undo in order)`` for the loop's own turns *own*.
 
-    Read from the undo record, never from text. Turns already undone and the
-    undo and redo records themselves are left out.
+    Read from the undo record, never from text. Only the turns the loop
+    opened count (their ids come from ``undo_backup.collect_turn_ids``), so
+    a turn of another session is never listed. A turn already undone is left
+    out, and so are RACT's record files, which are undone with their file.
+    The last value is True when those turns are the newest ones ``ract undo``
+    would take back, so running it once per turn undoes only the loop's work.
     """
     from ract import undo_backup
 
@@ -130,18 +131,16 @@ def _applied_since(project_dir: Path, before: set[str]) -> tuple[list[str], int]
         rows = undo_backup.checkpoints(project_dir)
     except OSError as exc:
         print(f"[loop] undo record not read: {exc}", flush=True)
-        return [], 0
-    mine = [
-        row
-        for row in reversed(rows)
-        if row["turn"] not in before and row["kind"] == "turn" and not row["done"]
-    ]
+        return [], 0, False
+    mine = [r for r in reversed(rows) if r["turn"] in own and not r["done"]]
+    newest = [r for r in rows if r["kind"] in ("turn", "redo") and not r["done"]]
+    in_order = {r["turn"] for r in newest[: len(mine)]} == {r["turn"] for r in mine}
     files: list[str] = []
     for row in mine:
         for name in [*row["saved"], *row["created"]]:
-            if name not in files:
+            if name not in files and not _is_sidecar(name):
                 files.append(name)
-    return files, len(mine)
+    return files, len(mine), in_order
 
 
 PLANNING_FAILED_PREFIX = "Planning failed:"
@@ -239,7 +238,7 @@ def _budget_stop(result: LoopResult, last: LoopIteration | None) -> tuple[str, s
     )
 
 
-def _applied_lines(applied: list[str], turns: int) -> list[str]:
+def _applied_lines(applied: list[str], turns: int, in_order: bool) -> list[str]:
     """What the loop already wrote, a few names, and how to take it back.
 
     ``ract undo`` reverses one turn, the latest not yet reversed, and each
@@ -250,7 +249,13 @@ def _applied_lines(applied: list[str], turns: int) -> list[str]:
     shown = ", ".join(applied[:3])
     if len(applied) > 3:
         shown += f" and {len(applied) - 3} more"
-    if turns <= 1:
+    if not in_order:
+        undo = (
+            "ract undo takes the newest turn first, "
+            "and another turn is newer; run /undo list "
+            "in a session before you run it"
+        )
+    elif turns <= 1:
         undo = "ract undo"
     else:
         undo = f"run ract undo {turns} times (one per turn)"
@@ -355,7 +360,9 @@ def stop_lines(
             textwrap.shorten(f"detail: {detail}", width=110, placeholder="...")
         )
     if cause is not TerminationCause.COMPLETE and result.applied is not None:
-        parts += _applied_lines(result.applied, result.applied_turns)
+        parts += _applied_lines(
+            result.applied, result.applied_turns, result.applied_undo_in_order
+        )
     parts.append(f"next: {step}")
     lines: list[str] = []
     for part in parts:
@@ -436,6 +443,7 @@ class LoopController:
             self.test_command = list(test_command)
         self.iteration_timeout = max(iteration_timeout, 0.0)
         self.project_dir = self.config_path.parent
+        self._own_turns: list[str] = []
         self.planner = planner
         self.backlog: list[Milestone] | None = None
         self.milestone_oracle = milestone_oracle or MilestoneOracle()
@@ -1012,14 +1020,19 @@ class LoopController:
         from ract.ract_runner import _configured_keep_prompts  # noqa: PLC0415
 
         keep = self.keep_prompts or _configured_keep_prompts(self.config_path)
-        turns_before = _undo_turn_ids(self.project_dir)
+        self._own_turns = []
         with (
             bind_run_id(resolved_run_id),
             run_trace.run_trace(self.project_dir, trace_id, keep_prompts=keep),
         ):
             result = self._run_bound(intent, done_callback=done_callback)
-        applied, applied_turns = _applied_since(self.project_dir, turns_before)
-        return replace(result, applied=applied, applied_turns=applied_turns)
+        applied, turns, in_order = _applied_by(self.project_dir, self._own_turns)
+        return replace(
+            result,
+            applied=applied,
+            applied_turns=turns,
+            applied_undo_in_order=in_order,
+        )
 
     def _resolve_or_mint_run_id(self) -> str:
         """Resolve the run_id for this run, minting one if necessary.
@@ -2832,10 +2845,16 @@ class LoopController:
         """
         from ract.runtime import run_with_ambient
 
+        from ract import undo_backup
+
+        def run_and_note_turn(*args: Any, **kwargs: Any) -> Any:
+            with undo_backup.collect_turn_ids(self._own_turns):
+                return run_ract(*args, **kwargs)
+
         with self._heartbeat(), ThreadPoolExecutor(max_workers=1) as executor:
             future = executor.submit(
                 run_with_ambient(
-                    run_ract,
+                    run_and_note_turn,
                     self.config_path,
                     intent,
                     yolo=True,

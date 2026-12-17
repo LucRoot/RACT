@@ -120,8 +120,11 @@ cloud model and a small local one.
   runs long, and ends with `stopped: <reason>` and one `next:` step before
   the report path. When it stops for any reason but done, the block also
   says what the loop already applied: a few file names and `and N more`, or
-  `nothing was applied`. `ract undo` takes back one turn and each iteration
-  is one turn, so the block says to run it once per turn. Exit codes are
+  `nothing was applied`. Only the loop's own turns are listed, and RACT's
+  own record files are left out. `ract undo` takes back one turn and each
+  iteration is one turn, so the block says to run it once per turn; if
+  another session recorded a newer turn, it says to check `/undo list`
+  first instead. Exit codes are
   unchanged. A step that only answered now
   ends `done` in the checklist, not `passed`, since no check ran for it.
 - **A loop saves and shows its plan first.** The milestones are written to

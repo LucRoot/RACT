@@ -1206,9 +1206,12 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   (planning failed, reply refused, budget or novelty, regression with the
   test command, provider timeout, done with where the work is), before the
   report path. Unless the loop is done, the block also names the files the
-  loop applied (read from the undo record of its turns, a few names and
-  `and N more`) with the `ract undo` step, once per turn, or says nothing
-  was applied. Exit codes and outcome words are unchanged.
+  loop applied (read from the undo record of the turns the loop itself
+  opened, never another session's; a few names and `and N more`, RACT's
+  own record files left out) with the `ract undo` step, once per turn, or
+  says nothing was applied. When a turn that is not the loop's is newer, it
+  says `ract undo` takes the newest turn first and to run `/undo list`
+  before running it. Exit codes and outcome words are unchanged.
 - In the step checklist a step that only answered now ends `done`, not
   `passed`: no check ran for it, and `passed` next to an unchecked step read
   as a test result. A step that wrote a file keeps `passed`.

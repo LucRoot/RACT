@@ -141,7 +141,8 @@ def test_a_quick_iteration_prints_no_heartbeat(
 
 def _result(cause: TerminationCause, summary: str = "s", **kw: Any) -> LoopResult:
     limit_question = kw.pop("limit_question", None)
-    extra = {k: kw.pop(k) for k in ("applied", "applied_turns") if k in kw}
+    keys = ("applied", "applied_turns", "applied_undo_in_order")
+    extra = {k: kw.pop(k) for k in keys if k in kw}
     iteration = LoopIteration(
         index=1,
         intent="i",
@@ -377,6 +378,42 @@ def test_a_stop_after_several_turns_says_undo_runs_once_per_turn() -> None:
     assert text.count("next:") == 1
 
 
+def test_a_stop_with_a_newer_outside_turn_does_not_say_run_undo_n_times() -> None:
+    text = _say(
+        TerminationCause.REGRESSED,
+        returncode=1,
+        applied=["a.py", "b.py"],
+        applied_turns=2,
+        applied_undo_in_order=False,
+    )
+    flat = " ".join(text.split())
+    assert "applied: a.py, b.py" in flat
+    assert "newest turn first" in flat and "/undo list" in flat
+    assert "times" not in flat and "one per turn" not in flat
+    assert text.count("next:") == 1
+
+
+def test_the_loops_own_turns_are_found_by_id_and_sidecars_are_hidden(
+    tmp_path: Path,
+) -> None:
+    from ract import undo_backup
+    from ract.loop_controller import _applied_by
+    from tests.test_undo import _turn
+
+    own: list[str] = []
+    with undo_backup.collect_turn_ids(own):
+        _turn(tmp_path, {"a.py": "1", ".a.py.rootknot.json": "{}"})
+    files, turns, in_order = _applied_by(tmp_path, own)
+    assert (files, turns, in_order) == (["a.py"], 1, True)
+
+    _turn(tmp_path, {"other.py": "x"})  # a turn from outside the loop
+    with undo_backup.collect_turn_ids(own):
+        _turn(tmp_path, {"b.py": "2"})
+    files, turns, in_order = _applied_by(tmp_path, own)
+    assert files == ["a.py", "b.py"] and turns == 2
+    assert in_order is False
+
+
 def test_a_stop_with_nothing_applied_says_so() -> None:
     text = _say(TerminationCause.REGRESSED, returncode=1, applied=[], applied_turns=0)
     flat = " ".join(text.split())
@@ -594,10 +631,64 @@ def test_a_loop_that_applied_a_file_then_was_held_lists_it_and_undo(
     flat = " ".join(seen.out.split())
     assert code == 8, seen.out + seen.err
     assert "stopped: the plan guard held" in flat
-    assert "applied: src/calc.py" in flat
-    assert "to take them back: ract undo" in flat
+    assert "applied: src/calc.py to take them back: ract undo next:" in flat
+    assert "rootknot" not in flat.split("applied:", 1)[1].split("next:", 1)[0]
     assert flat.count("next:") == 1
     assert "nothing was applied" not in flat
+
+
+def test_a_loop_names_only_its_own_files_when_another_turn_came_between(
+    tmp_path: Path,
+    fake_model_server: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import threading
+
+    from ract import loop_controller, undo_backup
+
+    held = {
+        "assumption": "the test needs a case",
+        "confidence": 0.8,
+        "steps": [
+            {
+                "action": "Add a case to tests/test_calc.py",
+                "provider_hint": "local",
+                "expected_artifact": "tests/test_calc.py",
+            }
+        ],
+    }
+    turns = [_text(json.dumps(WRITES)), _text(FIXED), _text(json.dumps(held))] * 3
+    ws = _loop_workspace(tmp_path, fake_model_server, turns)
+    real = loop_controller.run_ract
+    calls: list[int] = []
+
+    def outside_turn() -> None:
+        with undo_backup.turn(ws) as backup:
+            backup.save([ws / "other.txt"])
+            (ws / "other.txt").write_text("not the loop's\n", encoding="utf-8")
+
+    def run_then_another_session(*args: Any, **kwargs: Any) -> Any:
+        result = real(*args, **kwargs)
+        calls.append(1)
+        if len(calls) == 1:
+            # A second session records a turn in the same project, in a
+            # thread of its own so it does not share the loop's context.
+            worker = threading.Thread(target=outside_turn)
+            worker.start()
+            worker.join()
+        return result
+
+    monkeypatch.setattr(loop_controller, "run_ract", run_then_another_session)
+    code = _cli_loop(ws, monkeypatch)
+    seen = capsys.readouterr()
+    flat = " ".join(seen.out.split())
+    assert code == 8, seen.out + seen.err
+    shown = flat.split("applied:", 1)[1].split("next:", 1)[0]
+    assert "src/calc.py" in shown and "other.txt" not in shown
+    assert "newest turn first" in shown and "/undo list" in shown
+    assert "times" not in shown
+    assert flat.count("next:") == 1
 
 
 def test_a_loop_whose_tests_fail_still_says_the_tests_failed(
