@@ -125,6 +125,32 @@ cloud model and a small local one.
   wheel, installs it offline into a fresh environment and runs the
   installed `ract`. It needs the build backend and every dependency as local
   wheels; without them it says it could not run (exit 2), never a pass.
+- **The model key line fits your shell.** When the key's variable is not
+  set, `ract setup` and `ract setup --add-provider` print the command that
+  sets it: both the PowerShell and the cmd form on Windows (with `setx` to
+  keep it), and the shell's own form for Git Bash, bash, zsh, fish, csh and
+  tcsh (with the profile file to keep it). The `setx` line says the key is
+  then plain text in your user settings; the profile line says to make
+  that file readable only by you. Setup only checks whether the variable
+  is set; it never prints or stores the key.
+- **A test claim RACT could not check says why.** When tier 3 is off and a
+  turn claims its tests pass, the verdict says how to let RACT run them:
+  `ract policy init --guided` at a terminal when there is no grant, or
+  `ract doctor --tier3` when a grant exists but does not hold. A headless
+  setup prints the same line when the project has a test runner.
+- **A grant file over 1 MB is refused.** A `.ract/policy.yaml` or its
+  signature larger than 1 MB is an invalid grant before it is read, hashed
+  or parsed, and the session pin never reads it either.
+- **The model reply check is plainer.** Setup and `ract doctor
+  --check-providers` judge a reply with one rule. An empty reply that was
+  not cut fails, with a next step; a reply with only reasoning text, or one
+  cut by the check's small token limit, passes with a note; a reply with
+  only a tool call counts as an answer.
+- **A slow machine no longer fails the config read.** A `ract.yaml` parse
+  now waits 30 s, not 5 s, before it is refused.
+- **The first-run documents match the code**: what setup does when no
+  server answers, the clone address and activate lines, and what
+  `--self-test` runs.
 
 ## Where a run's trace is kept
 
@@ -223,6 +249,10 @@ together with an enforcing sandbox.
   a loop's iterations are runs, so each milestone and each retry starts
   fresh (40 in a loop, 15 otherwise; a positive `novelty_budget` in
   `ract.yaml` wins). No spending is carried from one run to the next.
+- A server that sends a reply's content as a list of parts fails the reply
+  check in setup and doctor, since planning reads string content only.
+- The field tests behind these changes used a cloud model and a small
+  local model; a local GP3 server was not tried.
 
 ## Not in this release
 
