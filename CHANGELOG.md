@@ -1634,8 +1634,9 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   was seen ("the reply had reasoning text only and no answer within the
   check's small token limit"), the row passes, the other checks still run
   and the exit code stays 0. Only a real failure is FAIL and exits 1: an
-  HTTP error, a reply not in the chat format, or a reply that was not cut
-  and has no text and no reasoning text (its next step says to check the
+  HTTP error, a failed connection, a reply not in the chat format, or a
+  reply that was not cut and has no text and no reasoning text (its next
+  step says to check the
   model name and that it is a chat model). The check passes only a reply
   that every part of a run can read: a reply with only the extra `reasoning`
   key is empty, content sent as a list of parts is empty (planning reads

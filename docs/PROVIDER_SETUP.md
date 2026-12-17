@@ -305,7 +305,8 @@ be busy, run doctor again`: a busy cloud route can be slow right after setup
 passed it, so the row passes and the exit code stays 0. A chat request that
 cannot even connect in 15 s (a host that drops packets) is a failure:
 `could not connect within 15 s; check that the server is running and the url is
-right`. Setup waits up to 120 s for its tool request; doctor keeps 15 s. A
+right`. A tool calling request that cannot connect shows the same words as
+`unknown`. Setup waits up to 120 s for its tool request; doctor keeps 15 s. A
 reply that holds only a tool call counts as an answer, and text of only blanks
 counts as no text. Only a failure is FAIL and exits 1: an error, a failed
 connection, a reply not in the chat format, or a reply that was not cut and has
