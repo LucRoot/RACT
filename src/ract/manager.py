@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from ract import egress_ledger, hidden_text
-from ract.model_output import describe_output_problem, strip_reasoning
+from ract.model_output import describe_output_problem, finish_reason, strip_reasoning
 from ract.providers.base import ProviderAdapter
 from ract.providers.model_reply import alias_finish
 from ract.rooted import DEFAULT_CONFIDENCE_FLOOR, Rooted
@@ -281,6 +281,44 @@ class Manager:
             provenance=["manager.plan"],
             error=NO_PLAN_SENTENCE,
             hint=NO_STEPS_HINT,
+        )
+
+    def ask_text(self, prompt: str, *, intent: str = "") -> Rooted[str]:
+        """One request whose reply is returned as it came, not read as a plan.
+
+        LR:: The milestone planner needs the model's own words: the plan
+        request carries the step shape, which is the wrong ask for a list of
+        milestones, and it asks again when the reply has no steps. The reply
+        is handed back exactly as received (reasoning and all); the caller
+        decides what to read from it.
+        """
+        messages = [{"role": "user", "content": prompt}]
+        self.last_finish = ""
+        temperature = self.temperature_router.for_plan(intent)
+        with egress_ledger.purpose("plan", role="manager"):
+            response = self.provider.complete(
+                messages, max_tokens=2048, temperature=temperature
+            )
+        if not response.is_ok():
+            return Rooted(
+                value=None,
+                assumption="The management LM provider is healthy.",
+                confidence=0.0,
+                provenance=["manager.ask_text"],
+                error=f"Provider call failed: {response.error}",
+            )
+        raw = response.unwrap()
+        # "length" when the provider says the reply was cut at its limit.
+        self.last_finish = finish_reason(raw)
+        try:
+            content = raw["choices"][0]["message"].get("content") or ""
+        except (KeyError, IndexError, TypeError, AttributeError):
+            content = ""
+        return Rooted(
+            value=content if isinstance(content, str) else "",
+            assumption="The management LM answered.",
+            confidence=1.0,
+            provenance=["manager.ask_text"],
         )
 
     def _agent_plan(self, intent: str, opening: dict[str, Any] | None) -> Rooted[Plan]:

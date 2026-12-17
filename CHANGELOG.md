@@ -1696,6 +1696,12 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   tests. Tests:
   `tests/test_ft03_setup_wording.py`, `tests/test_ft07_self_test_wording.py`,
   `tests/test_ft08_install_lines.py`.
+- `ract run --loop` reads its milestone plan from a reply with a sentence or
+  reasoning around the JSON, so the plan is saved to `.ract/backlog.json` and
+  shown, and a reply in plan shape gives one milestone per file step. A
+  reply it cannot read, or one cut at the output limit, is kept as
+  `.ract/plan_reply.txt` and the message says where it went. Tests:
+  `tests/test_loop_planner_reply.py`.
 
 ## [0.6.0] - 2026-11-04
 

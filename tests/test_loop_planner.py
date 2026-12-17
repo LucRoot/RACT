@@ -10,7 +10,6 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from ract.loop_planner import LoopPlanner, Milestone
-from ract.manager import Plan, Step
 from ract.rooted import Rooted
 
 
@@ -22,23 +21,12 @@ def tmp_project(tmp_path: Path) -> Path:
 
 
 def _fake_harness(milestone_json: str) -> MagicMock:
-    """Return a mock Harness whose manager returns a Plan with the JSON in assumption."""
+    """Return a mock Harness whose manager answers with the reply text."""
     harness = MagicMock()
-    plan = Plan(
-        assumption=milestone_json,
-        confidence=0.9,
-        steps=[
-            Step(
-                action="plan milestones",
-                provider_hint="chat",
-                expected_artifact="backlog.json",
-            )
-        ],
-    )
-    harness.manager.plan.return_value = Rooted(
-        value=plan,
-        assumption="plan generated",
-        confidence=0.9,
+    harness.manager.ask_text.return_value = Rooted(
+        value=milestone_json,
+        assumption="answered",
+        confidence=1.0,
     )
     return harness
 
@@ -76,46 +64,6 @@ def test_generate_backlog_parses_milestones(tmp_project: Path):
     assert milestones[1].status == "open"
 
 
-def test_generate_backlog_uses_step_action_as_fallback(tmp_project: Path):
-    planner = LoopPlanner(tmp_project / "ract.yaml")
-    milestone_json = json.dumps(
-        {
-            "milestones": [
-                {
-                    "id": "a1",
-                    "description": "Fallback test",
-                    "acceptance": "Fallback works",
-                }
-            ]
-        }
-    )
-    harness = MagicMock()
-    plan = Plan(
-        assumption="",
-        confidence=0.5,
-        steps=[
-            Step(
-                action=milestone_json,
-                provider_hint="chat",
-                expected_artifact="backlog.json",
-            )
-        ],
-    )
-    harness.manager.plan.return_value = Rooted(
-        value=plan,
-        assumption="plan generated",
-        confidence=0.9,
-    )
-    with patch(
-        "ract.loop_planner.Harness.from_config_path",
-        return_value=Rooted(value=harness, assumption="ok", confidence=1.0),
-    ):
-        result = planner.generate_backlog("fallback intent")
-
-    assert result.is_ok()
-    assert result.unwrap()[0].id == "a1"
-
-
 def test_generate_backlog_returns_error_on_bad_json(tmp_project: Path):
     planner = LoopPlanner(tmp_project / "ract.yaml")
     harness = _fake_harness("not json")
@@ -126,7 +74,7 @@ def test_generate_backlog_returns_error_on_bad_json(tmp_project: Path):
         result = planner.generate_backlog("bad json")
 
     assert not result.is_ok()
-    assert "JSON" in (result.error or "")
+    assert "plan reply could not be read" in (result.error or "")
 
 
 def test_save_and_load_roundtrip(tmp_project: Path):
@@ -234,7 +182,7 @@ def test_generate_backlog_passes_historian_context_to_planner(tmp_project: Path)
     ):
         planner.generate_backlog("build a core helper")
 
-    call_args = harness.manager.plan.call_args
+    call_args = harness.manager.ask_text.call_args
     prompt = call_args[0][0]
     assert "Existing symbols related to this intent" in prompt
     assert "core_helper" in prompt

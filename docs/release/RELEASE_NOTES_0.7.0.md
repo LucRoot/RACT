@@ -120,7 +120,9 @@ cloud model and a small local one.
 - **A loop saves and shows its plan first.** The milestones are written to
   `.ract/backlog.json` and listed before iteration 1. A backlog file that
   cannot be read is moved aside as `backlog.json.unread` when it is a plain
-  file, and the loop starts without it.
+  file, and the loop starts without it. The plan is read from a reply
+  that has a sentence or reasoning around the JSON. A reply that cannot
+  be read is kept as `.ract/plan_reply.txt`, and the message says where.
 - **A clean install check.** `scripts/clean_install_check.py` builds the
   wheel, installs it offline into a fresh environment and runs the
   installed `ract`. It needs the build backend and every dependency as local

@@ -1,0 +1,36 @@
+{
+ "ok": true,
+ "error": null,
+ "assumption": "The project root is the current directory and new src/ and tests/ directories can be created",
+ "confidence": 0.9,
+ "steps": [
+  {
+   "action": "create src/calculator.py with add, subtract, multiply, and divide functions where divide raises ValueError on zero divisor",
+   "expected_artifact": "src/calculator.py"
+  },
+  {
+   "action": "create tests/test_add.py with tests for the add function",
+   "expected_artifact": "tests/test_add.py"
+  },
+  {
+   "action": "create tests/test_subtract.py with tests for the subtract function",
+   "expected_artifact": "tests/test_subtract.py"
+  },
+  {
+   "action": "create tests/test_multiply.py with tests for the multiply function",
+   "expected_artifact": "tests/test_multiply.py"
+  },
+  {
+   "action": "create tests/test_divide.py with tests for the divide function including division by zero",
+   "expected_artifact": "tests/test_divide.py"
+  },
+  {
+   "action": "create src/cli.py that reads two numbers and an operator from argv and prints the result",
+   "expected_artifact": "src/cli.py"
+  },
+  {
+   "action": "tell the user to run the test suite to verify the calculator and CLI",
+   "expected_artifact": ""
+  }
+ ]
+}

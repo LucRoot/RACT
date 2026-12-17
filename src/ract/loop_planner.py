@@ -11,7 +11,6 @@ drive the Root-Knot-anchored recursion loop toward a concrete definition of done
 
 import json
 import os
-import re
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -20,6 +19,8 @@ from ract.atomic_write import write_atomic
 from ract.workspace_state import check_state_path
 from ract.codebase_historian import CodebaseHistorian
 from ract.harness import Harness
+from ract.manager import PLAN_UNUSABLE_HINT
+from ract.model_output import strip_reasoning
 from ract.rooted import Rooted
 
 
@@ -27,6 +28,11 @@ from ract.rooted import Rooted
 # cap, and a plan (from the file or the model) has at most this many milestones.
 MAX_BACKLOG_BYTES = 256 * 1024
 MAX_MILESTONES = 50
+# A reply is read up to this many characters and from at most this many
+# opening braces, and a reply that could not be read is kept up to this size.
+MAX_PLAN_REPLY_CHARS = 1_000_000
+MAX_SCAN_STARTS = 2000
+MAX_PLAN_REPLY_BYTES = 1_000_000
 
 
 @dataclass(frozen=True)
@@ -50,6 +56,7 @@ class LoopPlanner:
         self.config_path = Path(config_path)
         self.project_dir = self.config_path.parent
         self.backlog_path = self.project_dir / ".ract" / "backlog.json"
+        self.reply_path = self.project_dir / ".ract" / "plan_reply.txt"
 
     def _planner_prompt(self, intent: str, historian_context: str = "") -> str:
         """Return the prompt that asks the management LM for milestones."""
@@ -100,22 +107,27 @@ class LoopPlanner:
         return "\n".join(lines)
 
     def _parse_json(self, text: str) -> Rooted[dict[str, Any]]:
-        """Extract and validate the milestone JSON from model output."""
-        # Look for a fenced JSON block first.
-        fence_match = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.DOTALL)
-        candidate = fence_match.group(1) if fence_match else text
-        candidate = candidate.strip()
-        try:
-            data = json.loads(candidate)
-        except json.JSONDecodeError as exc:
+        """Extract and validate the milestone JSON from model output.
+
+        Reasoning is removed first. The reply may be bare JSON, a fenced
+        block, or JSON with words before or after it: the first complete
+        object with a "milestones" key is taken, and an object without that
+        key (an example in the prose) is skipped.
+        """
+        visible = strip_reasoning(text)
+        data = self._find_milestone_object(visible)
+        if data is None:
+            data = self._milestones_from_steps(visible)
+        if data is None:
             return Rooted(
                 value=None,
                 assumption="The management LM returns valid milestone JSON.",
                 confidence=0.0,
                 provenance=["loop_planner.parse_json"],
-                error=f"Failed to parse milestone JSON: {exc}",
+                error="Failed to parse milestone JSON: no object with milestones.",
+                hint=PLAN_UNUSABLE_HINT,
             )
-        if "milestones" not in data or not isinstance(data["milestones"], list):
+        if not isinstance(data["milestones"], list):
             return Rooted(
                 value=None,
                 assumption="The milestone JSON contains a 'milestones' list.",
@@ -129,6 +141,89 @@ class LoopPlanner:
             confidence=1.0,
             provenance=["loop_planner.parse_json"],
         )
+
+    @classmethod
+    def _milestones_from_steps(cls, text: str) -> dict[str, Any] | None:
+        """Milestones from a reply in plan shape (a model that ignored the ask).
+
+        One milestone per step that names a file to write; a step with no
+        file, such as "tell the user", is dropped.
+        """
+        plan = cls._find_milestone_object(text, key="steps")
+        steps = plan.get("steps") if plan else None
+        if not isinstance(steps, list):
+            return None
+        rows: list[dict[str, str]] = []
+        for step in steps:
+            if not isinstance(step, dict):
+                continue
+            action = cls._text(step.get("action"))
+            artifact = cls._text(step.get("expected_artifact"))
+            if not action or not artifact:
+                continue
+            rows.append(
+                {
+                    "id": f"m{len(rows) + 1}",
+                    "description": action,
+                    "acceptance": f"{artifact} exists and does what the step says",
+                }
+            )
+        return {"milestones": rows} if rows else None
+
+    @staticmethod
+    def _find_milestone_object(
+        text: str, key: str = "milestones"
+    ) -> dict[str, Any] | None:
+        """The first complete JSON object in *text* that has a *key* key.
+
+        A fenced block needs no special case: its object starts at a brace
+        like any other. The scan is bounded so a huge reply cannot take long.
+        """
+        text = text[:MAX_PLAN_REPLY_CHARS]
+        decoder = json.JSONDecoder()
+        position = 0
+        for _ in range(MAX_SCAN_STARTS):
+            brace = text.find("{", position)
+            if brace == -1:
+                return None
+            position = brace + 1
+            try:
+                obj, _end = decoder.raw_decode(text, brace)
+            except (ValueError, RecursionError):
+                continue
+            if isinstance(obj, dict) and key in obj:
+                return obj
+        return None
+
+    def _save_reply(self, reply: str) -> bool:
+        """Keep the reply as received at ``.ract/plan_reply.txt``; never through a link."""
+        data = reply.encode("utf-8", errors="replace")[:MAX_PLAN_REPLY_BYTES]
+        try:
+            check_state_path(self.reply_path)
+            write_atomic(self.reply_path, data)
+        except OSError as exc:
+            print(f"[loop_planner] plan reply not saved: {exc}", flush=True)
+            return False
+        return True
+
+    def _unreadable_reply(self, reply: str, *, cut: bool = False) -> str:
+        """The plain sentence for a reply that holds no plan; the reply is saved."""
+        if cut:
+            size = ""
+        elif not reply.strip():
+            size = f"{len(reply)} characters, empty"
+        elif not strip_reasoning(reply).strip():
+            size = f"{len(reply)} characters, all of it reasoning"
+        else:
+            size = f"{len(reply)} characters"
+        where = (
+            f"saved to .ract/{self.reply_path.name}"
+            if self._save_reply(reply)
+            else "it could not be saved"
+        )
+        if cut:
+            return f"the plan reply was cut at the output limit; {where}"
+        return f"the plan reply could not be read ({size}); {where}"
 
     def _json_to_milestones(self, data: dict[str, Any]) -> Rooted[list[Milestone]]:
         """Convert parsed milestone JSON into Milestone objects."""
@@ -201,35 +296,35 @@ class LoopPlanner:
         # asks for a "milestones" JSON object rather than a plan with steps. The
         # Planner would reject a response with no steps; we parse the raw result
         # ourselves below.
-        plan_rooted = harness.manager.plan(
-            self._planner_prompt(intent, historian_context)
+        reply_rooted = harness.manager.ask_text(
+            self._planner_prompt(intent, historian_context), intent=intent
         )
-        if not plan_rooted.is_ok():
+        if not reply_rooted.is_ok():
             return Rooted(
                 value=None,
                 assumption="The management LM can produce a milestone plan.",
                 confidence=0.0,
                 provenance=["loop_planner.generate_backlog"],
-                error=f"Failed to generate milestones: {plan_rooted.error}",
+                error=f"Failed to generate milestones: {reply_rooted.error}",
+                hint=reply_rooted.hint,
             )
-        plan = plan_rooted.unwrap()
-        # If the model followed instructions, the plan assumption contains the
-        # milestone JSON. Some managers put it in the first step action instead.
-        candidate = plan.assumption
-        if not candidate.strip():
-            candidate = "\n".join(step.action for step in plan.steps if step.action)
-        parsed = self._parse_json(candidate)
+        reply = reply_rooted.unwrap()
+        # A reply the provider says was cut is never used, even when it parses.
+        cut = getattr(harness.manager, "last_finish", "") == "length"
+        parsed = self._parse_json("" if cut else reply)
         if not parsed.is_ok():
-            # Fallback: concatenate all step actions and try again.
-            fallback_text = "\n".join(step.action for step in plan.steps if step.action)
-            parsed = self._parse_json(fallback_text)
-        if not parsed.is_ok():
+            problem = parsed.error or ""
+            if cut or problem.startswith("Failed to parse"):
+                error = self._unreadable_reply(reply, cut=cut)
+            else:
+                error = problem
             return Rooted(
                 value=None,
                 assumption="The milestone plan is parseable JSON.",
                 confidence=0.0,
                 provenance=["loop_planner.generate_backlog"],
-                error=parsed.error,
+                error=error,
+                hint=PLAN_UNUSABLE_HINT,
             )
         return self._json_to_milestones(parsed.unwrap())
 
