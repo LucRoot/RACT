@@ -2657,6 +2657,16 @@ class Executor:
                 timeout=30,
             )
             if done.returncode == 0:
+                # A file that was committed with no bytes is judged as a new
+                # file at its path (``path_tier``); a size not read is True.
+                size = run_git(
+                    "cat-file", "-s", f"HEAD:{rel}", cwd=self.project_dir, timeout=30
+                )
+                said = size.stdout
+                if isinstance(said, bytes):
+                    said = said.decode("ascii", "replace")
+                if size.returncode == 0 and str(said).strip() == "0":
+                    return False
                 return True
             head = run_git(
                 "rev-parse", "--verify", "-q", "HEAD", cwd=self.project_dir, timeout=30

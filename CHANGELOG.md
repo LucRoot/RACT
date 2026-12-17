@@ -1606,6 +1606,18 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
 
 ### Fixed
 
+- A test file that exists with no bytes, such as the empty
+  `tests/__init__.py` a first loop iteration leaves, is now judged as
+  a new file at that path: an ordinary write, not tier 2. Before, the
+  next run held on it ("it would change tests/__init__.py") where
+  nobody could answer, and a loop stopped with exit 8 and could not
+  go on. A test file with content is still tier 2, and so is an empty
+  runner, build, CI, guidance or control file (`conftest.py`,
+  `pyproject.toml`, `.github/workflows/ci.yml`), because a new one is
+  tier 2 too. A link, or a file whose size cannot be read, keeps
+  tier 2. The write tools read the file again when they write, so a
+  file that gained content after the check is refused, not written
+  at the lower tier.
 - A plan whose steps depended on each other in a circle used to end a
   loop as "stopped: the tests failed", with no word about the plan.
   RACT now says so on screen and asks the model once for a plan

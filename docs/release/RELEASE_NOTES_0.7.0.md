@@ -105,8 +105,8 @@ cloud model and a small local one.
 - **A plan that needs an approval nobody can give stops before it writes.**
   When a step names a test file that already exists, or a CI, build or
   control file, and nobody can answer (headless, `--yolo`), the turn stops
-  before step 1 writes, naming the step and the file. A new test file is an
-  ordinary write. A step
+  before step 1 writes, naming the step and the file. A new test file, or
+  one with no bytes in it, is an ordinary write. A step
   that writes through tools is still asked when it writes, so earlier steps
   may have applied; the verdict then says the turn was partly done.
 - **A loop says why it stopped.** A loop whose plan was unusable ends with

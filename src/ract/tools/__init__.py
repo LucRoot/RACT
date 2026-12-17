@@ -445,7 +445,10 @@ def run_tool(
                     f"{name} did not run: {exc}", "the turn was stopped"
                 ) from None
         _record_decision(name, args, tier, "allow", layer, rule, reason)
-        result = spec.run(Path(root), args)
+        from ract.tools.write import approved_tier
+
+        with approved_tier(tier):
+            result = spec.run(Path(root), args)
         from ract import external_content  # V7-R09
 
         if external_content.READ_EXTERNAL in external_content.spec_labels(spec):

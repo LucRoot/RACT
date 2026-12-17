@@ -291,7 +291,12 @@ Changing, moving or deleting a test file that is already there is tier 2
 too: a file in a `tests`, `test` or `__tests__` folder, `test_*.py`,
 `*_test.py`, `*_test.go`, `*_spec.rb`, and `*.test.*` or `*.spec.*` files.
 Creating a new test file is an ordinary write, so writing tests first is
-not slowed.
+not slowed. A test file that exists with no bytes (an empty
+`tests/__init__.py`) is judged as a new file: an ordinary write. An empty
+runner, build, CI or control file is still tier 2, as a new one would be,
+and so is a link or a file whose size cannot be read. The write tools read
+the file again when they write; if it gained content since the check, the
+write is refused.
 
 A tier-2 change asks you in every file-change mode: "auto-accept" accepts
 ordinary edits and still asks for these. Where nobody can answer
