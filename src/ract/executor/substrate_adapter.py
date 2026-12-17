@@ -425,6 +425,12 @@ def _run_via_substrate_steps(
         ensure_git_repo(harness.project_dir)
     except WorktreeError as exc:
         return _snapshot_failure(exc)
+    # LR:: Each step below runs as a plan of one, so the whole plan is checked
+    # here, before a snapshot or step 1 exists: a later step that needs an
+    # answer nobody can give stops the turn with nothing applied.
+    unanswerable = harness.executor._hold_unanswerable_plan(plan)
+    if unanswerable is not None:
+        return unanswerable
     if all(_is_answer_step(step) for step in plan.steps):
         # LR:: A plan of answer steps writes nothing, so it needs no snapshot,
         # worktree, branch or commit (B-042). It reads the operator's files

@@ -32,6 +32,9 @@ PINNED = [
     "With no grant, do not plan a step that runs tests or commands or writes "
     "their results",
     "When the intent is only a question, the plan is a single answer step.",
+    "creating a new test file is an ordinary write, so put new tests in a new "
+    "test file.",
+    "Changing an existing test, CI, build or control file needs a person to approve it",
 ]
 
 FORBIDDEN = [

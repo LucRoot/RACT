@@ -533,6 +533,9 @@ class _TurnReporter:
         self.streamed = False
         # B-061c: each ``review.finished`` of the turn, for ``turn.finished.review``.
         self.reviews: list[dict[str, Any]] = []
+        # The steps that finished and wrote a file, for a verdict that says
+        # how far a turn that then failed got.
+        self.applied: list[int] = []
 
     def __call__(self, kind: str, data: dict[str, Any]) -> None:
         with self._lock:
@@ -542,6 +545,12 @@ class _TurnReporter:
                 self.plan_reported = True
             if kind == "review.finished":
                 self.reviews.append(data)
+            if (
+                kind == "step.finished"
+                and data.get("outcome") == "done"
+                and data.get("artifact")
+            ):
+                self.applied.append(int(data["n"]))
             self._stream.emit(kind, data, turn=self._turn)
             if kind == "step.started" and data.get("target"):
                 self._writer = self._stream.writer(
@@ -565,6 +574,24 @@ class _TurnReporter:
     def close(self) -> None:
         with self._lock:
             self._close_writer()
+
+
+def _partly_done(applied: list[int], ending: str) -> str:
+    """The verdict of a turn that stopped after some steps had applied.
+
+    LR:: The outcome and exit code stay those of the failure; only the words
+    say that part of the plan is already in the files.
+    """
+    if not applied:
+        return f"The turn {ending}."
+    steps = sorted(set(applied))
+    named = ", ".join(str(n) for n in steps[:5])
+    if len(steps) > 5:
+        named += f" and {len(steps) - 5} more"
+    return (
+        f"The turn was partly done: step{'s' if len(steps) > 1 else ''} "
+        f"{named} applied, then the turn {ending}."
+    )
 
 
 def run_turn(
@@ -836,7 +863,11 @@ def run_turn(
         elif code == 3:
             # B-196: exit 3 is a refusal, and the loop path says refused for
             # it; the turn path said failed. One word for one exit code.
-            finished("refused", "The turn was refused.", [])
+            finished(
+                "refused",
+                _partly_done(reporter.applied, "was refused"),
+                [],
+            )
         elif code == 5:
             # V7-X1c: stopped at a checkpoint; exit 5 is interrupted, never failed.
             verdict = (
@@ -846,7 +877,11 @@ def run_turn(
             )
             finished("interrupted", verdict, [])
         else:
-            finished("failed", "The turn failed.", [])
+            finished(
+                "failed",
+                _partly_done(reporter.applied, "failed"),
+                [],
+            )
         return code
 
     value = result.unwrap()
