@@ -6133,7 +6133,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--self-test",
         action="store_true",
-        help="Run RACT's internal test suite and report the result.",
+        help=(
+            "Run pytest in the current folder (300 second limit); not a check "
+            "of RACT itself. Does not start when sandbox.strict is on. No "
+            "tests gives a non-zero result (pytest exit 5)."
+        ),
     )
     parser.add_argument(
         "--review-diff",

@@ -150,7 +150,7 @@ Each flag is listed once, with the first command that accepts it and the first l
 | `--runs-root` | `ract intent recompile` | Root directory of run dirs (default .ract/runs). |
 | `--sandbox` | `ract doctor` | Say what confines a command on this machine (B-025); on Linux this runs the sandbox's self-test once. |
 | `--script` | `ract mutation` | Path to a mutmut-compatible runner script. |
-| `--self-test` | `ract` | Run RACT's internal test suite and report the result. |
+| `--self-test` | `ract` | Run pytest in the current folder (300 second limit); not a check of RACT itself. Does not start when sandbox.strict is on. No tests gives a non-zero result (pytest exit 5). |
 | `--session` | `ract plan export` | Session id to export. |
 | `--signer` | `ract operator-queue` | Signer of the answer. |
 | `--similarity-threshold` | `ract consolidate scan` | Minimum pair similarity to form a candidate (0.0-1.0). |

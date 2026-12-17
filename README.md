@@ -22,7 +22,7 @@ failed and what could not run. Highlights:
 - A governed extension seam: a hook or MCP server declares what it
   needs, and one that declares nothing is not run.
 - A terminal test for the verbs that record consent: without a person
-  at a terminal they change nothing (per-run consent flags still work).
+  at a terminal they change nothing.
   With `RACT_RUN_ID` set, a process counts as RACT-started: those verbs
   refuse.
 - A reply the provider reports as cut at its output limit is never used or
@@ -32,15 +32,12 @@ failed and what could not run. Highlights:
 - The release rule: nothing in a run, a ship or a session publishes,
   pushes, tags, deploys or merges on its own.
 
-Full change list: [CHANGELOG.md](./CHANGELOG.md#070---2026-12-14).
+Changes: [CHANGELOG.md](./CHANGELOG.md#070---2026-12-14).
 Release notes:
 [docs/release/RELEASE_NOTES_0.7.0.md](./docs/release/RELEASE_NOTES_0.7.0.md).
 Migration: [docs/UPGRADING.md](./docs/UPGRADING.md), "From 0.6 to 0.7".
-Instruction files such as AGENTS.md, and what RACT enforces in code:
+Instruction files such as AGENTS.md:
 [docs/INSTRUCTION_FILES.md](./docs/INSTRUCTION_FILES.md).
-
-The previous release, v0.6.0 Interactive Session, is described in
-[CHANGELOG.md](./CHANGELOG.md#060---2026-11-04).
 
 ## What v0.5.0 changes
 
@@ -72,13 +69,7 @@ each with a typed contract, a v1 prompt, and a paired test file.
   three new CLI subverbs (`ract memory init`,
   `ract memory apply-narrowings`, `ract retrieval query`).
 
-Verify: `pytest -q tests/test_release_surface.py` runs the 56-signal
-sweep (11 REBUILD + 16 SUBSTRATE + 16 ALM + 13 MEMORY) plus the
-memory-module surface check plus the closed-IP wordlist gate. See
-`CHANGELOG.md` `[0.5.0]` for the exhaustive change list and
-`docs/ROADMAP.md` for v0.6 hardening backlog (deferred polish).
-
-Earlier releases: see [CHANGELOG.md](CHANGELOG.md).
+Earlier releases: [CHANGELOG.md](CHANGELOG.md). Open work: `docs/ROADMAP.md`.
 
 ## Install
 
@@ -86,7 +77,7 @@ Earlier releases: see [CHANGELOG.md](CHANGELOG.md).
 pip install ract
 ```
 
-Or from source:
+Or from source (run from Git Bash or WSL on Windows):
 
 ```bash
 git clone https://github.com/LucRoot/RACT.git RACT
@@ -105,10 +96,15 @@ In the directory you want to work in, run:
 ract setup
 ```
 
-Setup finds a model server already running, or suggests a local model that
-fits your machine (it never downloads) or a cloud provider (it never asks
-for the key). It writes `ract.yaml` and checks it with one request. Bare
-`ract` offers it too; see `docs/QUICKSTART.md`.
+Setup uses a model server that is already running. If none answers, at a
+terminal it asks for an address, then local model or cloud provider. For a
+local model it suggests a size and downloads nothing. Then
+press Enter to look again, or type `skip` for Ollama's address. A second
+look that finds nothing writes no config and exits 6. Without a terminal (for
+example `--yolo`) it writes Ollama's address and checks it, unless the check is
+turned off (`check: false`); if nothing runs there, setup exits 6. Setup never
+asks for an API key; the config names its environment variable. Bare `ract`
+offers it too; see `docs/QUICKSTART.md`.
 
 In a repository you cloned, RACT first lists any commands the repository
 asks it to run (hooks, MCP servers, test gates) and runs them only if you
@@ -130,7 +126,7 @@ ract run "refactor the greeting module" --config ract.yaml --loop --yolo --max-i
 
 Indexes need `RACT_EMBED_MODEL_ROOT` or `RACT_EMBED_ONLINE=1`.
 
-Novelty budget and memory index notes: [docs/NOVELTY_AND_MEMORY.md](docs/NOVELTY_AND_MEMORY.md).
+Memory index notes: [docs/NOVELTY_AND_MEMORY.md](docs/NOVELTY_AND_MEMORY.md).
 
 ### Headless (scripts and CI)
 
