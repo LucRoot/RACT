@@ -110,6 +110,31 @@ class DependencyGraph:
 
         return any(_dfs(node) for node in self._graph)
 
+    def find_cycle(self) -> list[str]:
+        """Return the artifacts of one cycle in order, or an empty list."""
+        done: Set[str] = set()
+        path: list[str] = []
+
+        def _dfs(node: str) -> list[str]:
+            if node in path:
+                return path[path.index(node) :]
+            if node in done:
+                return []
+            path.append(node)
+            for neighbor in sorted(self._graph.get(node, set())):
+                found = _dfs(neighbor)
+                if found:
+                    return found
+            path.pop()
+            done.add(node)
+            return []
+
+        for node in self._graph:
+            found = _dfs(node)
+            if found:
+                return found
+        return []
+
     def to_dict(self) -> Dict[str, Set[str]]:
         """Convert the graph to a plain dictionary for serialization.
 

@@ -85,7 +85,12 @@ NO_STEPS_HINT = "no_plan_steps"
 # an unfit confidence, a tool_call step with no tools). The loop reads it, not
 # the words, which may quote the model.
 PLAN_UNUSABLE_HINT = "plan_unusable"
-PLAN_UNUSABLE_HINTS = frozenset({NO_STEPS_HINT, PLAN_UNUSABLE_HINT, "mcp"})
+# The hint of a plan whose steps depend on each other in a circle, after the
+# model was asked once for a plan without one.
+PLAN_CYCLE_HINT = "plan_dependency_cycle"
+PLAN_UNUSABLE_HINTS = frozenset(
+    {NO_STEPS_HINT, PLAN_UNUSABLE_HINT, PLAN_CYCLE_HINT, "mcp"}
+)
 _REPLY_ECHO_CHARS = 4000
 PLAN_SHAPE_REQUEST = (
     "That reply has no plan steps. Reply with only one JSON object of this shape, "
