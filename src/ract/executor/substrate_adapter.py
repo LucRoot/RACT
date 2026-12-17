@@ -428,6 +428,7 @@ def _run_via_substrate_steps(
     # LR:: Each step below runs as a plan of one, so the whole plan is checked
     # here, before a snapshot or step 1 exists: a later step that needs an
     # answer nobody can give stops the turn with nothing applied.
+    harness.executor.step_number_offset = 0  # a reused executor starts at 1
     unanswerable = harness.executor._hold_unanswerable_plan(plan)
     if unanswerable is not None:
         return unanswerable

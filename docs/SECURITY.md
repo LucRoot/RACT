@@ -292,10 +292,14 @@ not slowed.
 
 A tier-2 change asks you in every file-change mode: "auto-accept" accepts
 ordinary edits and still asks for these. Where nobody can answer
-(headless, `--yolo`) it is refused and recorded as a denial; a plan with
-a tier-2 target is stopped before its first step writes, so the files are
-never left half changed. It does not
-matter which route made the change:
+(headless, `--yolo`) it is refused and recorded as a denial; a plan
+whose steps name a tier-2 target file (a later step on a file an earlier
+step creates counts as that file existing) is stopped before its first
+step writes. A step that writes through tools, or names no file in the
+plan, cannot be seen before it runs: it is still asked at the moment it
+writes and refused where nobody can answer, so earlier steps may already
+have applied, and the turn's verdict then says it was partly done. It does
+not matter which route made the change:
 
 - a write tool asks before it writes;
 - a step's target that is tier 2 is asked about when the step's text is

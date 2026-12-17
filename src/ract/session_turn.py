@@ -535,7 +535,7 @@ class _TurnReporter:
         self.reviews: list[dict[str, Any]] = []
         # The steps that finished and wrote a file, for a verdict that says
         # how far a turn that then failed got.
-        self.applied: list[int] = []
+        self.applied: list[tuple[int, str]] = []
 
     def __call__(self, kind: str, data: dict[str, Any]) -> None:
         with self._lock:
@@ -550,7 +550,7 @@ class _TurnReporter:
                 and data.get("outcome") == "done"
                 and data.get("artifact")
             ):
-                self.applied.append(int(data["n"]))
+                self.applied.append((int(data["n"]), str(data["artifact"])))
             self._stream.emit(kind, data, turn=self._turn)
             if kind == "step.started" and data.get("target"):
                 self._writer = self._stream.writer(
@@ -574,6 +574,20 @@ class _TurnReporter:
     def close(self) -> None:
         with self._lock:
             self._close_writer()
+
+
+def _applied_steps(finished: list[tuple[int, str]], written: list[str]) -> list[int]:
+    """The finished steps whose file RACT wrote into the working tree.
+
+    LR:: A sketch holds each step's change and writes nothing, so none of its
+    steps counts as applied.
+    """
+    wrote = {name.replace("\\", "/").removeprefix("./").casefold() for name in written}
+    return [
+        n
+        for n, artifact in finished
+        if artifact.replace("\\", "/").removeprefix("./").casefold() in wrote
+    ]
 
 
 def _partly_done(applied: list[int], ending: str) -> str:
@@ -865,7 +879,7 @@ def run_turn(
             # it; the turn path said failed. One word for one exit code.
             finished(
                 "refused",
-                _partly_done(reporter.applied, "was refused"),
+                _partly_done(_applied_steps(reporter.applied, written), "was refused"),
                 [],
             )
         elif code == 5:
@@ -879,7 +893,7 @@ def run_turn(
         else:
             finished(
                 "failed",
-                _partly_done(reporter.applied, "failed"),
+                _partly_done(_applied_steps(reporter.applied, written), "failed"),
                 [],
             )
         return code

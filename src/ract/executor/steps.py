@@ -2387,8 +2387,8 @@ class Executor:
         rule ``_hold_protected_write`` applies once the step has its text).
         Where nobody can answer (headless, --yolo: no ``tier_2_approver``) it
         would be refused after the steps before it had been applied, leaving
-        the files half changed. So the plan is checked first and nothing is
-        written. The operator's earlier answers are not kept across steps by
+        the files half changed. So a plan whose steps name their target files
+        is checked first and nothing is written. The operator's earlier answers are not kept across steps by
         text that does not exist yet, so none excuses a plan here. None lets
         the plan run; a held-out sketch writes nothing and is not checked.
         """
@@ -2402,15 +2402,30 @@ class Executor:
         from ract.tools import ToolRefused
         from ract.tools.write import path_tier
 
+        from ract.held_out import path_key
+
+        # LR:: A file an earlier step names is there by the time a later step
+        # on it runs, so that later step is judged as a file that exists
+        # (a test file that exists is tier 2). Only steps that name their
+        # target file are seen here; a step that writes through tools, or has
+        # no named file, is asked at the moment it writes.
+        named: set[str] = set()
         for index, step in enumerate(plan.steps, start=1):
             if step.tool_call is not None or not step.expected_artifact:
                 continue
+            key = path_key(step.expected_artifact).casefold()
+            earlier = key in named
+            named.add(key)
             if run_checkpoint.already_finished(self._shown(index)):
                 continue
             if plan_gate.is_skipped(self._shown(index)):
                 continue
             try:
-                tier = path_tier(self.project_dir, step.expected_artifact)
+                tier = path_tier(
+                    self.project_dir,
+                    step.expected_artifact,
+                    existed=True if earlier else None,
+                )
             except ToolRefused:
                 continue  # the write path refuses it with its own reason
             if tier is not CapabilityTier.TIER_2_ENV:

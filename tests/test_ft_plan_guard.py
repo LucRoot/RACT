@@ -194,3 +194,53 @@ def test_a_later_refusal_after_an_applied_step_is_called_partly_done(
     verdict = events[-1].data["verdict"]
     assert verdict.startswith("The turn was partly done: step 1 applied")
     assert events[-1].data["outcome"] == "failed" and code == 1
+
+
+def test_a_later_step_on_a_file_an_earlier_step_creates_is_tier_2(
+    project: Path,
+) -> None:
+    # tests/test_new.py is not on disk yet: step 1 creates it, step 2 edits it.
+    assert not (project / "tests" / "test_new.py").exists()
+    held = _executor(project)._hold_unanswerable_plan(
+        _plan("tests/test_new.py", CALC, "tests/test_new.py")
+    )
+    assert held is not None and not held.is_ok()
+    assert "Step 3" in (held.error or "") and "test_new.py" in (held.error or "")
+    # The file spelled another way is the same file.
+    held = _executor(project)._hold_unanswerable_plan(
+        _plan("tests/test_new.py", "tests/./test_new.py")
+    )
+    assert held is not None and "Step 2" in (held.error or "")
+    # A runner config is tier 2 even new, so the first step already stops.
+    held = _executor(project)._hold_unanswerable_plan(_plan("pyproject.toml"))
+    assert held is not None and "Step 1" in (held.error or "")
+    # Two ordinary files are still fine, and so is a new test file used once.
+    assert _executor(project)._hold_unanswerable_plan(_plan(CALC, NEW_TEST)) is None
+
+
+def test_a_leftover_step_offset_does_not_shift_the_whole_plan_check(
+    tmp_path: Path,
+) -> None:
+    from types import SimpleNamespace
+
+    from ract.executor.substrate_adapter import _run_via_substrate_steps
+
+    ws = _repo(tmp_path, "http://127.0.0.1:9/v1")
+    executor = _executor(ws)
+    executor.step_number_offset = 3
+    harness = SimpleNamespace(project_dir=ws, executor=executor)
+    result = _run_via_substrate_steps(harness, "x", _plan(CALC, OLD_TEST))  # type: ignore[arg-type]
+    assert not result.is_ok()
+    assert "Step 2 would change" in (result.error or "")
+    assert executor.step_number_offset == 0
+
+
+def test_a_turn_that_wrote_nothing_is_never_called_partly_done(
+    tmp_path: Path,
+) -> None:
+    # A sketch holds each step's change; nothing reaches the files, so the
+    # reporter's finished steps are not applied ones.
+    from ract.session_turn import _applied_steps
+
+    assert _applied_steps([(1, "src/calc.py")], written=[]) == []
+    assert _applied_steps([(1, "src/calc.py")], written=["src/calc.py"]) == [1]
