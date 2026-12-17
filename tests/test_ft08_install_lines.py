@@ -33,3 +33,17 @@ def test_the_from_source_line_says_it_works_now_and_its_options_exist() -> None:
     assert "This works now" in text[source : source + 120]
     script = (REPO / "scripts" / "install.sh").read_text(encoding="utf-8")
     assert "--local" in script and "--venv" in script
+
+
+def test_the_from_source_line_names_the_real_url_and_both_activate_forms() -> None:
+    script = (REPO / "scripts" / "install.sh").read_text(encoding="utf-8")
+    url = re.search(r'^REPO_URL="([^"]+)"', script, re.M)
+    assert url is not None
+    quickstart = (REPO / "docs" / "QUICKSTART.md").read_text(encoding="utf-8")
+    assert f"git clone {url.group(1)} RACT" in quickstart
+    assert "<repository>" not in quickstart
+    assert "source .venv/bin/activate" in quickstart
+    assert ".venv" + chr(92) + "Scripts" + chr(92) + "activate" in quickstart
+    flat = _quickstart()
+    source = flat.index("### From source")
+    assert "needs the network" in flat[source : source + 300]

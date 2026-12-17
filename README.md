@@ -39,9 +39,6 @@ Migration: [docs/UPGRADING.md](./docs/UPGRADING.md), "From 0.6 to 0.7".
 Instruction files such as AGENTS.md, and what RACT enforces in code:
 [docs/INSTRUCTION_FILES.md](./docs/INSTRUCTION_FILES.md).
 
-The previous release, v0.6.0 Interactive Session, is described in
-[CHANGELOG.md](./CHANGELOG.md#060---2026-11-04).
-
 ## What v0.5.0 changes
 
 v0.5.0 is the Memory Discipline minor release. It installs a new
@@ -72,13 +69,7 @@ each with a typed contract, a v1 prompt, and a paired test file.
   three new CLI subverbs (`ract memory init`,
   `ract memory apply-narrowings`, `ract retrieval query`).
 
-Verify: `pytest -q tests/test_release_surface.py` runs the 56-signal
-sweep (11 REBUILD + 16 SUBSTRATE + 16 ALM + 13 MEMORY) plus the
-memory-module surface check plus the closed-IP wordlist gate. See
-`CHANGELOG.md` `[0.5.0]` for the exhaustive change list and
-`docs/ROADMAP.md` for v0.6 hardening backlog (deferred polish).
-
-Earlier releases: see [CHANGELOG.md](CHANGELOG.md).
+Earlier releases and the `[0.5.0]` change list: [CHANGELOG.md](CHANGELOG.md).
 
 ## Install
 
@@ -105,14 +96,14 @@ In the directory you want to work in, run:
 ract setup
 ```
 
-Setup uses a model server that is already running. If none answers and you are
-at a terminal, it asks for an address, then whether to use a local model or a cloud
-provider. For a local model it asks how much memory to use, suggests a model size
-for that memory with the install steps, and downloads nothing. Without a terminal
-(for example with `--yolo`), it writes a config for Ollama's default address and
-checks it; if nothing runs there, the check fails and setup exits 6. Setup writes
-`ract.yaml` and checks it with one request. Bare `ract` offers it too; see
-`docs/QUICKSTART.md`.
+Setup uses a model server that is already running. If none answers, at a
+terminal it asks for an address, then local model or cloud provider. For a
+local model it suggests a size for your memory and downloads nothing. Then
+press Enter to look again, or type `skip` for Ollama's address. A second
+look that finds nothing writes no config and exits 6. Without a terminal (for
+example `--yolo`) it writes Ollama's address and checks it, unless the check is
+turned off (`check: false`); if nothing runs there, setup exits 6. Bare `ract`
+offers it too; see `docs/QUICKSTART.md`.
 
 In a repository you cloned, RACT first lists any commands the repository
 asks it to run (hooks, MCP servers, test gates) and runs them only if you

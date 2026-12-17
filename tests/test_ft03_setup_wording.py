@@ -34,6 +34,31 @@ def test_without_a_terminal_nothing_answering_writes_ollama_and_exits_6(
     assert config["providers"]["local"]["url"] == "http://127.0.0.1:11434/v1"
 
 
+def test_the_readme_says_the_look_again_step_and_the_two_exit_6_cases() -> None:
+    # src/ract/setup/wizard.py _choose_provider: "press Enter to look again ... type
+    # skip"; a second look that finds nothing returns EXIT_PROVIDER with no config.
+    readme = " ".join(
+        (Path(__file__).resolve().parents[1] / "README.md")
+        .read_text(encoding="utf-8")
+        .split()
+    )
+    assert "press Enter to look again, or type `skip`" in readme
+    assert "A second look that finds nothing writes no config and exits 6" in readme
+    assert "unless the check is turned off (`check: false`)" in readme
+
+
+def test_a_second_look_that_finds_nothing_writes_no_config_and_exits_6(
+    tmp_path: Path,
+) -> None:
+    _git_init(tmp_path)
+    io, _said, _asked = _io(["", "l", "", ""], [])
+
+    code = wizard.run(tmp_path, interactive=True, io=io)
+
+    assert code == wizard.EXIT_PROVIDER == 6
+    assert not (tmp_path / "ract.yaml").exists()
+
+
 def test_with_a_terminal_setup_suggests_a_model_and_downloads_nothing(
     tmp_path: Path,
 ) -> None:

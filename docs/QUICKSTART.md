@@ -33,14 +33,17 @@ pip install ract
 
 ### From source
 
-This works now, from a clone of the repository.
+This works now, from a clone of the repository. It needs the network for the
+clone and for pip to fetch the dependencies.
 
 ```bash
-git clone <repository> RACT
+git clone https://github.com/LucRoot/RACT RACT
 cd RACT
 ./scripts/install.sh --local --venv        # creates ./.venv
-source .venv/bin/activate
+source .venv/bin/activate                  # Windows: .venv\Scripts\activate
 ```
+
+To check a build without the network, see `scripts/clean_install_check.py`.
 
 On Debian, Ubuntu and other systems that mark the system Python as externally
 managed (PEP 668), a plain `pip install` fails. Use `--venv` as above, or
@@ -184,7 +187,10 @@ ract setup
 ```
 
 Setup checks the machine (memory, disk, git), looks for a model server
-already running on its default port, and otherwise asks local or cloud. It
+already running on its default port, and otherwise asks local or cloud. For a
+local model it then asks you to start the server and press Enter to look again,
+or type `skip` to write a config for Ollama's address; a second look that still
+finds nothing writes no config and exits 6. It
 asks at most four questions in the common path, writes `ract.yaml` and
 `prompts/manager.txt`, runs one tiny request to prove the config works, and
 prints what to run next. When that request works, setup also sends one
@@ -517,7 +523,10 @@ ract handshakes defer <milestone-id>
 - `--auto`: prompt for approval before each step.
 - `--reload`: run the intent again after a successful first run.
 - `--stream`: stream provider responses to stdout as they are generated.
-- `--self-test`: run pytest in the current folder and report the result. It runs that folder's tests, not a check of RACT itself. It needs pytest and times out after 300 seconds.
+- `--self-test`: run pytest in the current folder and report the result. It
+  runs that folder's tests, not a check of RACT itself. It needs pytest and
+  times out after 300 seconds. It does not start when `sandbox.strict` is on.
+  A folder with no tests gives a non-zero result (pytest exit 5).
 
 ## Next steps
 

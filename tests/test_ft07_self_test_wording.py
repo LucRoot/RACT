@@ -37,17 +37,28 @@ def _help_text() -> str:
 def test_help_names_the_folder_and_pytest_not_the_internal_suite() -> None:
     text = _help_text()
     start = text.index("--self-test", text.index("options:"))
-    entry = text[start : start + 260]
+    entry = text[start : start + 420]
     assert "pytest" in entry, entry
     assert "current folder" in entry, entry
     assert "internal test suite" not in entry, entry
+    assert "sandbox.strict" in entry, entry
+    assert "pytest exit 5" in entry, entry
 
 
 def test_quickstart_says_what_the_flag_runs() -> None:
     quickstart = _flat((REPO / "docs" / "QUICKSTART.md").read_text(encoding="utf-8"))
     line_start = quickstart.index("`--self-test`")
-    line = quickstart[line_start : line_start + 320]
+    line = quickstart[line_start : line_start + 480]
     assert "pytest" in line, line
     assert "current folder" in line, line
     assert "not a check of RACT" in line, line
     assert "internal test suite" not in line, line
+    assert "`sandbox.strict` is on" in line, line
+    assert "pytest exit 5" in line, line
+
+
+def test_flags_table_cell_ends_with_a_period() -> None:
+    flags = (REPO / "docs" / "FLAGS.md").read_text(encoding="utf-8")
+    row = next(r for r in flags.splitlines() if r.startswith("| `--self-test`"))
+    assert "sandbox.strict" in row and "pytest exit 5" in row, row
+    assert row.rstrip().endswith(". |"), row
