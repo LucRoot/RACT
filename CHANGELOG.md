@@ -1315,9 +1315,18 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   shows one notice that the answer is not complete. Before, the cut
   text was shown as a whole answer. The step's assumption in the
   report also says the answer was cut off.
-- The hint for a reply cut at the output limit also names a
-  self-hosted server's own limit (llama-server `--n-predict`) and
-  its context size, so the advice holds when RACT sends no cap.
+- The hint for a reply cut at the output limit says whose limit it
+  was: unless `max_tokens` is set on the provider in `ract.yaml`, it
+  is the provider's own (RACT sends one only to api.anthropic.com),
+  or a self-hosted server's (llama-server `--n-predict` and its
+  context size). It suggests a model that thinks less, a smaller
+  task, or a larger `max_tokens` where the provider allows one, and
+  a cut plan no longer gives that advice twice.
+- A loop whose plan reply was cut at the output limit stops with
+  "planning failed; the model hit its output limit while thinking"
+  and the number of characters of reasoning, or "before the plan was
+  whole" when there was none, with a next step that fits. Before, it
+  said only that the model's plan could not be used.
 - `ract eval replay` of a recording whose request had no output cap
   sends no cap, where a hosted adapter added its own default cap.
 - A reply the provider reports as cut at its output limit (finish

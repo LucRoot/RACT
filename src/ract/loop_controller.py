@@ -45,7 +45,7 @@ from ract.gravity_scorer import GravityScorer
 from ract.handshake_registry import HandshakeRegistry
 from ract.lint_format_repair import LintFormatRepair
 from ract.loop_planner import LoopPlanner, Milestone
-from ract.manager import PLAN_UNUSABLE_HINTS, Plan
+from ract.manager import PLAN_CUT_HINT, PLAN_UNUSABLE_HINTS, Plan
 from ract.milestone_oracle import MilestoneContext, MilestoneOracle, mentions_tests
 from ract.harness import LOOP_MILESTONE_BUDGET
 from ract.module_family_tracker import (
@@ -391,6 +391,26 @@ def stop_lines(
     if cause is TerminationCause.COMPLETE:
         reason = "the goal is done"
         step = f"the work is in {project_dir}; review it with git diff"
+    elif cause is TerminationCause.PLANNING_FAILED and (
+        last is not None and last.hint == PLAN_CUT_HINT
+    ):
+        # RACT's own sentence (before any quoted model text) gives the count.
+        spent = re.search(
+            r"already produced (\d+) characters of reasoning",
+            (last.error or "").split("It began:")[0],
+        )
+        reason = (
+            "planning failed; the model hit its output limit while thinking "
+            f"({spent.group(1)} characters of reasoning)"
+            if spent
+            else "planning failed; the model hit its output limit before "
+            "the plan was whole"
+        )
+        step = (
+            "try a model that thinks less or a smaller goal, or set a "
+            "larger max_tokens on this provider where it allows one, "
+            "then run again"
+        )
     elif cause is TerminationCause.PLANNING_FAILED:
         reason = "planning failed; the model's plan could not be used"
         if last is not None and last.hint == "mcp":

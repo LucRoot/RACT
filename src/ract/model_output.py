@@ -68,11 +68,17 @@ def describe_output_problem(raw: dict[str, Any] | None, *, wanted: str) -> str:
             if thought
             else ""
         )
+        # RACT sends no output cap of its own for this work (except to
+        # api.anthropic.com), so without max_tokens in ract.yaml the limit
+        # was the provider's or the server's: raising nothing in RACT helps.
         return (
             f"The model hit its output limit (finish_reason=length) before "
-            f"finishing the {wanted}.{spent} Remove or raise 'max_tokens' on "
-            "this provider in ract.yaml, and check the server's own limit "
-            "(llama-server: --n-predict) and context size."
+            f"finishing the {wanted}.{spent} Unless 'max_tokens' is set on "
+            "this provider in ract.yaml, that limit is the provider's own "
+            "(RACT sends one only to api.anthropic.com), or the server's "
+            "(llama-server: --n-predict and its context size). Try a model "
+            "that thinks less or a smaller task, or set a larger max_tokens "
+            "where the provider allows one."
         )
     if not visible and thought:
         return (

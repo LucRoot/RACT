@@ -474,8 +474,13 @@ def test_a_cut_plan_reply_is_never_used_or_asked_for_again(content, finish):
     error = (plan_rooted.error or "").lower()
     assert "output limit" in error
     assert "no steps" not in error
-    assert "ask for a smaller task" in error
-    assert "max_tokens in that provider's block in ract.yaml" in error
+    assert "a smaller task" in error
+    assert "unless 'max_tokens' is set on this provider in ract.yaml" in error
+    assert "the provider's own" in error
+    assert error.count("max_tokens") == 2, error
+    from ract.manager import PLAN_CUT_HINT
+
+    assert plan_rooted.hint == PLAN_CUT_HINT
 
 
 @pytest.mark.parametrize("finish", ["stop", "STOP", None])

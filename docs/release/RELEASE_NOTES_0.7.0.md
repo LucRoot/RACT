@@ -112,7 +112,10 @@ cloud model and a small local one.
 - **A loop says why it stopped.** A loop whose plan was unusable ends with
   "planning failed" (exit 7), and that includes a plan whose steps
   depend on each other in a circle, which the model is asked once to
-  redo first; one whose reply a check in RACT refused (an
+  redo first, and a plan reply cut at the output limit, which says the
+  model hit its limit while thinking and that the limit is the
+  provider's own unless `max_tokens` is set; one whose reply a check in
+  RACT refused (an
   empty or malformed reply, or one a guard blocked) ends with "reply
   refused" (exit 8), and so does a plan the plan guard holds because a step
   would change an existing test or control file that nobody can approve
