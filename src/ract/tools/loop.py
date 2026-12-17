@@ -744,6 +744,29 @@ class StepWork:
     write_nudged: bool = False
 
 
+_WRITE_TOOLS = frozenset({"write_file", "edit_file", "apply_patch", "move_file"})
+
+
+def _wrote_file(changes: list[dict[str, Any]], expected: str) -> bool:
+    """True when a successful write tool touched *expected* in this step.
+
+    Decided from the paths the write tools recorded, never from words. A
+    test run, a verifier, a fetch or a git call is recorded as a change too
+    but does not write the step's file.
+    """
+    from ract.held_out import path_key
+
+    want = path_key(expected).casefold()
+    for change in changes:
+        if change.get("tool") not in _WRITE_TOOLS:
+            continue
+        paths = [change.get("path"), change.get("destination")]
+        paths += [f.get("path") for f in change.get("files") or []]
+        if any(p and path_key(str(p)).casefold() == want for p in paths):
+            return True
+    return False
+
+
 def _write_nudge(path: str) -> str:
     """The one reminder when a final answer leaves the step's file unchanged."""
     return (
@@ -1010,7 +1033,7 @@ def _drive(
             if (
                 work is not None
                 and expected_artifact
-                and not work.changes
+                and not _wrote_file(work.changes, expected_artifact)
                 and not work.write_nudged
             ):
                 # Once per step: a final answer that left the step's file

@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 
 from ract.tools.loop import StepWork, work_with_tools
-from tests.test_step_agent_loop import CALC, Model, _fix, _final, _reply
+from tests.test_step_agent_loop import CALC, Model, _call, _final, _fix, _reply
 
 UNPARSED = 'Sure! {"tool": "read_file", "arguments": {"path": "src/calc.py"}'
 NUDGE_WORDS = "The step is not done: src/calc.py is unchanged."
@@ -151,3 +151,65 @@ def test_the_models_words_are_escaped_and_cut(
     said = message.split("the model said: ", 1)[1]
     assert said.split(". Nothing was applied")[0].endswith("...")
     assert len(message) < 400
+
+
+# ------------------------------------- only a write to the file counts
+
+
+def test_a_test_run_is_not_a_write_so_the_reminder_is_sent(ws: Path) -> None:
+    model = Model(
+        _reply(_call("read_file", path="src/calc.py")),
+        _reply(_call("run_tests")),
+        _final("done"),
+        _final("done again"),
+    )
+    work = StepWork()
+    done = work_with_tools(
+        model, "fix add", ws, work=work, expected_artifact="src/calc.py"
+    )
+    assert done.is_ok(), done.error
+    assert work.write_nudged
+    assert any(u.startswith("The step is not done") for u in _users(model))
+
+
+def test_a_write_to_another_file_gets_the_reminder_naming_the_expected_file(
+    ws: Path,
+) -> None:
+    other = _call("write_file", path="src/other.py", content="x = 1\n", create=True)
+    model = Model(_reply(other), _final("done"), _final("done again"))
+    work = StepWork()
+    done = work_with_tools(
+        model, "fix add", ws, work=work, expected_artifact="src/calc.py"
+    )
+    assert done.is_ok(), done.error
+    assert (ws / "src" / "other.py").exists()
+    assert work.changes and work.write_nudged
+    assert any(NUDGE_WORDS in u for u in _users(model))
+
+
+def test_a_write_to_the_expected_file_spelled_another_way_sends_no_reminder(
+    ws: Path,
+) -> None:
+    model = Model(_reply(_fix()), _final("fixed"))
+    work = StepWork()
+    done = work_with_tools(
+        model, "fix add", ws, work=work, expected_artifact="./src//calc.py"
+    )
+    assert done.is_ok(), done.error
+    assert not work.write_nudged and len(model.requests) == 2
+
+
+def test_only_a_write_tool_that_touched_the_file_counts_as_a_write() -> None:
+    from ract.tools.loop import _wrote_file
+
+    run = {"tool": "run_tests", "path": "src/calc.py"}
+    assert not _wrote_file([run], "src/calc.py")
+    assert not _wrote_file([{"tool": "write_file", "path": "a.py"}], "src/calc.py")
+    assert _wrote_file(
+        [run, {"tool": "edit_file", "path": "src/calc.py"}], "src/calc.py"
+    )
+    assert _wrote_file(
+        [{"tool": "move_file", "destination": "src/calc.py"}], "src/calc.py"
+    )
+    patch = {"tool": "apply_patch", "files": [{"path": "src/calc.py"}]}
+    assert _wrote_file([patch], "src/calc.py")
