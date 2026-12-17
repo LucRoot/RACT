@@ -1235,6 +1235,7 @@ class Harness:
                 confidence=0.0,
                 provenance=["harness.run", *(plan_rooted.provenance or [])],
                 error=f"Planning failed: {plan_rooted.error}",
+                hint=plan_rooted.hint,
             )
 
         plan = plan_rooted.unwrap()

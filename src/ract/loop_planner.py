@@ -10,6 +10,7 @@ drive the Root-Knot-anchored recursion loop toward a concrete definition of done
 """
 
 import json
+import os
 import re
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -245,10 +246,14 @@ class LoopPlanner:
         self.last_unread = ""
         path = self.backlog_path
         try:
-            if path.is_symlink():
-                return self._unread("it is a link")
-            if not path.is_file():
+            check_state_path(path)
+        except OSError:
+            return self._unread("it is in a link or a junction")
+        try:
+            if not path.exists() and not path.is_symlink():
                 return None
+            if path.is_symlink() or not path.is_file():
+                return self._unread("it is a link or not a file")
             with path.open("rb") as handle:
                 raw = handle.read(MAX_BACKLOG_BYTES + 1)
         except OSError as exc:
@@ -272,6 +277,24 @@ class LoopPlanner:
         if not milestones:
             return self._unread("it has no usable milestone")
         return milestones
+
+    def keep_unread(self) -> str:
+        """Move an unreadable backlog file aside; the new name, or "" if not moved.
+
+        Only a plain file moves; a link or a folder stays where it is (a save
+        then refuses it and says so). An older ``.unread`` file is replaced.
+        """
+        path = self.backlog_path
+        aside = path.with_name(path.name + ".unread")
+        try:
+            if path.is_symlink() or not path.is_file():
+                return ""
+            check_state_path(aside)
+            os.replace(path, aside)
+        except OSError as exc:
+            print(f"[loop_planner] backlog not moved aside: {exc}", flush=True)
+            return ""
+        return aside.name
 
     def _unread(self, why: str) -> list[Milestone] | None:
         self.last_unread = why

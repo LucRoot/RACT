@@ -8,7 +8,7 @@ management LM and validates that the returned plan is non-empty and internally
 consistent. Future versions may add counterfactual pruning and dependency graphs.
 """
 
-from ract.manager import Manager, Plan
+from ract.manager import PLAN_UNUSABLE_HINT, Manager, Plan
 from ract.rooted import Rooted
 
 
@@ -32,6 +32,7 @@ class Planner:
                 confidence=0.0,
                 provenance=["planner.validate"],
                 error="Plan contains no steps.",
+                hint=PLAN_UNUSABLE_HINT,
             )
 
         return Rooted(

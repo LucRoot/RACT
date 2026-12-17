@@ -13,8 +13,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A loop iteration whose plan was unusable now ends as its own cause, T10
   `PLANNING_FAILED` (outcome `planning failed`, exit 7), not as T2
   `REGRESSED`. Other planning errors keep the cause their words give: a
-  token or time stop is T5, a provider fault or timeout is T7, an interrupt
-  or a denied request is T2 as before.
+  token or time stop is T5, a provider fault or timeout is T7, an interrupt,
+  a denied request or any other provider error is T2 as before. The loop
+  reads a marker the plan check sets (never the model's words) to tell an
+  unusable plan from these.
 - A model reply that RACT refuses (a malformed reply, or one the safety,
   duplication, load-bearing or write guard blocked) now ends as T11
   `REPLY_REFUSED` (outcome `reply refused`, exit 8), not as T2. Nothing that
@@ -23,7 +25,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `--loop` shows its milestone plan, one line each, and saves it whole to
   `.ract/backlog.json` before iteration 1. A plan that could not be made, or
   a backlog file that cannot be read (too large, more than 50 milestones, not
-  a list), is said and the loop runs without it.
+  a list, a link) is said, kept aside as `backlog.json.unread`, and the loop
+  runs without it. A backlog that cannot be saved is said, not fatal.
 - Under `--loop`, the novelty count is set back to zero when the loop moves
   to a new milestone. Each step is still checked alone against the budget
   (the points of written steps are not added up today), so this changes

@@ -42,7 +42,7 @@ from ract.gravity_scorer import GravityScorer
 from ract.handshake_registry import HandshakeRegistry
 from ract.lint_format_repair import LintFormatRepair
 from ract.loop_planner import LoopPlanner, Milestone
-from ract.manager import Plan
+from ract.manager import PLAN_UNUSABLE_HINTS, Plan
 from ract.milestone_oracle import MilestoneContext, MilestoneOracle
 from ract.novelty_budget import NoveltyBudget
 from ract.module_family_tracker import (
@@ -2376,7 +2376,13 @@ class LoopController:
             return existing
         unread = getattr(self.planner, "last_unread", "")
         if isinstance(unread, str) and unread:
-            self._say_lines(["backlog not read", f"{unread}; starting without it"])
+            kept = getattr(self.planner, "keep_unread", lambda: "")()
+            aside = (
+                f"kept as {kept}" if isinstance(kept, str) and kept else "left as is"
+            )
+            self._say_lines(
+                ["backlog not read", f"{unread}; {aside}", "starting without it"]
+            )
         try:
             rooted = self.planner.generate_backlog(intent)
         except Exception as exc:  # noqa: BLE001
@@ -2469,7 +2475,10 @@ class LoopController:
     def _save_backlog(self) -> None:
         """Persist the current backlog, if any."""
         if self.planner is not None and self.backlog is not None:
-            self.planner.save(self.backlog)
+            try:
+                self.planner.save(self.backlog)
+            except OSError as exc:  # StateDirRefused is an OSError
+                self._say_lines(["backlog not saved", str(exc)])
 
     def _preflight_validate_tests(
         self, report: ExecutionReport | Plan | None
@@ -2786,26 +2795,34 @@ class LoopController:
         return TerminationCause.BUDGET_EXHAUSTED
 
     @staticmethod
-    def _planning_code(iteration: LoopIteration) -> int | None:
+    def _planning_error(iteration: LoopIteration) -> bool:
+        """True when the iteration has no report and the harness reports planning."""
+        error = iteration.error or ""
+        return iteration.report is None and error.startswith(PLANNING_FAILED_PREFIX)
+
+    @classmethod
+    def _planning_code(cls, iteration: LoopIteration) -> int | None:
         """The exit code the turn path gives a planning error, else None.
 
         The harness puts "Planning failed:" before every planning error, a
         token budget stop and a provider fault among them, so the prefix says
-        nothing about the cause: the turn path's own classification does
-        (4 budget, 5 interrupted, 6 provider, 3 refused, 2 configuration,
-        1 none of those: the plan itself was unusable).
+        nothing about the cause. A plan RACT refused as unusable carries
+        ``PLAN_UNUSABLE_HINTS`` and is never classified by its words (they may
+        quote the model). Any other planning error is classified by the turn
+        path's own rules (4 budget, 5 interrupted, 6 provider, ...) on the
+        words before any quoted model output; the rest is None.
         """
         from ract.session_turn import exit_code_for
 
-        error = iteration.error or ""
-        if iteration.report is not None or not error.startswith(PLANNING_FAILED_PREFIX):
+        if not cls._planning_error(iteration) or cls._planning_failed(iteration):
             return None
-        return exit_code_for(error)
+        code = exit_code_for((iteration.error or "").split("It began:")[0])
+        return code if code != 1 else None
 
     @classmethod
     def _planning_failed(cls, iteration: LoopIteration) -> bool:
-        """True when the model's plan was unusable and nothing else explains it."""
-        return cls._planning_code(iteration) == 1
+        """True when RACT refused the model's plan as unusable (a structured hint)."""
+        return cls._planning_error(iteration) and iteration.hint in PLAN_UNUSABLE_HINTS
 
     @staticmethod
     def _reply_refused(iteration: LoopIteration) -> bool:

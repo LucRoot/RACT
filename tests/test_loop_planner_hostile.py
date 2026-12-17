@@ -164,3 +164,53 @@ def test_showing_the_plan_never_raises_on_odd_milestones(
         with patch("ract.loop_controller.run_ract", _failing):
             controller.run("add features")
     assert "plan:" in capsys.readouterr().out
+
+
+def test_an_unreadable_backlog_is_kept_aside_and_a_new_plan_saved(
+    tmp_path: Path, capsys: Any
+) -> None:
+    controller, planner = _loop(tmp_path)
+    _write(tmp_path, '{"milestones": 5}')
+    (tmp_path / ".ract" / "backlog.json.unread").write_text("old", encoding="utf-8")
+    plan = Rooted(
+        value=[Milestone(id="m1", description="d", acceptance="a")],
+        assumption="x",
+        confidence=1.0,
+    )
+    with patch.object(planner, "generate_backlog", return_value=plan):
+        with patch("ract.loop_controller.run_ract", _failing):
+            controller.run("add features")
+    kept = tmp_path / ".ract" / "backlog.json.unread"
+    assert kept.read_text(encoding="utf-8") == '{"milestones": 5}'
+    assert [m.id for m in planner.load() or []] == ["m1"]
+    assert "kept as backlog.json.unread" in " ".join(capsys.readouterr().out.split())
+
+
+def test_a_directory_named_backlog_is_reported_not_ignored(tmp_path: Path) -> None:
+    planner = _planner(tmp_path)
+    (tmp_path / ".ract" / "backlog.json").mkdir(parents=True)
+    assert planner.load() is None
+    assert planner.last_unread
+
+
+def test_a_junction_or_link_is_not_followed(tmp_path: Path) -> None:
+    from unittest.mock import patch as p
+
+    planner = _planner(tmp_path)
+    _write(tmp_path, '{"milestones": []}')
+    with p("ract.workspace_path._is_link_or_junction", return_value=True):
+        assert planner.load() is None
+    assert "link" in planner.last_unread
+
+
+def test_a_save_error_is_said_and_the_loop_goes_on(tmp_path: Path, capsys: Any) -> None:
+    from ract.workspace_state import StateDirRefused
+
+    controller, planner = _loop(tmp_path)
+    controller.backlog = [Milestone(id="m1", description="d", acceptance="a")]
+    for error in (OSError("disk full"), StateDirRefused("a link")):
+        with patch.object(planner, "save", side_effect=error):
+            controller._save_backlog()
+    out = capsys.readouterr().out
+    assert "backlog not saved" in out
+    assert "disk full" in out and "a link" in out

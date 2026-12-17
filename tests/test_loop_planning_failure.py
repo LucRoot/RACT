@@ -12,6 +12,7 @@ from typing import Any
 from unittest.mock import patch
 
 import httpx
+import pytest
 
 from ract.loop_controller import LoopController
 from ract.manager import Manager
@@ -237,13 +238,14 @@ def test_a_preflight_repair_iteration_keeps_its_tokens(tmp_path: Path) -> None:
 # ------------------------------------------------------------ planning failed
 
 
-def _planning_run(error: str):
+def _planning_run(error: str, hint: str | None = None):
     def failing_run(config: Path, intent: str, **kwargs: Any) -> Rooted[Any]:
         return Rooted(
             value=None,
             assumption="Planning succeeded before execution could begin.",
             confidence=0.0,
             error=error,
+            hint=hint,
         )
 
     return failing_run
@@ -255,7 +257,7 @@ def test_a_planning_failure_ends_as_planning_failed_not_regressed(
     from ract.core.loop import TerminationCause, outcome_for
 
     controller = LoopController(_config(tmp_path), max_iterations=3)
-    run = _planning_run("Planning failed: the plan had no steps")
+    run = _planning_run("Planning failed: the plan had no steps", "plan_unusable")
     with patch("ract.loop_controller.run_ract", run):
         result = controller.run("add a feature")
     assert result.cause is TerminationCause.PLANNING_FAILED
@@ -432,9 +434,9 @@ def test_a_plan_that_could_not_be_made_is_said_not_dropped(
 # ------------------------------------------- a wrapped error keeps its cause
 
 
-def _cause_for(tmp_path: Path, error: str):
+def _cause_for(tmp_path: Path, error: str, hint: str | None = None):
     controller = LoopController(_config(tmp_path), max_iterations=3)
-    with patch("ract.loop_controller.run_ract", _planning_run(error)):
+    with patch("ract.loop_controller.run_ract", _planning_run(error, hint)):
         return controller.run("add a feature").cause
 
 
@@ -467,15 +469,118 @@ def test_a_wrapped_planning_error_is_classified_by_its_cause(
         "bad plan": ("Planning failed: the plan had no steps", T.PLANNING_FAILED),
     }
     for name, (error, expected) in cases.items():
-        assert _cause_for(tmp_path, error) is expected, name
+        hint = "plan_unusable" if expected is T.PLANNING_FAILED else None
+        assert _cause_for(tmp_path, error, hint) is expected, name
 
 
 def test_the_stop_summary_escapes_text_the_model_could_shape(
     tmp_path: Path,
 ) -> None:
     controller = LoopController(_config(tmp_path), max_iterations=3)
-    run = _planning_run("Planning failed: bad \x1b[31mred\x1b[0m plan")
+    run = _planning_run("Planning failed: bad \x1b[31mred\x1b[0m plan", "plan_unusable")
     with patch("ract.loop_controller.run_ract", run):
         result = controller.run("add a feature")
     assert "\x1b" not in result.summary
     assert "planning failed:" in result.summary
+
+
+# ------------------------------- model prose never steers the label (real producers)
+
+TRIGGERS = [
+    "the file was refused",
+    "the request timed out",
+    "the server is unreachable",
+    "check the api key",
+    "HTTP 401 Unauthorized",
+    "stopped: this run used its token budget",
+    "Interrupted at the next checkpoint",
+    "ConnectError HTTP 503",
+]
+
+
+@pytest.mark.parametrize("trigger", TRIGGERS)
+def test_model_prose_in_an_unusable_plan_stays_planning_failed(
+    trigger: str, tmp_path: Path, fake_model_server: Any
+) -> None:
+    """Through the real manager and harness, with the model's own words."""
+    from ract.core.loop import TerminationCause
+    from tests.fixtures.fake_model_server import Scenario
+    from tests.test_session_turn import _repo
+
+    prose = {"reply": {"kind": "text", "content": f"Sure: {trigger}."}}
+    server = fake_model_server(Scenario.from_dict({"turns": [prose] * 6}))
+    ws = _repo(tmp_path, server.base_url)
+    controller = LoopController(ws / "ract.yaml", max_iterations=2)
+    with patch.object(controller, "_run_tests", return_value=(0, "ok", "")):
+        result = controller.run("add a feature")
+    assert result.cause is TerminationCause.PLANNING_FAILED, result.summary
+
+
+def test_the_real_producers_mark_an_unusable_plan(tmp_path: Path) -> None:
+    from ract.manager import PLAN_UNUSABLE_HINTS
+
+    class Replies:
+        def __init__(self, text: str) -> None:
+            self.text = text
+
+        def complete(self, messages: Any, **kwargs: Any) -> Rooted[Any]:
+            return Rooted(
+                value={
+                    "choices": [
+                        {
+                            "message": {"content": self.text},
+                            "finish_reason": "stop",
+                        }
+                    ]
+                },
+                assumption="ok",
+                confidence=1.0,
+            )
+
+    for text in (
+        "refused timed out unreachable",
+        '{"assumption": "a", "confidence": 0.9, "steps": []}',
+        '{"assumption": "a", "confidence": 0.1, "steps": [{"action": "x"}]}',
+        '{"assumption": "a", "confidence": 0.9, "steps": [{"action": "x", '
+        '"tool_call": {"name": "s/t"}}]}',
+    ):
+        rooted = Manager(Replies(text), BASE_PROMPT).plan("do it")  # type: ignore[arg-type]
+        assert not rooted.is_ok(), text
+        assert rooted.hint in PLAN_UNUSABLE_HINTS, text
+
+
+def test_other_planning_errors_keep_their_label(tmp_path: Path) -> None:
+    from ract.core.loop import TerminationCause as T
+
+    wrapped = "Planning failed: Provider call failed: "
+    cases = {
+        "http 400": (wrapped + "HTTP 400 bad request", T.REGRESSED),
+        "http 404": (wrapped + "HTTP 404 not found", T.REGRESSED),
+        "malformed": (wrapped + "the response had no choices", T.REGRESSED),
+        "transport": (wrapped + "ConnectError: refused", T.PROVIDER_TIMEOUT),
+        "budget": (
+            wrapped + "stopped: this run used its token budget",
+            T.BUDGET_EXHAUSTED,
+        ),
+    }
+    for name, (error, expected) in cases.items():
+        assert _cause_for(tmp_path, error) is expected, name
+
+
+def test_a_marked_unusable_plan_is_planning_failed(tmp_path: Path) -> None:
+    from ract.core.loop import TerminationCause as T
+    from ract.manager import PLAN_UNUSABLE_HINT
+
+    controller = LoopController(_config(tmp_path), max_iterations=3)
+
+    def run(config: Path, intent: str, **kwargs: Any) -> Rooted[Any]:
+        return Rooted(
+            value=None,
+            assumption="x",
+            confidence=0.0,
+            error="Planning failed: it began: HTTP 401 refused",
+            hint=PLAN_UNUSABLE_HINT,
+        )
+
+    with patch("ract.loop_controller.run_ract", run):
+        assert controller.run("x").cause is T.PLANNING_FAILED
