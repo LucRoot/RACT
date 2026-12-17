@@ -55,7 +55,9 @@ def _positive_whole(value: object, key: str) -> int | None:
         # that int() cannot refuse it.
         if text and len(text) <= 9 and all("0" <= c <= "9" for c in text):
             number = int(text)
-    if number is not None and number > 0:
+    # The same ceiling as nine digits of text: a huge number (YAML reads a long
+    # hexadecimal value as one) could not be saved.
+    if number is not None and 0 < number <= 999_999_999:
         return number
     print(
         f"[novelty] novelty_budget.{key} in ract.yaml is not a positive whole "

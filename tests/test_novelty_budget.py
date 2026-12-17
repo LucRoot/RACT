@@ -472,6 +472,16 @@ def test_a_budget_that_is_not_a_positive_whole_number_is_said_and_defaults(
     assert "novelty_budget" in lines[0]
 
 
+def test_a_huge_whole_number_budget_is_said_and_defaults(tmp_path, capsys) -> None:
+    # YAML reads a long hexadecimal value as an int; saving it would fail.
+    huge = 16**4000
+    budget = NoveltyBudget.from_config(tmp_path, {"budget": huge}, default_budget=40)
+
+    assert budget.budget == 40
+    assert "novelty_budget" in capsys.readouterr().out
+    budget.save()
+
+
 def test_a_positive_budget_written_as_text_is_read(tmp_path, capsys) -> None:
     budget = NoveltyBudget.from_config(tmp_path, {"budget": "20"}, default_budget=40)
 
