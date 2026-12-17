@@ -16,7 +16,10 @@ every dependency must already be on this machine. Name the folder with
 ``--wheelhouse`` or the ``RACT_WHEELHOUSE`` variable. If something is missing,
 the script says exactly what and exits 2.
 
-Exit codes: 0 every step passed, 1 a step failed, 2 the check could not run.
+Exit codes: 0 every required step passed, 1 a step failed (or a required step
+was skipped), 2 the check could not run or a required step never ran. The
+sdist is optional: it is skipped when ``build`` is not installed, and a skip
+there does not change the exit code.
 
     python scripts/clean_install_check.py [--wheelhouse DIR] [--keep]
 
@@ -30,12 +33,14 @@ import argparse
 import importlib.util
 import json
 import os
+import queue
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -49,6 +54,20 @@ CANNOT = "cannot run"
 
 WIDTH = 40
 STEP_TIMEOUT = 300
+
+# Every one of these must be ok for exit 0. The sdist is optional.
+REQUIRED_STEPS = (
+    "build wheel",
+    "fresh venv",
+    "install wheel",
+    "ract --version",
+    "ract --help",
+    "ract setup --print-defaults",
+    "ract doctor",
+    "ract -p --ask",
+    "installed files match",
+)
+CLEANUP_STEP = "clean up"
 
 # Variables that point a run at the repository, a proxy, or a pip index.
 _DROPPED_ENV = ("PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "VIRTUAL_ENV")
@@ -80,14 +99,27 @@ class CannotRun(Exception):
 # ---------------------------------------------------------------------------
 
 
+def missing_required(results: list[StepResult]) -> list[str]:
+    """Required steps that never ran."""
+    ran = {r.name for r in results}
+    return [name for name in REQUIRED_STEPS if name not in ran]
+
+
 def exit_code(results: list[StepResult]) -> int:
-    """0 when every step passed or was skipped, 1 on a failure, 2 if it could not run."""
+    """0 only when every required step is ok; the sdist is optional.
+
+    1 on a failure or a skipped required step, 2 when the check could not run
+    or a required step never ran.
+    """
     if any(r.status == FAILED for r in results):
         return 1
     if any(r.status == CANNOT for r in results):
         return 2
-    if not results:
+    if missing_required(results):
         return 2
+    for r in results:
+        if r.name in REQUIRED_STEPS and r.status != OK:
+            return 1
     return 0
 
 
@@ -96,6 +128,8 @@ def format_report(results: list[StepResult], width: int = WIDTH) -> str:
     lines: list[str] = []
     for r in results:
         label = {OK: "ok", FAILED: "FAILED", SKIPPED: "skipped"}.get(r.status, "STOP")
+        if r.status == SKIPPED and r.name not in REQUIRED_STEPS:
+            label = "skipped (optional)"
         head = f"{label}: {r.name}"
         lines.extend(textwrap.wrap(head, width=width, subsequent_indent="  ") or [head])
         detail = " ".join(r.detail.split())
@@ -109,6 +143,10 @@ def format_report(results: list[StepResult], width: int = WIDTH) -> str:
                     break_long_words=True,
                 )
             )
+    for name in missing_required(results):
+        lines.extend(
+            textwrap.wrap(f"NOT RUN: {name}", width=width, subsequent_indent="  ")
+        )
     code = exit_code(results)
     verdict = {
         0: "Clean install check passed.",
@@ -186,6 +224,7 @@ def clean_env(home: Path, pip_cache: Path) -> dict[str, str]:
         sub.mkdir(parents=True, exist_ok=True)
         env[name] = str(sub)
     env["PIP_NO_INDEX"] = "1"
+    env["PIP_CONFIG_FILE"] = os.devnull
     env["PIP_DISABLE_PIP_VERSION_CHECK"] = "1"
     env["PIP_CACHE_DIR"] = str(pip_cache)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
@@ -212,16 +251,71 @@ def run(
     cwd: Path,
     timeout: int = STEP_TIMEOUT,
 ) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
+    """Run a child; on a timeout or an interrupt kill its whole process tree."""
+    proc = subprocess.Popen(
         args,
         cwd=cwd,
         env=env,
-        capture_output=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         text=True,
         encoding="utf-8",
         errors="replace",
-        timeout=timeout,
+        **_group_kwargs(),
     )
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except BaseException:
+        kill_tree(proc)
+        try:
+            proc.communicate(timeout=10)
+        except (subprocess.TimeoutExpired, OSError, ValueError) as exc:
+            print(f"[clean_install_check] child output not drained: {exc}", flush=True)
+        raise
+    return subprocess.CompletedProcess(args, proc.returncode, out, err)
+
+
+def _is_windows() -> bool:
+    return os.name == "nt"
+
+
+def _group_kwargs() -> dict[str, bool]:
+    """Put a child in its own process group where the platform allows it."""
+    return {} if _is_windows() else {"start_new_session": True}
+
+
+def kill_tree(proc: subprocess.Popen[str]) -> None:
+    """Kill a child and its descendants (a venv launcher has a grandchild)."""
+    if proc.poll() is not None:
+        return
+    if _is_windows():
+        try:
+            subprocess.run(
+                ["taskkill", "/T", "/F", "/PID", str(proc.pid)],
+                capture_output=True,
+                check=False,
+                timeout=30,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            print(f"[clean_install_check] taskkill failed: {exc}", flush=True)
+            proc.kill()
+        return
+    import signal
+
+    killpg = getattr(os, "killpg")  # noqa: B009 - absent on Windows
+    for sig in (signal.SIGTERM, getattr(signal, "SIGKILL", signal.SIGTERM)):
+        try:
+            killpg(proc.pid, sig)
+        except OSError as exc:
+            print(f"[clean_install_check] killpg: {exc}", flush=True)
+            if sig == signal.SIGTERM:
+                proc.terminate()
+        try:
+            proc.wait(timeout=10)
+            return
+        except subprocess.TimeoutExpired:
+            continue
+    proc.kill()
 
 
 def _dist_key(name: str) -> str:
@@ -305,6 +399,7 @@ def step_build(dist: Path, env: dict[str, str]) -> list[StepResult]:
             "pip",
             "wheel",
             str(REPO),
+            "--no-index",
             "--no-deps",
             "--no-build-isolation",
             "-w",
@@ -325,7 +420,9 @@ def step_build(dist: Path, env: dict[str, str]) -> list[StepResult]:
         return out
     out.append(StepResult("build wheel", OK, wheels[0].name))
     if importlib.util.find_spec("build") is None:
-        out.append(StepResult("build sdist", SKIPPED, "'build' not installed"))
+        out.append(
+            StepResult("build sdist", SKIPPED, "optional; 'build' is not installed")
+        )
         return out
     proc = run(
         [
@@ -526,7 +623,6 @@ def start_fake_server(
     scenario: Path, env: dict[str, str]
 ) -> tuple[subprocess.Popen[str], str]:
     """Start the fake model server on 127.0.0.1; return the process and URL."""
-    server_env = dict(env)
     proc = subprocess.Popen(
         [
             sys.executable,
@@ -537,45 +633,82 @@ def start_fake_server(
             str(scenario),
         ],
         cwd=REPO,
-        env=server_env,
+        env=dict(env),
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
         encoding="utf-8",
         errors="replace",
+        **_group_kwargs(),
     )
-    assert proc.stdout is not None
-    deadline = time.monotonic() + 30
-    while time.monotonic() < deadline:
-        line = proc.stdout.readline()
+    try:
+        return proc, wait_for_url(proc, 30)
+    except BaseException:
+        stop_process(proc)
+        raise
+
+
+def wait_for_url(proc: subprocess.Popen[str], timeout: float) -> str:
+    """The server's URL from its output, within *timeout* seconds in all.
+
+    A reader thread takes every line, so a quiet server cannot hold the
+    deadline hostage and a chatty one cannot fill the pipe afterwards.
+    """
+    lines: queue.Queue[str | None] = queue.Queue()
+    stdout = proc.stdout
+    if stdout is None:
+        raise CannotRun("the fake model server has no output to read")
+
+    def pump() -> None:
+        try:
+            while True:
+                line = stdout.readline()
+                if not line:
+                    break
+                lines.put(line)
+        except (OSError, ValueError) as exc:
+            print(f"[clean_install_check] server output ended: {exc}", flush=True)
+        lines.put(None)
+
+    threading.Thread(target=pump, daemon=True).start()
+    deadline = time.monotonic() + timeout
+    while True:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            break
+        try:
+            line = lines.get(timeout=min(left, 0.2))
+        except queue.Empty:
+            continue
+        if line is None:
+            break
         m = re.search(r"(http://127\.0\.0\.1:\d+)", line)
         if m:
-            return proc, m.group(1)
-        if proc.poll() is not None:
-            break
-    stop_process(proc)
+            return m.group(1)
     raise CannotRun("the fake model server did not start")
 
 
 def stop_process(proc: subprocess.Popen[str]) -> None:
-    """Stop a process this script started."""
-    if proc.poll() is None:
-        proc.terminate()
-        try:
-            proc.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait(timeout=10)
+    """Stop a process this script started, and its descendants."""
+    kill_tree(proc)
+    try:
+        proc.wait(timeout=10)
+    except subprocess.TimeoutExpired as exc:
+        print(f"[clean_install_check] server did not exit: {exc}", flush=True)
     if proc.stdout is not None:
-        proc.stdout.close()
+        try:
+            proc.stdout.close()
+        except (OSError, ValueError) as exc:
+            print(f"[clean_install_check] closing server output: {exc}", flush=True)
 
 
 def step_doctor_and_ask(
     venv: Path, workdir: Path, env: dict[str, str], scenario: Path
 ) -> list[StepResult]:
     out: list[StepResult] = []
-    server, url = start_fake_server(scenario, env)
+    server: subprocess.Popen[str] | None = None
     try:
+        server, url = start_fake_server(scenario, env)
         ws = workdir / "project"
         write_workspace(ws, url, venv)
         # Plain `ract doctor` reads the config only; the provider ping is
@@ -604,7 +737,8 @@ def step_doctor_and_ask(
                 )
             )
     finally:
-        stop_process(server)
+        if server is not None:
+            stop_process(server)
     return out
 
 
@@ -633,13 +767,42 @@ def step_files_match(venv: Path, env: dict[str, str], cwd: Path) -> StepResult:
         return StepResult(
             "installed files match", FAILED, "ract is imported from the tree"
         )
-    tree = REPO / "src" / "ract"
+    if not inside(installed, venv):
+        return StepResult(
+            "installed files match", FAILED, "ract is not inside the new venv"
+        )
+    return compare_trees(REPO / "src" / "ract", installed)
+
+
+def inside(path: Path, root: Path) -> bool:
+    """True when *path* is under *root*, after resolving links."""
+    try:
+        return path.resolve().is_relative_to(root.resolve())
+    except OSError:
+        return False
+
+
+_IGNORED_NAMES = {".DS_Store", "Thumbs.db"}
+
+
+def _package_files(root: Path) -> list[Path]:
+    """Every file of the package: code and data, never caches."""
+    return sorted(
+        p
+        for p in root.rglob("*")
+        if p.is_file()
+        and "__pycache__" not in p.parts
+        and p.suffix != ".pyc"
+        and p.name not in _IGNORED_NAMES
+    )
+
+
+def compare_trees(tree: Path, installed: Path) -> StepResult:
+    """Every file of the tree's package (data included) equals the installed one."""
     differ: list[str] = []
     missing: list[str] = []
     checked = 0
-    for src in sorted(tree.rglob("*.py")):
-        if "__pycache__" in src.parts:
-            continue
+    for src in _package_files(tree):
         rel = src.relative_to(tree)
         dst = installed / rel
         if not dst.is_file():
@@ -649,10 +812,11 @@ def step_files_match(venv: Path, env: dict[str, str], cwd: Path) -> StepResult:
         checked += 1
     extra = [
         p.relative_to(installed).as_posix()
-        for p in installed.rglob("*.py")
-        if "__pycache__" not in p.parts
-        and not (tree / p.relative_to(installed)).is_file()
+        for p in _package_files(installed)
+        if not (tree / p.relative_to(installed)).is_file()
     ]
+    if checked == 0:
+        return StepResult("installed files match", FAILED, "no files were compared")
     problems = []
     if missing:
         problems.append(f"{len(missing)} missing (first {missing[0]})")
@@ -708,7 +872,29 @@ def run_all(
         if keep:
             print(f"kept: {base}")
         else:
-            shutil.rmtree(base, ignore_errors=True)
+            results.append(remove_tree(base))
+
+
+def _make_writable(root: Path) -> None:
+    """Clear read-only bits (git leaves some) so removal can work."""
+    for dirpath, dirs, files in os.walk(root):
+        for name in dirs + files:
+            try:
+                os.chmod(os.path.join(dirpath, name), 0o700)
+            except OSError:
+                continue
+
+
+def remove_tree(base: Path) -> StepResult:
+    """Remove the temp folder; say so plainly when it cannot be removed."""
+    try:
+        _make_writable(base)
+        shutil.rmtree(base)
+    except OSError as exc:
+        return StepResult(CLEANUP_STEP, FAILED, f"could not remove {base}: {exc}")
+    if base.exists():
+        return StepResult(CLEANUP_STEP, FAILED, f"{base} is still there")
+    return StepResult(CLEANUP_STEP, OK)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -725,6 +911,10 @@ def main(argv: list[str] | None = None) -> int:
         results.append(StepResult("setup", CANNOT, str(exc)))
     except subprocess.TimeoutExpired as exc:
         results.append(StepResult("run", FAILED, f"timed out: {exc.cmd}"))
+    except Exception as exc:
+        results.append(
+            StepResult("run", CANNOT, first_useful_line(f"{type(exc).__name__}: {exc}"))
+        )
     print(format_report(results))
     return exit_code(results)
 
