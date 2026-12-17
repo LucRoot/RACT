@@ -156,6 +156,29 @@ _PASSED_COUNT = re.compile(r"(\d+) passed")
 _FAILED_COUNT = re.compile(r"(\d+) (?:failed|errors?)\b")
 
 
+# pytest's exit code when it collected no tests: not a failure, the project
+# has no tests yet. Exit 1 is a test that failed; 2, 3 and 4 are errors.
+PYTEST_NO_TESTS_COLLECTED = 5
+
+
+def runs_pytest(test_command: list[str]) -> bool:
+    """True when the loop's test command runs pytest (``-m pytest`` or a path)."""
+    return any(
+        Path(arg.replace("\\", "/")).name.lower().removesuffix(".exe")
+        in {"pytest", "py.test"}
+        for arg in test_command
+    )
+
+
+def no_tests_yet(returncode: int | None, test_command: list[str]) -> bool:
+    """True when pytest ran and collected no tests (exit 5).
+
+    The exit code decides, never the words. A runner that is not pytest keeps
+    its own meaning for 5, so it is a failure there as before.
+    """
+    return returncode == PYTEST_NO_TESTS_COLLECTED and runs_pytest(test_command)
+
+
 def _passed_count(summary: str) -> int | None:
     """How many tests passed, from a test run's last line, or None.
 
@@ -420,10 +443,19 @@ def stop_lines(
             step = f"run the tests yourself: {tests}"
         elif last is not None and last.tests_fewer is not None:
             before, now = last.tests_fewer
-            reason = "the tests failed"
-            detail = f"fewer tests pass: {now} now, {before} before"
-            step = f"run {tests} in the project to see what failed"
-        elif last is not None and last.test_returncode not in (None, 0):
+            if no_tests_yet(last.test_returncode, test_command):
+                reason = "the tests got worse"
+                detail = f"none collected now, {before} before"
+                step = f"run {tests} in the project to see what is gone"
+            else:
+                reason = "the tests failed"
+                detail = f"fewer tests pass: {now} now, {before} before"
+                step = f"run {tests} in the project to see what failed"
+        elif (
+            last is not None
+            and last.test_returncode not in (None, 0)
+            and not no_tests_yet(last.test_returncode, test_command)
+        ):
             reason = "the tests failed"
             detail = last.test_summary
             step = f"run {tests} in the project to see what failed"
@@ -838,6 +870,8 @@ class LoopController:
         """``(before, now)`` when fewer tests pass than in the last iteration
         that counted its passing tests, else None."""
         now = _passed_count(summary) if returncode is not None else None
+        if no_tests_yet(returncode, self.test_command):
+            now = 0  # nothing collected: no test passes now
         if now is None:
             return None
         for earlier in reversed(iterations):
@@ -1611,6 +1645,9 @@ class LoopController:
             self._update_refactor_ledger()
             ledger_message = self._ledger_breach_message() or self._tax_note()
             tests_fewer = self._fewer_tests(test_summary, test_returncode, iterations)
+            none_yet = no_tests_yet(test_returncode, self.test_command)
+            if none_yet:
+                print("tests: none yet", flush=True)
             current_snapshot = dict(self._previous_snapshot)
 
             reflection = self._reflect(
@@ -1753,7 +1790,9 @@ class LoopController:
                             "milestone_context": MilestoneContext(
                                 milestone=current_milestone,
                                 report=report,
-                                test_returncode=test_returncode,
+                                # No tests yet is not a failed run: the
+                                # milestone is judged on its own acceptance.
+                                test_returncode=None if none_yet else test_returncode,
                                 project_dir=self.project_dir,
                                 tests_refused=self._tests_refused,
                             )
@@ -3228,6 +3267,8 @@ class LoopController:
             parts.append(f"execution failed: {error}")
         elif test_returncode is None:
             parts.append("tests could not be run")
+        elif no_tests_yet(test_returncode, self.test_command):
+            parts.append("tests: none yet (pytest collected no tests)")
         elif test_returncode != 0:
             parts.append("tests failed")
         else:
@@ -3415,7 +3456,11 @@ class LoopController:
             # the session) holds for every later iteration too, so none of
             # them could be verified: stop here; the summary says why.
             return "stop"
-        if iteration.test_returncode is not None and iteration.test_returncode != 0:
+        if (
+            iteration.test_returncode is not None
+            and iteration.test_returncode != 0
+            and not no_tests_yet(iteration.test_returncode, self.test_command)
+        ):
             if self._attempt_repair(iteration):
                 return "continue"
             return "regression"
@@ -3537,6 +3582,11 @@ class LoopController:
                 "assumptions": it.assumptions,
                 "repair_attempt": it.repair_attempt,
                 "metrics": it.metrics,
+                **(
+                    {"no_tests_yet": True}
+                    if no_tests_yet(it.test_returncode, self.test_command)
+                    else {}
+                ),
             }
             for it in result.iterations
         ]

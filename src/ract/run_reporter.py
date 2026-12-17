@@ -18,6 +18,13 @@ if TYPE_CHECKING:
     from ract.core.predicate import AcceptanceSuite, PredicateResult
 
 
+def _tests_status(iteration: dict[str, Any]) -> str:
+    """The word a loop report gives an iteration's test run."""
+    if iteration.get("no_tests_yet") is True:
+        return "none yet"
+    return "pass" if iteration.get("test_returncode") == 0 else "fail"
+
+
 class RunReporter:
     """Render the most recent RACT run report."""
 
@@ -127,7 +134,7 @@ class RunReporter:
             lines.append(f"Iterations ({len(iterations)}):")
             trajectory: list[str] = []
             for it in iterations:
-                status = "pass" if it.get("test_returncode") == 0 else "fail"
+                status = _tests_status(it)
                 score = it.get("quality_score")
                 line = (
                     f"  #{it.get('index')}: decision={it.get('decision')} "
@@ -412,7 +419,7 @@ def render_markdown(report: dict[str, Any]) -> str:
         lines.extend(["", "## Iterations", ""])
         trajectory: list[str] = []
         for it in iterations:
-            status = "pass" if it.get("test_returncode") == 0 else "fail"
+            status = _tests_status(it)
             score = it.get("quality_score")
             lines.append(
                 f"- #{it.get('index')}: decision={it.get('decision')} "
@@ -454,7 +461,7 @@ def render_html_report(report: dict[str, Any]) -> str:
         lines.extend(["<h2>Iterations</h2>", "<ul>"])
         trajectory: list[str] = []
         for it in iterations:
-            status = "pass" if it.get("test_returncode") == 0 else "fail"
+            status = _tests_status(it)
             score = it.get("quality_score")
             lines.append(
                 f"<li>#{it.get('index')}: decision={it.get('decision')} "
