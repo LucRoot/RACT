@@ -82,8 +82,26 @@ CUT_NEXT_STEP = (
 )
 
 
+EMPTY_NEXT_STEP = (
+    "the server answered with no text; check that the model name is right and "
+    "that it is a chat model"
+)
+REASONING_NEXT_STEP = (
+    "the model answered with reasoning only; give the check more room or try "
+    "again, or check it in a real run"
+)
+
+
 class _VoidReply(Exception):
-    """A reply with no text because it was cut off: nothing is known from it."""
+    """A reply with no usable text, cut or reasoning only: nothing is known."""
+
+    def __init__(self, detail: str, verdict: str = "cut") -> None:
+        super().__init__(detail)
+        self.verdict = verdict
+
+
+class _EmptyReply(Exception):
+    """A reply that was not cut and has no text and no reasoning text."""
 
 
 def _finish(reply: dict[str, Any]) -> str:
@@ -184,15 +202,24 @@ def _run_probes(name: str, adapter: Any, *, url: str, model: str) -> ProviderPro
         judged = judge_chat_reply(reply)
         if judged.verdict == "not_chat":
             raise ValueError(judged.detail)
+        if judged.verdict == "empty":
+            raise _EmptyReply(judged.detail)
         if judged.verdict not in ("answered", "answered_cut"):
-            raise _VoidReply(judged.detail)
+            raise _VoidReply(judged.detail, judged.verdict)
         chat_ms = int((time.perf_counter() - started) * 1000)
         probe.findings.append(Finding("chat", "works", f"{chat_ms / 1000:.1f} s"))
+    except _EmptyReply as exc:
+        # Not cut, no text and no reasoning: a real failure, not an unknown.
+        probe.findings.append(Finding("chat", "failed", str(exc), EMPTY_NEXT_STEP))
+        for label in ("streaming", "tool calling", "reasoning text", "context window"):
+            probe.findings.append(Finding(label, NOT_TRIED))
+        return probe
     except _VoidReply as exc:
         # The server answered, but the check's 8 tokens ran out first or the
         # reply held no answer: the chat is unknown, not failed, and the other
         # checks still run.
-        probe.findings.append(Finding("chat", "unknown", str(exc), CUT_NEXT_STEP))
+        step = REASONING_NEXT_STEP if exc.verdict == "reasoning_only" else CUT_NEXT_STEP
+        probe.findings.append(Finding("chat", "unknown", str(exc), step))
     except Exception as exc:  # noqa: BLE001 - every failure becomes a finding
         probe.findings.append(
             Finding(

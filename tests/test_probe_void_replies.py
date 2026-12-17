@@ -75,11 +75,44 @@ def test_a_chat_cut_before_any_text_is_unknown_and_the_other_checks_run() -> Non
     assert not probe.chat_works
 
 
-def test_an_empty_chat_reply_that_stopped_is_unknown_like_setup_says() -> None:
+def test_an_empty_reply_that_stopped_is_a_failure_in_doctor_and_setup() -> None:
     probe = _probe(chat=EMPTY)
     chat = _finding(probe, "chat")
-    assert chat.status == "unknown"
+    assert chat.status == "failed"
     assert "no text and no reasoning" in chat.detail
+    assert "check that the model name is right" in chat.next_step
+    assert "not a missing feature" not in chat.next_step
+
+
+def test_a_reasoning_only_reply_has_its_own_next_step() -> None:
+    reply = {
+        "choices": [
+            {
+                "message": {"content": "", "reasoning_content": "hmm"},
+                "finish_reason": "stop",
+            }
+        ]
+    }
+    chat = _finding(_probe(chat=reply), "chat")
+    assert chat.status == "unknown"
+    assert "reasoning only" in chat.next_step
+    assert "cut the reply" not in chat.next_step
+    assert "cut the reply" in _finding(_probe(chat=CUT), "chat").next_step
+
+
+def test_list_content_is_empty_for_the_judge_as_for_the_run_path() -> None:
+    from ract.providers.model_reply import judge_chat_reply, normalize
+
+    body = {
+        "choices": [
+            {
+                "message": {"content": [{"type": "text", "text": "ok"}]},
+                "finish_reason": "stop",
+            }
+        ]
+    }
+    assert normalize(body).text == ""
+    assert judge_chat_reply(body).verdict == "empty"
 
 
 def test_a_stream_cut_before_any_text_is_unknown_not_failed() -> None:

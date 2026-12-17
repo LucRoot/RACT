@@ -33,13 +33,14 @@ SHAPES: dict[str, dict[str, Any]] = {
 EXPECTED = {
     "content": ("works", True),
     "reasoning_only": ("unknown", True),
-    "empty": ("unknown", True),
+    "empty": ("failed", False),
     "cut": ("unknown", True),
     "error_500": ("failed", False),
 }
 
 
 def _config(tmp_path: Path, base_url: str) -> Path:
+    tmp_path.mkdir(exist_ok=True)
     (tmp_path / "prompts").mkdir()
     (tmp_path / "prompts" / "manager.txt").write_text("m", encoding="utf-8")
     path = tmp_path / "ract.yaml"
@@ -75,7 +76,7 @@ def test_setup_and_doctor_agree_on_each_reply_shape(
     assert health.ok is setup_ok
 
 
-@pytest.mark.parametrize("shape", ["reasoning_only", "empty", "cut"])
+@pytest.mark.parametrize("shape", ["reasoning_only", "cut"])
 def test_an_unknown_chat_is_not_a_fail_row_and_exit_code_is_zero(
     shape: str, tmp_path: Path, fake_model_server: Any, capsys: Any
 ) -> None:
@@ -90,10 +91,11 @@ def test_an_unknown_chat_is_not_a_fail_row_and_exit_code_is_zero(
     assert code == 0, [c for c in data["checks"] if not c["passed"]]
 
 
+@pytest.mark.parametrize("shape", ["error_500", "empty"])
 def test_a_real_failure_is_a_fail_row_and_exit_code_is_one(
-    tmp_path: Path, fake_model_server: Any, capsys: Any
+    shape: str, tmp_path: Path, fake_model_server: Any, capsys: Any
 ) -> None:
-    server = _serve(fake_model_server, "error_500")
+    server = _serve(fake_model_server, shape)
     path = _config(tmp_path, server.base_url)
     code = cli._doctor_command(["--config", str(path), "--check-providers", "--json"])
     data = json.loads(capsys.readouterr().out)
@@ -144,3 +146,37 @@ def test_setup_and_probe_use_the_one_judge() -> None:
 
     assert "judge_chat_reply" in inspect.getsource(wizard)
     assert "judge_chat_reply" in inspect.getsource(capability_probe)
+
+
+@pytest.mark.parametrize(
+    ("shape", "asked"),
+    [("content", 1), ("reasoning_only", 0), ("cut", 0), ("empty", 0), ("error_500", 0)],
+)
+def test_setup_runs_the_tool_check_only_after_an_answer(
+    shape: str,
+    asked: int,
+    tmp_path: Path,
+    fake_model_server: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+    monkeypatch.setattr(
+        wizard, "_tool_check", lambda *a, **k: calls.append("x") or "yes"
+    )
+    path = _config(tmp_path, _serve(fake_model_server, shape).base_url)
+    wizard.health_check(path, probe_tools=True)
+    assert len(calls) == asked
+
+
+def test_setup_words_each_unsure_shape_as_it_was_seen(
+    tmp_path: Path, fake_model_server: Any
+) -> None:
+    said = {}
+    for shape in ("reasoning_only", "cut", "empty"):
+        path = _config(tmp_path / shape, _serve(fake_model_server, shape).base_url)
+        said[shape] = wizard.health_check(path).detail
+    assert "reasoning text only" in said["reasoning_only"]
+    assert "answered but cut" not in said["reasoning_only"]
+    assert "answered but cut" in said["cut"]
+    assert "no text and no reasoning" in said["empty"]
+    assert "check that the model name is right" in said["empty"]

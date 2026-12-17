@@ -245,17 +245,22 @@ def health_check(config_path: Path, probe_tools: bool = False) -> Health:
         )
         seconds = time.perf_counter() - started
         judged = judge_chat_reply(result.unwrap()) if result.is_ok() else None
-        void = judged is not None and _void_reply(result.unwrap())
-        if probe_tools and result.is_ok() and not void:
+        if probe_tools and judged is not None and judged.verdict == "answered":
             tools = _tool_check(name, provider, str(settings.get("model", "")))
     finally:
         provider.close()
     if result.is_ok():
-        if judged is not None and not judged.spoke:
-            return Health(False, seconds, judged.detail)
-        if void and judged is not None:
-            # The server answered, but the reply is cut or has no answer: the
-            # check's 8 tokens may have run out on a model that thinks first.
+        if judged is not None and judged.verdict in ("not_chat", "empty"):
+            step = (
+                "; check that the model name is right and that it is a chat model"
+                if judged.verdict == "empty"
+                else ""
+            )
+            return Health(False, seconds, judged.detail + step)
+        if judged is not None and judged.verdict == "reasoning_only":
+            return Health(True, seconds, f"the model answered ({judged.detail})", tools)
+        if judged is not None and judged.verdict != "answered":
+            # Cut by the check's 8 tokens, as a model that thinks first can be.
             seen = judged.detail or "the reply hit this check's 8 token limit"
             return Health(True, seconds, f"the model answered but cut ({seen})", tools)
         return Health(True, seconds, "the model answered", tools)

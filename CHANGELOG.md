@@ -1572,9 +1572,12 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   the check's small token limit, or a reply cut by it, is now said as it
   was seen ("the reply had reasoning text only and no answer within the
   check's small token limit"), the row passes, the other checks still run
-  and the exit code stays 0. Only a real failure (an HTTP error, no answer,
-  a reply not in the chat format) is FAIL and exits 1. Setup's health check
-  and the doctor's chat check now judge a reply with one shared function,
+  and the exit code stays 0. Only a real failure is FAIL and exits 1: an
+  HTTP error, a reply not in the chat format, or a reply that was not cut
+  and has no text and no reasoning text (its next step says to check the
+  model name and that it is a chat model). Each unsure reply has its own
+  next step. Setup's health check and the doctor's chat check now judge a
+  reply with one shared function,
   `judge_chat_reply` in `src/ract/providers/model_reply.py`, so they agree.
 - A repository `ract.yaml` parse is now stopped after 30 s of waiting, not
   5 s, so a tiny file on a heavily loaded machine is no longer refused with
