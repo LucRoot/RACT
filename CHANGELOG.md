@@ -1634,16 +1634,17 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   was seen ("the reply had reasoning text only and no answer within the
   check's small token limit"), the row passes, the other checks still run
   and the exit code stays 0. Only a real failure is FAIL and exits 1: an
-  HTTP error, a reply not in the chat format, or a reply that was not cut
-  and has no text and no reasoning text (its next step says to check the
-  model name and that it is a chat model). The check passes only a reply
-  that every part of a run can read: a reply with only the extra `reasoning`
-  key is empty, content sent as a list of parts is empty (planning reads
-  string content only), and a reply that holds only a tool call is an
-  answer. Each unsure reply has its own next step. A reply the run's reader
-  cannot encode (NaN, a lone surrogate, nesting too deep) is said as not the
-  chat format and never stops setup. Setup's health check and the doctor's chat check now
-  judge a reply with one shared function, `judge_chat_reply` in
+  HTTP error, a failed connection, a reply not in the chat format, or a
+  reply that was not cut and has no text and no reasoning text (its next
+  step says to check the model name and that it is a chat model). The
+  check passes only a reply that every part of a run can read: a reply
+  with only the extra `reasoning` key is empty, content sent as a list of
+  parts is empty (planning reads string content only), and a reply that
+  holds only a tool call is an answer. Each unsure reply has its own next
+  step. A reply the run's reader cannot encode (NaN, a lone surrogate,
+  nesting too deep) is said as not the chat format and never stops setup.
+  Setup's health check and the doctor's chat check now judge a reply with
+  one shared function, `judge_chat_reply` in
   `src/ract/providers/model_reply.py`, so they agree.
 - A `ract.yaml` parse (the repository's config, read through
   `trust.load_config_file` by every caller, such as the trust check, a
