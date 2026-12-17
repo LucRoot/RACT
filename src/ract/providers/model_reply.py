@@ -42,6 +42,25 @@ def alias_finish(value: object) -> str:
     return _FINISH_ALIASES.get(word, word)
 
 
+@dataclass(frozen=True)
+class ChatJudgement:
+    """What one bounded chat reply shows; setup and the doctor both read it.
+
+    ``verdict`` is one of: ``answered`` (text), ``answered_cut`` (text, cut by
+    the output limit), ``reasoning_only`` (reasoning text and no answer),
+    ``cut`` (no text, cut by the limit), ``empty`` (no text and no reasoning)
+    and ``not_chat`` (not the chat format).
+    """
+
+    verdict: str
+    detail: str
+
+    @property
+    def spoke(self) -> bool:
+        """True when the server answered in the chat format, whatever it said."""
+        return self.verdict != "not_chat"
+
+
 class ModelReplyError(ValueError):
     """A provider body was refused. The message says why in plain words."""
 
@@ -121,6 +140,46 @@ def normalize(body: dict[str, Any]) -> ModelReply:
         finish_reason=_finish(choice.get("finish_reason")),
         raw_digest=hashlib.sha256(dumps_jcs(body)).hexdigest(),
     )
+
+
+def judge_chat_reply(raw: object) -> ChatJudgement:
+    """Judge a chat reply made with a tiny output limit; the one rule for all.
+
+    The reply is read by ``normalize``. The check only passes a reply that
+    every part of a run can read: planning reads string content only, so
+    content sent as a list of parts is not an answer here. Text of only
+    blanks counts as no text, and a reply that cannot be read is not the chat
+    format (both stricter than a run, so the check fails closed).
+    """
+    try:
+        if not isinstance(raw, dict):
+            raise ModelReplyError("not a mapping")
+        reply = normalize(raw)
+    except (ModelReplyError, ValueError, TypeError, RecursionError) as exc:
+        # A body the run's reader refuses, or cannot encode (NaN, a lone
+        # surrogate, nesting too deep), is not a chat reply; say so once.
+        print(
+            f"[model_reply] the reply could not be read as a chat reply: "
+            f"{type(exc).__name__}: {str(exc)[:120]}",
+            flush=True,
+        )
+        return ChatJudgement(
+            "not_chat", "the server answered but not in the chat format"
+        )
+    cut = reply.finish_reason == "length"
+    if reply.text.strip():
+        return ChatJudgement("answered_cut" if cut else "answered", "")
+    if reply.tool_calls:
+        return ChatJudgement("answered", "")
+    if cut:
+        return ChatJudgement("cut", "the reply was cut off before any text")
+    if reply.reasoning_text.strip():
+        return ChatJudgement(
+            "reasoning_only",
+            "the reply had reasoning text only and no answer within the "
+            "check's small token limit",
+        )
+    return ChatJudgement("empty", "the reply had no text and no reasoning text")
 
 
 def normalize_bytes(raw: bytes) -> ModelReply:

@@ -1583,6 +1583,31 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
 - A `policy.yaml` or `policy.yaml.sig` larger than 1 MB is refused as an invalid
   grant before it is read, hashed or parsed, so a cloned repository cannot hand
   the session a huge or alias-bomb policy. Tests: `tests/test_grant.py`.
+- `ract doctor --check-providers` no longer fails a provider whose chat
+  check is unknown. A reply that holds reasoning text and no answer within
+  the check's small token limit, or a reply cut by it, is now said as it
+  was seen ("the reply had reasoning text only and no answer within the
+  check's small token limit"), the row passes, the other checks still run
+  and the exit code stays 0. Only a real failure is FAIL and exits 1: an
+  HTTP error, a reply not in the chat format, or a reply that was not cut
+  and has no text and no reasoning text (its next step says to check the
+  model name and that it is a chat model). The check passes only a reply
+  that every part of a run can read: a reply with only the extra `reasoning`
+  key is empty, content sent as a list of parts is empty (planning reads
+  string content only), and a reply that holds only a tool call is an
+  answer. Each unsure reply has its own next step. A reply the run's reader
+  cannot encode (NaN, a lone surrogate, nesting too deep) is said as not the
+  chat format and never stops setup. Setup's health check and the doctor's chat check now
+  judge a reply with one shared function, `judge_chat_reply` in
+  `src/ract/providers/model_reply.py`, so they agree.
+- A `ract.yaml` parse (the repository's config, read through
+  `trust.load_config_file` by every caller, such as the trust check, a
+  headless run and `ract mcp import`) is now stopped after 30 s of waiting,
+  not 5 s, so a tiny file on a heavily loaded machine is no longer refused with
+  "the parse ran past 5 s and was stopped". The limit is a wall-clock wait
+  because the parse runs in a child process whose processing time cannot be
+  read on every platform. The size limit stays, and a parse past the limit
+  still loads none of the repository's extensions.
 - A diff in a model reply may name only the step's own file. The write hold and
   the protected-file rules judge the step's file, so a diff (plain or
   `diff --git`) that named any other file, such as a test file, `AGENTS.md` or a

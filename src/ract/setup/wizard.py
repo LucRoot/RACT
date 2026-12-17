@@ -222,6 +222,7 @@ def health_check(config_path: Path, probe_tools: bool = False) -> Health:
     tool-calling request; see ``Health.tools``.
     """
     from ract.providers.local_http_provider import LocalHttpProvider
+    from ract.providers.model_reply import judge_chat_reply
     from ract.providers.openai_provider import OpenAICompatibleProvider
 
     config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
@@ -243,22 +244,28 @@ def health_check(config_path: Path, probe_tools: bool = False) -> Health:
             temperature=0.0,
         )
         seconds = time.perf_counter() - started
-        void = result.is_ok() and _void_reply(result.unwrap())
-        if probe_tools and result.is_ok() and not void:
+        judged = judge_chat_reply(result.unwrap()) if result.is_ok() else None
+        if probe_tools and judged is not None and judged.verdict == "answered":
             tools = _tool_check(name, provider, str(settings.get("model", "")))
     finally:
         provider.close()
     if result.is_ok():
-        if void:
-            # The server answered, but the reply is cut or has no text: the
-            # check's 8 tokens may have run out on a model that thinks first.
-            return Health(
-                True,
-                seconds,
-                "the model answered but cut (the reply hit this check's 8 "
-                "token limit or had no text)",
-                tools,
+        if judged is not None and judged.verdict in ("not_chat", "empty"):
+            step = (
+                "; check that the model name is right and that it is a chat model"
+                if judged.verdict == "empty"
+                else ""
             )
+            return Health(False, seconds, judged.detail + step)
+        if judged is not None and judged.verdict == "reasoning_only":
+            return Health(True, seconds, f"the model answered ({judged.detail})", tools)
+        if judged is not None and judged.verdict == "answered_cut":
+            seen = "the reply was cut at this check's 8 token limit"
+            return Health(True, seconds, f"the model answered ({seen})", tools)
+        if judged is not None and judged.verdict != "answered":
+            # Cut by the check's 8 tokens, as a model that thinks first can be.
+            seen = judged.detail or "the reply hit this check's 8 token limit"
+            return Health(True, seconds, f"the model answered but cut ({seen})", tools)
         return Health(True, seconds, "the model answered", tools)
     return Health(False, seconds, result.error or "the request failed")
 
@@ -337,19 +344,13 @@ def _tool_check(name: str, provider: Any, model: str) -> str:
 
 
 def _void_reply(raw: Any) -> bool:
-    """True when a health-check reply was cut at the limit or holds no text."""
-    choice: Any = None
-    if isinstance(raw, dict):
-        choices = raw.get("choices")
-        choice = choices[0] if isinstance(choices, list) and choices else None
-    if not isinstance(choice, dict):
-        return False
-    message = choice.get("message")
-    text = message.get("content") if isinstance(message, dict) else None
-    empty = not isinstance(text, str) or not text.strip()
-    from ract.providers.model_reply import alias_finish  # noqa: PLC0415
+    """True when a health-check reply was cut at the limit or holds no answer.
 
-    return empty or alias_finish(choice.get("finish_reason")) == "length"
+    The one rule is ``judge_chat_reply``, which the doctor's chat check uses too.
+    """
+    from ract.providers.model_reply import judge_chat_reply  # noqa: PLC0415
+
+    return judge_chat_reply(raw).verdict not in ("answered", "not_chat")
 
 
 def _say_failed(io: Io, health: Health, model: str) -> None:
