@@ -109,19 +109,80 @@ def test_source_write_is_not_compared_with_test_functions(tmp_path):
 
 @pytest.mark.parametrize(
     "path",
-    ["tests/x.py", "test/x.py", "src/test_x.py", "src/x_test.py", "conftest.py"],
+    [
+        "tests/x.py",
+        "test/x.py",
+        "src/test_x.py",
+        "src/x_test.py",
+        "tests/conftest.py",
+        "tests\\test_x.py",
+        "TESTS/test_X.py",
+        "tests/sub/helpers.py",
+    ],
 )
 def test_these_paths_are_test_files(tmp_path, path):
     from ract.duplication_guard import is_test_file
 
-    assert is_test_file(path)
+    assert is_test_file(path, tmp_path)
 
 
-@pytest.mark.parametrize("path", ["src/testing_utils.py", "src/contest.py"])
+@pytest.mark.parametrize(
+    "path",
+    [
+        "src/testing_utils.py",
+        "src/contest.py",
+        "conftest.py",
+        "src/conftest.py",
+        "src/tests/helpers.py",
+        "src/pkg/test/helpers.py",
+        "tests/../src/a.py",
+        "tests/data.txt",
+        "src/a.test.py",
+        "__tests__/a.py",
+        "noxfile.py",
+    ],
+)
 def test_these_paths_are_not_test_files(tmp_path, path):
     from ract.duplication_guard import is_test_file
 
-    assert not is_test_file(path)
+    assert not is_test_file(path, tmp_path)
+
+
+def test_an_absolute_path_is_judged_inside_the_project(tmp_path):
+    from ract.duplication_guard import is_test_file
+
+    assert is_test_file(str(tmp_path / "tests" / "x.py"), tmp_path)
+    assert not is_test_file(str(tmp_path / "src" / "a.py"), tmp_path)
+
+
+def test_a_project_under_a_tests_folder_keeps_its_source_guarded(tmp_path):
+    from ract.duplication_guard import is_test_file
+
+    project = tmp_path / "tests" / "proj"
+    (project / "src").mkdir(parents=True)
+    assert not is_test_file(str(project / "src" / "a.py"), project)
+    body = "def add(a, b):\n    return a + b\n"
+    (project / "calc.py").write_text(body, encoding="utf-8")
+    guard = DuplicationGuard(project)
+    assert guard.check(str(project / "src" / "a.py"), body)
+
+
+def test_a_path_outside_the_project_is_not_a_test_file(tmp_path):
+    from ract.duplication_guard import is_test_file
+
+    project = tmp_path / "proj"
+    project.mkdir()
+    assert not is_test_file(str(tmp_path / "tests" / "x.py"), project)
+    assert not is_test_file("../tests/x.py", project)
+
+
+def test_the_way_out_line_escapes_control_characters(tmp_path):
+    from ract.duplication_guard import DuplicationMatch, way_out
+
+    match = DuplicationMatch("m.f", "f\x1b[2J", "m\x07", "function", 0.9)
+    line = way_out(match)
+    assert "\x1b" not in line
+    assert "\x07" not in line
 
 
 def test_uses_provided_historian(tmp_path):

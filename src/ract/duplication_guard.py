@@ -35,18 +35,51 @@ class DuplicationBlockedError(Exception):
         return "\n".join(lines)
 
 
-def is_test_file(path: str) -> bool:
-    """True for a test file or a file in a test folder (the write tool's rule)."""
-    from ract.tools.write import is_test_path
+_TEST_DIRS = frozenset({"tests", "test"})
 
-    return is_test_path(path)
+
+def _is_test_key(key: str) -> bool:
+    """Judge a project-relative posix path (already folded by ``path_key``)."""
+    import fnmatch
+    import os
+
+    parts = [p for p in key.split("/") if p]
+    if not parts or parts[0] == "..":
+        return False
+    if os.name == "nt":
+        parts = [p.casefold() for p in parts]
+    name = parts[-1]
+    if not name.endswith(".py"):
+        return False
+    if fnmatch.fnmatchcase(name, "test_*.py") or fnmatch.fnmatchcase(name, "*_test.py"):
+        return True
+    return len(parts) > 1 and parts[0] in _TEST_DIRS
+
+
+def is_test_file(path: str, project_dir: Path | str) -> bool:
+    """True when *path* is a Python test file the guard leaves alone.
+
+    This rule is narrower than the protection rule in ``ract.tools.write``
+    on purpose. Protection must cover every file that decides how tests
+    run, so it is broad. The guard may only skip code that is repetitive
+    by nature, so the exemption is narrow: a ``.py`` file named
+    ``test_*.py`` or ``*_test.py``, or a ``.py`` file under a top-level
+    ``tests`` or ``test`` folder of the project. Anything else, and any
+    path outside the project, is guarded as source.
+    """
+    from ract.held_out import path_key
+
+    return _is_test_key(path_key(path, project_dir))
 
 
 def way_out(match: "DuplicationMatch") -> str:
     """The one way out of a refusal, in plain words."""
-    where = _module_to_path(match.module).as_posix()
+    from ract.session_events import safe_text
+
+    where = safe_text(_module_to_path(match.module).as_posix())
     return (
-        f"To go on, reuse or extend {match.name} in {where} instead of writing a copy."
+        f"To go on, reuse or extend {safe_text(match.name)} in {where} "
+        "instead of writing a copy."
     )
 
 
@@ -86,7 +119,7 @@ class DuplicationGuard:
 
         Does not raise; callers decide whether to block.
         """
-        if is_test_file(artifact_path):
+        if is_test_file(artifact_path, self.project_dir):
             return []
         module = self._path_to_module(artifact_path)
         proposed_symbols = self._extract_symbols(content, module)
@@ -102,7 +135,7 @@ class DuplicationGuard:
                     continue
                 if existing.module == module:
                     continue
-                if is_test_file(_module_to_path(existing.module).as_posix()):
+                if _is_test_key(_module_to_path(existing.module).as_posix()):
                     continue
                 existing_src = self._existing_source(existing)
                 similarity = self._source_similarity(proposed["source"], existing_src)

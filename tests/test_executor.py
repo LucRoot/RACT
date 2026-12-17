@@ -1232,7 +1232,10 @@ def test_duplication_guard_lets_a_new_test_file_through(tmp_path):
     )
     result = executor.execute(intent="test intent", plan=plan)
 
-    assert "Duplication guard" not in (result.error or "")
+    assert result.is_ok(), result.error
+    written = tmp_path / "tests" / "test_subtract.py"
+    assert written.is_file()
+    assert "test_subtract" in written.read_text(encoding="utf-8")
 
 
 def test_extract_json_artifact_wrapper_tolerant_missing_value_quote():
