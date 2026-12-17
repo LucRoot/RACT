@@ -13,6 +13,7 @@ against two invariants before allowing the next one:
 
 import json
 import logging
+import re
 import subprocess
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
@@ -34,6 +35,7 @@ from ract.error_memory import ErrorMemory
 from ract.executor import ExecutionReport
 from ract.executor.steps import (
     CUT_ANSWER_WORDS,
+    HINT_PLAN_HELD,
     REPLY_REFUSED_HINTS,
     cut_answer_steps,
 )
@@ -112,6 +114,18 @@ _REFUSED_BY = {
     "empty_output": "the empty-reply check",
     "diff": "the patch check",
 }
+
+
+_PLAN_HELD_STEP = re.compile(r"Step (\S+) would change (.+?), a test, CI, ", re.S)
+
+
+def _plan_held_words(error: str) -> str:
+    """What the plan guard held, from its own message: "step N: it would
+    change FILE", or "a step: it would change a protected file"."""
+    found = _PLAN_HELD_STEP.match(error.strip())
+    if found is None:
+        return "a step: it would change a protected file"
+    return f"step {found.group(1)}: it would change {found.group(2)}"
 
 
 def _provider_name(config_path: Path) -> str:
@@ -221,6 +235,15 @@ def stop_lines(
             )
         else:
             step = "check that the model can produce a plan, then run again"
+    elif cause is TerminationCause.REPLY_REFUSED and (
+        last is not None and last.hint == HINT_PLAN_HELD
+    ):
+        held = _plan_held_words(last.error or "")
+        reason = f"the plan guard held {held}, and nobody can approve that here"
+        step = (
+            "put new tests in a new test file, or run at a "
+            "terminal so a person can approve the change"
+        )
     elif cause is TerminationCause.REPLY_REFUSED:
         by = _REFUSED_BY.get((last.hint if last else None) or "")
         reason = "a model reply was refused" + (f" by {by}" if by else "")
@@ -3044,6 +3067,9 @@ class LoopController:
         if cause is TerminationCause.PLANNING_FAILED:
             reason = error[len(PLANNING_FAILED_PREFIX) :].strip()
             return f"planning failed: {reason}; nothing was changed"
+        if cause is TerminationCause.REPLY_REFUSED and iteration.hint == HINT_PLAN_HELD:
+            held = _plan_held_words(error)
+            return f"plan guard held {held}; nothing was applied"
         if cause is TerminationCause.REPLY_REFUSED:
             reason = error.replace(" Nothing was written.", "").strip().rstrip(".")
             by = _REFUSED_BY.get(iteration.hint or "")

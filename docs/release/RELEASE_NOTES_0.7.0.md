@@ -107,7 +107,10 @@ cloud model and a small local one.
 - **A loop says why it stopped.** A loop whose plan was unusable ends with
   "planning failed" (exit 7); one whose reply a check in RACT refused (an
   empty or malformed reply, or one a guard blocked) ends with "reply
-  refused" (exit 8); a step the novelty guard blocks ends as a budget stop
+  refused" (exit 8), and so does a plan the plan guard holds because a step
+  would change an existing test or control file that nobody can approve
+  there (it names the step and the file, and says to use a new test file
+  or a terminal); a step the novelty guard blocks ends as a budget stop
   (exit 4) that says what the step adds and what is left. None of these
   three reads as a regression any more. Exits 7 and 8 are used by
   `ract run --loop` only.

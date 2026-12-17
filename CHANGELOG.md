@@ -1221,6 +1221,11 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   `REPLY_REFUSED` (outcome `reply refused`, exit 8), not as T2. Nothing that
   step proposed was applied; earlier steps of the iteration may have been. A
   cut answer is still T2 and the novelty guard is still T5.
+- A loop iteration whose plan the plan guard held (a step would change an
+  existing test, CI, build or control file and nobody can approve it) now
+  ends as T11 `REPLY_REFUSED` (exit 8), not as T2. It prints "the plan guard
+  held step N" with the file and one next step, never "the tests failed".
+  The loop reads the guard's marker, not its words.
 - `--loop` shows its milestone plan, one line each, and saves it whole to
   `.ract/backlog.json` before iteration 1. A plan that could not be made, or
   a backlog file that cannot be read (too large, more than 50 milestones, not

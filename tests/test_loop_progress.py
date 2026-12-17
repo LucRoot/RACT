@@ -16,7 +16,7 @@ from unittest.mock import patch
 
 import pytest
 
-from ract.core.loop import TerminationCause
+from ract.core.loop import TerminationCause, outcome_for
 from ract.loop_controller import LoopController, LoopIteration, LoopResult, stop_lines
 from ract.loop_planner import Milestone
 from ract.rooted import Rooted
@@ -302,6 +302,52 @@ def test_regression_says_what_failed_and_the_test_command() -> None:
     assert "python -m pytest -q" in text
 
 
+PLAN_HELD_ERROR = (
+    "Step 7 would change tests/test_calc.py, a test, CI, build or control "
+    "file (tier 2), which needs the operator's approval in every mode; "
+    "nobody can answer here. Nothing was applied to your files, and no "
+    "step was run."
+)
+
+
+def test_a_plan_the_guard_held_is_a_refused_reply_not_a_regression() -> None:
+    from ract.executor.steps import HINT_PLAN_HELD, REPLY_REFUSED_HINTS
+
+    assert HINT_PLAN_HELD in REPLY_REFUSED_HINTS
+    controller = LoopController(Path("unused.yaml"))
+    iteration = _result(
+        TerminationCause.REGRESSED, error=PLAN_HELD_ERROR, hint=HINT_PLAN_HELD
+    ).iterations[0]
+    assert controller._decide(iteration, 0, None, None) == "stop"
+    cause = controller._cause_of("stop", iteration)
+    assert cause is TerminationCause.REPLY_REFUSED
+    assert outcome_for(cause) == ("reply refused", 8)
+
+
+def test_a_plan_the_guard_held_names_the_step_the_file_and_the_way_out() -> None:
+    from ract.executor.steps import HINT_PLAN_HELD
+
+    text = _say(
+        TerminationCause.REPLY_REFUSED, error=PLAN_HELD_ERROR, hint=HINT_PLAN_HELD
+    )
+    flat = " ".join(text.split())
+    assert "stopped: the plan guard held step 7" in flat
+    assert "tests/test_calc.py" in flat
+    assert "nobody can approve that here" in flat
+    assert "next: put new tests in a new test file" in flat
+    assert "so a person can approve the change" in flat
+    assert "failed" not in flat and "python -m pytest" not in flat
+    assert text.count("next:") == 1
+
+
+def test_a_plan_guard_stop_escapes_the_file_name() -> None:
+    from ract.executor.steps import HINT_PLAN_HELD
+
+    error = PLAN_HELD_ERROR.replace("tests/test_calc.py", "tests/a\x1b[31mb.py")
+    text = _say(TerminationCause.REPLY_REFUSED, error=error, hint=HINT_PLAN_HELD)
+    assert "\x1b" not in text
+
+
 def test_a_stop_line_escapes_model_text() -> None:
     text = _say(
         TerminationCause.REPLY_REFUSED,
@@ -438,6 +484,55 @@ def test_a_loop_that_runs_out_of_tokens_says_so(
     assert "stopped: the token budget for this run ran out" in flat
     assert "tests failed" not in flat
     assert "token_budget" in seen.out and "progress" not in seen.out
+
+
+def test_a_loop_whose_plan_would_change_a_test_says_the_plan_guard_held_it(
+    tmp_path: Path,
+    fake_model_server: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    plan = {
+        "assumption": "add() is wrong",
+        "confidence": 0.8,
+        "steps": [
+            WRITES["steps"][0],
+            {
+                "action": "Update the add test in tests/test_calc.py",
+                "provider_hint": "local",
+                "expected_artifact": "tests/test_calc.py",
+            },
+        ],
+    }
+    ws = _loop_workspace(tmp_path, fake_model_server, [_text(json.dumps(plan))] * 6)
+    code = _cli_loop(ws, monkeypatch)
+    seen = capsys.readouterr()
+    out = seen.out
+    flat = " ".join(out.split())
+    assert code == 8, out + seen.err
+    assert "stopped: the plan guard held step 2" in flat
+    assert "tests/test_calc.py" in flat
+    assert "next: put new tests in a new test file" in flat
+    assert "tests failed" not in flat and "REGRESSED" not in out
+    assert "python -m pytest" not in flat
+    assert (ws / "src" / "calc.py").read_text(encoding="utf-8") != FIXED
+
+
+def test_a_loop_whose_tests_fail_still_says_the_tests_failed(
+    tmp_path: Path,
+    fake_model_server: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    broken = "def add(a, b):\n    return a - b\n\n\ndef sub(a, b):\n    return a - b\n"
+    turns = [_text(json.dumps(WRITES)), _text(broken)] * 3
+    ws = _loop_workspace(tmp_path, fake_model_server, turns)
+    code = _cli_loop(ws, monkeypatch)
+    seen = capsys.readouterr()
+    flat = " ".join(seen.out.split())
+    assert code == 1, seen.out + seen.err
+    assert "stopped: the tests failed" in flat
+    assert "plan guard" not in flat
 
 
 def test_a_slow_fake_server_reply_prints_the_heartbeat_in_a_loop(
