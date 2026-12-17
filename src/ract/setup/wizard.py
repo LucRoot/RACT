@@ -822,6 +822,8 @@ def _run(
     # only, offer the guided grant so RACT can run the project's tests.
     if interactive:
         code = _offer_test_grant(directory, io, code)
+    else:
+        _say_grant_line(directory, io)
 
     if opens_session:
         io.say(f"Opening the session. Try: {_first_request(directory)}")
@@ -830,6 +832,24 @@ def _run(
             'Next: run `ract` to open a session here, or try: ract -p --ask "what does this project do?"'
         )
     return code
+
+
+def _say_grant_line(directory: Path, io: Any) -> None:
+    """FT-05: a headless setup never asks for the test grant, so it says how to give it.
+
+    Nothing is printed when a grant already holds. A grant file that cannot be read
+    is not this line's business, so the line is printed in that case too.
+    """
+    from ract.policy.grant import load_grant
+
+    try:
+        grant = load_grant(directory)
+    except Exception:  # noqa: BLE001 - an unreadable grant file: say how to make one
+        grant = None
+    if grant is not None and getattr(grant, "holds", False):
+        return
+    io.say("To let RACT run your tests (so a fix can be checked), run:")
+    io.say("  ract policy init --guided   (asks you, at this terminal, once)")
 
 
 def _offer_test_grant(directory: Path, io: Any, code: int) -> int:
