@@ -61,7 +61,6 @@ def slow_tools_next_step(timeout: float) -> str:
     )
 
 
-SLOW_TOOLS_NEXT_STEP = slow_tools_next_step(PROBE_TIMEOUT_S)
 CHAT_PROMPT = "reply with the word ok"
 TOOL_PROMPT = "call the echo tool with text hi"
 # Room for a model that thinks first and then emits the call.
