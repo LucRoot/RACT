@@ -226,7 +226,7 @@ TOOL_CHECK_WAIT_LINE = "Checking whether the model can call tools (up to 2 minut
 def health_check(
     config_path: Path,
     probe_tools: bool = False,
-    announce: Callable[[str], None] | None = None,
+    announce: Callable[[str], object] | None = None,
 ) -> Health:
     """One tiny completion with the provider the config names.
 
