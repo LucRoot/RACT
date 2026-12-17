@@ -309,11 +309,19 @@ def test_a_milestone_about_tests_stays_open_with_no_tests_yet(
         "Create src/ and tests/",
         "src/ and tests/ exist",
         "create the tests folder",
+        "tests/__init__.py exists",
+        "create src/__init__.py and tests/__init__.py",
+        "tests/conftest.py exists",
+        "tests/unit/__init__.py exists",
     ],
 )
 def test_a_milestone_that_does_not_ask_for_tests_is_done_with_no_tests_yet(
     tmp_path: Path, description: str
 ) -> None:
+    for word in description.split():  # a file the text names exists already
+        if word.endswith(".py"):
+            (tmp_path / word).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / word).write_text("", encoding="utf-8")
     assert _verdict(tmp_path, description, "the folders exist", none_yet=True) == (
         "proceed"
     )

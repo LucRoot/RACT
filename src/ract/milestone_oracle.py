@@ -93,9 +93,12 @@ _TESTS_WORD = re.compile(
     r"(?![\w/\\])(?!\s+(?:folders?|director(?:y|ies)|dirs?)\b)",
     re.I,
 )
-# A test file path: test_*.py, *_test.py, or any .py under tests/ or test/.
+# A test file path: test_*.py, *_test.py, or any .py under tests/ or test/,
+# except a package marker (__init__.py) or the runner's conftest.py.
 _TESTS_PATH = re.compile(
-    r"(?<![\w])test_[\w.-]*\.py|\w+_test\.py|(?<![\w])tests?[/\\][\w./\\-]*\.py",
+    r"(?<![\w])test_[\w.-]*\.py|\w+_test\.py"
+    r"|(?<![\w])tests?[/\\](?:[\w.-]+[/\\])*"
+    r"(?!(?:__init__|conftest)\.py(?![\w]))[\w.-]*\.py",
     re.I,
 )
 
