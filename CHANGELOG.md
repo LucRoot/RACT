@@ -1602,6 +1602,15 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
 
 ### Fixed
 
+- A loop is stopped for quality only when its tests get worse (fewer
+  passing tests than the iteration before, or a test that passed now
+  fails), never by a lower quality score alone. While it runs the
+  milestones of its own saved plan the refactor tax is allowed and a
+  breach is a note in the loop report. Without a plan the tax still
+  stops it, and the block says `refactor tax: added 8 lines, kept 2
+  (more than 3 to 1)` with the `--allow-debt` next step. A stop block that
+  lists applied files says which step did not apply its change instead of
+  "Nothing was applied to your files."
 - `ract setup` no longer prints a Python traceback when git cannot be
   started at all, as in a background shell on Windows whose input and
   output handles are not valid. It prints one line, `git could not be
