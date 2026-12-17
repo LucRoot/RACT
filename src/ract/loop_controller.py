@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from ract import external_content, redaction
+from ract import run_token_budget as token_budget
 from ract.core.loop import (
     LoopState,
     TerminationCause,
@@ -31,14 +32,19 @@ from ract.core.loop import (
 from ract.core.predicate import AcceptanceSuite
 from ract.error_memory import ErrorMemory
 from ract.executor import ExecutionReport
-from ract.executor.steps import CUT_ANSWER_WORDS, cut_answer_steps
+from ract.executor.steps import (
+    CUT_ANSWER_WORDS,
+    REPLY_REFUSED_HINTS,
+    cut_answer_steps,
+)
 from ract.executor.worktree import ensure_clean_tracked_tree, ensure_git_repo
 from ract.gravity_scorer import GravityScorer
 from ract.handshake_registry import HandshakeRegistry
 from ract.lint_format_repair import LintFormatRepair
 from ract.loop_planner import LoopPlanner, Milestone
-from ract.manager import Plan
+from ract.manager import PLAN_UNUSABLE_HINTS, Plan
 from ract.milestone_oracle import MilestoneContext, MilestoneOracle
+from ract.novelty_budget import NoveltyBudget
 from ract.module_family_tracker import (
     build_diversity_prompt,
     classify_milestone,
@@ -74,6 +80,8 @@ class LoopIteration:
     content_snapshot: dict[str, str] = field(default_factory=dict)
     # V7-R08: why the tests did not run (the strict sandbox setting), or "".
     tests_refused: str = ""
+    # The hint the failed run carried (None when it ran), for the stop cause.
+    hint: str | None = None
 
 
 @dataclass(frozen=True)
@@ -90,6 +98,19 @@ class LoopResult:
     # ADR-0049 D10 (B-175): at the iteration limit, the question the operator is asked: what ran,
     # the last decision and tests, and the files the last round changed. None before the limit.
     limit_question: str | None = None
+
+
+PLANNING_FAILED_PREFIX = "Planning failed:"
+
+# Who refused a reply, by the hint the refusal carried (the others read as a
+# plain "reply refused").
+_REFUSED_BY = {
+    "safety": "the safety guard",
+    "duplication": "the duplication guard",
+    "load-bearing": "the load-bearing guard",
+    "empty_output": "the empty-reply check",
+    "diff": "the patch check",
+}
 
 
 class LoopController:
@@ -165,6 +186,7 @@ class LoopController:
         self.milestone_oracle = milestone_oracle or MilestoneOracle()
         self.handshake_registry = handshake_registry
         self.handshake_milestones: list[str] = []
+        self._budget_milestone: str | None = None
         self._completed_families: list[str] = []
         self._rollback_streak: int = 0
         self.repair_attempts_remaining = max(repair_attempts, 0)
@@ -942,6 +964,7 @@ class LoopController:
 
         for index in range(start_index, self.max_iterations + 1):
             current_milestone = self._current_milestone()
+            self._start_milestone_budget(current_milestone)
             if current_milestone is None and self.backlog is not None:
                 return LoopResult(
                     iterations=iterations,
@@ -1020,9 +1043,18 @@ class LoopController:
                 intent, iterations, current_milestone
             )
 
+            tokens_before = token_budget.tally()
             result = self._run_with_timeout(iteration_intent)
+            tokens_used = tuple(
+                now - then for now, then in zip(token_budget.tally(), tokens_before)
+            )
 
             report = result.unwrap() if result.is_ok() else None
+            novelty_words = (
+                self._novelty_words(result.error or "")
+                if not result.is_ok() and result.hint == "novelty-budget"
+                else ""
+            )
             cut_error: str | None = None
             if isinstance(report, ExecutionReport) and cut_answer_steps(
                 report.step_results
@@ -1037,6 +1069,7 @@ class LoopController:
             # diff against.
             self._maybe_emit_plan_rewritten(report)
             error = result.error if not result.is_ok() else cut_error
+            run_hint = result.hint if not result.is_ok() else None
             assumptions: list[str] = []
             if isinstance(report, ExecutionReport):
                 assumptions = list(report.assumptions)
@@ -1069,10 +1102,11 @@ class LoopController:
                         error=error,
                         assumptions=assumptions,
                         repair_attempt=True,
-                        metrics=(
+                        metrics=self._with_tokens_used(
                             report.metrics
                             if isinstance(report, ExecutionReport)
-                            else {}
+                            else {},
+                            tokens_used,
                         ),
                         content_snapshot=dict(self._previous_snapshot),
                     )
@@ -1102,6 +1136,7 @@ class LoopController:
             )
 
             metrics = report.metrics if isinstance(report, ExecutionReport) else {}
+            metrics = self._with_tokens_used(metrics, tokens_used)
 
             iteration = LoopIteration(
                 index=index,
@@ -1118,6 +1153,7 @@ class LoopController:
                 metrics=metrics,
                 content_snapshot=current_snapshot,
                 tests_refused=self._tests_refused,
+                hint=run_hint,
             )
 
             if self._detect_intent_oscillation(current_snapshot, iterations):
@@ -1147,6 +1183,7 @@ class LoopController:
                 metrics=iteration.metrics,
                 content_snapshot=iteration.content_snapshot,
                 tests_refused=iteration.tests_refused,
+                hint=iteration.hint,
             )
             iterations.append(iteration)
             self._error_memory.record(iteration)
@@ -1168,13 +1205,33 @@ class LoopController:
                 )
                 continue
 
+            if novelty_words and decision == "regression":
+                # The guard refused the step: the loop did not get worse, it
+                # ran out of its novelty allowance (T5), as the words say.
+                return LoopResult(
+                    iterations=iterations,
+                    final_decision="stop",
+                    cause=TerminationCause.BUDGET_EXHAUSTED,
+                    summary=f"stopped by the novelty guard: {novelty_words}",
+                    handshake_milestones=list(self.handshake_milestones),
+                )
+
             if decision in {"done", "stop", "regression"}:
-                at_limit = decision == "stop" and iteration.index >= self.max_iterations
+                cause = self._cause_of(decision, iteration)
+                at_limit = (
+                    decision == "stop"
+                    and iteration.index >= self.max_iterations
+                    and cause
+                    not in {
+                        TerminationCause.PLANNING_FAILED,
+                        TerminationCause.REPLY_REFUSED,
+                    }
+                )
                 return LoopResult(
                     iterations=iterations,
                     final_decision=decision,
-                    cause=self._cause_of(decision, iteration),
-                    summary=self._summarize(iterations),
+                    cause=cause,
+                    summary=self._stop_words(cause, iteration, iterations),
                     handshake_milestones=list(self.handshake_milestones),
                     limit_question=self._limit_question(iterations)
                     if at_limit
@@ -2315,13 +2372,99 @@ class LoopController:
         assert self.planner is not None
         existing = self.planner.load()
         if existing is not None:
+            self._show_plan(existing, "resumed")
             return existing
-        rooted = self.planner.generate_backlog(intent)
+        unread = getattr(self.planner, "last_unread", "")
+        if isinstance(unread, str) and unread:
+            kept = getattr(self.planner, "keep_unread", lambda: "")()
+            aside = (
+                f"kept as {kept}" if isinstance(kept, str) and kept else "left as is"
+            )
+            self._say_lines(
+                ["backlog not read", f"{unread}; {aside}", "starting without it"]
+            )
+        try:
+            rooted = self.planner.generate_backlog(intent)
+        except Exception as exc:  # noqa: BLE001
+            self._say_no_plan(f"{type(exc).__name__}: {exc}")
+            return None
         if not rooted.is_ok():
+            self._say_no_plan(rooted.error or "the model gave no milestones")
             return None
         backlog = rooted.unwrap()
-        self.planner.save(backlog)
+        # Saved and shown now, before iteration 1 runs, so a first iteration
+        # that fails leaves the plan on disk and on the screen (FT-22).
+        try:
+            self.planner.save(backlog)
+        except OSError as exc:
+            print(f"[loop] the plan was not saved: {exc}", flush=True)
+        self._show_plan(backlog, "saved")
         return backlog
+
+    @staticmethod
+    def _say_lines(parts: list[str]) -> None:
+        """Print each part escaped and wrapped to at most 40 columns."""
+        import textwrap
+
+        from ract.session_events import safe_text
+
+        lines: list[str] = []
+        for part in parts:
+            lines += textwrap.wrap(safe_text(part), width=40) or [""]
+        print(chr(10).join(lines), flush=True)
+
+    @classmethod
+    def _say_no_plan(cls, reason: str) -> None:
+        """Say that no milestone plan was made, in lines of at most 40 columns."""
+        cls._say_lines(["no plan was made", reason, "the loop runs without milestones"])
+
+    @staticmethod
+    def _show_plan(backlog: list[Milestone], how: str) -> None:
+        """Print the plan, one line per milestone, at most 40 columns each."""
+        import textwrap
+
+        from ract.session_events import safe_text
+
+        try:
+            count = len(backlog)
+            word = "milestone" if count == 1 else "milestones"
+            lines = [f"plan: {count} {word} {how}"]
+            for number, milestone in enumerate(backlog, start=1):
+                mark = "[x]" if milestone.status == "done" else "[ ]"
+                text = safe_text(" ".join(str(milestone.description).split()))
+                lines.append(
+                    textwrap.shorten(
+                        f"{mark} {number}. {text}", width=40, placeholder="..."
+                    )
+                )
+            print(chr(10).join(lines), flush=True)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[loop] the plan could not be shown: {exc}", flush=True)
+
+    def _start_milestone_budget(self, milestone: Milestone | None) -> None:
+        """Give a new loop milestone a fresh novelty budget (FT-16).
+
+        The harness owns the budget; the loop only starts each milestone with
+        nothing spent. The reset happens once, when the loop moves from one
+        milestone to the next, so a retry of the same milestone and a loop
+        without milestones keep one budget, and the iteration cap bounds the
+        number of resets. The limit itself is never raised.
+        """
+        if milestone is None:
+            return
+        previous, self._budget_milestone = self._budget_milestone, milestone.id
+        if previous is None or previous == milestone.id:
+            return
+        try:
+            spent = NoveltyBudget(self.project_dir).start_milestone()
+        except (OSError, ValueError) as exc:
+            print(f"[loop] novelty budget not reset: {exc}", flush=True)
+            return
+        print(
+            f"[loop] milestone {milestone.id}: novelty budget starts fresh "
+            f"({spent} spent before)",
+            flush=True,
+        )
 
     def _current_milestone(self) -> Milestone | None:
         """Return the next open milestone, if a backlog is active."""
@@ -2332,7 +2475,10 @@ class LoopController:
     def _save_backlog(self) -> None:
         """Persist the current backlog, if any."""
         if self.planner is not None and self.backlog is not None:
-            self.planner.save(self.backlog)
+            try:
+                self.planner.save(self.backlog)
+            except OSError as exc:  # StateDirRefused is an OSError
+                self._say_lines(["backlog not saved", str(exc)])
 
     def _preflight_validate_tests(
         self, report: ExecutionReport | Plan | None
@@ -2590,26 +2736,120 @@ class LoopController:
                 pairs.append((artifact, step_result.content))
         return tuple(sorted(pairs))
 
+    @staticmethod
+    def _novelty_words(error: str) -> str:
+        """The words the novelty guard gave for its refusal, or ""."""
+        prefix = "Novelty budget exhausted: "
+        if not error.startswith(prefix):
+            return ""
+        return error[len(prefix) :].partition(". Set `")[0].strip()
+
+    @staticmethod
+    def _with_tokens_used(
+        metrics: dict[str, Any], used: tuple[int, ...]
+    ) -> dict[str, Any]:
+        """*metrics* with the tokens the model calls of the iteration used.
+
+        A run that failed while planning has no report, so no step metrics,
+        yet its model call was made and counts. The larger of the report's
+        count and the counted usage wins; nothing is added twice.
+        """
+        tin, tout = used
+        if tin + tout <= (metrics.get("total_tokens") or 0):
+            return metrics
+        return {
+            **metrics,
+            "total_input_tokens": tin,
+            "total_output_tokens": tout,
+            "total_tokens": tin + tout,
+        }
+
     def _cause_of(self, decision: str, iteration: LoopIteration) -> TerminationCause:
         """The termination cause of a stop that ``_decide`` chose (B-122).
 
         ``done`` is T1. ``regression`` is T7 when the iteration produced no
         report because the provider call timed out, else T2. ``stop`` is the
         iteration budget (T5), or T2 when the refactor ledger refused the
-        completion (the run did not reach a result it may keep).
+        completion (the run did not reach a result it may keep). A ``stop``
+        after a failed planning step is T10: nothing was changed.
         """
         if decision == "done":
             return TerminationCause.COMPLETE
+        if decision == "stop" and self._planning_failed(iteration):
+            return TerminationCause.PLANNING_FAILED
+        if decision == "stop" and self._reply_refused(iteration):
+            return TerminationCause.REPLY_REFUSED
+        if decision == "stop" and self._planning_code(iteration) == 4:
+            return TerminationCause.BUDGET_EXHAUSTED
         if decision == "regression":
             error = (iteration.error or "").lower()
             if iteration.report is None and (
-                "timed out" in error or "timeout" in error
+                "timed out" in error
+                or "timeout" in error
+                or self._planning_code(iteration) == 6
             ):
                 return TerminationCause.PROVIDER_TIMEOUT
             return TerminationCause.REGRESSED
         if self._ledger_breach_message() or iteration.tests_refused:
             return TerminationCause.REGRESSED
         return TerminationCause.BUDGET_EXHAUSTED
+
+    @staticmethod
+    def _planning_error(iteration: LoopIteration) -> bool:
+        """True when the iteration has no report and the harness reports planning."""
+        error = iteration.error or ""
+        return iteration.report is None and error.startswith(PLANNING_FAILED_PREFIX)
+
+    @classmethod
+    def _planning_code(cls, iteration: LoopIteration) -> int | None:
+        """The exit code the turn path gives a planning error, else None.
+
+        The harness puts "Planning failed:" before every planning error, a
+        token budget stop and a provider fault among them, so the prefix says
+        nothing about the cause. A plan RACT refused as unusable carries
+        ``PLAN_UNUSABLE_HINTS`` and is never classified by its words (they may
+        quote the model). Any other planning error is classified by the turn
+        path's own rules (4 budget, 5 interrupted, 6 provider, ...) on the
+        words before any quoted model output; the rest is None.
+        """
+        from ract.session_turn import exit_code_for
+
+        if not cls._planning_error(iteration) or cls._planning_failed(iteration):
+            return None
+        code = exit_code_for((iteration.error or "").split("It began:")[0])
+        return code if code != 1 else None
+
+    @classmethod
+    def _planning_failed(cls, iteration: LoopIteration) -> bool:
+        """True when RACT refused the model's plan as unusable (a structured hint)."""
+        return cls._planning_error(iteration) and iteration.hint in PLAN_UNUSABLE_HINTS
+
+    @staticmethod
+    def _reply_refused(iteration: LoopIteration) -> bool:
+        """True when RACT's own checks refused the model's reply (no report)."""
+        return iteration.report is None and iteration.hint in REPLY_REFUSED_HINTS
+
+    def _stop_words(
+        self,
+        cause: TerminationCause,
+        iteration: LoopIteration,
+        iterations: list[LoopIteration],
+    ) -> str:
+        """The loop summary of a stop; the two refusals say nothing was changed."""
+        from ract.session_events import safe_text
+
+        error = safe_text(iteration.error or "")
+        if cause is TerminationCause.PLANNING_FAILED:
+            reason = error[len(PLANNING_FAILED_PREFIX) :].strip()
+            return f"planning failed: {reason}; nothing was changed"
+        if cause is TerminationCause.REPLY_REFUSED:
+            reason = error.replace(" Nothing was written.", "").strip().rstrip(".")
+            by = _REFUSED_BY.get(iteration.hint or "")
+            who = f" by {by}" if by else ""
+            return (
+                f"reply refused{who}: {reason}; nothing that step proposed was applied"
+            )
+        return self._summarize(iterations)
 
     def _decide(
         self,
@@ -2620,6 +2860,15 @@ class LoopController:
     ) -> str:
         """Return the next decision: continue, done, stop, regression, or stagnant."""
         if iteration.report is None:
+            if (
+                self._planning_failed(iteration)
+                or self._planning_code(iteration) == 4
+                or self._reply_refused(iteration)
+            ):
+                # Planning failed, or RACT refused the reply, before anything
+                # was written: not a worse result, so the loop stops here
+                # (T10, T11) and says so.
+                return "stop"
             return "regression"
         if iteration.tests_refused:
             # The refusal (the strict sandbox setting, or external content in

@@ -101,6 +101,29 @@ class StepResult:
 # the history line of an answer cut off at the provider's output limit.
 CUT_ANSWER_WORDS = "the model hit its output limit; this reply is cut off"
 
+# The hints of the refusals RACT's own checks give a model's reply (a reply with
+# another file's label, an empty one, a patch that does not apply, a guardrail,
+# the duplication and load-bearing checks, the write gate). The loop reads them
+# to tell a refused reply from a worse result (TerminationCause.REPLY_REFUSED).
+HINT_ONE_FILE = "run the request again, or name one file per step"
+HINT_SMALLER_CHANGE = "run the request again, or ask for a smaller change"
+HINT_NO_FILE_ANSWER = (
+    "use /ask (or `ract -p --ask`) for an answer that writes no "
+    "file, or name the change you want in the intent"
+)
+REPLY_REFUSED_HINTS = frozenset(
+    {
+        "empty_output",
+        "diff",
+        "safety",
+        "duplication",
+        "load-bearing",
+        HINT_ONE_FILE,
+        HINT_SMALLER_CHANGE,
+        HINT_NO_FILE_ANSWER,
+    }
+)
+
 
 def cut_answer_steps(step_results: Any) -> list[StepResult]:
     """The answer steps of a run whose reply was cut off at the output limit."""
@@ -1707,7 +1730,7 @@ class Executor:
                     f"another file ({_safe_label(other)}), so it is not "
                     f"{step.expected_artifact}. Nothing was written."
                 ),
-                hint="run the request again, or name one file per step",
+                hint=HINT_ONE_FILE,
             )
 
         # An empty answer must never overwrite the target file. A reasoning
@@ -1819,9 +1842,6 @@ class Executor:
         ):
             charges = self.novelty_budget.assess(step.expected_artifact, content)
             if charges and self.novelty_budget.would_exceed(charges):
-                summary = "; ".join(
-                    f"{c.category} ({c.points}pts)" for c in charges[:3]
-                )
                 return Rooted(
                     value=None,
                     assumption=(
@@ -1831,8 +1851,10 @@ class Executor:
                     confidence=0.0,
                     provenance=[f"executor.step:{index}"],
                     error=(
-                        f"Novelty budget exhausted: {summary}. "
-                        "Increase budget in ract.yaml or pass --allow-novelty-overrun."
+                        "Novelty budget exhausted: "
+                        f"{self.novelty_budget.exhausted_words(charges)}. "
+                        "Set `novelty_budget: {budget: <n>}` in ract.yaml, "
+                        "or pass `--allow-novelty-overrun` for this run."
                     ),
                     hint="novelty-budget",
                 )
@@ -1927,7 +1949,7 @@ class Executor:
                         f"Step {self._shown(index)} refused to create {refused.path}: "
                         f"{refused.reason}. Nothing was written."
                     ),
-                    hint="run the request again, or ask for a smaller change",
+                    hint=HINT_SMALLER_CHANGE,
                 )
             return Rooted(
                 value=None,
@@ -1940,10 +1962,7 @@ class Executor:
                     f"Step {self._shown(index)} refused to replace {refused.path}: "
                     f"{refused.reason}. Nothing was written."
                 ),
-                hint=(
-                    "use /ask (or `ract -p --ask`) for an answer that writes no "
-                    "file, or name the change you want in the intent"
-                ),
+                hint=HINT_NO_FILE_ANSWER,
             )
         except WorkspacePathRefused as refused:
             return Rooted(

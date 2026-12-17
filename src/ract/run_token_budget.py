@@ -14,6 +14,7 @@ estimated from bytes.
 
 from __future__ import annotations
 
+import threading
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Iterator
@@ -78,6 +79,34 @@ def _total(usage: Any) -> int | None:
     if not isinstance(tin, int) or not isinstance(tout, int):
         return None
     return tin + tout
+
+
+_tally_lock = threading.Lock()
+_tally = [0, 0]
+
+
+def record(usage: Any, provider: str) -> None:
+    """Count one response's usage in the process tally, and in the budget.
+
+    The tally counts every response that reports usage, with or without a
+    budget, so a report can show what the model calls really used.
+    """
+    if isinstance(usage, dict):
+        tin = usage.get("prompt_tokens", usage.get("input_tokens"))
+        tout = usage.get("completion_tokens", usage.get("output_tokens"))
+        if isinstance(tin, int) and isinstance(tout, int):
+            with _tally_lock:
+                _tally[0] += tin
+                _tally[1] += tout
+    budget = _active
+    if budget is not None:
+        budget.add_usage(usage, provider)
+
+
+def tally() -> tuple[int, int]:
+    """``(input tokens, output tokens)`` counted so far in this process."""
+    with _tally_lock:
+        return _tally[0], _tally[1]
 
 
 _active: Budget | None = None

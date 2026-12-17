@@ -81,6 +81,11 @@ def _has_tool_calls(raw: dict[str, Any] | None) -> bool:
 # B-086: the second request after a reply with no plan steps, and the
 # sentence the user sees when the second reply has none either.
 NO_STEPS_HINT = "no_plan_steps"
+# The hint of a plan RACT refuses as unusable (a reply with no plan, a cut one,
+# an unfit confidence, a tool_call step with no tools). The loop reads it, not
+# the words, which may quote the model.
+PLAN_UNUSABLE_HINT = "plan_unusable"
+PLAN_UNUSABLE_HINTS = frozenset({NO_STEPS_HINT, PLAN_UNUSABLE_HINT, "mcp"})
 _REPLY_ECHO_CHARS = 4000
 PLAN_SHAPE_REQUEST = (
     "That reply has no plan steps. Reply with only one JSON object of this shape, "
@@ -167,8 +172,16 @@ class Manager:
         """Return the system prompt with optional MCP tools appendix."""
         if self.tools_description:
             return f"{self.system_prompt}\n\n{self.tools_description}"
+        # A line is dropped whole: in a custom prompt, a line that mixes
+        # tool_call with other fields goes too.
+        # No tools: the prompt must not offer tool_call steps at all. Lines
+        # that describe them are left out, so the one notice below is the
+        # only mention, and a model is not led to plan a step that is refused.
+        base = "\n".join(
+            line for line in self.system_prompt.splitlines() if "tool_call" not in line
+        )
         return (
-            f"{self.system_prompt}\n\n"
+            f"{base}\n\n"
             "No MCP tools are configured for this project. Do not emit tool_call "
             "steps. Use normal provider steps with provider_hint values like 'local', "
             "'openai', or 'code'."
@@ -342,6 +355,7 @@ class Manager:
                     + " Ask for a smaller task, or set max_tokens in that "
                     "provider's block in ract.yaml."
                 ),
+                hint=PLAN_UNUSABLE_HINT,
             )
         parsed = _extract_json(strip_reasoning(content))
         if parsed is None:
@@ -357,7 +371,7 @@ class Manager:
                     "Could not parse JSON plan from model response. "
                     + describe_output_problem(raw, wanted="JSON plan")
                 ),
-                hint=NO_STEPS_HINT if prose else None,
+                hint=NO_STEPS_HINT if prose else PLAN_UNUSABLE_HINT,
             )
 
         steps = []
@@ -405,6 +419,7 @@ class Manager:
                     f"Plan confidence {parsed.get('confidence')!r} is not a "
                     "finite number."
                 ),
+                hint=PLAN_UNUSABLE_HINT,
             )
         if confidence < DEFAULT_CONFIDENCE_FLOOR:
             return Rooted(
@@ -413,6 +428,7 @@ class Manager:
                 confidence=confidence,
                 provenance=["manager.plan"],
                 error=f"Plan confidence {confidence} is below the floor.",
+                hint=PLAN_UNUSABLE_HINT,
             )
         if not steps:
             # A plan with no steps: the caller asks once more too (B-086).

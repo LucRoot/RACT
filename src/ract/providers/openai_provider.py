@@ -52,6 +52,31 @@ from ract.rooted import Rooted
 _NO_CAP_WORDS = {"none", "null", "off", "unlimited", "unbounded", "no"}
 
 
+def _merge_usage(seen: object, new: dict[str, Any]) -> dict[str, Any]:
+    """The usage of a stream so far, joined with one more chunk's usage.
+
+    Servers send usage once at the end, or repeat a running total on every
+    chunk; some split the input and output counts over chunks. Each count is
+    the largest seen, so a repeated total is not added again, a split usage is
+    counted whole, and a later smaller number never lowers it. A server that
+    sent per-chunk increments would be undercounted; none is known to.
+    """
+    merged: dict[str, Any] = dict(seen) if isinstance(seen, dict) else {}
+    for key, value in new.items():
+        old = merged.get(key)
+        numbers = (int, float)
+        if (
+            isinstance(value, numbers)
+            and not isinstance(value, bool)
+            and isinstance(old, numbers)
+            and not isinstance(old, bool)
+        ):
+            merged[key] = max(old, value)
+        else:
+            merged[key] = value
+    return merged
+
+
 def _parse_max_tokens(raw: Any) -> int | None:
     """Return the configured output cap, or ``None`` for "no cap".
 
@@ -783,8 +808,8 @@ class OpenAICompatibleProvider(ProviderAdapter):
             )
         latency_ms = int((time.perf_counter() - start) * 1000)
 
-        if last_error is None and budget is not None and data is not None:
-            budget.add_usage(data.get("usage"), self.name)
+        if last_error is None and data is not None:
+            token_budget.record(data.get("usage"), self.name)
 
         if last_error is not None:
             from ract.trace.model_record import RequestRefused  # noqa: PLC0415
@@ -1031,7 +1056,7 @@ class OpenAICompatibleProvider(ProviderAdapter):
                             if not isinstance(chunk_usage, dict):
                                 chunk_usage = None
                             if chunk_usage:
-                                usage = chunk_usage
+                                usage = _merge_usage(usage, chunk_usage)
                             choices = chunk.get("choices")
                             for choice in choices if isinstance(choices, list) else []:
                                 if (
@@ -1041,8 +1066,6 @@ class OpenAICompatibleProvider(ProviderAdapter):
                                 ):
                                     # A cut-off finish word is sticky across chunks.
                                     finish = choice["finish_reason"]
-                            if budget is not None and chunk_usage:
-                                budget.add_usage(chunk_usage, self.name)
                             yield Rooted(
                                 value=chunk,
                                 assumption="The provider returned a valid streaming chunk.",
@@ -1100,6 +1123,12 @@ class OpenAICompatibleProvider(ProviderAdapter):
                     yield self._stream_failure(exc)
                     return
             finally:
+                # The last usage seen, once, however the stream ends (done, cut,
+                # abandoned or broken): a spend control must not undercount, and
+                # a server that repeats a running total on every chunk is not
+                # counted again.
+                if usage is not None:
+                    token_budget.record(usage, self.name)
                 # A broken stream, a failed attempt or a caller that stops reading
                 # still leaves a reply in the trace, recorded as an error.
                 if not responded:

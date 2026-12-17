@@ -29,6 +29,8 @@ D_122 = {
     "PROVIDER_TIMEOUT": ("failed", 6),
     "PROMPT_DRIFT": ("refused", 3),
     "PROMPT_DIGEST_MISSING": ("refused", 3),
+    "PLANNING_FAILED": ("planning failed", 7),
+    "REPLY_REFUSED": ("reply refused", 8),
 }
 
 

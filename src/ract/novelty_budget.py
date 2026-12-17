@@ -106,6 +106,21 @@ class NoveltyBudget:
         self._state = NoveltyBudgetState(budget=self.budget, spent=0, charges=[])
         self.save()
 
+    def start_milestone(self) -> int:
+        """Start a loop milestone with nothing spent; return what was spent.
+
+        Only the loop controller calls this, when the loop moves to a new
+        milestone (``LoopController._start_milestone_budget``). The limit stays
+        what the state already holds, so nothing here raises it, and the model
+        has no way to call it. A budget with no state on disk is left alone.
+        """
+        if not self._state_path.is_file():
+            return 0
+        spent = self._state.spent
+        self._state = NoveltyBudgetState(budget=self._state.budget, spent=0, charges=[])
+        self.save()
+        return spent
+
     @property
     def remaining(self) -> int:
         return max(self._state.budget - self._state.spent, 0)
@@ -255,6 +270,21 @@ class NoveltyBudget:
             self._state.spent += charge.points
             self._state.charges.append(asdict(charge))
         self.save()
+
+    def exhausted_words(self, charges: list[NoveltyCharge]) -> str:
+        """What the step adds and what is left, in words, for a refusal."""
+        names = sum(1 for c in charges if c.category == "new_public_symbol")
+        parts: list[str] = []
+        if names:
+            parts.append(f"{names} new public name{'s' if names != 1 else ''}")
+        others = len(charges) - names
+        if others:
+            parts.append(f"{others} other new thing{'s' if others != 1 else ''}")
+        points = sum(c.points for c in charges)
+        return (
+            f"this step adds {' and '.join(parts)} ({points} points); "
+            f"budget {self._state.budget}, {self.remaining} left"
+        )
 
     def would_exceed(self, charges: list[NoveltyCharge]) -> bool:
         """Return True if applying *charges* would exceed the remaining budget."""

@@ -329,6 +329,8 @@ sequences, so `ract -p "..." > out.txt` gives a clean file.
 | 4 | the run's token budget or its wall-clock limit was used up; cost is not measured, and a turn limit does not end a run with this code |
 | 5 | interrupted (SIGINT, Ctrl-C) |
 | 6 | the provider was unavailable |
+| 7 | `ract run --loop` only: planning failed (the model's plan was unusable); nothing was changed |
+| 8 | `ract run --loop` only: RACT refused the model's reply (see `docs/EVENTS.md`, "Halt causes and exit codes") |
 | 143 | terminated by SIGTERM (Ctrl-Break on Windows) |
 
 An exit code 0 means the run finished, not that the work is correct. The

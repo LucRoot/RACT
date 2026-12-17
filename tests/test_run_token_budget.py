@@ -306,3 +306,121 @@ def test_the_headless_flag_reaches_the_turn_request(
         stderr=io.StringIO(),
     )
     assert code == 0 and seen == [500]
+
+
+def test_cumulative_stream_usage_is_counted_once_in_tally_and_budget() -> None:
+    def body() -> bytes:
+        lines = []
+        for done in (10, 20, 30):
+            chunk = {
+                "choices": [{"delta": {"content": "ok"}}],
+                "usage": {"prompt_tokens": 100, "completion_tokens": done},
+            }
+            lines.append(f"data: {json.dumps(chunk)}\n\n")
+        return ("".join(lines) + "data: [DONE]\n\n").encode()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=body(), request=request)
+
+    provider = _provider(handler)
+    before = token_budget.tally()
+    with token_budget.run_budget(10_000) as budget:
+        list(provider.complete_stream(MESSAGES))
+    after = token_budget.tally()
+    assert (after[0] - before[0], after[1] - before[1]) == (100, 30)
+    assert budget is not None and budget.used == 130
+
+
+def _usage_line(completion: int) -> str:
+    chunk = {
+        "choices": [{"delta": {"content": "ok"}}],
+        "usage": {"prompt_tokens": 100, "completion_tokens": completion},
+    }
+    return f"data: {json.dumps(chunk)}\n\n"
+
+
+def test_a_stream_closed_early_still_counts_its_last_usage_once() -> None:
+    body = ("".join(_usage_line(n) for n in (10, 20, 30)) + "data: [DONE]\n\n").encode()
+    provider = _provider(lambda r: httpx.Response(200, content=body, request=r))
+    before = token_budget.tally()
+    with token_budget.run_budget(10_000) as budget:
+        stream = provider.complete_stream(MESSAGES)
+        next(stream)
+        next(stream)
+        stream.close()
+    after = token_budget.tally()
+    assert (after[0] - before[0], after[1] - before[1]) == (100, 20)
+    assert budget is not None and budget.used == 120
+
+
+def test_a_stream_that_breaks_after_usage_still_counts_it_once() -> None:
+    def pieces() -> Any:
+        yield _usage_line(10).encode()
+        yield _usage_line(20).encode()
+        raise httpx.ReadError("connection lost")
+
+    provider = _provider(lambda r: httpx.Response(200, content=pieces(), request=r))
+    before = token_budget.tally()
+    with token_budget.run_budget(10_000) as budget:
+        results = list(provider.complete_stream(MESSAGES))
+    after = token_budget.tally()
+    assert results[-1].error
+    assert (after[0] - before[0], after[1] - before[1]) == (100, 20)
+    assert budget is not None and budget.used == 120
+
+
+def _sse(chunks: list[dict[str, Any]]) -> bytes:
+    lines = "".join(f"data: {json.dumps(c)}\n\n" for c in chunks)
+    return (lines + "data: [DONE]\n\n").encode()
+
+
+def test_usage_split_across_chunks_is_counted_whole() -> None:
+    body = _sse(
+        [
+            {"choices": [{"delta": {"content": "o"}}], "usage": {"prompt_tokens": 100}},
+            {
+                "choices": [{"delta": {"content": "k"}}],
+                "usage": {"completion_tokens": 30},
+            },
+        ]
+    )
+    provider = _provider(lambda r: httpx.Response(200, content=body, request=r))
+    before = token_budget.tally()
+    with token_budget.run_budget(10_000) as budget:
+        list(provider.complete_stream(MESSAGES))
+    after = token_budget.tally()
+    assert (after[0] - before[0], after[1] - before[1]) == (100, 30)
+    assert budget is not None and budget.used == 130
+
+
+def test_a_later_smaller_usage_never_lowers_the_count() -> None:
+    body = _sse(
+        [
+            {
+                "choices": [{"delta": {"content": "o"}}],
+                "usage": {"prompt_tokens": 100, "completion_tokens": 30},
+            },
+            {
+                "choices": [{"delta": {"content": "k"}}],
+                "usage": {"prompt_tokens": 100, "completion_tokens": 5},
+            },
+        ]
+    )
+    provider = _provider(lambda r: httpx.Response(200, content=body, request=r))
+    before = token_budget.tally()
+    with token_budget.run_budget(10_000) as budget:
+        list(provider.complete_stream(MESSAGES))
+    after = token_budget.tally()
+    assert (after[0] - before[0], after[1] - before[1]) == (100, 30)
+    assert budget is not None and budget.used == 130
+
+
+def test_a_stream_with_no_usage_adds_nothing() -> None:
+    chunk = {"choices": [{"delta": {"content": "ok"}}]}
+    body = f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n".encode()
+    provider = _provider(lambda r: httpx.Response(200, content=body, request=r))
+    before = token_budget.tally()
+    with token_budget.run_budget(10_000) as budget:
+        list(provider.complete_stream(MESSAGES))
+    assert token_budget.tally() == before
+    assert budget is not None and budget.used == 0

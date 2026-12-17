@@ -92,7 +92,7 @@ def test_every_trace_kind_added_in_this_release_is_in_the_stage_map():
 
 def test_every_t_cause_in_the_halt_table_exists():
     table = _section("Halt causes and exit codes")
-    named = set(re.findall(r"Loop termination (T\d)", table))
+    named = set(re.findall(r"Loop termination (T\d+)", table))
     # Every TerminationCause is T<value>; the table must name each one.
     assert named == {f"T{m.value}" for m in TerminationCause}, named
 
@@ -102,7 +102,7 @@ def test_the_halt_table_says_what_outcome_for_returns():
     from ract.core.loop import outcome_for
 
     table = _section("Halt causes and exit codes")
-    rows = re.findall(r"\| Loop termination T(\d)[^|]*\| `(\w+)` \| (\d) \|", table)
+    rows = re.findall(r"\| Loop termination T(\d+)[^|]*\| `([\w ]+)` \| (\d) \|", table)
     assert {int(t): (word, int(code)) for t, word, code in rows} == {
         cause.value: outcome_for(cause) for cause in TerminationCause
     }
@@ -111,4 +111,4 @@ def test_the_halt_table_says_what_outcome_for_returns():
 def test_every_exit_code_in_the_halt_table_is_one_the_turn_path_returns():
     table = _section("Halt causes and exit codes")
     codes = {int(c) for c in re.findall(r"\| (\d) \|", table)}
-    assert codes <= {0, 1, 2, 3, 4, 5, 6}, codes
+    assert codes <= {0, 1, 2, 3, 4, 5, 6, 7, 8}, codes

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 
 from ract.executor import Executor
 from ract.manager import Plan, Step
@@ -156,3 +158,123 @@ def test_novelty_budget_summary_after_spending(tmp_path):
 
 
 # RACT 0.1.1 - Trust and tooling
+
+
+# ------------------------------------------- the budget starts fresh per milestone
+
+
+def _names(prefix: str, count: int) -> str:
+    return "def old():\n    pass\n\n" + "".join(
+        f"def {prefix}{i}():\n    pass\n\n" for i in range(count)
+    )
+
+
+def _iteration(tmp_path, budget, artifact, content):
+    """One run as the harness runs it: a budget read from disk, the write
+    charged before it is made, and a refusal when the charge does not fit."""
+    from tests.test_loop_controller import _make_report
+
+    guard = NoveltyBudget(tmp_path, budget=budget)
+    charges = guard.assess(artifact, content)
+    if guard.would_exceed(charges):
+        return Rooted(
+            value=None,
+            assumption="the write fits the novelty budget",
+            confidence=0.0,
+            error="Novelty budget exhausted: " + guard.exhausted_words(charges),
+            hint="novelty-budget",
+        )
+    guard.spend(charges)
+    report = _make_report({artifact: content}, project_dir=tmp_path)
+    return Rooted(value=report, assumption="ok", confidence=0.9)
+
+
+def _loop(tmp_path, milestones, contents, budget):
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock, patch
+
+    from ract.loop_controller import MILESTONE_KNOT, LoopController
+    from ract.loop_planner import Milestone
+    from ract.milestone_oracle import MilestoneOracle
+
+    config = tmp_path / "ract.yaml"
+    config.write_text("project:\n  name: test\n", encoding="utf-8")
+    for name in {artifact for artifact, _ in contents}:
+        (tmp_path / name).write_text("def old():\n    pass\n", encoding="utf-8")
+    planner = MagicMock()
+    planner.load.return_value = [
+        Milestone(id=f"m{i}", description=f"d{i}", acceptance=f"a{i}")
+        for i in range(1, milestones + 1)
+    ]
+    oracle = MagicMock(spec=MilestoneOracle)
+    oracle.evaluate.return_value = Rooted(
+        value=SimpleNamespace(
+            verdict="proceed", reason="ok", confidence=1.0, knot=MILESTONE_KNOT
+        ),
+        assumption="ok",
+        confidence=1.0,
+    )
+    scripted = iter(contents)
+
+    def run(config_path, intent, **kwargs):
+        artifact, content = next(scripted)
+        return _iteration(tmp_path, budget, artifact, content)
+
+    controller = LoopController(
+        config,
+        max_iterations=6,
+        planner=planner if milestones else None,
+        milestone_oracle=oracle,
+    )
+    with patch("ract.loop_controller.run_ract", run):
+        with patch.object(controller, "_run_tests", return_value=(0, "1 passed", "")):
+            return controller.run("add features")
+
+
+def test_each_loop_milestone_starts_with_a_fresh_budget(tmp_path):
+    from ract.core.loop import TerminationCause
+
+    contents = [
+        ("one.py", _names("a", 2)),  # milestone 1 spends 12 of 20
+        ("two.py", _names("b", 3)),  # milestone 2 adds 18 more
+    ]
+    result = _loop(tmp_path, 2, contents, budget=20)
+    assert result.final_decision == "done"
+    assert result.cause is TerminationCause.COMPLETE
+    assert len(result.iterations) == 2
+    # The second milestone's own spending is all that is on record.
+    state = json.loads(
+        (tmp_path / ".ract" / "novelty_budget.json").read_text(encoding="utf-8")
+    )
+    assert state["spent"] == 18
+    assert state["budget"] == 20
+
+
+def test_without_the_reset_the_second_milestone_would_be_refused(tmp_path):
+    # The same two writes in a single run: one budget, no loop between them.
+    for name in ("one.py", "two.py"):
+        (tmp_path / name).write_text("def old():\n    pass\n", encoding="utf-8")
+    first = _iteration(tmp_path, 20, "one.py", _names("a", 2))
+    second = _iteration(tmp_path, 20, "two.py", _names("b", 3))
+    assert first.is_ok()
+    assert not second.is_ok()
+    assert second.hint == "novelty-budget"
+
+
+def test_a_loop_without_milestones_keeps_one_budget(tmp_path):
+    from ract.core.loop import TerminationCause
+
+    contents = [("one.py", _names("a", 2)), ("two.py", _names("b", 3))]
+    result = _loop(tmp_path, 0, contents, budget=20)
+    assert result.cause is TerminationCause.BUDGET_EXHAUSTED
+    assert "novelty guard" in result.summary
+
+
+def test_the_reset_never_raises_the_configured_budget(tmp_path):
+    first = NoveltyBudget(tmp_path, budget=7)
+    first.spend(first.assess("n.py", "def f():\n    pass\n"))
+    spent = NoveltyBudget(tmp_path, budget=7).start_milestone()
+    assert spent == 9
+    fresh = NoveltyBudget(tmp_path, budget=7)
+    assert fresh.remaining == 7
+    assert fresh.summary()["budget"] == 7
