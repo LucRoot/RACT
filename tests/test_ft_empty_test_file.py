@@ -242,8 +242,10 @@ def test_a_patch_gives_an_empty_test_file_its_first_content(project: Path) -> No
     )
     with write_mod.approved_tier(T1):
         apply_patch(project, ApplyPatchArgs(patch=patch))
-    assert (project / "tests" / "test_a.py").read_text(encoding="utf-8").startswith(
-        "def test_a"
+    assert (
+        (project / "tests" / "test_a.py")
+        .read_text(encoding="utf-8")
+        .startswith("def test_a")
     )
 
 
