@@ -79,6 +79,47 @@ a feature changes before the release is cut.
 - **Policy hooks.** A pre-step hook marked `"can_block": true` can deny a
   step or ask you about it. It cannot approve a step.
 
+## First run: what changed after the field tests
+
+These came from running the release as a new user would, against a real
+cloud model and a small local one.
+
+- **The step agent loop is on for a model that can call tools.** After its
+  health check, `ract setup` sends one tool-calling request. When the model
+  answers with a tool call, setup writes `agent: {step_tools: true}` and
+  says so; when the model answers without one, or the tool check could not
+  finish, the loop stays off and setup says how to turn it on (when the
+  health check itself fails, setup reports that failure instead).
+  `ract setup --add-provider` sends no such request. This is a changed
+  default: before, the loop was off unless you turned it on.
+- **A model the provider does not know is named plainly.** Setup says "the
+  provider does not know the model" with the next step, instead of a raw
+  HTTP error. With a cloud key set, setup reads the provider's model list
+  once and, if the default is not in it, offers the nearest listed model;
+  only a yes from a person at a terminal changes `ract.yaml`.
+- **A plan that needs an approval nobody can give stops before it writes.**
+  When a step names a test file that already exists, or a CI, build or
+  control file, and nobody can answer (headless, `--yolo`), the turn stops
+  before step 1 writes, naming the step and the file. A new test file is an
+  ordinary write. A step
+  that writes through tools is still asked when it writes, so earlier steps
+  may have applied; the verdict then says the turn was partly done.
+- **A loop says why it stopped.** A loop whose plan was unusable ends with
+  "planning failed" (exit 7); one whose reply a check in RACT refused (an
+  empty or malformed reply, or one a guard blocked) ends with "reply
+  refused" (exit 8); a step the novelty guard blocks ends as a budget stop
+  (exit 4) that says what the step adds and what is left. None of these
+  three reads as a regression any more. Exits 7 and 8 are used by
+  `ract run --loop` only.
+- **A loop saves and shows its plan first.** The milestones are written to
+  `.ract/backlog.json` and listed before iteration 1. A backlog file that
+  cannot be read is moved aside as `backlog.json.unread` when it is a plain
+  file, and the loop starts without it.
+- **A clean install check.** `scripts/clean_install_check.py` builds the
+  wheel, installs it offline into a fresh environment and runs the
+  installed `ract`. It needs the build backend and every dependency as local
+  wheels; without them it says it could not run (exit 2), never a pass.
+
 ## Where a run's trace is kept
 
 A trace is kept in the user state folder: `%LOCALAPPDATA%\ract\` on Windows, and
@@ -165,6 +206,20 @@ together with an enforcing sandbox.
 - On a streamed reply, once the server reports a cut-off finish, a later
   finish word does not change it: the reply stays cut and is never used as
   complete.
+- `ract eval replay` of a call that RACT itself stopped reading (the soft
+  stop for a very long reply) reports that the call was recorded with
+  another finish reason. Nothing else reads that result.
+- The cloud presets' default model ids have not been checked against the
+  providers with a live call; `docs/PRESET_MODELS.md` marks each one
+  unconfirmed with the date it was written.
+- The novelty guard stops a step whose new public names, files or
+  dependencies would cost more than the budget has left. The points a
+  written step should spend for those are worked out after the file is
+  already on disk, so they come to nothing; only the small charge (2
+  points) for a Python file that uses none of the project's most-used names
+  adds up, and it is kept in the project across runs. In practice each
+  step's new files, names and dependencies are checked alone against what
+  is left of the budget.
 
 ## Not in this release
 
