@@ -193,13 +193,14 @@ def _without_nothing_applied(text: str, applied: list[str] | None) -> str:
 
 
 def _unapplied_step(error: str, applied: list[str] | None) -> str | None:
-    """"step N did not apply its change" when files were applied and the
+    """ "step N did not apply its change" when files were applied and the
     iteration's error is a failed step's, else None."""
     if not applied or not any(s in error for s in _NOTHING_APPLIED[:2]):
         return None
     found = _FAILED_STEP.match(error)
     which = f"step {found.group(1)}" if found else "a step"
     return f"{which} did not apply its change"
+
 
 # Who refused a reply, by the hint the refusal carried (the others read as a
 # plain "reply refused").
