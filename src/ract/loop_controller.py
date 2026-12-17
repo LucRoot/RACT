@@ -169,6 +169,38 @@ def _passed_count(summary: str) -> int | None:
         return 0
     return None
 
+
+# What a failed step's own error says; true for that step only. The executor
+# writes these exact words, so they are matched exactly.
+_NOTHING_APPLIED = (
+    "Nothing was applied to your files.",
+    "Nothing was applied.",
+    # The summary keeps the sentence without its final full stop.
+    "Nothing was applied to your files",
+    "Nothing was applied",
+)
+_FAILED_STEP = re.compile(r"\s*Step (\S+?)(?:'s| fails| ended| left| ran|:| would)")
+
+
+def _without_nothing_applied(text: str, applied: list[str] | None) -> str:
+    """*text* without the step's "Nothing was applied" sentence when the loop
+    did apply files (an earlier step or iteration); unchanged otherwise."""
+    if not applied:
+        return text
+    for sentence in _NOTHING_APPLIED:
+        text = text.replace(" " + sentence, "").replace(sentence, "")
+    return text.replace(".;", ";").strip()
+
+
+def _unapplied_step(error: str, applied: list[str] | None) -> str | None:
+    """"step N did not apply its change" when files were applied and the
+    iteration's error is a failed step's, else None."""
+    if not applied or not any(s in error for s in _NOTHING_APPLIED):
+        return None
+    found = _FAILED_STEP.match(error)
+    which = f"step {found.group(1)}" if found else "a step"
+    return f"{which} did not apply its change"
+
 # Who refused a reply, by the hint the refusal carried (the others read as a
 # plain "reply refused").
 _REFUSED_BY = {
@@ -361,7 +393,9 @@ def stop_lines(
         by = _REFUSED_BY.get((last.hint if last else None) or "")
         reason = "a model reply was refused" + (f" by {by}" if by else "")
         error = (last.error if last else "") or ""
-        detail = error.replace(" Nothing was written.", "").strip()
+        detail = _without_nothing_applied(
+            error.replace(" Nothing was written.", "").strip(), result.applied
+        )
         step = "read what was refused, narrow the goal, and run again"
     elif cause is TerminationCause.BUDGET_EXHAUSTED:
         reason, step = _budget_stop(result, last)
@@ -424,9 +458,13 @@ def stop_lines(
             textwrap.shorten(f"detail: {detail}", width=110, placeholder="...")
         )
     if cause is not TerminationCause.COMPLETE and result.applied is not None:
-        parts += _applied_lines(
+        applied_parts = _applied_lines(
             result.applied, result.applied_turns, result.applied_undo_in_order
         )
+        unapplied = _unapplied_step((last.error if last else "") or "", result.applied)
+        if unapplied:
+            applied_parts.insert(1, unapplied)
+        parts += applied_parts
     parts.append(f"next: {step}")
     lines: list[str] = []
     for part in parts:
@@ -1142,8 +1180,14 @@ class LoopController:
         ):
             result = self._run_bound(intent, done_callback=done_callback)
         applied, turns, in_order = _applied_by(self.project_dir, self._own_turns)
+        summary = _without_nothing_applied(result.summary, applied)
+        if summary != result.summary and result.iterations:
+            which = _unapplied_step(result.iterations[-1].error or "", applied)
+            if which:
+                summary = f"{summary} ({which})"
         return replace(
             result,
+            summary=summary,
             applied=applied,
             applied_turns=turns,
             applied_undo_in_order=in_order,
