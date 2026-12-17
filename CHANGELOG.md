@@ -1612,10 +1612,19 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   repair attempt, does not stop as regressed, judges the milestone on
   its own acceptance and marks it done, so a resumed run starts at the
   first open milestone. The reflection and `loop_report.json` say none
-  yet. Tests that were passing and are no longer collected still count
-  as worse. Exit 1 (a failed test) and exits 2, 3 and 4 (errors) fail as
-  before, and exit 5 from a test command that is not pytest keeps
-  counting as a failure.
+  yet. A milestone that asks for tests (the word test, tests, suite or
+  pytest in its description or acceptance) is not done until tests
+  pass, even when a test file exists, and a loop whose goal or plan asks
+  for tests does not end as complete while pytest collects none. Tests
+  that were passing and are no longer collected still count as worse.
+  Exit 1 (a failed test) and exits 2, 3 and 4 (errors) fail as before,
+  and exit 5 from a test command that is not pytest keeps counting as a
+  failure.
+- A milestone finished in the last iteration of a run is now judged and
+  saved, so it is kept as done. It used to be lost when the iteration
+  limit ended the run before the milestone was judged. A failed
+  iteration still marks nothing done. The loop memory line says
+  `tests_passed=none yet` when no tests were collected.
 - A plan whose steps depended on each other in a circle used to end a
   loop as "stopped: the tests failed", with no word about the plan.
   RACT now says so on screen and asks the model once for a plan

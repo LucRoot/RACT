@@ -161,10 +161,14 @@ cloud model and a small local one.
   the next run did it again. Now exit 5 from pytest means no tests yet:
   the loop prints `tests: none yet`, makes no repair attempt, judges the
   milestone on its own acceptance and marks it done when that holds. The
-  reflection and `loop_report.json` say none yet too. Tests that were
-  passing and are no longer collected still end the loop as worse. A
-  failed test (exit 1) or an error (exit 2, 3 or 4) is a failure as
-  before, and so is exit 5 from a test command that is not pytest.
+  reflection and `loop_report.json` say none yet too. A milestone that
+  asks for tests is not done until tests pass, and a loop whose goal or
+  plan asks for tests does not end as complete while none are
+  collected. Tests that were passing and are no longer collected still
+  end the loop as worse. A failed test (exit 1) or an error (exit 2, 3
+  or 4) is a failure as before, and so is exit 5 from a test command
+  that is not pytest. A milestone finished in the last iteration of a
+  run is now judged and saved instead of lost.
 - **A loop saves and shows its plan first.** The milestones are written to
   `.ract/backlog.json` and listed before iteration 1. A backlog file that
   cannot be read is moved aside as `backlog.json.unread` when it is a plain
