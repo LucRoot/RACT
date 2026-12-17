@@ -675,6 +675,24 @@ def _count_run_denial() -> int | None:
     return count
 
 
+def _with_reply_start(why: str, reply: str) -> str:
+    """Add how the last unreadable reply began, redacted, escaped and cut.
+
+    The reply is the text RACT already holds; nothing is asked again. A
+    secret-shaped value is masked before the cut, so one at the cut cannot
+    show half masked.
+    """
+    from ract.redaction import redact
+    from ract.session_events import safe_text
+
+    head = why.partition(" It was not used as an answer.")[0].rstrip(".")
+    began = " ".join(safe_text(redact(reply or "")).split())
+    if len(began) > 200:
+        began = began[:197].rstrip() + "..."
+    tail = f"the reply began: {began}" if began else "the reply was empty"
+    return f"{head} (after one reformat request); {tail}"
+
+
 def _stopped(why: str, hint: str) -> Rooted[str]:
     return Rooted(
         value=None,
@@ -1311,9 +1329,14 @@ def _drive(
                 },
             ]
             continue
-        return _stopped(
+        why = (
             extraction.explanation
-            or "The reply could not be read as a call or an answer.",
+            or "The reply could not be read as a call or an answer."
+        )
+        if extraction.outcome == "markup_unparsed" and reformat_tried:
+            why = _with_reply_start(why, content)
+        return _stopped(
+            why,
             "output_limit"
             if extraction.outcome == "truncated"
             else "ask again, or use a model that follows the tool format",

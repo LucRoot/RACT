@@ -1198,6 +1198,10 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
 
 ### Changed
 
+- A step that ends on tool-call markup RACT could not read, after its one
+  reformat request, now shows the first 200 characters of the model's
+  last reply in its error, redacted and escaped, so a real sample can be
+  seen.
 - `ract run --loop` is no longer silent while it works. It prints
   `iteration N of M: <milestone>` when each iteration starts (cut to 40
   columns, escaped), the same `... waiting on model (N s)` line a single run
