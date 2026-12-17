@@ -130,6 +130,10 @@ class Health:
     ok: bool
     seconds: float
     detail: str
+    # The tool-calling probe after a successful check: "yes" (the model
+    # called the tool), "no" (it answered without one), "unknown" (it was
+    # tried and could not run) or "" (not tried).
+    tools: str = ""
 
 
 # --------------------------------------------------------------- config
@@ -211,8 +215,12 @@ def write_config(
     return target, ""
 
 
-def health_check(config_path: Path) -> Health:
-    """One tiny completion with the provider the config names."""
+def health_check(config_path: Path, probe_tools: bool = False) -> Health:
+    """One tiny completion with the provider the config names.
+
+    With ``probe_tools`` (first setup only), a good reply is followed by one
+    tool-calling request; see ``Health.tools``.
+    """
     from ract.providers.local_http_provider import LocalHttpProvider
     from ract.providers.openai_provider import OpenAICompatibleProvider
 
@@ -227,17 +235,21 @@ def health_check(config_path: Path) -> Health:
         else OpenAICompatibleProvider(settings)
     )
     started = time.perf_counter()
+    tools = ""
     try:
         result = provider.complete(
             [{"role": "user", "content": "Reply with the single word: ready"}],
             max_tokens=8,
             temperature=0.0,
         )
+        seconds = time.perf_counter() - started
+        void = result.is_ok() and _void_reply(result.unwrap())
+        if probe_tools and result.is_ok() and not void:
+            tools = _tool_check(name, provider, str(settings.get("model", "")))
     finally:
         provider.close()
-    seconds = time.perf_counter() - started
     if result.is_ok():
-        if _void_reply(result.unwrap()):
+        if void:
             # The server answered, but the reply is cut or has no text: the
             # check's 8 tokens may have run out on a model that thinks first.
             return Health(
@@ -245,9 +257,83 @@ def health_check(config_path: Path) -> Health:
                 seconds,
                 "the model answered but cut (the reply hit this check's 8 "
                 "token limit or had no text)",
+                tools,
             )
-        return Health(True, seconds, "the model answered")
+        return Health(True, seconds, "the model answered", tools)
     return Health(False, seconds, result.error or "the request failed")
+
+
+STEP_TOOLS_ON = (
+    "The model can call tools, so the step agent loop is on (agent.step_tools: true)."
+)
+STEP_TOOLS_OFF = (
+    "The model did not call a tool, so the step agent loop is off; turn it on "
+    f"with agent.step_tools: true in {CONFIG_NAME}."
+)
+STEP_TOOLS_UNKNOWN = (
+    "The step agent loop is off because the tool check could not run; turn it "
+    f"on with agent.step_tools: true in {CONFIG_NAME}."
+)
+
+
+def _set_step_tools(path: Path, tools: str, io: Io) -> None:
+    """Turn the step agent loop on when the probe saw a tool call; say which.
+
+    Nothing is said when no check was tried (a failed or skipped health check
+    already said so).
+    """
+    if tools == "yes":
+        if _write_step_tools(path):
+            io.say(STEP_TOOLS_ON)
+        else:
+            io.say(STEP_TOOLS_UNKNOWN)
+    elif tools == "no":
+        io.say(STEP_TOOLS_OFF)
+    elif tools == "unknown":
+        io.say(STEP_TOOLS_UNKNOWN)
+
+
+def _write_step_tools(path: Path) -> bool:
+    """Set agent.step_tools in the file, checked and written whole; else nothing."""
+    try:
+        config = yaml.safe_load(path.read_text(encoding="utf-8"))
+        if not isinstance(config, dict):
+            return False
+        agent = config.get("agent")
+        if agent is None:
+            agent = {}
+        if not isinstance(agent, dict):
+            return False
+        config["agent"] = {**agent, "step_tools": True}
+        text = yaml.safe_dump(config, sort_keys=False)
+        again = yaml.safe_load(text)
+        if (
+            not isinstance(again, dict)
+            or again.get("agent", {}).get("step_tools") is not True
+        ):
+            return False
+        _atomic_write(path, text)
+    except (OSError, yaml.YAMLError, ValueError) as exc:
+        print(f"[setup] could not set agent.step_tools: {exc}", flush=True)
+        return False
+    return True
+
+
+def _health(io: Io, path: Path, *, probe_tools: bool) -> Health:
+    """The health check; the tool probe rides along only for the real check."""
+    if probe_tools and io.health is health_check:
+        return health_check(path, probe_tools=True)
+    return io.health(path)
+
+
+def _tool_check(name: str, provider: Any, model: str) -> str:
+    """The one tool-calling probe request: "yes", "no", or "" when it could not run."""
+    from ract.providers.capability_probe import probe_tool_calling
+
+    finding = probe_tool_calling(name, provider, model=model)
+    if finding.status == "works":
+        return "yes"
+    return "no" if finding.status == "not supported" else "unknown"
 
 
 def _void_reply(raw: Any) -> bool:
@@ -789,6 +875,7 @@ def _run(
         answers.provider == "cloud"
         and _ENV_VARS[answers.cloud_preset] not in io.environ
     )
+    tools = ""
     if not answers.check:
         io.say("Skipped the health check (check: false).")
     elif key_missing:
@@ -797,14 +884,16 @@ def _run(
         )
     else:
         io.say(f"Checking {settings['url']} with one tiny request:")
-        health = io.health(path)
+        health = _health(io, path, probe_tools=True)
         if health.ok:
             io.say(f"  ok: {health.detail} in {health.seconds:.1f} s")
+            tools = health.tools
         else:
             _say_failed(io, health, str(settings.get("model", "")))
             code = EXIT_PROVIDER
         if answers.provider == "cloud":
             _offer_listed_model(path, settings, interactive, io)
+    _set_step_tools(path, tools, io)
 
     if not _is_git_repository(directory):
         io.say(
