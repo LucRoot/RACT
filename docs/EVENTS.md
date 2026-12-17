@@ -2161,7 +2161,7 @@ A turn ends with one outcome word on `turn.finished` and one process exit code. 
 | Provider unavailable: connection refused, timeout, HTTP 5xx or 429 | `failed` | 6 | start the model server, or fix the provider url |
 | Interrupted by the operator (Ctrl-C during a turn: the first stops at the next checkpoint, a second at once) | `interrupted` | 5 | none |
 | Loop termination T1 (complete) | `done` | 0 | `halt: T1 COMPLETE` |
-| Loop termination T2 (regressed twice) | `failed` | 1 | `halt: T2 REGRESSED` |
+| Loop termination T2 (tests got worse, failed or could not run, generated tests that failed their checks, the refactor tax, or a failed step) | `failed` | 1 | `halt: T2 REGRESSED` |
 | Loop termination T3 (provenance failure) | `refused` | 3 | `halt: T3 PROVENANCE_FAILURE` |
 | Loop termination T4 (assumption burst) | `failed` | 1 | `halt: T4 ASSUMPTION_BURST` |
 | Loop termination T5 (iteration or wall-time budget exhausted) | `budget` | 4 | `halt: T5 BUDGET_EXHAUSTED` |

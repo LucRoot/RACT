@@ -59,7 +59,10 @@ class TerminationCause(Enum):
     """
 
     COMPLETE = 1  # T1: all required predicates evaluate ok against the snapshot.
-    REGRESSED = 2  # T2: quality regressed twice consecutively.
+    # T2: the work got worse or failed: tests worse or failing after repair,
+    # tests that could not run, generated tests that failed their checks,
+    # the refactor tax, or a step that failed with no other cause.
+    REGRESSED = 2
     PROVENANCE_FAILURE = 3  # T3: RK-1 or RK-2 violated.
     ASSUMPTION_BURST = 4  # T4: too many assumptions violated.
     BUDGET_EXHAUSTED = 5  # T5: iteration or wall-time budget exhausted.
@@ -293,7 +296,10 @@ def check_t2(
     quality_history: list[QualityScore],
     delta_regress: float = _DEFAULT_DELTA_REGRESS,
 ) -> TerminationCause | None:
-    """T2: quality regressed by > delta_regress for two consecutive iterations."""
+    """T2 by quality: it fell by more than delta_regress twice in a row.
+
+    The loop controller does not use this check; it stops on worse tests.
+    """
     if len(quality_history) < 2:
         return None
     last = quality_history[-1]

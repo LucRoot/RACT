@@ -56,7 +56,7 @@ mode is on and the suite carries no `prompt_digest` (ADR-0040).
   rejects any plan missing `schema_version` or carrying an unknown version
   (`src/ract/plan_validator.py`). A rejected plan never reaches the loop, so no
   artifact is written. If a malformed plan somehow reaches execution, the
-  resulting quality drop is caught by T2 (`REGRESSED`); a missing provenance
+  resulting test failure is caught by T2 (`REGRESSED`); a missing provenance
   binding is caught by T3 (`PROVENANCE_FAILURE`).
 - **Provider disagreement or timeout.** The `ProviderRouter` exposes a
   `fallback_chain(hint)` and `FallbackChain.try_endpoints` walks it, returning
@@ -68,7 +68,7 @@ mode is on and the suite carries no `prompt_digest` (ADR-0040).
   timeout.
 - **Milestone oracle rejects repeatedly.** A milestone that never reaches
   `verified` at confidence ≥ `tau_complete` does not halt on its own. The loop
-  keeps iterating until either quality regresses twice (T2 `REGRESSED`), the
+  keeps iterating until either its tests get worse (T2 `REGRESSED`), the
   iteration/wall-time budget exhausts (T5 `BUDGET_EXHAUSTED`), or, if the
   operator marks the milestone blocking via a handshake, T6
   (`HANDSHAKE_BLOCKED`). There is no "three strikes" rule; the budget is the
