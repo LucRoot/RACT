@@ -22,7 +22,7 @@ ract> add a greeting in src/calc.py and two tests
 
 Type what you want changed. RACT plans first. With two or more steps, the plan
 prints as a checklist. Each step's line changes as the step starts and ends:
-`[ ]` pending, `[>]` running, `[x]` passed, `[!]` failed or refused, `[-]`
+`[ ]` pending, `[>]` running, `[x]` done, `[!]` failed or refused, `[-]`
 skipped. The final block at the end of the turn shows the state of every step.
 
 ```text
@@ -47,8 +47,12 @@ def sub(a, b):
 [x] 1. Fix add() in src/calc.py so it adds -> src/calc.py (8.5s) passed
 ```
 
-Read the checklist top to bottom. A step marked `[x]` passed its check. The
-duration and the file are on the same line.
+Read the checklist top to bottom. A step marked `[x]` ended without a fault.
+The duration and the file are on the same line. The last word is `passed` for
+a step that wrote a file RACT checked, and `done` for a step that only
+answered (`-> answer (2.1s) done`): no check ran for it. Neither word says
+the tests ran; the `verified:` line at the end of the turn says that
+(`_checklist_line` in `src/ract/session_render.py`).
 
 ## Approve each step
 

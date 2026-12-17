@@ -300,7 +300,12 @@ class PlainRenderer:
             where = where[: _MAX_FILE_CHARS - 3] + "..."
         tail = ""
         if state in _VERDICTS:
-            tail = f" ({step['seconds']:.1f}s) {_VERDICTS[state]}"
+            word = _VERDICTS[state]
+            if state == "done" and not step.get("wrote"):
+                # No file was written and no check ran for this step: it
+                # answered, so it is done, not "passed" (FT-14).
+                word = "done"
+            tail = f" ({step['seconds']:.1f}s) {word}"
         head = f"{mark} {n}. "
         rest = f" -> {where}{tail}"
         action = safe_text(str(step["action"]))
@@ -337,6 +342,7 @@ class PlainRenderer:
                 seconds=seconds,
                 file=d.get("artifact") or step["target"],
                 hint=d.get("hint") or "",
+                wrote=bool(d.get("artifact")),
             )
             self._line(self._checklist_line(d["n"]))
             if outcome != "done" and step["hint"]:
