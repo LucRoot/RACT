@@ -34,7 +34,9 @@ pip install ract
 ### From source
 
 This works now, from a clone of the repository. It needs the network for the
-clone and for pip to fetch the dependencies.
+clone and for pip to fetch the dependencies. On Windows, run these lines from
+Git Bash or WSL; the activate line for the Windows shell is shown in the
+comment.
 
 ```bash
 git clone https://github.com/LucRoot/RACT RACT
