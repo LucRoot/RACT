@@ -111,6 +111,12 @@ cloud model and a small local one.
   (exit 4) that says what the step adds and what is left. None of these
   three reads as a regression any more. Exits 7 and 8 are used by
   `ract run --loop` only.
+- **A loop shows its progress and says what to do next.** `ract run --loop`
+  prints `iteration N of M: <milestone>` when each iteration starts, prints
+  the same `waiting on model` line a single run prints while a model call
+  runs long, and ends with `stopped: <reason>` and one `next:` step before
+  the report path. Exit codes are unchanged. A step that only answered now
+  ends `done` in the checklist, not `passed`, since no check ran for it.
 - **A loop saves and shows its plan first.** The milestones are written to
   `.ract/backlog.json` and listed before iteration 1. A backlog file that
   cannot be read is moved aside as `backlog.json.unread` when it is a plain

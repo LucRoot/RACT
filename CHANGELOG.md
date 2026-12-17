@@ -1198,6 +1198,17 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
 
 ### Changed
 
+- `ract run --loop` is no longer silent while it works. It prints
+  `iteration N of M: <milestone>` when each iteration starts (cut to 40
+  columns, escaped), the same `... waiting on model (N s)` line a single run
+  prints while a model call runs long (the loop reuses `Heartbeat`), and at
+  the end `stopped: <reason>` with one `next: <step>` line for the cause
+  (planning failed, reply refused, budget or novelty, regression with the
+  test command, provider timeout, done with where the work is), before the
+  report path. Exit codes and outcome words are unchanged.
+- In the step checklist a step that only answered now ends `done`, not
+  `passed`: no check ran for it, and `passed` next to an unchecked step read
+  as a test result. A step that wrote a file keeps `passed`.
 - A loop iteration whose plan was unusable now ends as its own cause, T10
   `PLANNING_FAILED` (outcome `planning failed`, exit 7), not as T2
   `REGRESSED`. Other planning errors keep the cause their words give: a
