@@ -302,7 +302,9 @@ small token limit, is not a failure: its row passes and the exit code stays 0.
 A reply that holds only a tool call counts as an answer, and text of only
 blanks counts as no text. Only a failure is FAIL and exits 1: an error, a
 reply not in the chat format, or a reply that was not cut and has no text and
-no reasoning text. Setup's health check judges a reply by the same rule, and
+no reasoning text. Reasoning sent only in an extra `reasoning` key counts as
+none, and so does content sent as a list of parts, since planning reads
+string content only. Setup's health check judges a reply by the same rule, and
 also refuses those two
 (`judge_chat_reply` in `src/ract/providers/model_reply.py`; tests in
 `tests/test_chat_reply_shapes.py`). A server that
