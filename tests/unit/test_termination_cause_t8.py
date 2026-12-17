@@ -80,7 +80,7 @@ def test_t8_enum_member_present() -> None:
 
 
 def test_t1_through_t9_all_present() -> None:
-    """The closed vocabulary now covers nine causes (T1-T9).
+    """The closed vocabulary now covers eleven causes (T1-T11).
 
     T9 (PROMPT_DIGEST_MISSING) landed in the module_04 SP Q4b
     amendment: opt-in strict mode fires it instead of skipping the
@@ -96,6 +96,8 @@ def test_t1_through_t9_all_present() -> None:
         "PROVIDER_TIMEOUT",
         "PROMPT_DRIFT",
         "PROMPT_DIGEST_MISSING",
+        "PLANNING_FAILED",
+        "REPLY_REFUSED",
     }
     actual = {member.name for member in TerminationCause}
     assert expected <= actual
@@ -122,6 +124,8 @@ def test_enum_values_pinned() -> None:
         "PROVIDER_TIMEOUT": 7,
         "PROMPT_DRIFT": 8,
         "PROMPT_DIGEST_MISSING": 9,
+        "PLANNING_FAILED": 10,
+        "REPLY_REFUSED": 11,
     }
     for name, value in expected_values.items():
         member = TerminationCause[name]

@@ -232,3 +232,197 @@ def test_a_preflight_repair_iteration_keeps_its_tokens(tmp_path: Path) -> None:
     first = result.iterations[0]
     assert first.test_summary == "preflight validation failed"
     assert first.metrics["total_tokens"] == 150
+
+
+# ------------------------------------------------------------ planning failed
+
+
+def _planning_run(error: str):
+    def failing_run(config: Path, intent: str, **kwargs: Any) -> Rooted[Any]:
+        return Rooted(
+            value=None,
+            assumption="Planning succeeded before execution could begin.",
+            confidence=0.0,
+            error=error,
+        )
+
+    return failing_run
+
+
+def test_a_planning_failure_ends_as_planning_failed_not_regressed(
+    tmp_path: Path,
+) -> None:
+    from ract.core.loop import TerminationCause, outcome_for
+
+    controller = LoopController(_config(tmp_path), max_iterations=3)
+    run = _planning_run("Planning failed: the plan had no steps")
+    with patch("ract.loop_controller.run_ract", run):
+        result = controller.run("add a feature")
+    assert result.cause is TerminationCause.PLANNING_FAILED
+    assert result.cause is not TerminationCause.REGRESSED
+    assert outcome_for(result.cause) == ("planning failed", 7)
+    assert result.final_decision == "stop"
+    assert len(result.iterations) == 1
+    assert result.summary == (
+        "planning failed: the plan had no steps; nothing was changed"
+    )
+
+
+def test_a_planning_failure_that_timed_out_is_still_a_timeout(
+    tmp_path: Path,
+) -> None:
+    from ract.core.loop import TerminationCause
+
+    controller = LoopController(_config(tmp_path), max_iterations=3)
+    run = _planning_run("Planning failed: Provider call failed: timed out")
+    with patch("ract.loop_controller.run_ract", run):
+        result = controller.run("add a feature")
+    assert result.cause is TerminationCause.PROVIDER_TIMEOUT
+
+
+def test_an_error_that_is_not_a_planning_failure_stays_regressed(
+    tmp_path: Path,
+) -> None:
+    from ract.core.loop import TerminationCause
+
+    controller = LoopController(_config(tmp_path), max_iterations=3)
+    with patch("ract.loop_controller.run_ract", _planning_run("a step failed")):
+        result = controller.run("add a feature")
+    assert result.cause is TerminationCause.REGRESSED
+
+
+# ------------------------------------------------------------- reply refused
+
+
+def _refused_run(error: str, hint: str | None):
+    def refusing_run(config: Path, intent: str, **kwargs: Any) -> Rooted[Any]:
+        return Rooted(
+            value=None,
+            assumption="the reply is accepted",
+            confidence=0.0,
+            error=error,
+            hint=hint,
+        )
+
+    return refusing_run
+
+
+def test_a_reply_the_checks_refuse_ends_as_reply_refused(tmp_path: Path) -> None:
+    from ract.core.loop import TerminationCause, outcome_for
+    from ract.executor.steps import REPLY_REFUSED_HINTS
+
+    for hint in sorted(REPLY_REFUSED_HINTS):
+        controller = LoopController(_config(tmp_path), max_iterations=3)
+        error = "Step 1 refused to create a.py: not valid Python. Nothing was written."
+        with patch("ract.loop_controller.run_ract", _refused_run(error, hint)):
+            result = controller.run("add a feature")
+        assert result.cause is TerminationCause.REPLY_REFUSED, hint
+        assert outcome_for(result.cause) == ("reply refused", 8)
+        assert result.final_decision == "stop"
+        assert len(result.iterations) == 1
+        assert result.summary == (
+            "reply refused: Step 1 refused to create a.py: not valid Python"
+            "; nothing was changed by that step"
+        )
+
+
+def test_other_failures_are_not_reply_refused(tmp_path: Path) -> None:
+    from ract.core.loop import TerminationCause
+
+    for error, hint in (
+        ("a step failed", None),
+        ("Novelty budget exhausted: x", "novelty-budget"),
+        ("Step 1 not written: a path", "policy"),
+    ):
+        controller = LoopController(_config(tmp_path), max_iterations=3)
+        with patch("ract.loop_controller.run_ract", _refused_run(error, hint)):
+            result = controller.run("add a feature")
+        assert result.cause is not TerminationCause.REPLY_REFUSED, hint
+        assert result.cause in {
+            TerminationCause.REGRESSED,
+            TerminationCause.BUDGET_EXHAUSTED,
+        }
+
+
+# ------------------------------------------------- the plan is saved and shown
+
+
+def _backlog_loop(tmp_path: Path, generated):
+    from ract.loop_planner import LoopPlanner
+
+    config = _config(tmp_path)
+    planner = LoopPlanner(config)
+    controller = LoopController(config, max_iterations=2, planner=planner)
+    return (
+        controller,
+        planner,
+        patch.object(planner, "generate_backlog", return_value=generated),
+    )
+
+
+def test_the_plan_is_saved_and_shown_before_iteration_one(
+    tmp_path: Path, capsys: Any
+) -> None:
+    import json
+
+    from ract.loop_planner import Milestone
+
+    milestones = [
+        Milestone(id="m1", description="Parse the input file", acceptance="a"),
+        Milestone(
+            id="m2",
+            description="Write a much longer description of the second step",
+            acceptance="b",
+        ),
+    ]
+    controller, _planner, gen = _backlog_loop(
+        tmp_path, Rooted(value=milestones, assumption="ok", confidence=1.0)
+    )
+    seen: dict[str, Any] = {}
+
+    def failing_run(config: Path, intent: str, **kwargs: Any) -> Rooted[Any]:
+        seen["file"] = (tmp_path / ".ract" / "backlog.json").is_file()
+        seen["out"] = capsys.readouterr().out
+        return Rooted(
+            value=None,
+            assumption="x",
+            confidence=0.0,
+            error="Planning failed: no good",
+        )
+
+    with gen, patch("ract.loop_controller.run_ract", failing_run):
+        controller.run("add features")
+    assert seen["file"] is True
+    lines = [x for x in seen["out"].splitlines() if x.strip()]
+    plan = [x for x in lines if x.startswith(("plan:", "[ ]", "[x]"))]
+    assert plan[0] == "plan: 2 milestones saved"
+    assert len(plan) == 3
+    assert plan[1] == "[ ] 1. Parse the input file"
+    assert all(len(x) <= 40 for x in plan)
+    # The failed first iteration leaves the saved plan as it was.
+    data = json.loads((tmp_path / ".ract" / "backlog.json").read_text("utf-8"))
+    assert [m["id"] for m in data["milestones"]] == ["m1", "m2"]
+
+
+def test_a_plan_that_could_not_be_made_is_said_not_dropped(
+    tmp_path: Path, capsys: Any
+) -> None:
+    controller, _planner, gen = _backlog_loop(
+        tmp_path,
+        Rooted(
+            value=None,
+            assumption="x",
+            confidence=0.0,
+            error="Failed to generate milestones: not JSON",
+        ),
+    )
+    with gen, patch("ract.loop_controller.run_ract", _planning_run("no")):
+        controller.run("add features")
+    out = capsys.readouterr().out
+    lines = [x for x in out.splitlines() if x.strip() and "[loop]" not in x]
+    assert "no plan was made" in lines
+    assert "the loop runs without milestones" in lines
+    assert all(len(x) <= 40 for x in lines)
+    assert "Failed to generate milestones: not JSON" in " ".join(
+        x.strip() for x in lines
+    )

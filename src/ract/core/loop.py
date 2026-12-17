@@ -81,6 +81,8 @@ class TerminationCause(Enum):
     # ``ract intent recompile`` to bind a digest before the loop
     # continues.
     PROMPT_DIGEST_MISSING = 9  # T9: strict mode + suite.prompt_digest is None.
+    PLANNING_FAILED = 10  # T10: planning failed; nothing was changed.
+    REPLY_REFUSED = 11  # T11: RACT's own checks refused the model's reply.
 
 
 # D-122 (B-122): the outcome word and the process exit code of each cause, the
@@ -96,6 +98,8 @@ OUTCOMES: dict[TerminationCause, tuple[str, int]] = {
     TerminationCause.PROVIDER_TIMEOUT: ("failed", 6),
     TerminationCause.PROMPT_DRIFT: ("refused", 3),
     TerminationCause.PROMPT_DIGEST_MISSING: ("refused", 3),
+    TerminationCause.PLANNING_FAILED: ("planning failed", 7),
+    TerminationCause.REPLY_REFUSED: ("reply refused", 8),
 }
 
 

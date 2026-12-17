@@ -106,6 +106,21 @@ class NoveltyBudget:
         self._state = NoveltyBudgetState(budget=self.budget, spent=0, charges=[])
         self.save()
 
+    def start_milestone(self) -> int:
+        """Start a loop milestone with nothing spent; return what was spent.
+
+        Only the loop controller calls this, when the loop moves to a new
+        milestone (``LoopController._start_milestone_budget``). The limit stays
+        what the state already holds, so nothing here raises it, and the model
+        has no way to call it. A budget with no state on disk is left alone.
+        """
+        if not self._state_path.is_file():
+            return 0
+        spent = self._state.spent
+        self._state = NoveltyBudgetState(budget=self._state.budget, spent=0, charges=[])
+        self.save()
+        return spent
+
     @property
     def remaining(self) -> int:
         return max(self._state.budget - self._state.spent, 0)

@@ -33,7 +33,7 @@ The planner emits a versioned plan. The manager recurses through steps. The exec
 2. **Provenance contract.** Every written artifact carries a signed `Rootknot` that binds it to its plan step, assumption, generator, and parent artifacts. `verify_workspace` checks RK-1 and RK-2 before each recursion step. The public statement of what a Rootknot attests and how RACT stays independent of private systems lives in [`docs/PROVENANCE.md`](PROVENANCE.md).
 3. **Assumption contract.** Every step declares the assumptions it depends on. The `AssumptionRegistry` tracks the lifecycle (`proposed`, `active`, `discharged`, `violated`) and propagates violations through the dependency graph.
 4. **Threat-model contract.** Every workspace-mutating action passes through `authorize_action` in `src/ract/core/threat_model.py`. Tier-3 actions are refused by default; tier-2 actions require an operator handshake.
-5. **Termination contract.** The recursion loop halts on one of T1–T9, each with a distinct `TerminationCause`: success, regression, provenance violation, assumption cascade, budget exhaustion, handshake block, provider fault, prompt drift, or a missing prompt digest under strict mode (ADR-0040).
+5. **Termination contract.** The recursion loop halts on one of T1–T11, each with a distinct `TerminationCause`: success, regression, provenance violation, assumption cascade, budget exhaustion, handshake block, provider fault, prompt drift, a missing prompt digest under strict mode (ADR-0040), a failed planning step, or a reply that RACT's own checks refused.
 
 ### No third-party code in the RACT process
 

@@ -8,6 +8,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- A loop iteration whose planning failed now ends as its own cause, T10
+  `PLANNING_FAILED` (outcome `planning failed`, exit 7), not as T2
+  `REGRESSED`. The summary says `planning failed: <reason>; nothing was
+  changed`. A planning timeout is still T7.
+- A model reply that RACT's own checks refuse (an empty reply, a patch that
+  does not apply, a guardrail, the duplication, load-bearing and write
+  checks) now ends as T11 `REPLY_REFUSED` (outcome `reply refused`, exit 8),
+  not as T2. A cut answer is still T2 and the novelty guard is still T5.
+- `--loop` shows its milestone plan, one line each, and saves it to
+  `.ract/backlog.json` before iteration 1; when no plan could be made it
+  says so and why, then runs without milestones.
+- Under `--loop`, each milestone starts with a fresh novelty budget, so a
+  milestone that adds a few new names is not refused because earlier
+  milestones spent the limit. A single run is unchanged.
+
 ## [0.7.0] - 2026-12-14
 
 The record of what the model saw, replay and comparison of runs, ship
