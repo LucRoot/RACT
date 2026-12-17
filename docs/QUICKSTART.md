@@ -409,7 +409,9 @@ ran out`, with `token_budget` in `ract.yaml`; a plan that used a tool that is
 not set up names `agent.step_tools`; `a model reply was refused`, with
 what was refused; `the plan guard held step N`, with the file and the way
 out, when a step would change an existing test or control file that nobody
-can approve; `the tests failed`, with the test command to run;
+can approve; `step N changed no file`, when a step ended without writing
+its file (ask again naming the file, or run the step alone with
+`ract -p`); `the tests failed`, with the test command to run;
 `<provider> did not answer in time`; and `the goal is done`, with where the
 work is. The exit codes and the `halt:` line do not change.
 

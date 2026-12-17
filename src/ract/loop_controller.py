@@ -36,6 +36,7 @@ from ract.executor import ExecutionReport
 from ract.executor.steps import (
     CUT_ANSWER_WORDS,
     HINT_PLAN_HELD,
+    HINT_STEP_NO_CHANGE,
     REPLY_REFUSED_HINTS,
     cut_answer_steps,
 )
@@ -166,6 +167,22 @@ def _plan_held_words(error: str) -> str:
     if found is None:
         return "a step: it would change a protected file"
     return f"step {found.group(1)}: it would change {found.group(2)}"
+
+
+_NO_CHANGE_STEP = re.compile(
+    r"Step (\S+) ended without changing "
+    r"(.+?)(?: \(after |; the model said: |\. Nothing was applied)",
+    re.S,
+)
+
+
+def _no_change_words(error: str) -> str:
+    """What the step did not do, from its own message: "step N changed no
+    file: the model did not write FILE", or "a step changed no file"."""
+    found = _NO_CHANGE_STEP.match(error.strip())
+    if found is None:
+        return "a step changed no file"
+    return f"step {found.group(1)} changed no file: the model did not write {found.group(2)}"
 
 
 def _provider_name(config_path: Path) -> str:
@@ -307,6 +324,15 @@ def stop_lines(
         step = (
             "put new tests in a new test file, or run at a "
             "terminal so a person can approve the change"
+        )
+    elif cause is TerminationCause.REPLY_REFUSED and (
+        last is not None and last.hint == HINT_STEP_NO_CHANGE
+    ):
+        reason = textwrap.shorten(
+            _no_change_words(last.error or ""), width=110, placeholder="..."
+        )
+        step = (
+            "ask again and name the file to change, or run the step alone with ract -p"
         )
     elif cause is TerminationCause.REPLY_REFUSED:
         by = _REFUSED_BY.get((last.hint if last else None) or "")
@@ -3153,6 +3179,11 @@ class LoopController:
         if cause is TerminationCause.REPLY_REFUSED and iteration.hint == HINT_PLAN_HELD:
             held = _plan_held_words(error)
             return f"plan guard held {held}; none of that plan ran"
+        if (
+            cause is TerminationCause.REPLY_REFUSED
+            and iteration.hint == HINT_STEP_NO_CHANGE
+        ):
+            return f"{_no_change_words(error)}; nothing was applied"
         if cause is TerminationCause.REPLY_REFUSED:
             reason = error.replace(" Nothing was written.", "").strip().rstrip(".")
             by = _REFUSED_BY.get(iteration.hint or "")

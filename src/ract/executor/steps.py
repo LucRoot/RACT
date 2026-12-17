@@ -115,9 +115,13 @@ HINT_NO_FILE_ANSWER = (
 # would change a protected file and nobody can approve that here. The loop
 # ends such an iteration as a refused reply, not as failed tests.
 HINT_PLAN_HELD = "run it at a terminal, or put the test in a new test file"
+# The hint of a step agent loop that ended without changing its file. The
+# loop ends such an iteration as a refused reply, whatever the tests say.
+HINT_STEP_NO_CHANGE = "ask again, or set agent.step_tools to false in ract.yaml"
 REPLY_REFUSED_HINTS = frozenset(
     {
         HINT_PLAN_HELD,
+        HINT_STEP_NO_CHANGE,
         "empty_output",
         "diff",
         "safety",
@@ -2854,6 +2858,9 @@ class Executor:
                         approve_tier_2=self.tier_2_approver,
                         profile=self.profile,
                         work=work,
+                        expected_artifact=(
+                            step.expected_artifact if target is not None else None
+                        ),
                         **self._context_options(
                             plan=True, adapter=adapter, temperature=temperature
                         ),
@@ -2990,6 +2997,21 @@ class Executor:
                 )
             after = target.read_bytes() if target.is_file() else None
             if after is None or after == before:
+                from ract.session_events import safe_text
+
+                said = " ".join(safe_text(work.summary or "").split())
+                if len(said) > 200:
+                    said = said[:197].rstrip() + "..."
+                said_words = f"; the model said: {said}" if said else ""
+                asked = [
+                    words
+                    for words, sent in (
+                        ("one reformat request", work.reformat_sent),
+                        ("one reminder to write the file", work.write_nudged),
+                    )
+                    if sent
+                ]
+                after_words = f" (after {' and '.join(asked)})" if asked else ""
                 return Rooted(
                     value=None,
                     assumption=f"Step {self._shown(index)} writes {step.expected_artifact}.",
@@ -2997,9 +3019,10 @@ class Executor:
                     provenance=[f"executor.step:{index}", "step_agent"],
                     error=(
                         f"Step {self._shown(index)} ended without changing "
-                        f"{step.expected_artifact}. Nothing was applied to your files."
+                        f"{step.expected_artifact}{after_words}{said_words}. "
+                        "Nothing was applied to your files."
                     ),
-                    hint="ask again, or set agent.step_tools to false in ract.yaml",
+                    hint=HINT_STEP_NO_CHANGE,
                 )
             try:
                 # LF text, as a model's reply is: the write path gives the file

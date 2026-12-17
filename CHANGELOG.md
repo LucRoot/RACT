@@ -1602,6 +1602,11 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
 
 ### Fixed
 
+- A loop iteration whose step ended without changing its file now stops
+  as a refused reply (exit 8) that says the step changed no file, not
+  as "the tests failed" (exit 1). A step that answers without writing
+  its file is reminded once to write it, and when it still writes
+  nothing the error carries the model's own words.
 - The duplication guard leaves Python test files alone (a file in
   the project's top-level tests or test folder, or named test_* or
   *_test), so a new test that resembles an existing one is written,
