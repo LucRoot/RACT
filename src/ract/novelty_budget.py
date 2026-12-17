@@ -43,7 +43,24 @@ class NoveltyBudgetState:
 
 
 class NoveltyBudget:
-    """Track and enforce novelty spending per session."""
+    """Track and enforce novelty spending per run."""
+
+    @classmethod
+    def from_config(
+        cls,
+        project_dir: Path | str,
+        novelty_cfg: dict[str, Any],
+        *,
+        default_budget: int | None = None,
+    ) -> "NoveltyBudget":
+        """Build a run's budget: ract.yaml's budget wins, else the default."""
+        configured = novelty_cfg.get("budget")
+        budget = int(configured) if configured is not None else default_budget
+        return cls(
+            project_dir,
+            budget=budget,
+            gravity_top_k=int(novelty_cfg.get("gravity_top_k", 10)),
+        )
 
     DEFAULT_BUDGET = 15
     CHARGES = {
@@ -72,18 +89,38 @@ class NoveltyBudget:
         self._state = self._load_state()
 
     def _load_state(self) -> NoveltyBudgetState:
-        """Load persisted state or initialize a fresh budget."""
-        if self._state_path.is_file():
-            try:
-                data = json.loads(self._state_path.read_text(encoding="utf-8"))
-                return NoveltyBudgetState(
-                    budget=int(data.get("budget", self.budget)),
-                    spent=int(data.get("spent", 0)),
-                    charges=list(data.get("charges", [])),
-                )
-            except (json.JSONDecodeError, ValueError, OSError):
-                pass
+        """Return a fresh state: the budget is per run, never per project.
+
+        What an earlier run spent is never read back, and a stored budget never
+        replaces the one this run was given. A state file that cannot be read
+        is reported in one line; either way the run starts with nothing spent.
+        """
+        self._stored_spent()
         return NoveltyBudgetState(budget=self.budget, spent=0, charges=[])
+
+    def _stored_spent(self) -> int:
+        """What the state file says an earlier run spent, for the record only.
+
+        A file that is not valid is reported in one plain line and counts as
+        nothing spent. The number is never used to reduce a budget.
+        """
+        if not self._state_path.is_file():
+            return 0
+        try:
+            data = json.loads(self._state_path.read_text(encoding="utf-8"))
+            return int(data.get("spent", 0))
+        except (
+            json.JSONDecodeError,
+            ValueError,
+            TypeError,
+            AttributeError,
+            OSError,
+        ) as exc:
+            print(
+                f"[novelty] the budget file could not be read, starting fresh: {exc}",
+                flush=True,
+            )
+            return 0
 
     def save(self) -> None:
         """Persist the current budget state."""
@@ -113,10 +150,11 @@ class NoveltyBudget:
         milestone (``LoopController._start_milestone_budget``). The limit stays
         what the state already holds, so nothing here raises it, and the model
         has no way to call it. A budget with no state on disk is left alone.
+        What it returns is read from the file for the loop's message only.
         """
         if not self._state_path.is_file():
             return 0
-        spent = self._state.spent
+        spent = self._stored_spent()
         self._state = NoveltyBudgetState(budget=self._state.budget, spent=0, charges=[])
         self.save()
         return spent
@@ -250,7 +288,11 @@ class NoveltyBudget:
         try:
             scorer = GravityScorer(self.project_dir)
             top = scorer.top_k(k=self.gravity_top_k)
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            print(
+                f"[novelty] the gravity scorer failed, no charge for {artifact}: {exc}",
+                flush=True,
+            )
             return []
         top_names = {s.name for s in top}
         if referenced & top_names:

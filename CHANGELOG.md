@@ -27,10 +27,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   a backlog file that cannot be read (too large, more than 50 milestones, not
   a list, a link) is said, kept aside as `backlog.json.unread`, and the loop
   runs without it. A backlog that cannot be saved is said, not fatal.
-- Under `--loop`, the novelty count is set back to zero when the loop moves
-  to a new milestone. Each step is still checked alone against the budget
-  (the points of written steps are not added up today), so this changes
-  nothing yet; it keeps future charges from carrying over.
+- The novelty budget is per run, not per project: every run and every loop
+  milestone starts fresh, and spending from an earlier run is never read
+  back from `.ract/novelty_budget.json` or allowed to lower the budget. A
+  loop milestone gets 40 points and a single run 15; the `budget` under
+  `novelty_budget` in `ract.yaml` always wins. A state file that cannot be
+  read is said in one line and treated as fresh, and a failing gravity
+  scorer is said and charges nothing.
 
 ## [0.7.0] - 2026-12-14
 

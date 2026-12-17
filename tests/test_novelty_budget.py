@@ -83,13 +83,16 @@ def test_novelty_budget_charges_new_public_symbol(tmp_path):
     )
 
 
-def test_novelty_budget_persists_spending(tmp_path):
+def test_novelty_budget_records_spending_but_does_not_read_it_back(tmp_path):
     budget = NoveltyBudget(tmp_path, budget=5)
     charges = budget.assess("new.py", "def f():\n    pass\n")
     budget.spend(charges)
 
-    budget2 = NoveltyBudget(tmp_path, budget=5)
-    assert budget2.remaining == budget.remaining
+    stored = json.loads(
+        (tmp_path / ".ract" / "novelty_budget.json").read_text(encoding="utf-8")
+    )
+    assert stored["spent"] == 9
+    assert NoveltyBudget(tmp_path, budget=5).remaining == 5
 
 
 def test_executor_blocks_when_budget_exhausted(tmp_path):
@@ -250,21 +253,19 @@ def test_each_loop_milestone_starts_with_a_fresh_budget(tmp_path):
     assert state["budget"] == 20
 
 
-def test_without_the_reset_the_second_milestone_would_be_refused(tmp_path):
-    # The same two writes in a single run: one budget, no loop between them.
+def test_two_single_runs_each_start_with_the_whole_budget(tmp_path):
     for name in ("one.py", "two.py"):
         (tmp_path / name).write_text("def old():\n    pass\n", encoding="utf-8")
     first = _iteration(tmp_path, 20, "one.py", _names("a", 2))
     second = _iteration(tmp_path, 20, "two.py", _names("b", 3))
     assert first.is_ok()
-    assert not second.is_ok()
-    assert second.hint == "novelty-budget"
+    assert second.is_ok()
 
 
-def test_a_loop_without_milestones_keeps_one_budget(tmp_path):
+def test_a_loop_without_milestones_refuses_a_step_over_its_budget(tmp_path):
     from ract.core.loop import TerminationCause
 
-    contents = [("one.py", _names("a", 2)), ("two.py", _names("b", 3))]
+    contents = [("one.py", _names("a", 4))]
     result = _loop(tmp_path, 0, contents, budget=20)
     assert result.cause is TerminationCause.BUDGET_EXHAUSTED
     assert "novelty guard" in result.summary
@@ -278,3 +279,186 @@ def test_the_reset_never_raises_the_configured_budget(tmp_path):
     fresh = NoveltyBudget(tmp_path, budget=7)
     assert fresh.remaining == 7
     assert fresh.summary()["budget"] == 7
+
+
+# ------------------------------------------ the budget is per run, not per project
+
+
+def _project_config(tmp_path, budget=None):
+    """A project whose ract.yaml the real harness can load."""
+    import yaml
+
+    prompts = tmp_path / "prompts"
+    prompts.mkdir(exist_ok=True)
+    (prompts / "manager.txt").write_text("You are the manager.", encoding="utf-8")
+    config = {
+        "manager_provider": "local",
+        "providers": {
+            "local": {
+                "adapter": "local_http",
+                "url": "http://127.0.0.1:11434/v1",
+                "model": "local-model",
+            },
+        },
+        "prompts_dir": "prompts",
+    }
+    if budget is not None:
+        config["novelty_budget"] = {"budget": budget}
+    path = tmp_path / "ract.yaml"
+    path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    return path
+
+
+def _harness_budget(tmp_path, budget=None, **kwargs):
+    from ract.harness import Harness
+
+    rooted = Harness.from_config_path(_project_config(tmp_path, budget), **kwargs)
+    assert rooted.is_ok(), rooted.error
+    return rooted.unwrap().novelty_budget
+
+
+def _state_file(tmp_path, **state):
+    path = tmp_path / ".ract" / "novelty_budget.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(state), encoding="utf-8")
+    return path
+
+
+def _harness_loop(tmp_path, config_budget):
+    """A two-milestone loop whose iterations build the real harness's budget
+    (as run_ract does, with what the loop passes) and check the write
+    against it before making it."""
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock, patch
+
+    from ract.harness import Harness
+    from ract.loop_controller import MILESTONE_KNOT, LoopController
+    from ract.loop_planner import Milestone
+    from ract.milestone_oracle import MilestoneOracle
+    from tests.test_loop_controller import _make_report
+
+    config = _project_config(tmp_path, config_budget)
+    (tmp_path / "one.py").write_text("def old():\n    pass\n", encoding="utf-8")
+    planner = MagicMock()
+    planner.load.return_value = [Milestone(id="m1", description="d1", acceptance="a1")]
+    oracle = MagicMock(spec=MilestoneOracle)
+    oracle.evaluate.return_value = Rooted(
+        value=SimpleNamespace(
+            verdict="proceed", reason="ok", confidence=1.0, knot=MILESTONE_KNOT
+        ),
+        assumption="ok",
+        confidence=1.0,
+    )
+    content = _names("a", 4)  # four new public names cost 24 points
+
+    def run(config_path, intent, **kwargs):
+        extra = {k: v for k, v in kwargs.items() if k == "novelty_default_budget"}
+        harness = Harness.from_config_path(config_path, **extra).unwrap()
+        guard = harness.novelty_budget
+        charges = guard.assess("one.py", content)
+        if guard.would_exceed(charges):
+            return Rooted(
+                value=None,
+                assumption="the write fits the novelty budget",
+                confidence=0.0,
+                error="Novelty budget exhausted: " + guard.exhausted_words(charges),
+                hint="novelty-budget",
+            )
+        guard.spend(charges)
+        return Rooted(
+            value=_make_report({"one.py": content}, project_dir=tmp_path),
+            assumption="ok",
+            confidence=0.9,
+        )
+
+    controller = LoopController(
+        config, max_iterations=4, planner=planner, milestone_oracle=oracle
+    )
+    with patch("ract.loop_controller.run_ract", run):
+        with patch.object(controller, "_run_tests", return_value=(0, "1 passed", "")):
+            return controller.run("add features")
+
+
+def test_a_loop_milestone_with_four_new_names_passes_on_the_loop_default(tmp_path):
+    from ract.core.loop import TerminationCause
+
+    result = _harness_loop(tmp_path, config_budget=None)
+    assert result.cause is TerminationCause.COMPLETE
+
+
+def test_a_loop_milestone_is_refused_when_ract_yaml_sets_15(tmp_path):
+    from ract.core.loop import TerminationCause
+
+    result = _harness_loop(tmp_path, config_budget=15)
+    assert result.cause is TerminationCause.BUDGET_EXHAUSTED
+
+
+def test_the_loop_default_is_forty_and_a_single_run_keeps_fifteen(tmp_path):
+    from ract.harness import LOOP_MILESTONE_BUDGET
+
+    assert LOOP_MILESTONE_BUDGET == 40
+    assert NoveltyBudget.DEFAULT_BUDGET == 15
+
+
+def test_a_single_run_with_no_config_keeps_fifteen(tmp_path):
+    guard = _harness_budget(tmp_path)
+    assert guard.summary()["budget"] == 15
+    assert guard.remaining == 15
+
+
+def test_a_stored_smaller_budget_does_not_override_ract_yaml(tmp_path):
+    _state_file(tmp_path, budget=3, spent=0, charges=[])
+    guard = _harness_budget(tmp_path, budget=30)
+    assert guard.summary()["budget"] == 30
+    assert guard.remaining == 30
+
+
+def test_a_stored_budget_does_not_override_the_default(tmp_path):
+    _state_file(tmp_path, budget=3, spent=0, charges=[])
+    assert _harness_budget(tmp_path).summary()["budget"] == 15
+
+
+def test_spending_from_an_earlier_run_is_not_read_back(tmp_path):
+    first = NoveltyBudget(tmp_path, budget=15)
+    first.spend(first.assess("new.py", "def f():\n    pass\n"))
+    assert first.remaining == 6
+    again = NoveltyBudget(tmp_path, budget=15)
+    assert again.remaining == 15
+    assert again.summary()["spent"] == 0
+    stored = _state_file(tmp_path, budget=15, spent=14, charges=[{"x": 1}])
+    assert _harness_budget(tmp_path).remaining == 15
+    assert stored.is_file()
+
+
+def test_a_bad_state_file_is_reported_in_one_line_and_treated_as_fresh(
+    tmp_path, capsys
+):
+    path = tmp_path / ".ract" / "novelty_budget.json"
+    path.parent.mkdir(parents=True)
+    path.write_text("{not json", encoding="utf-8")
+    guard = NoveltyBudget(tmp_path, budget=15)
+    out = capsys.readouterr().out
+    assert guard.remaining == 15
+    lines = [line for line in out.splitlines() if line.strip()]
+    assert len(lines) == 1
+    assert "novelty" in lines[0].lower()
+
+
+def test_a_gravity_scorer_error_logs_one_line_and_charges_nothing(
+    tmp_path, capsys, monkeypatch
+):
+    import ract.novelty_budget as module
+
+    class Broken:
+        def __init__(self, *args, **kwargs):
+            raise RuntimeError("scorer broke")
+
+    monkeypatch.setattr(module, "GravityScorer", Broken)
+    (tmp_path / "m.py").write_text("x = 1\n", encoding="utf-8")
+    guard = NoveltyBudget(tmp_path, budget=15)
+    charges = guard._assess_gravity_deviation("m.py", "y = x + 1\n")
+    out = capsys.readouterr().out
+    assert charges == []
+    lines = [line for line in out.splitlines() if line.strip()]
+    assert len(lines) == 1
+    assert "scorer broke" in lines[0]

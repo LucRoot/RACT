@@ -44,6 +44,7 @@ from ract.lint_format_repair import LintFormatRepair
 from ract.loop_planner import LoopPlanner, Milestone
 from ract.manager import PLAN_UNUSABLE_HINTS, Plan
 from ract.milestone_oracle import MilestoneContext, MilestoneOracle
+from ract.harness import LOOP_MILESTONE_BUDGET
 from ract.novelty_budget import NoveltyBudget
 from ract.module_family_tracker import (
     build_diversity_prompt,
@@ -2553,6 +2554,7 @@ class LoopController:
                     yolo=True,
                     allow_load_bearing_override=self.allow_load_bearing_override,
                     allow_novelty_overrun=self.allow_novelty_overrun,
+                    novelty_default_budget=LOOP_MILESTONE_BUDGET,
                 )
             )
             try:

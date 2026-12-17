@@ -212,14 +212,10 @@ together with an enforcing sandbox.
 - The cloud presets' default model ids have not been checked against the
   providers with a live call; `docs/PRESET_MODELS.md` marks each one
   unconfirmed with the date it was written.
-- The novelty guard stops a step whose new public names, files or
-  dependencies would cost more than the budget has left. The points a
-  written step should spend for those are worked out after the file is
-  already on disk, so they come to nothing; only the small charge (2
-  points) for a Python file that uses none of the project's most-used names
-  adds up, and it is kept in the project across runs. In practice each
-  step's new files, names and dependencies are checked alone against what
-  is left of the budget.
+- The novelty guard judges each step's new files, public names and
+  dependencies alone against the budget. The budget is fresh for each run
+  and each loop milestone (40 in a loop, 15 otherwise; `novelty_budget` in
+  `ract.yaml` wins). No spending is carried from one run to the next.
 
 ## Not in this release
 
