@@ -1,0 +1,35 @@
+"""FT-08: each install line in the quickstart says whether it works today.
+
+The curl line and the pip line need a published release, which does not exist yet.
+The from-source line works now: scripts/install.sh has the --local and --venv options
+(tests/test_install_script.py covers the script itself).
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+
+
+def _quickstart() -> str:
+    return re.sub(
+        r"\s+", " ", (REPO / "docs" / "QUICKSTART.md").read_text(encoding="utf-8")
+    )
+
+
+def test_the_curl_and_pip_lines_say_they_wait_for_the_release() -> None:
+    text = _quickstart()
+    curl = text.index("### macOS / Linux (one-line)")
+    assert "works after the release is published" in text[curl : curl + 200]
+    pip = text.index("### Any platform (pip)")
+    assert "works after the release is published to PyPI" in text[pip : pip + 200]
+
+
+def test_the_from_source_line_says_it_works_now_and_its_options_exist() -> None:
+    text = _quickstart()
+    source = text.index("### From source")
+    assert "This works now" in text[source : source + 120]
+    script = (REPO / "scripts" / "install.sh").read_text(encoding="utf-8")
+    assert "--local" in script and "--venv" in script

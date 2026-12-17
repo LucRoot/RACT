@@ -15,17 +15,25 @@ RACT ships as a pure-Python wheel and runs on Windows, macOS, and Linux.
 
 ### macOS / Linux (one-line)
 
+This line works after the release is published. It is not published yet, so
+use "From source" below until then.
+
 ```bash
 curl -sSL https://raw.githubusercontent.com/LucRoot/RACT/main/scripts/install.sh | bash
 ```
 
 ### Any platform (pip)
 
+This line works after the release is published to PyPI. It is not published yet,
+so use "From source" below until then.
+
 ```bash
 pip install ract
 ```
 
 ### From source
+
+This works now, from a clone of the repository.
 
 ```bash
 git clone <repository> RACT
@@ -509,7 +517,7 @@ ract handshakes defer <milestone-id>
 - `--auto`: prompt for approval before each step.
 - `--reload`: run the intent again after a successful first run.
 - `--stream`: stream provider responses to stdout as they are generated.
-- `--self-test`: run RACT's internal test suite.
+- `--self-test`: run pytest in the current folder and report the result. It runs that folder's tests, not a check of RACT itself. It needs pytest and times out after 300 seconds.
 
 ## Next steps
 
