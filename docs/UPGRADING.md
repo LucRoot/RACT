@@ -10,8 +10,10 @@ What you must change, from the 0.7.0 section of CHANGELOG.md:
   change nothing: `ract trust` (not `--list` or `--remove`),
   `ract setup --add-provider`, `ract skills install`, `ract promote`,
   `ract consolidate apply` and the others the CHANGELOG lists. Run them
-  yourself at a terminal. The per-run flags such as `--trust-project` and
-  `--allow-commands` still work without a terminal.
+  yourself at a terminal (`ract promote --accept-unverified --reason`
+  exits 3, and `ract skills install --dry-run` needs no terminal). The
+  per-run flags such as `--trust-project` and `--allow-commands` still work
+  without a terminal.
 - `RACT_RUN_ID` is now set for every command a model proposes and for the
   repository code RACT starts (ship gates, hooks, tool servers). With it
   set, the terminal test says no. If you set it by hand, unset it.
@@ -22,8 +24,10 @@ What you must change, from the 0.7.0 section of CHANGELOG.md:
   person at a terminal as well. Without a person at a terminal they also
   stay inside the current folder. `ract ship report --out` writes only
   inside the project folder or this repository's ship folder in the user
-  state folder. `--otel`, `--backup-dir` and `--catalog` are not confined by
-  the code; only the command check stops a model from using them.
+  state folder. `trace export --otel` writes only a new local file outside
+  the project and RACT's own folders, but is not kept to the current folder.
+  `--backup-dir` and `--catalog` are not confined by the code. Only the
+  command check stops a model from using these three.
 - Without a person at a terminal, `ract docs generate` checks every file it
   would write against the project folder and refuses the whole run when a
   module sits in a protected folder such as `.venv` or `.github`; run it at
