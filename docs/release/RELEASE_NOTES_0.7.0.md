@@ -140,9 +140,13 @@ cloud model and a small local one.
   tax was over its limit at the last iteration, even though every test
   passed. Now only fewer passing tests than the iteration before, or a
   test that passed and now fails, ends it as "the tests failed". While a
-  loop runs the milestones of its own saved plan, the refactor tax is
+  loop runs the milestones of its own plan, the refactor tax is
   allowed, as `--allow-debt` allows it, and a breach is a note in the
-  iteration's reflection and in `loop_report.json`. A loop without a
+  iteration's reflection and in `loop_report.json`. A plan counts as its
+  own when this run made it, or when it was resumed from a
+  `.ract/backlog.json` that git does not track; a file the repository
+  ships keeps the tax, and so does a plan git cannot be asked about. The
+  loop prints one line saying which. A loop without a
   plan keeps the tax, and its stop block says `refactor tax: added 8
   lines, kept 2 (more than 3 to 1)` with `--allow-debt` or refactoring as
   the next step, not "the tests failed". When the block lists applied
@@ -263,6 +267,8 @@ together with an enforcing sandbox.
   `test_a_security_variable_cannot_relax_a_control` in
   `tests/test_v7_0g_security_class.py`. The other two security variables,
   `RACT_NO_NETWORK` and `RACT_FAKE_RUNNER`, only tighten.
+- A loop judges that tests got worse by the passed count in pytest's summary
+  line; a test that newly fails stops the loop through the failing test run.
 - A trace is capped at 64 MiB, and a trace made of very short lines took 25
   to 113 seconds to load at that size on the ARM64 test machine. Loading caps
   the file at 64 MiB and each line at 1 MiB, but not the number of lines, and

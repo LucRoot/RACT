@@ -420,10 +420,12 @@ work is. The exit codes and the `halt:` line do not change.
 A loop stops for quality only when its tests get worse: fewer tests pass
 than in the iteration before, or a test that passed now fails. A lower
 quality score alone never stops it. The refactor tax is not charged while
-the loop runs the milestones of its own saved plan, since a plan to add
+the loop runs the milestones of its own plan, since a plan to add
 features adds code; a breach is written as a note in the iteration's
-reflection and in `loop_report.json`. A loop that runs without a plan
-keeps the tax, and stops with the words above. When a stop block lists
+reflection and in `loop_report.json`. A resumed plan counts as its own only
+when the repository does not ship `.ract/backlog.json`; a shipped one
+keeps the tax, and the loop says so in one line. A loop that runs without
+a plan keeps the tax, and stops with the words above. When a stop block lists
 applied files, a failed step is named (`step 2 did not apply its change`)
 instead of saying that nothing was applied.
 
