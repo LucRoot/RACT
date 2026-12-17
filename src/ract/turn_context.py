@@ -54,6 +54,11 @@ _unaccepted: ContextVar[list[dict[str, str]] | None] = ContextVar(
 # for it last: a second edit of one file counts again, and the same content
 # arriving in another tree (a step's worktree, then the apply) does not.
 _changes: ContextVar[list[int] | None] = ContextVar("ract_turn_changes", default=None)
+# The tier-2 files (tests, CI, build, control) a change to which was denied
+# because nobody could approve it; the turn's hint reads this, not the error.
+_tier2_unattended: ContextVar[list[str] | None] = ContextVar(
+    "ract_turn_tier2_unattended", default=None
+)
 # S2 floor leg: characters of reply formatting the write gate stripped this
 # turn, one entry per stripped write, for the turn summary line.
 _formatting_removed: ContextVar[list[int] | None] = ContextVar(
@@ -155,6 +160,7 @@ def bind(
     _claims.set([] if runs is not None else None)
     _unaccepted.set([] if runs is not None else None)
     _changes.set([0])
+    _tier2_unattended.set([])
     _contents.set({})
     _formatting_removed.set([])
     _write_lock.set(write_lock)
@@ -360,6 +366,11 @@ def written_paths() -> list[str]:
     return list(_contents.get() or {})
 
 
+def unattended_tier2() -> list[str]:
+    """The tier-2 files whose change was denied this turn for want of a person."""
+    return list(_tier2_unattended.get() or [])
+
+
 def changes_made() -> int:
     """How many writes the turn has made so far (B-192)."""
     counter = _changes.get()
@@ -482,6 +493,7 @@ def record_denial(
     rule: str = "",
     reason: str = "",
     by: str = "unattended",
+    target: str = "",
 ) -> None:
     """An approval nobody could answer, resolved at once as denied (B-193).
 
@@ -489,7 +501,15 @@ def record_denial(
     its resolution (``by: unattended``) are still emitted, so the result lists
     the denial and ``--fail-on-denial`` can end the run on it. No model
     output reaches the resolution: it is decided here, by the harness.
+
+    A tier-2 denial with a *target* file is also kept for the turn's hint
+    (:func:`unattended_tier2`).
     """
+    kept = _tier2_unattended.get()
+    if kept is not None and tier == "T2" and by == "unattended" and target:
+        shown = denied_action(target)
+        if shown not in kept:
+            kept.append(shown)
     for kind, data in denial_events(tier, action, rule=rule, reason=reason, by=by):
         report(kind, data)
 

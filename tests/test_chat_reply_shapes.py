@@ -147,9 +147,9 @@ def test_setup_and_probe_use_the_one_judge() -> None:
 
 @pytest.mark.parametrize(
     ("shape", "asked"),
-    [("content", 1), ("reasoning_only", 0), ("cut", 0), ("empty", 0), ("error_500", 0)],
+    [("content", 1), ("reasoning_only", 1), ("cut", 1), ("empty", 0), ("error_500", 0)],
 )
-def test_setup_runs_the_tool_check_only_after_an_answer(
+def test_setup_runs_the_tool_check_after_any_reply_that_speaks_chat(
     shape: str,
     asked: int,
     tmp_path: Path,

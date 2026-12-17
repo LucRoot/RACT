@@ -417,7 +417,10 @@ def run_tool(
 
                     paths = ", ".join(targets(name, args))
                     turn_context.record_denial(
-                        "T2", f"{name} {paths}".strip(), rule="tier-2 write"
+                        "T2",
+                        f"{name} {paths}".strip(),
+                        rule="tier-2 write",
+                        target=paths,
                     )
                 raise ToolDenied(
                     f"{name} touches a control or executable-configuration file "

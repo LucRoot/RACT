@@ -1709,6 +1709,23 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   reply it cannot read, or one cut at the output limit, is kept as
   `.ract/plan_reply.txt` and the message says where it went. Tests:
   `tests/test_loop_planner_reply.py`.
+- A step that would change an existing test, CI, build or control file,
+  where nobody can approve it, now hints that a person must approve a
+  change to that file, at a terminal, or that new tests go in a new test
+  file. It no longer points to `ract doctor --check-providers`. The hint
+  is chosen from the denial the run recorded. Tests:
+  `tests/test_ft_tier2_hint.py`.
+- `ract setup` now sends its tool-calling request, and says what it found
+  about the step agent loop, when the health reply was cut at the check's
+  small token limit or held reasoning text only (a model that thinks
+  first), not only for a full answer. After the health check it prints one
+  line about the loop: on, off because the model did not call the tool, or
+  off because the tool check could not run, with the reason and how to turn
+  it on. The request has a limit of 256 tokens, up from 32, and setup waits
+  up to 120 s for it (saying so first); `ract doctor` keeps its 15 s.
+  `--add-provider` still sends none and says the loop setting is
+  unchanged. Tests:
+  `tests/setup/test_step_tools_probe.py`.
 
 ## [0.6.0] - 2026-11-04
 

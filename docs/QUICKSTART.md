@@ -200,8 +200,11 @@ tool-calling request, the one `ract doctor --check-providers` uses. A model
 that answers with a tool call gets `agent.step_tools: true` in `ract.yaml`,
 so the step agent loop is on and the headline run
 `ract -p --accept-edits "fix the failing test"` can plan. Otherwise the
-loop stays off and setup says how to turn it on. It sends that request
-only after a good first-setup reply, never for `ract setup --add-provider`.
+loop stays off and setup says how to turn it on. After the health check, setup
+prints one line about the loop, and waits up to 2 minutes for the tool
+reply. It sends that request after a first-setup reply that shows a chat
+server that answered something (also one cut at the check's small limit,
+or with reasoning text only), never for `ract setup --add-provider`.
 `ract --init-provider` makes no request and only prints that line.
 Setup never downloads a model and never asks for an
 API key: the config refers to the key's environment variable. An existing
