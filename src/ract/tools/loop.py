@@ -689,7 +689,9 @@ def _with_reply_start(why: str, reply: str) -> str:
     began = " ".join(safe_text(redact(reply or "")).split())
     if len(began) > 200:
         began = began[:197].rstrip() + "..."
-    tail = f"the reply began: {began}" if began else "the reply was empty"
+    # A reply can hold a tool_calls block with no text at all, so a reply
+    # with no text is said as that, never as an empty reply.
+    tail = f"the reply began: {began}" if began else "the reply had no text"
     return f"{head} (after one reformat request); {tail}"
 
 

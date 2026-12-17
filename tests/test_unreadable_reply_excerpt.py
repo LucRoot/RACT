@@ -74,7 +74,8 @@ def test_something_shaped_like_a_key_is_redacted(ws: Path) -> None:
     assert "the reply began: key " in message
 
 
-def test_an_empty_unreadable_reply_says_it_was_empty(ws: Path) -> None:
+def test_an_unreadable_reply_with_no_text_says_so(ws: Path) -> None:
+    # A nameless tool_calls block with no text is not an empty reply.
     nameless: dict[str, Any] = {
         "choices": [
             {
@@ -92,4 +93,5 @@ def test_an_empty_unreadable_reply_says_it_was_empty(ws: Path) -> None:
     done = work_with_tools(model, "fix add", ws, work=StepWork())
     assert not done.is_ok()
     assert len(asked) == 2
-    assert "(after one reformat request); the reply was empty" in str(done.error)
+    assert "(after one reformat request); the reply had no text" in str(done.error)
+    assert "the reply was empty" not in str(done.error)
