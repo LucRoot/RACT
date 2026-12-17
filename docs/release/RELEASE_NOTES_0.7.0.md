@@ -110,7 +110,9 @@ cloud model and a small local one.
   that writes through tools is still asked when it writes, so earlier steps
   may have applied; the verdict then says the turn was partly done.
 - **A loop says why it stopped.** A loop whose plan was unusable ends with
-  "planning failed" (exit 7); one whose reply a check in RACT refused (an
+  "planning failed" (exit 7), and that includes a plan whose steps
+  depend on each other in a circle, which the model is asked once to
+  redo first; one whose reply a check in RACT refused (an
   empty or malformed reply, or one a guard blocked) ends with "reply
   refused" (exit 8), and so does a plan the plan guard holds because a step
   would change an existing test or control file that nobody can approve

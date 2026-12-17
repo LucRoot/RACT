@@ -1602,6 +1602,15 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
 
 ### Fixed
 
+- A plan whose steps depended on each other in a circle used to end a
+  loop as "stopped: the tests failed", with no word about the plan.
+  RACT now says so on screen and asks the model once for a plan
+  without a circle, inside the run's own token budget and limits. If
+  the second plan has a circle too, or the request fails, the run
+  stops as a planning failure with "Plan contains a dependency
+  cycle", and a loop ends as "planning failed" (exit 7), with
+  nothing changed. A single run takes the same one retry.
+
 - `ract setup` no longer prints a Python traceback when git cannot be
   started at all, as in a background shell on Windows whose input and
   output handles are not valid. It prints one line, `git could not be

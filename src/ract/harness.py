@@ -39,7 +39,32 @@ from ract.git_mode import enabled_in as git_mode_enabled_in
 from ract.handshake_registry import HandshakeRegistry
 from ract.hook_system import HookManager
 from ract.legacy_whisperer import LegacyWhisperer
-from ract.manager import Manager, Plan, Step
+from ract.manager import PLAN_CYCLE_HINT, Manager, Plan, Step
+
+CYCLE_ERROR = "Plan contains a dependency cycle; cannot execute"
+
+
+def _plan_cycle(plan: Plan) -> list[str]:
+    """The artifacts of one dependency cycle in the plan, or an empty list."""
+    graph = DependencyGraph()
+    graph.add_plan(plan)
+    return graph.find_cycle()
+
+
+def _cycle_request(cycle: list[str]) -> str:
+    """One short sentence that names the cycle for the corrected plan."""
+    names = [name.strip()[:60] for name in cycle if name.strip()][:5]
+    if len(names) < 2:
+        return (
+            "The plan you gave had steps that depended on each other in a "
+            "circle. Give a plan whose steps do not."
+        )
+    return (
+        "The plan you gave had steps that depended on each other in a circle: "
+        f"{', '.join(names)}. Give a plan whose steps do not."
+    )
+
+
 from ract.memory_arena import MemoryArena
 from ract.mcp_adapter import McpToolRegistry
 from ract.mcp_tool_pins import ToolPins
@@ -1246,6 +1271,31 @@ class Harness:
             )
 
         plan = plan_rooted.unwrap()
+        if plan_override is None and not ask:
+            cycle = _plan_cycle(plan)
+            if cycle:
+                # One corrected plan is asked for, inside the run's own budget
+                # and limits; a second cycle ends below with the hinted error.
+                sentence = _cycle_request(cycle)
+                notice = (
+                    "the plan had a dependency cycle; asking the model once "
+                    "for a plan without one"
+                )
+                if turn_context.has_reporter():
+                    turn_context.report("notice", {"level": "info", "text": notice})
+                else:
+                    print(f"note: {notice}", flush=True)
+                plan_rooted = self.planner.plan(f"{augmented_intent}\n\n{sentence}")
+                if not plan_rooted.is_ok():
+                    return Rooted(
+                        value=None,
+                        assumption="Planning succeeded before execution could begin.",
+                        confidence=0.0,
+                        provenance=["harness.run", *(plan_rooted.provenance or [])],
+                        error=f"Planning failed: {plan_rooted.error}",
+                        hint=plan_rooted.hint,
+                    )
+                plan = plan_rooted.unwrap()
         if not plan.planned:
             # B-137: the one step is the user's own request. The planner was
             # given the augmented prompt (dialect brief, context), which the
@@ -1295,7 +1345,8 @@ class Harness:
                 assumption="The generated plan is acyclic.",
                 confidence=0.0,
                 provenance=["harness.run", "dependency_graph.add_plan"],
-                error="Plan contains a dependency cycle; cannot execute.",
+                error=f"Planning failed: {CYCLE_ERROR}",
+                hint=PLAN_CYCLE_HINT,
             )
 
         # Steps the operator skipped before a resumed run (L-196 point 2); a fresh approval replaces them.
