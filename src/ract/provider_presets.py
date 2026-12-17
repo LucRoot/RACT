@@ -102,7 +102,7 @@ PRESETS: dict[str, dict[str, Any]] = {
                 "adapter": "openai",
                 "url": "https://api.anthropic.com/v1",
                 "api_key": "${ANTHROPIC_API_KEY}",
-                "model": "claude-3-5-sonnet-20241022",
+                "model": "claude-sonnet-5-5",
             }
         },
         "prompts_dir": "prompts",

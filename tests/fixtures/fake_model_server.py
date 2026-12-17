@@ -63,6 +63,8 @@ FAULTS = frozenset(
         "empty_message",
         # V7-05: a gateway that echoes the key it rejected in its error body.
         "http_401_echo",
+        # A hosted provider that does not know the model it was asked for.
+        "http_404_model",
     }
 )
 DEFAULT_CREATED = 1700000000
@@ -106,6 +108,8 @@ class Scenario:
     tools_supported: bool = True
     usage: bool = True
     created: int = DEFAULT_CREATED
+    # Ids the /models listing returns; empty means just ``model``.
+    models: list[str] = field(default_factory=list)
     turns: list[Turn] = field(default_factory=list)
 
     @classmethod
@@ -121,6 +125,7 @@ class Scenario:
             tools_supported=bool(data.get("tools_supported", True)),
             usage=bool(data.get("usage", True)),
             created=int(data.get("created", DEFAULT_CREATED)),
+            models=[str(m) for m in data.get("models") or []],
         )
         for i, raw in enumerate(raw_turns, start=1):
             if not isinstance(raw, dict) or not isinstance(raw.get("reply"), dict):
@@ -439,7 +444,10 @@ class _Handler(BaseHTTPRequestHandler):
                 200,
                 {
                     "object": "list",
-                    "data": [{"id": model, "object": "model", "owned_by": "fake"}],
+                    "data": [
+                        {"id": m, "object": "model", "owned_by": "fake"}
+                        for m in self.server.owner.scenario.models or [model]
+                    ],
                 },
             )
             return
@@ -507,6 +515,18 @@ class _Handler(BaseHTTPRequestHandler):
             self._send_json(
                 401,
                 {"error": {"message": f"invalid key {key}", "type": "auth"}},
+            )
+        elif fault == "http_404_model":
+            asked = body.get("model", "") if isinstance(body, dict) else ""
+            self._send_json(
+                404,
+                {
+                    "error": {
+                        "message": f"The model `{asked}` does not exist.",
+                        "type": "invalid_request_error",
+                        "code": "model_not_found",
+                    }
+                },
             )
         elif fault == "http_429":
             extra = {}

@@ -426,16 +426,24 @@ def _reasoning_finding(message: dict[str, Any]) -> Finding:
     return Finding("reasoning text", "not returned")
 
 
+def read_models_listing(adapter: Any) -> Any:
+    """The decoded answer to ``GET <url>/models``; raises when it fails.
+
+    Shared by the context-window probe and the setup check of the model id.
+    """
+    adapter._notify_withheld_key()
+    response = adapter.client.get(
+        f"{adapter.url}/models",
+        headers=adapter._stream_headers(),
+        timeout=PROBE_TIMEOUT_S,
+    )
+    response.raise_for_status()
+    return response.json()
+
+
 def _probe_context(adapter: Any, model: str, scrub: _Scrubber) -> Finding:
     try:
-        adapter._notify_withheld_key()
-        response = adapter.client.get(
-            f"{adapter.url}/models",
-            headers=adapter._stream_headers(),
-            timeout=PROBE_TIMEOUT_S,
-        )
-        response.raise_for_status()
-        listing = response.json()
+        listing = read_models_listing(adapter)
     except Exception as exc:  # noqa: BLE001 - every failure becomes a finding
         return Finding(
             "context window",
