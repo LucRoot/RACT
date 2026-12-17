@@ -1204,6 +1204,35 @@ def test_duplication_guard_blocks_write(tmp_path):
     assert not result.is_ok()
     assert "Duplication guard blocked write" in (result.error or "")
     assert "dup" in (result.error or "")
+    assert "reuse or extend dup in src/existing.py instead of writing a copy" in (
+        result.error or ""
+    )
+
+
+def test_duplication_guard_lets_a_new_test_file_through(tmp_path):
+    from ract.duplication_guard import DuplicationGuard
+
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_calc.py").write_text(
+        "def test_add():\n    assert add(1, 2) == 3\n", encoding="utf-8"
+    )
+    new_test = "def test_subtract():\n    assert subtract(3, 2) == 1\n"
+    router = FakeRouter(FakeAdapter("mock", response_content=new_test))
+    executor = Executor(router, project_dir=tmp_path)
+    executor.duplication_guard = DuplicationGuard(tmp_path)
+
+    plan = _make_plan(
+        [
+            Step(
+                action="emit",
+                provider_hint="mock",
+                expected_artifact="tests/test_subtract.py",
+            )
+        ]
+    )
+    result = executor.execute(intent="test intent", plan=plan)
+
+    assert "Duplication guard" not in (result.error or "")
 
 
 def test_extract_json_artifact_wrapper_tolerant_missing_value_quote():

@@ -43,7 +43,7 @@ from ract.workspace_path import (
     require_workspace_path,
     resolve_workspace_path,
 )
-from ract.duplication_guard import DuplicationGuard
+from ract.duplication_guard import DuplicationGuard, way_out
 from ract.error_classifier import classify_error
 from ract.handshake_registry import HandshakeRegistry
 from ract.hook_system import HookManager
@@ -1805,7 +1805,10 @@ class Executor:
                     ),
                     confidence=0.0,
                     provenance=[f"executor.step:{index}"],
-                    error=f"Duplication guard blocked write: {summary}",
+                    error=(
+                        f"Duplication guard blocked write: {summary}. "
+                        + way_out(dupes[0])
+                    ),
                     hint="duplication",
                 )
 

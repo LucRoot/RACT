@@ -77,6 +77,53 @@ def test_handles_invalid_python_gracefully(tmp_path):
     assert matches == []
 
 
+_ADD_TEST = "def test_add():\n    assert add(1, 2) == 3\n"
+_SUB_TEST = "def test_subtract():\n    assert subtract(3, 2) == 1\n"
+
+
+def test_new_test_file_may_resemble_an_existing_test(tmp_path):
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_calc.py").write_text(_ADD_TEST, encoding="utf-8")
+    guard = DuplicationGuard(tmp_path)
+    assert guard.check("tests/test_subtract.py", _SUB_TEST) == []
+    guard.check_and_block("tests/test_subtract.py", _SUB_TEST)
+
+
+def test_source_copy_in_a_second_source_file_is_still_refused(tmp_path):
+    body = "def add(a, b):\n    return a + b\n"
+    (tmp_path / "calc.py").write_text(body, encoding="utf-8")
+    guard = DuplicationGuard(tmp_path)
+    matches = guard.check("other.py", body)
+    assert [m.name for m in matches] == ["add"]
+    with pytest.raises(DuplicationBlockedError) as err:
+        guard.check_and_block("other.py", body)
+    assert "reuse or extend add in calc.py instead of writing a copy" in str(err.value)
+
+
+def test_source_write_is_not_compared_with_test_functions(tmp_path):
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_calc.py").write_text(_ADD_TEST, encoding="utf-8")
+    guard = DuplicationGuard(tmp_path)
+    assert guard.check("src/checks.py", _SUB_TEST) == []
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["tests/x.py", "test/x.py", "src/test_x.py", "src/x_test.py", "conftest.py"],
+)
+def test_these_paths_are_test_files(tmp_path, path):
+    from ract.duplication_guard import is_test_file
+
+    assert is_test_file(path)
+
+
+@pytest.mark.parametrize("path", ["src/testing_utils.py", "src/contest.py"])
+def test_these_paths_are_not_test_files(tmp_path, path):
+    from ract.duplication_guard import is_test_file
+
+    assert not is_test_file(path)
+
+
 def test_uses_provided_historian(tmp_path):
     from ract.codebase_historian import CodebaseHistorian
 

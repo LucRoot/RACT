@@ -30,7 +30,24 @@ class DuplicationBlockedError(Exception):
             lines.append(
                 f"  {m.symbol_id} ({m.symbol_type}) similarity={m.similarity:.3f}"
             )
+        if self.matches:
+            lines.append(way_out(self.matches[0]))
         return "\n".join(lines)
+
+
+def is_test_file(path: str) -> bool:
+    """True for a test file or a file in a test folder (the write tool's rule)."""
+    from ract.tools.write import is_test_path
+
+    return is_test_path(path)
+
+
+def way_out(match: "DuplicationMatch") -> str:
+    """The one way out of a refusal, in plain words."""
+    where = _module_to_path(match.module).as_posix()
+    return (
+        f"To go on, reuse or extend {match.name} in {where} instead of writing a copy."
+    )
 
 
 @dataclass
@@ -69,6 +86,8 @@ class DuplicationGuard:
 
         Does not raise; callers decide whether to block.
         """
+        if is_test_file(artifact_path):
+            return []
         module = self._path_to_module(artifact_path)
         proposed_symbols = self._extract_symbols(content, module)
         if not proposed_symbols:
@@ -82,6 +101,8 @@ class DuplicationGuard:
                 if existing.symbol_type == "module":
                     continue
                 if existing.module == module:
+                    continue
+                if is_test_file(_module_to_path(existing.module).as_posix()):
                     continue
                 existing_src = self._existing_source(existing)
                 similarity = self._source_similarity(proposed["source"], existing_src)
