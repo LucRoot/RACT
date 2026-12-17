@@ -271,6 +271,9 @@ together with an enforcing sandbox.
   `RACT_NO_NETWORK` and `RACT_FAKE_RUNNER`, only tighten.
 - A loop judges that tests got worse by the passed count in pytest's summary
   line; a test that newly fails stops the loop through the failing test run.
+- In a loop nobody is watching, a plan that changes an existing test file is
+  held by the plan guard and the loop stops (exit 8). The loop does not yet
+  ask the model once more for a plan that puts new tests in new files.
 - A trace is capped at 64 MiB, and a trace made of very short lines took 25
   to 113 seconds to load at that size on the ARM64 test machine. Loading caps
   the file at 64 MiB and each line at 1 MiB, but not the number of lines, and
