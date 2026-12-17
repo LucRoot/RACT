@@ -141,7 +141,8 @@ cloud model and a small local one.
   ended as regressed when the quality score dipped, or when the refactor
   tax was over its limit at the last iteration, even though every test
   passed. Now only fewer passing tests than the iteration before, or a
-  test that passed and now fails, ends it as "the tests failed". While a
+  test that passed and now fails, ends it as "the tests failed" (or "the
+  tests got worse" when none are collected now). While a
   loop runs the milestones of its own plan, the refactor tax is
   allowed, as `--allow-debt` allows it, and a breach is a note in the
   iteration's reflection and in `loop_report.json`. A plan counts as its
