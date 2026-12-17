@@ -9,7 +9,10 @@ process.
 from __future__ import annotations
 
 import importlib.util
+import os
+import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -26,19 +29,57 @@ _spec.loader.exec_module(cic)
 S = cic.StepResult
 
 
+def _all_required(status: str = cic.OK) -> list:
+    return [S(name, status) for name in cic.REQUIRED_STEPS]
+
+
+def test_the_required_steps_are_named() -> None:
+    assert set(cic.REQUIRED_STEPS) == {
+        "build wheel",
+        "fresh venv",
+        "install wheel",
+        "ract --version",
+        "ract --help",
+        "ract setup --print-defaults",
+        "ract doctor",
+        "ract -p --ask",
+        "installed files match",
+    }
+    assert "build sdist" not in cic.REQUIRED_STEPS
+
+
 def test_all_steps_ok_exits_zero() -> None:
-    results = [S("build wheel", cic.OK), S("install wheel", cic.OK)]
-    assert cic.exit_code(results) == 0
+    assert cic.exit_code(_all_required()) == 0
 
 
-def test_a_skipped_step_does_not_fail_the_run() -> None:
-    results = [S("build wheel", cic.OK), S("build sdist", cic.SKIPPED, "no build")]
+def test_a_skipped_sdist_is_optional_and_does_not_fail_the_run() -> None:
+    results = [*_all_required(), S("build sdist", cic.SKIPPED, "no build")]
     assert cic.exit_code(results) == 0
+    report = cic.format_report(results)
+    assert "optional" in report
+
+
+def test_a_skipped_required_step_is_not_a_pass() -> None:
+    results = _all_required()
+    results[3] = S(results[3].name, cic.SKIPPED, "skipped")
+    assert cic.exit_code(results) == 1
+
+
+def test_a_required_step_that_never_ran_is_not_a_pass() -> None:
+    results = [r for r in _all_required() if r.name != "ract doctor"]
+    assert cic.exit_code(results) == 2
+    assert "ract doctor" in cic.format_report(results)
+
+
+def test_a_failed_cleanup_makes_the_run_fail() -> None:
+    results = [*_all_required(), S("clean up", cic.FAILED, "locked")]
+    assert cic.exit_code(results) == 1
 
 
 def test_a_failed_step_exits_one() -> None:
     results = [S("build wheel", cic.OK), S("ract --version", cic.FAILED, "bad")]
     assert cic.exit_code(results) == 1
+    assert cic.exit_code([*_all_required(), S("build sdist", cic.FAILED, "x")]) == 1
 
 
 def test_a_failure_wins_over_a_stop() -> None:
@@ -114,6 +155,7 @@ def test_the_environment_drops_the_repository_proxy_and_ract_settings(
     assert "RACT_TIER_3_ENABLED" not in env
     assert "PIP_INDEX_URL" not in env
     assert env["PIP_NO_INDEX"] == "1"
+    assert env["PIP_CONFIG_FILE"] == os.devnull
     for name in ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_STATE_HOME"):
         assert Path(env[name]).is_relative_to(tmp_path)
 
@@ -161,3 +203,353 @@ def test_main_exits_two_and_says_why_when_the_guard_trips(
     out = capsys.readouterr().out
     assert "sys.path" in out
     assert "could not run" in out
+
+
+def test_a_pip_config_file_in_the_environment_is_replaced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PIP_CONFIG_FILE", str(tmp_path / "pip.ini"))
+    env = cic.clean_env(tmp_path / "home", tmp_path / "cache")
+    assert env["PIP_CONFIG_FILE"] == os.devnull
+
+
+def _capture(monkeypatch: pytest.MonkeyPatch) -> list:
+    calls: list = []
+
+    def fake_run(args: list, *, env: dict, cwd: Path, timeout: int = 1):  # type: ignore[no-untyped-def]
+        calls.append((list(args), dict(env)))
+        return subprocess.CompletedProcess(args, 1, "", "boom")
+
+    monkeypatch.setattr(cic, "run", fake_run)
+    return calls
+
+
+def test_pip_wheel_gets_no_index_and_no_pip_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _capture(monkeypatch)
+    env = cic.clean_env(tmp_path / "home", tmp_path / "cache")
+    cic.step_build(tmp_path, env)
+    args, seen = calls[0]
+    assert "wheel" in args and "--no-index" in args
+    assert seen["PIP_CONFIG_FILE"] == os.devnull
+
+
+def test_pip_install_gets_no_index_and_no_pip_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _capture(monkeypatch)
+    monkeypatch.setattr(cic, "wheel_requirements", lambda w: [])
+    env = cic.clean_env(tmp_path / "home", tmp_path / "cache")
+    cic.step_install(tmp_path / "v", tmp_path / "ract-0.whl", tmp_path, env, tmp_path)
+    args, seen = calls[0]
+    assert "install" in args and "--no-index" in args
+    assert seen["PIP_CONFIG_FILE"] == os.devnull
+
+
+class _FakeStdout:
+    """A stdout whose readline blocks for a while, then ends."""
+
+    def __init__(self, lines: list, delay: float) -> None:
+        self.lines = list(lines)
+        self.delay = delay
+        self.closed = False
+
+    def readline(self) -> str:
+        if self.delay:
+            time.sleep(self.delay)
+            self.delay = 0
+        return self.lines.pop(0) if self.lines else ""
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class _FakeProc:
+    def __init__(self, stdout: _FakeStdout) -> None:
+        self.stdout = stdout
+        self.pid = 4242
+
+    def poll(self) -> int | None:
+        return None
+
+
+def test_the_startup_deadline_holds_while_waiting_for_the_first_line() -> None:
+    proc = _FakeProc(_FakeStdout([], delay=5))
+    start = time.monotonic()
+    with pytest.raises(cic.CannotRun, match="did not start"):
+        cic.wait_for_url(proc, 0.5)  # type: ignore[arg-type]
+    assert time.monotonic() - start < 3
+
+
+def test_the_url_is_read_and_the_pipe_keeps_being_drained() -> None:
+    out = _FakeStdout(["noise\n", "serving http://127.0.0.1:5555 now\n", "more\n"], 0)
+    proc = _FakeProc(out)
+    assert cic.wait_for_url(proc, 5) == "http://127.0.0.1:5555"  # type: ignore[arg-type]
+    deadline = time.monotonic() + 3
+    while out.lines and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert out.lines == []
+
+
+def test_stop_uses_a_tree_kill_on_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list = []
+    monkeypatch.setattr(cic, "_is_windows", lambda: True)
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda args, **kw: (
+            seen.append(list(args)) or subprocess.CompletedProcess(args, 0, "", "")
+        ),
+    )
+
+    class P:
+        pid = 77
+        stdout = None
+
+        def poll(self) -> int | None:
+            return None
+
+        def wait(self, timeout: float | None = None) -> int:
+            return 0
+
+    cic.stop_process(P())  # type: ignore[arg-type]
+    assert seen == [["taskkill", "/T", "/F", "/PID", "77"]]
+
+
+def test_stop_terminates_then_kills_elsewhere(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cic, "_is_windows", lambda: False)
+    monkeypatch.setattr(os, "killpg", lambda pgid, sig: seen.append(sig), raising=False)
+    seen: list = []
+
+    class P:
+        pid = 78
+        stdout = None
+        calls = 0
+
+        def poll(self) -> int | None:
+            return None
+
+        def terminate(self) -> None:
+            seen.append("terminate")
+
+        def kill(self) -> None:
+            seen.append("kill")
+
+        def wait(self, timeout: float | None = None) -> int:
+            P.calls += 1
+            if P.calls == 1:
+                raise subprocess.TimeoutExpired("x", 1)
+            return 0
+
+    cic.stop_process(P())  # type: ignore[arg-type]
+    assert "kill" in seen or len(seen) >= 2
+
+
+def test_the_group_is_killed_even_when_the_leader_exits_on_terminate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import signal
+
+    monkeypatch.setattr(cic, "_is_windows", lambda: False)
+    monkeypatch.setattr(signal, "SIGKILL", 9, raising=False)
+    sent: list = []
+    monkeypatch.setattr(os, "killpg", lambda pgid, sig: sent.append(sig), raising=False)
+
+    class P:
+        pid = 79
+        stdout = None
+
+        def poll(self) -> int | None:
+            return None
+
+        def terminate(self) -> None:
+            sent.append("terminate")
+
+        def kill(self) -> None:
+            sent.append("kill")
+
+        def wait(self, timeout: float | None = None) -> int:
+            return 0
+
+    cic.kill_tree(P())  # type: ignore[arg-type]
+    assert sent[0] == signal.SIGTERM
+    assert signal.SIGKILL in sent
+
+
+def test_the_group_is_killed_when_the_leader_already_exited(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import signal
+
+    monkeypatch.setattr(cic, "_is_windows", lambda: False)
+    monkeypatch.setattr(signal, "SIGKILL", 9, raising=False)
+    sent: list = []
+    monkeypatch.setattr(os, "killpg", lambda pgid, sig: sent.append(sig), raising=False)
+
+    class P:
+        pid = 80
+        stdout = None
+
+        def poll(self) -> int | None:
+            return 0
+
+        def terminate(self) -> None:
+            sent.append("terminate")
+
+        def kill(self) -> None:
+            sent.append("kill")
+
+        def wait(self, timeout: float | None = None) -> int:
+            return 0
+
+    cic.kill_tree(P())  # type: ignore[arg-type]
+    assert signal.SIGKILL in sent
+
+
+def test_making_files_writable_never_enters_a_junction(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "plain.txt").write_text("x", encoding="utf-8")
+    walked: list = []
+
+    def walk(root: str, topdown: bool = True):  # noqa: ANN202
+        dirs = ["outside"]
+        yield (str(tmp_path), dirs, ["plain.txt"])
+        walked.append(list(dirs))
+        for name in dirs:
+            yield (str(tmp_path / name), [], ["far.txt"])
+
+    monkeypatch.setattr(os, "walk", walk)
+    monkeypatch.setattr(
+        os.path, "isjunction", lambda p: os.path.basename(p) == "outside", raising=False
+    )
+    touched: list = []
+    monkeypatch.setattr(os, "chmod", lambda p, mode, **kw: touched.append(str(p)))
+
+    cic._make_writable(tmp_path)
+
+    assert walked == [[]]
+    assert not any("outside" in p for p in touched)
+    assert str(tmp_path / "plain.txt") in touched
+
+
+def test_making_files_writable_never_follows_a_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "plain.txt").write_text("x", encoding="utf-8")
+    link = tmp_path / "python"
+    real_islink = os.path.islink
+    monkeypatch.setattr(
+        os,
+        "walk",
+        lambda root, topdown=True: iter([(str(tmp_path), [], ["plain.txt", "python"])]),
+    )
+    monkeypatch.setattr(
+        os.path,
+        "islink",
+        lambda p: os.path.basename(p) == "python" or real_islink(p),
+    )
+    touched: list = []
+    monkeypatch.setattr(os, "chmod", lambda p, mode, **kw: touched.append(p))
+
+    cic._make_writable(tmp_path)
+
+    assert str(link) not in [str(p) for p in touched]
+    assert str(tmp_path / "plain.txt") in [str(p) for p in touched]
+
+
+def test_a_timed_out_child_gets_a_tree_kill(monkeypatch: pytest.MonkeyPatch) -> None:
+    killed: list = []
+    real = cic.kill_tree
+
+    def spy(proc: subprocess.Popen) -> None:  # type: ignore[type-arg]
+        killed.append(proc.pid)
+        real(proc)
+
+    monkeypatch.setattr(cic, "kill_tree", spy)
+    with pytest.raises(subprocess.TimeoutExpired):
+        cic.run(
+            [sys.executable, "-c", "import time;time.sleep(60)"],
+            env=dict(os.environ),
+            cwd=Path.cwd(),
+            timeout=1,
+        )
+    assert len(killed) == 1
+
+
+def test_a_folder_that_cannot_be_removed_is_a_failed_step(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def boom(path: object, *a: object, **k: object) -> None:
+        raise PermissionError("locked")
+
+    monkeypatch.setattr(cic.shutil, "rmtree", boom)
+    (tmp_path / "x").mkdir()
+    step = cic.remove_tree(tmp_path / "x")
+    assert step.name == "clean up"
+    assert step.status == cic.FAILED
+    assert "locked" in step.detail
+
+
+def test_a_folder_that_is_removed_is_an_ok_step(tmp_path: Path) -> None:
+    (tmp_path / "x" / "y").mkdir(parents=True)
+    (tmp_path / "x" / "y" / "f.txt").write_text("a", encoding="utf-8")
+    assert cic.remove_tree(tmp_path / "x").status == cic.OK
+    assert not (tmp_path / "x").exists()
+
+
+def test_an_unexpected_error_is_reported_as_could_not_run(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def boom(*a: object, **k: object) -> None:
+        raise RuntimeError("odd failure here")
+
+    monkeypatch.setattr(cic, "run_all", boom)
+    assert cic.main([]) == 2
+    out = capsys.readouterr().out
+    assert "odd failure here" in out
+    assert "Traceback" not in out
+    assert "could not run" in out
+
+
+def _tree(root: Path, files: dict) -> None:
+    for rel, data in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_bytes(data)
+
+
+def test_package_data_files_are_compared_too(tmp_path: Path) -> None:
+    tree, inst = tmp_path / "tree", tmp_path / "inst"
+    _tree(tree, {"a.py": b"x=1\n", "default_prompts/manager.txt": b"plan\n"})
+    _tree(inst, {"a.py": b"x=1\r\n", "default_prompts/manager.txt": b"other\n"})
+    step = cic.compare_trees(tree, inst)
+    assert step.status == cic.FAILED
+    assert "manager.txt" in step.detail
+    _tree(inst, {"default_prompts/manager.txt": b"plan\r\n"})
+    step = cic.compare_trees(tree, inst)
+    assert step.status == cic.OK
+    assert "2 files" in step.detail
+
+
+def test_a_missing_data_file_fails(tmp_path: Path) -> None:
+    tree, inst = tmp_path / "tree", tmp_path / "inst"
+    _tree(tree, {"a.py": b"", "default_prompts/manager.txt": b"p"})
+    _tree(inst, {"a.py": b""})
+    step = cic.compare_trees(tree, inst)
+    assert step.status == cic.FAILED and "missing" in step.detail
+
+
+def test_comparing_zero_files_fails(tmp_path: Path) -> None:
+    (tmp_path / "tree").mkdir()
+    (tmp_path / "inst").mkdir()
+    step = cic.compare_trees(tmp_path / "tree", tmp_path / "inst")
+    assert step.status == cic.FAILED
+    assert "no files" in step.detail
+
+
+def test_the_installed_package_must_sit_inside_the_venv(tmp_path: Path) -> None:
+    venv = tmp_path / "venv"
+    (venv / "Lib" / "ract").mkdir(parents=True)
+    assert cic.inside(venv / "Lib" / "ract", venv)
+    assert not cic.inside(tmp_path / "elsewhere" / "ract", venv)

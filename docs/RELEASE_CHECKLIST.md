@@ -96,8 +96,13 @@ It builds a wheel, makes a fresh virtual environment, installs the wheel
 with no network, and runs the installed `ract` from a folder outside the
 tree: `--version`, `--help`, `setup --print-defaults`, `doctor` and one
 `-p --ask` against the fake model server. It then compares the installed
-files with the tree. It exits 0 when every step passed, 1 when a step
-failed, and 2 when it could not run.
+files (code and data) with the tree. It exits 0 only when every required
+step passed: build wheel, fresh venv, install wheel, version, help, setup
+defaults, doctor, ask and files match. Building the sdist is optional; it is
+skipped, and says so, when the `build` package is missing, and that skip
+does not change the exit code. It exits 1 when a step failed, a required
+step was skipped or the temporary folder could not be removed, and 2 when
+it could not run or a required step never ran.
 
 It needs two things already on the machine, because it downloads nothing:
 the build tool `hatchling`, and a folder with a wheel for every dependency
