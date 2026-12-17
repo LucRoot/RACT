@@ -82,3 +82,16 @@ def test_the_loop_summary_drops_the_sentence_when_files_were_applied(
     assert result.cause is TerminationCause.REPLY_REFUSED
     assert "Nothing was applied" not in result.summary
     assert "step 2 did not apply its change" in result.summary
+
+
+def test_the_plan_held_sentence_is_removed_whole() -> None:
+    from ract.loop_controller import _without_nothing_applied
+
+    text = (
+        "Step 2 would change x, a test. "
+        "Nothing was applied to your files, and no step was run."
+    )
+    out = _without_nothing_applied(text, ["src/a.py"])
+    assert out == "Step 2 would change x, a test."
+    assert "no step was run" not in out
+    assert _without_nothing_applied(text, []) == text

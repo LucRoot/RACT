@@ -244,3 +244,99 @@ def test_the_plan_milestones_are_what_turns_the_tax_into_a_note(
         result = controller.run("add a feature")
     assert result.cause is TerminationCause.BUDGET_EXHAUSTED
     assert "refactor tax: added 8 lines, kept 0" in result.iterations[0].reflection
+
+
+# ------------------------------------------- whose plan may lift the tax
+
+
+def _git(project: Path, *args: str) -> None:
+    import subprocess
+
+    subprocess.run(
+        ["git", "-c", "user.name=d", "-c", "user.email=d@example.invalid", *args],
+        cwd=project,
+        check=True,
+        capture_output=True,
+    )
+
+
+def _project_with_backlog(tmp_path: Path, *, tracked: bool) -> LoopController:
+    from ract.loop_planner import LoopPlanner
+
+    config = _config(tmp_path)
+    _git(tmp_path, "init", "-q")
+    (tmp_path / ".ract").mkdir()
+    (tmp_path / ".ract" / "backlog.json").write_text(
+        json.dumps({"milestones": PLAN}), encoding="utf-8"
+    )
+    if tracked:
+        _git(tmp_path, "add", "-f", ".ract/backlog.json", "ract.yaml")
+    else:
+        _git(tmp_path, "add", "ract.yaml")
+    _git(tmp_path, "commit", "-q", "-m", "c")
+    return LoopController(config, max_iterations=1, planner=LoopPlanner(config))
+
+
+def _run_adding(controller: LoopController, tmp_path: Path) -> Any:
+    with (
+        patch("ract.loop_controller.run_ract", side_effect=_writes(tmp_path)),
+        patch.object(controller, "_run_tests", return_value=(0, "1 passed", "")),
+    ):
+        return controller.run("add a feature")
+
+
+def test_a_resumed_plan_the_repository_ships_keeps_the_refactor_tax(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    controller = _project_with_backlog(tmp_path, tracked=True)
+    result = _run_adding(controller, tmp_path)
+    out = " ".join(capsys.readouterr().out.split())
+    assert "refactor tax kept: .ract/backlog.json is part of the repository" in out
+    assert "refactor tax allowed" not in out
+    assert result.cause is TerminationCause.REGRESSED
+    lines = stop_lines(
+        result, project_dir=tmp_path, test_command=["-m", "pytest"], provider="x"
+    )
+    flat = " ".join(" ".join(lines).split())
+    assert "stopped: refactor tax: added 8 lines, kept 0" in flat
+
+
+def test_a_resumed_plan_the_repository_does_not_ship_allows_the_tax(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    controller = _project_with_backlog(tmp_path, tracked=False)
+    result = _run_adding(controller, tmp_path)
+    out = capsys.readouterr().out
+    assert "refactor tax allowed: the loop follows" in out
+    assert "refactor tax kept" not in out
+    assert all(len(x) <= 40 for x in out.splitlines() if "tax" in x)
+    assert result.cause is TerminationCause.BUDGET_EXHAUSTED
+
+
+def test_a_plan_made_by_this_run_allows_the_tax(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from ract.loop_planner import LoopPlanner
+
+    config = _config(tmp_path)
+    planner = LoopPlanner(config)
+    controller = LoopController(config, max_iterations=1, planner=planner)
+    made = Rooted(
+        value=[Milestone(id="m1", description="Add", acceptance="a")],
+        assumption="x",
+        confidence=0.9,
+    )
+    with patch.object(planner, "generate_backlog", return_value=made):
+        result = _run_adding(controller, tmp_path)
+    assert "refactor tax allowed: the loop follows" in capsys.readouterr().out
+    assert result.cause is TerminationCause.BUDGET_EXHAUSTED
+
+
+def test_when_git_cannot_run_a_resumed_plan_keeps_the_tax(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    controller = _project_with_backlog(tmp_path, tracked=False)
+    with patch("ract.git_run.run_git", side_effect=OSError("no git")):
+        result = _run_adding(controller, tmp_path)
+    assert "refactor tax kept: .ract/backlog.json" in capsys.readouterr().out
+    assert result.cause is TerminationCause.REGRESSED

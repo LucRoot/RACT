@@ -172,10 +172,16 @@ def _passed_count(summary: str) -> int | None:
 
 # What a failed step's own error says; true for that step only. The executor
 # writes these exact words, so they are matched exactly.
-_NOTHING_APPLIED = (
+_NOTHING_APPLIED_EXACT = (
     "Nothing was applied to your files.",
     "Nothing was applied.",
-    # The summary keeps the sentence without its final full stop.
+)
+# Whole sentences, longest first; the summary keeps each without its final
+# full stop, so that form is listed too.
+_NOTHING_APPLIED = (
+    "Nothing was applied to your files, and no step was run.",
+    "Nothing was applied to your files, and no step was run",
+    *_NOTHING_APPLIED_EXACT,
     "Nothing was applied to your files",
     "Nothing was applied",
 )
@@ -195,7 +201,7 @@ def _without_nothing_applied(text: str, applied: list[str] | None) -> str:
 def _unapplied_step(error: str, applied: list[str] | None) -> str | None:
     """ "step N did not apply its change" when files were applied and the
     iteration's error is a failed step's, else None."""
-    if not applied or not any(s in error for s in _NOTHING_APPLIED[:2]):
+    if not applied or not any(s in error for s in _NOTHING_APPLIED_EXACT):
         return None
     found = _FAILED_STEP.match(error)
     which = f"step {found.group(1)}" if found else "a step"
@@ -562,6 +568,10 @@ class LoopController:
         self.allow_load_bearing_override = allow_load_bearing_override
         self.allow_novelty_overrun = allow_novelty_overrun
         self._tax_notes: list[str] = []
+        # Where the plan came from: "own" (made by this run, a plan set by
+        # code, or a resumed plan git does not track) or "tracked" (the
+        # repository ships it, so it does not lift the refactor tax).
+        self._plan_origin = "own"
         self._refactor_ledger = RefactorLedger(
             project_dir=self.project_dir,
             threshold=self.refactor_threshold,
@@ -762,13 +772,55 @@ class LoopController:
         """A loop that runs the milestones of its own plan adds features on
         purpose: the refactor tax is allowed, as ``--allow-debt`` allows it,
         and a breach is only noted (``_tax_note``)."""
-        if self._refactor_ledger.allow_debt_override:
+        if self._plan_origin == "tracked" or self._refactor_ledger.allow_debt_override:
             return
         self._refactor_ledger.allow_debt("the loop runs the milestones of its plan")
 
+    def _plan_is_tracked(self) -> bool:
+        """True when git tracks the plan file in the project, or cannot say.
+
+        A repository can ship ``.ract/backlog.json``; a plan it ships is not
+        one RACT made, so it never lifts the tax. Git failing counts as
+        tracked (fail closed): only "not tracked" (exit 1) frees the plan.
+        """
+        import subprocess
+
+        from ract.git_run import run_git
+
+        assert self.planner is not None
+        try:
+            name = Path(self.planner.backlog_path).relative_to(self.project_dir)
+            done = run_git(
+                "ls-files",
+                "--error-unmatch",
+                "--",
+                name.as_posix(),
+                cwd=self.project_dir,
+                timeout=30,
+            )
+        except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+            print(f"[loop] git could not say if the plan is tracked: {exc}", flush=True)
+            return True
+        return done.returncode != 1
+
+    def _plan_tax_words(self, origin: str) -> None:
+        """Record where the plan came from and say what that means for the tax."""
+        self._plan_origin = origin
+        if origin == "tracked":
+            self._say_lines(
+                ["refactor tax kept: .ract/backlog.json is part of the repository"]
+            )
+        else:
+            self._say_lines(["refactor tax allowed: the loop follows its own plan"])
+
     def _tax_note(self) -> str | None:
         """The note for an iteration over the tax that the plan allowed."""
-        if self.allow_debt or self.backlog is None or not self._tax_over():
+        if (
+            self.allow_debt
+            or self.backlog is None
+            or self._plan_origin == "tracked"
+            or not self._tax_over()
+        ):
             return None
         added, kept, threshold = self._tax_numbers()
         note = (
@@ -2815,6 +2867,7 @@ class LoopController:
         existing = self.planner.load()
         if existing is not None:
             self._show_plan(existing, "resumed")
+            self._plan_tax_words("tracked" if self._plan_is_tracked() else "own")
             return existing
         unread = getattr(self.planner, "last_unread", "")
         if isinstance(unread, str) and unread:
@@ -2842,6 +2895,7 @@ class LoopController:
         except OSError as exc:
             print(f"[loop] the plan was not saved: {exc}", flush=True)
         self._show_plan(backlog, "saved")
+        self._plan_tax_words("own")
         return backlog
 
     @staticmethod
