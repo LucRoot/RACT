@@ -427,10 +427,29 @@ def exit_code_for(error: str) -> int:
     return 1
 
 
-def hint_for(error: str) -> str:
+def tier2_hint(files: list[str]) -> str:
+    """The way out of a tier-2 change nobody can approve."""
+    shown = ", ".join(files[:3])
+    if len(files) > 3:
+        shown += f" and {len(files) - 3} more"
+    return (
+        f"a person must approve changes to {shown}; run at a terminal, "
+        "or put new tests in a new test file"
+    )
+
+
+def hint_for(error: str, tier2_files: list[str] | None = None) -> str:
+    """The hint for a failed turn's error.
+
+    A tier-2 denial recorded for want of a person (``tier2_files``, from the
+    turn's own record, never from the error's words) replaces only the
+    general hint; an error with a hint of its own keeps it.
+    """
     for pattern, hint in _HINTS:
         if pattern.search(error):
             return hint
+    if tier2_files:
+        return tier2_hint(tier2_files)
     return _DEFAULT_HINT
 
 
@@ -737,6 +756,8 @@ def run_turn(
         turn_changes = turn_context.changes_made()
         # V7-R11: the claims checked in step summaries, kept on the turn.
         step_claims = turn_context.claims_noted()
+        # Tier-2 files denied because nobody could approve: the error's hint.
+        tier2_files = turn_context.unattended_tier2()
         # Steps whose acceptance check did not run: the turn is unverified.
         steps_not_checked = turn_context.unaccepted()
         # Same for the formatting the write gate stripped from step replies.
@@ -897,7 +918,7 @@ def run_turn(
     if error_text:
         stream.error(
             _first_sentences(error_text),
-            hint=hint_for(error_text),
+            hint=hint_for(error_text, tier2_files=tier2_files),
             workspace=workspace,
             turn=turn,
         )

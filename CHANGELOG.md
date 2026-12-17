@@ -1696,6 +1696,12 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   tests. Tests:
   `tests/test_ft03_setup_wording.py`, `tests/test_ft07_self_test_wording.py`,
   `tests/test_ft08_install_lines.py`.
+- A step that would change an existing test, CI, build or control file,
+  where nobody can approve it, now hints that a person must approve a
+  change to that file, at a terminal, or that new tests go in a new test
+  file. It no longer points to `ract doctor --check-providers`. The hint
+  is chosen from the denial the run recorded. Tests:
+  `tests/test_ft_tier2_hint.py`.
 
 ## [0.6.0] - 2026-11-04
 

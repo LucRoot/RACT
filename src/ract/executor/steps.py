@@ -2325,7 +2325,9 @@ class Executor:
         approver = self.tier_2_approver
         shown = ", ".join(paths)
         if approver is None:
-            turn_context.record_denial("T2", f"write_file {shown}", rule="tier-2 write")
+            turn_context.record_denial(
+                "T2", f"write_file {shown}", rule="tier-2 write", target=shown
+            )
         elif approver("write_file", args) is True:
             return None
         return Rooted(
@@ -2450,7 +2452,9 @@ class Executor:
             if tier is not CapabilityTier.TIER_2_ENV:
                 continue
             shown = _safe_label(step.expected_artifact)
-            turn_context.record_denial("T2", f"write_file {shown}", rule="tier-2 write")
+            turn_context.record_denial(
+                "T2", f"write_file {shown}", rule="tier-2 write", target=shown
+            )
             return Rooted(
                 value=None,
                 assumption=(
