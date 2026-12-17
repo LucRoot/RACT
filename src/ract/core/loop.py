@@ -59,7 +59,7 @@ class TerminationCause(Enum):
     """
 
     COMPLETE = 1  # T1: all required predicates evaluate ok against the snapshot.
-    REGRESSED = 2  # T2: quality regressed twice consecutively.
+    REGRESSED = 2  # T2: the tests got worse, or still fail after repair.
     PROVENANCE_FAILURE = 3  # T3: RK-1 or RK-2 violated.
     ASSUMPTION_BURST = 4  # T4: too many assumptions violated.
     BUDGET_EXHAUSTED = 5  # T5: iteration or wall-time budget exhausted.
