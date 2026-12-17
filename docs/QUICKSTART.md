@@ -421,8 +421,8 @@ A loop stops for quality only when its tests get worse: fewer tests pass
 than in the iteration before, or a test that passed now fails. A project
 with no tests yet is not failing: when pytest collects no tests (its exit
 code 5) the loop prints `tests: none yet`, judges the milestone on its own
-acceptance and goes on. A milestone that asks for tests is not done
-until tests pass, and a loop whose goal asks for tests does not end as
+acceptance and goes on. A milestone that is about tests is not done
+until tests pass, and a loop whose goal is about tests does not end as
 complete while none are collected. A milestone finished in the last
 iteration is saved. Tests that were passing and are no longer collected
 do count as worse. With a test command that is not pytest, exit

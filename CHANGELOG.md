@@ -1612,8 +1612,8 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   repair attempt, does not stop as regressed, judges the milestone on
   its own acceptance and marks it done, so a resumed run starts at the
   first open milestone. The reflection and `loop_report.json` say none
-  yet. A milestone that asks for tests (the word test, tests, suite or
-  pytest in its description or acceptance) is not done until tests
+  yet. A milestone that is about tests (by its words or by naming a test
+  file; a tests folder alone does not count) is not done until tests
   pass, even when a test file exists, and a loop whose goal or plan asks
   for tests does not end as complete while pytest collects none. Tests
   that were passing and are no longer collected still count as worse.

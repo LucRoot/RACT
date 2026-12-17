@@ -87,15 +87,30 @@ class MilestoneContext:
     no_tests_yet: bool = False
 
 
-_TESTS_WORD = re.compile(r"(?<![\w/\\.])(?:tests?|suite|pytest)(?![\w/\\])", re.I)
+_TESTS_WORD = re.compile(
+    r"(?<![\w/\\.])"
+    r"(?:tests?|testing|tested|testable|suite|pytest|unittest|specs?|coverage|tdd)"
+    r"(?![\w/\\])(?!\s+(?:folders?|director(?:y|ies)|dirs?)\b)",
+    re.I,
+)
+# A test file path: test_*.py, *_test.py, or any .py under tests/ or test/.
+_TESTS_PATH = re.compile(
+    r"(?<![\w])test_[\w.-]*\.py|\w+_test\.py|(?<![\w])tests?[/\\][\w./\\-]*\.py",
+    re.I,
+)
 
 
 def mentions_tests(*texts: str) -> bool:
-    """True when a text asks for tests: the word test, tests, suite or pytest.
+    """True when a text is about tests.
 
-    A folder or file name (``tests/``, ``test_add.py``) is not the word.
+    A whole word (test, testing, suite, pytest, unittest, spec, coverage and
+    the like, also joined by a hyphen) or the path of a test file. A folder
+    alone (``src/ and tests/``, "the tests folder") is not a mention.
     """
-    return any(_TESTS_WORD.search(text or "") for text in texts)
+    return any(
+        _TESTS_WORD.search(text or "") or _TESTS_PATH.search(text or "")
+        for text in texts
+    )
 
 
 class MilestoneOracle(ProgressOracle):

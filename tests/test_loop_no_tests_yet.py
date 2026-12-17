@@ -279,8 +279,37 @@ def test_the_retry_says_why_in_plain_words(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
+    "text",
+    [
+        "tests/test_add.py passes",
+        "test_add.py passes",
+        "add_test.py passes",
+        "tests/helpers.py exists",
+        "testing add",
+        "add is tested",
+        "unittest cases for add",
+        "coverage above 80%",
+        "the specs pass",
+        "unit-tests for add",
+        "a test-suite for add",
+        "TDD for add",
+    ],
+)
+def test_a_milestone_about_tests_stays_open_with_no_tests_yet(
+    tmp_path: Path, text: str
+) -> None:
+    assert _verdict(tmp_path, text, "done when it is", none_yet=True) == "retry"
+    assert _verdict(tmp_path, "Do it", text, none_yet=True) == "retry"
+
+
+@pytest.mark.parametrize(
     "description",
-    ["Create the package folders", "Create src/ and tests/"],
+    [
+        "Create the package folders",
+        "Create src/ and tests/",
+        "src/ and tests/ exist",
+        "create the tests folder",
+    ],
 )
 def test_a_milestone_that_does_not_ask_for_tests_is_done_with_no_tests_yet(
     tmp_path: Path, description: str

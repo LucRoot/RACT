@@ -162,8 +162,8 @@ cloud model and a small local one.
   the loop prints `tests: none yet`, makes no repair attempt, judges the
   milestone on its own acceptance and marks it done when that holds. The
   reflection and `loop_report.json` say none yet too. A milestone that
-  asks for tests is not done until tests pass, and a loop whose goal or
-  plan asks for tests does not end as complete while none are
+  is about tests is not done until tests pass, and a loop whose goal or
+  plan is about tests does not end as complete while none are
   collected. Tests that were passing and are no longer collected still
   end the loop as worse. A failed test (exit 1) or an error (exit 2, 3
   or 4) is a failure as before, and so is exit 5 from a test command
@@ -284,6 +284,10 @@ together with an enforcing sandbox.
   `test_a_security_variable_cannot_relax_a_control` in
   `tests/test_v7_0g_security_class.py`. The other two security variables,
   `RACT_NO_NETWORK` and `RACT_FAKE_RUNNER`, only tighten.
+- On a project with no tests, a milestone that is about tests but writes
+  none (for example "set up pytest configuration") is held open, so the
+  loop keeps it open until a later milestone adds a test or the iteration
+  limit ends the run.
 - A loop judges that tests got worse by the passed count in pytest's summary
   line; a test that newly fails stops the loop through the failing test run.
 - A trace is capped at 64 MiB, and a trace made of very short lines took 25
