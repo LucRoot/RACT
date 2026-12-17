@@ -118,7 +118,25 @@ def test_answer_step_has_no_path_and_shows_answer():
         _finished(1, "done"),
     )
     assert "[ ] 1. explain the module -> answer" in text.splitlines()
-    assert "[x] 1. explain the module -> answer (1.2s) passed" in text.splitlines()
+    # No check ran for an answer: it is done, not "passed".
+    assert "[x] 1. explain the module -> answer (1.2s) done" in text.splitlines()
+    assert "answer (1.2s) passed" not in text
+
+
+def test_a_step_that_wrote_a_file_keeps_passed_and_an_answer_says_done():
+    text = _render(
+        _plan("edit a", "say so", targets=("a.py", None)),
+        _started(1, "edit a", "a.py"),
+        _finished(1, "done", artifact="a.py"),
+        _started(2, "say so", None),
+        _finished(2, "done"),
+        ("turn.finished", {"outcome": "done", "verdict": "", "changed": []}),
+    )
+    final = _checklist(text)[-2:]
+    assert final == [
+        "[x] 1. edit a -> a.py (1.2s) passed",
+        "[x] 2. say so -> answer (1.2s) done",
+    ]
 
 
 def test_interrupted_turn_marks_steps_that_never_ran_as_skipped():

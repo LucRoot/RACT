@@ -56,6 +56,7 @@ from ract.quality_scorecard import QualityScorecard
 from ract.refactor_ledger import RefactorLedger
 from ract.ract_runner import run_ract
 from ract.rooted import Rooted
+from ract.session_events import HEARTBEAT_SECONDS
 from ract.test_failure_diagnoser import TestFailureDiagnoser
 from ract.workspace_state import check_state_path
 
@@ -111,6 +112,176 @@ _REFUSED_BY = {
     "empty_output": "the empty-reply check",
     "diff": "the patch check",
 }
+
+
+def _provider_name(config_path: Path) -> str:
+    """The configured manager provider's name, or "the model provider"."""
+    try:
+        import yaml
+
+        from ract.config_check import resolve_manager_provider
+
+        data = yaml.safe_load(Path(config_path).read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            name, _error = resolve_manager_provider(data)
+            if name:
+                return name
+    except Exception as exc:  # noqa: BLE001 - the stop lines must still print
+        print(f"[loop] the provider name was not read: {exc}", flush=True)
+    return "the model provider"
+
+
+def _run_limit_stop(error: str) -> tuple[str, str] | None:
+    """``(reason, next step)`` when a run's own limit stopped it, else None.
+
+    The words are the run's stop words (``run_token_budget.STOP_PREFIX`` and
+    the wall-clock stop in ``ract_runner``), matched anywhere in the error
+    because a planning error wraps them.
+    """
+    from ract.run_token_budget import STOP_PREFIX
+    from ract.wall_clock import STOP_PREFIX as WALL_CLOCK_STOP_PREFIX
+
+    if WALL_CLOCK_STOP_PREFIX in error:
+        return (
+            "the time limit for this run ran out",
+            "raise limits.wall_clock_minutes in ract.yaml, or run again "
+            "with a smaller goal",
+        )
+    if STOP_PREFIX in error:
+        return (
+            "the token budget for this run ran out",
+            "raise token_budget in ract.yaml, or run again with a smaller goal",
+        )
+    return None
+
+
+def _budget_stop(result: LoopResult, last: LoopIteration | None) -> tuple[str, str]:
+    """``(reason, next step)`` for a budget stop, from the iteration's data.
+
+    The sources are told apart by the structured hint (novelty guard), by the
+    exit code the turn path gives the planning error (4: the token budget or
+    the wall-clock limit, as ``_planning_code`` reads it), and by the limit
+    question the controller sets only at the iteration limit. Anything else
+    is stagnation.
+    """
+    if last is not None and last.hint == "novelty-budget":
+        return (
+            "the novelty budget ran out",
+            "raise novelty_budget.budget in ract.yaml, or pass --allow-novelty-overrun",
+        )
+    if last is not None and LoopController._planning_code(last) == 4:
+        limit = _run_limit_stop(last.error or "")
+        if limit is not None:
+            return limit
+    if result.limit_question is not None:
+        return (
+            "the iteration limit was reached",
+            "run again with a higher --max-iterations",
+        )
+    return (
+        "no progress for several iterations",
+        "make the goal smaller or clearer and run again",
+    )
+
+
+def stop_lines(
+    result: LoopResult,
+    *,
+    project_dir: Path,
+    test_command: list[str],
+    provider: str,
+) -> list[str]:
+    """Why the loop stopped, in plain words, and one next step.
+
+    Each line is at most 40 columns; model-supplied text is escaped. The
+    first line starts "stopped:" and the next step starts "next:".
+    """
+    import textwrap
+
+    from ract.session_events import safe_text
+
+    cause = result.cause
+    if cause is None:
+        return []
+    last = result.iterations[-1] if result.iterations else None
+    tests = "python " + " ".join(test_command)
+    reason: str
+    detail = ""
+    step: str
+    if cause is TerminationCause.COMPLETE:
+        reason = "the goal is done"
+        step = f"the work is in {project_dir}; review it with git diff"
+    elif cause is TerminationCause.PLANNING_FAILED:
+        reason = "planning failed; the model's plan could not be used"
+        if last is not None and last.hint == "mcp":
+            step = (
+                "the plan used a tool that is not set up; set "
+                "agent.step_tools in ract.yaml or configure tools, "
+                "then run again"
+            )
+        else:
+            step = "check that the model can produce a plan, then run again"
+    elif cause is TerminationCause.REPLY_REFUSED:
+        by = _REFUSED_BY.get((last.hint if last else None) or "")
+        reason = "a model reply was refused" + (f" by {by}" if by else "")
+        error = (last.error if last else "") or ""
+        detail = error.replace(" Nothing was written.", "").strip()
+        step = "read what was refused, narrow the goal, and run again"
+    elif cause is TerminationCause.BUDGET_EXHAUSTED:
+        reason, step = _budget_stop(result, last)
+    elif cause is TerminationCause.REGRESSED:
+        limit = (
+            _run_limit_stop(last.error or "")
+            if last is not None and last.report is None
+            else None
+        )
+        if limit is not None:
+            reason, step = limit
+        elif last is not None and last.tests_refused:
+            reason = "the project's tests did not run"
+            detail = last.tests_refused
+            step = f"run the tests yourself: {tests}"
+        elif last is not None and last.test_returncode not in (None, 0):
+            reason = "the tests failed"
+            detail = last.test_summary
+            step = f"run {tests} in the project to see what failed"
+        else:
+            reason = "the work got worse or failed"
+            detail = last.test_summary if last is not None else ""
+            step = f"run {tests} in the project to see what failed"
+    elif cause is TerminationCause.PROVIDER_TIMEOUT:
+        reason = f"{provider} did not answer in time"
+        step = f"check that {provider} is running and answers, then run again"
+    elif cause is TerminationCause.PROVENANCE_FAILURE:
+        reason = "a provenance check failed"
+        step = "run ract doctor to see which check failed"
+    elif cause is TerminationCause.ASSUMPTION_BURST:
+        reason = "too many assumptions were broken"
+        step = "state the goal in more detail and run again"
+    elif cause is TerminationCause.HANDSHAKE_BLOCKED:
+        reason = "a milestone waits for your approval"
+        step = "run ract handshakes list, then approve or reject it"
+    elif cause is TerminationCause.PROMPT_DIGEST_MISSING:
+        reason = "the run has no recorded goal digest"
+        step = "run ract intent recompile <run id>, or start a new loop"
+    else:  # T8: the goal text no longer matches the suite
+        reason = "the goal text does not match the one the loop began with"
+        step = "run ract intent recompile <run id>, or start a new loop"
+    parts = [f"stopped: {reason}"]
+    if detail:
+        parts.append(
+            textwrap.shorten(f"detail: {detail}", width=110, placeholder="...")
+        )
+    parts.append(f"next: {step}")
+    lines: list[str] = []
+    for part in parts:
+        lines += textwrap.wrap(
+            safe_text(part),
+            width=40,
+            subsequent_indent="  ",
+            break_on_hyphens=False,
+        )
+    return lines
 
 
 class LoopController:
@@ -1039,6 +1210,7 @@ class LoopController:
                     handshake_milestones=list(self.handshake_milestones),
                 )
 
+            self._say_iteration(index, current_milestone)
             iteration_intent = self._augment_intent(
                 intent, iterations, current_milestone
             )
@@ -2384,7 +2556,8 @@ class LoopController:
                 ["backlog not read", f"{unread}; {aside}", "starting without it"]
             )
         try:
-            rooted = self.planner.generate_backlog(intent)
+            with self._heartbeat():
+                rooted = self.planner.generate_backlog(intent)
         except Exception as exc:  # noqa: BLE001
             self._say_no_plan(f"{type(exc).__name__}: {exc}")
             return None
@@ -2440,6 +2613,39 @@ class LoopController:
             print(chr(10).join(lines), flush=True)
         except Exception as exc:  # noqa: BLE001
             print(f"[loop] the plan could not be shown: {exc}", flush=True)
+
+    def _say_iteration(self, index: int, milestone: Milestone | None) -> None:
+        """Print one line when an iteration starts, at most 40 columns."""
+        import textwrap
+
+        from ract.session_events import safe_text
+
+        line = f"iteration {index} of {self.max_iterations}"
+        if milestone is not None:
+            text = safe_text(" ".join(str(milestone.description).split()))
+            line = f"{line}: {text}"
+        print(textwrap.shorten(line, width=40, placeholder="..."), flush=True)
+
+    @staticmethod
+    def _heartbeat():  # noqa: ANN205
+        """The single run's "waiting on model" heartbeat, for a model call here.
+
+        The same ``Heartbeat`` timer and plain renderer a single run uses
+        (``session_events``, ``session_render``), on a stream of its own, so a
+        long model call in a loop is not silent.
+        """
+        from ract.session_events import EventStream, Heartbeat
+        from ract.session_render import PlainRenderer
+
+        def write(text: str) -> None:
+            print(text, end="", flush=True)
+
+        stream = EventStream(session="loop")
+        stream.last_activity = float("-inf")
+        stream.subscribe(PlainRenderer(write, width=40))
+        return Heartbeat(
+            stream, turn=None, waiting_on="model", interval=HEARTBEAT_SECONDS
+        )
 
     def _start_milestone_budget(self, milestone: Milestone | None) -> None:
         """Say when the loop moves to a new milestone (FT-16).
@@ -2539,7 +2745,7 @@ class LoopController:
         """
         from ract.runtime import run_with_ambient
 
-        with ThreadPoolExecutor(max_workers=1) as executor:
+        with self._heartbeat(), ThreadPoolExecutor(max_workers=1) as executor:
             future = executor.submit(
                 run_with_ambient(
                     run_ract,

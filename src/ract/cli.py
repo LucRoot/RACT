@@ -6414,6 +6414,15 @@ def main(argv: list[str] | None = None) -> int:
         else:
             console.warning(f"loop finished: {loop_result.final_decision}")
         console.info(loop_result.summary)
+        from ract.loop_controller import _provider_name, stop_lines
+
+        for stop_line in stop_lines(
+            loop_result,
+            project_dir=args.config.resolve().parent,
+            test_command=getattr(controller, "test_command", ["-m", "pytest"]),
+            provider=_provider_name(args.config),
+        ):
+            console.info(stop_line)
         report_path = controller.write_report(loop_result)
         console.info(f"loop report written to {report_path}")
         if loop_result.cause is None:
