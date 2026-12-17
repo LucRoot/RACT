@@ -299,7 +299,12 @@ reasoning text and context size. Each line is a fact from one of those
 requests, or `unknown` with the reason. A gap has a next step. An `unknown`
 chat, such as a reply with reasoning text and no answer within the check's
 small token limit, is not a failure: its row passes and the exit code stays 0.
-A reply that holds only a tool call counts as an answer, and text of only
+A chat or tool calling request that gets no answer in the check's 15 s is
+`unknown` too, with `did not answer within 15 s; the route may be busy, run
+doctor again`: a busy cloud route can be slow right after setup passed it, so
+the row passes and the exit code stays 0. Setup waits up to 120 s for its tool
+request; doctor keeps 15 s. A reply that holds only a tool call counts as an
+answer, and text of only
 blanks counts as no text. Only a failure is FAIL and exits 1: an error, a
 reply not in the chat format, or a reply that was not cut and has no text and
 no reasoning text. Reasoning sent only in an extra `reasoning` key counts as

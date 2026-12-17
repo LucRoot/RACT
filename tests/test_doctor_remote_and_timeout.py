@@ -67,7 +67,9 @@ def test_a_tool_call_timeout_is_unknown_and_not_failed() -> None:
     )
     finding = next(f for f in probe.findings if f.label == "tool calling")
     assert finding.status == "unknown"
-    assert finding.detail == "no answer in 15 s"
+    assert finding.detail == (
+        "did not answer within 15 s; the route may be busy, run doctor again"
+    )
 
 
 @pytest.mark.parametrize("seconds", [0.5])

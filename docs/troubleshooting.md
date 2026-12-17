@@ -40,8 +40,9 @@ The failed request says which of these happened:
   (wrong host name, no route, or refused).
 
 `ract doctor` checks a provider with its own wait of 15 s, whatever `timeout` is
-set to: it says `did not answer within 15 s`, or `no answer in 15 s` for the
-tool calling check.
+set to: it says `did not answer within 15 s` for the streaming check. For the
+chat and tool calling checks the same wait gives `unknown`, not a failure,
+with `did not answer within 15 s; the route may be busy, run doctor again`.
 
 ## Thermal throttling during long runs
 

@@ -54,6 +54,11 @@ SLOW_CHAT_NEXT_STEP = (
 SETUP_TOOL_PROBE_TIMEOUT_S = 120.0
 
 
+def busy_route_detail(wait: float) -> str:
+    """What a chat or tool probe says when nothing came back in *wait* seconds."""
+    return f"did not answer within {wait:g} s; the route may be busy, run doctor again"
+
+
 def slow_tools_next_step(timeout: float) -> str:
     return (
         f"this check waits {timeout:g} s, whatever timeout is set to; "
@@ -234,9 +239,17 @@ def _run_probes(name: str, adapter: Any, *, url: str, model: str) -> ProviderPro
         step = REASONING_NEXT_STEP if exc.verdict == "reasoning_only" else CUT_NEXT_STEP
         probe.findings.append(Finding("chat", "unknown", str(exc), step))
     except Exception as exc:  # noqa: BLE001 - every failure becomes a finding
+        # No answer in time says nothing about the route: it may be busy, as a
+        # cloud route can be right after setup passed it. Unknown, not failed.
+        timed_out = isinstance(exc, httpx.TimeoutException)
         probe.findings.append(
             Finding(
-                "chat", "failed", _explain(exc, adapter, scrub), _chat_next_step(exc)
+                "chat",
+                "unknown" if timed_out else "failed",
+                busy_route_detail(PROBE_TIMEOUT_S)
+                if timed_out
+                else _explain(exc, adapter, scrub),
+                _chat_next_step(exc),
             )
         )
         for label in ("streaming", "tool calling", "reasoning text", "context window"):
@@ -435,7 +448,7 @@ def _probe_tools(
         return Finding(
             "tool calling",
             "unknown",
-            f"no answer in {wait:g} s",
+            busy_route_detail(wait),
             slow_tools_next_step(wait),
         )
     except Exception as exc:  # noqa: BLE001 - every failure becomes a finding
