@@ -42,6 +42,25 @@ class NoveltyBudgetState:
     charges: list[dict[str, Any]]
 
 
+def _positive_whole(value: object, key: str) -> int | None:
+    """*value* as a positive whole number, or None (said when it was set)."""
+    if value is None:
+        return None
+    number: int | None = None
+    if isinstance(value, int) and not isinstance(value, bool):
+        number = value
+    elif isinstance(value, str) and value.strip().isdigit():
+        number = int(value.strip())
+    if number is not None and number > 0:
+        return number
+    print(
+        f"[novelty] novelty_budget.{key} in ract.yaml is not a positive whole "
+        "number; using the default",
+        flush=True,
+    )
+    return None
+
+
 class NoveltyBudget:
     """Track and enforce novelty spending per run."""
 
@@ -53,13 +72,18 @@ class NoveltyBudget:
         *,
         default_budget: int | None = None,
     ) -> "NoveltyBudget":
-        """Build a run's budget: ract.yaml's budget wins, else the default."""
-        configured = novelty_cfg.get("budget")
-        budget = int(configured) if configured is not None else default_budget
+        """Build a run's budget: a positive whole number in ract.yaml wins.
+
+        A value that is not a positive whole number (text, 0, a negative
+        number, a fraction, a list) is said in one line and the default is
+        used, so a typo in ract.yaml never stops a run or blocks every step.
+        """
+        configured = _positive_whole(novelty_cfg.get("budget"), "budget")
+        top_k = _positive_whole(novelty_cfg.get("gravity_top_k"), "gravity_top_k")
         return cls(
             project_dir,
-            budget=budget,
-            gravity_top_k=int(novelty_cfg.get("gravity_top_k", 10)),
+            budget=configured if configured is not None else default_budget,
+            gravity_top_k=top_k if top_k is not None else 10,
         )
 
     DEFAULT_BUDGET = 15

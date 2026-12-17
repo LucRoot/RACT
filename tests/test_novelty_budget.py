@@ -462,3 +462,35 @@ def test_a_gravity_scorer_error_logs_one_line_and_charges_nothing(
     lines = [line for line in out.splitlines() if line.strip()]
     assert len(lines) == 1
     assert "scorer broke" in lines[0]
+
+
+# ------------------------------------------- a budget that is not a positive number
+
+
+import pytest  # noqa: E402
+
+
+@pytest.mark.parametrize("bad", ["abc", "", 0, -5, True, [1], {"a": 1}, 2.5])
+def test_a_budget_that_is_not_a_positive_whole_number_is_said_and_defaults(
+    tmp_path, capsys, bad
+) -> None:
+    budget = NoveltyBudget.from_config(tmp_path, {"budget": bad}, default_budget=40)
+
+    assert budget.budget == 40
+    lines = [line for line in capsys.readouterr().out.splitlines() if line.strip()]
+    assert len(lines) == 1
+    assert "novelty_budget" in lines[0]
+
+
+def test_a_positive_budget_written_as_text_is_read(tmp_path, capsys) -> None:
+    budget = NoveltyBudget.from_config(tmp_path, {"budget": "20"}, default_budget=40)
+
+    assert budget.budget == 20
+    assert capsys.readouterr().out == ""
+
+
+def test_a_bad_gravity_top_k_is_said_and_defaults(tmp_path, capsys) -> None:
+    budget = NoveltyBudget.from_config(tmp_path, {"gravity_top_k": "many"})
+
+    assert budget.gravity_top_k == 10
+    assert "gravity_top_k" in capsys.readouterr().out

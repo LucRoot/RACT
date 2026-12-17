@@ -19,7 +19,9 @@ records the run's own spending.
 The budget is 15 for a single run and 40 for each loop iteration (a milestone
 that adds four public functions costs 24). A positive
 `novelty_budget: {budget: <n>}` in `ract.yaml` wins over both, and over any
-value in the state file; a budget of 0 or none means the default.
+value in the state file. A value that is not a positive whole number (0, a
+negative or fractional number, text) is said in one line and the default for
+that run is used.
 A state file that cannot be read is reported in one line and treated as fresh.
 The model cannot raise, declare or reset the budget.
 
