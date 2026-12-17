@@ -378,15 +378,15 @@ one next step, before the path of `loop_report.json` (`stop_lines` in
 stopped: planning failed; the model's
   plan could not be used
 next: check that the model can produce a
-  plan; set agent.step_tools in
-  ract.yaml or configure tools, then run
-  again
+  plan, then run again
 loop report written to .ract/loop_report.json
 ```
 
 The other stops read the same way: `the iteration limit was reached`, with
 `--max-iterations`; `the novelty budget ran out`, with `novelty_budget.budget`
-in `ract.yaml` and `--allow-novelty-overrun`; `a model reply was refused`, with
+in `ract.yaml` and `--allow-novelty-overrun`; `the token budget for this run
+ran out`, with `token_budget` in `ract.yaml`; a plan that used a tool that is
+not set up names `agent.step_tools`; `a model reply was refused`, with
 what was refused; `the tests failed`, with the test command to run;
 `<provider> did not answer in time`; and `the goal is done`, with where the
 work is. The exit codes and the `halt:` line do not change.

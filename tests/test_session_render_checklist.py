@@ -118,7 +118,7 @@ def test_answer_step_has_no_path_and_shows_answer():
         _finished(1, "done"),
     )
     assert "[ ] 1. explain the module -> answer" in text.splitlines()
-    # No check ran for an answer: it is done, not "passed" (FT-14).
+    # No check ran for an answer: it is done, not "passed".
     assert "[x] 1. explain the module -> answer (1.2s) done" in text.splitlines()
     assert "answer (1.2s) passed" not in text
 

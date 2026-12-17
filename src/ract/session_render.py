@@ -303,7 +303,7 @@ class PlainRenderer:
             word = _VERDICTS[state]
             if state == "done" and not step.get("wrote"):
                 # No file was written and no check ran for this step: it
-                # answered, so it is done, not "passed" (FT-14).
+                # answered, so it is done, not "passed".
                 word = "done"
             tail = f" ({step['seconds']:.1f}s) {word}"
         head = f"{mark} {n}. "

@@ -140,6 +140,7 @@ def test_a_quick_iteration_prints_no_heartbeat(
 
 
 def _result(cause: TerminationCause, summary: str = "s", **kw: Any) -> LoopResult:
+    limit_question = kw.pop("limit_question", None)
     iteration = LoopIteration(
         index=1,
         intent="i",
@@ -159,6 +160,7 @@ def _result(cause: TerminationCause, summary: str = "s", **kw: Any) -> LoopResul
         summary=summary,
         handshake_milestones=[],
         cause=cause,
+        limit_question=limit_question,
     )
 
 
@@ -175,7 +177,7 @@ def _say(cause: TerminationCause, summary: str = "s", **kw: Any) -> str:
 
 
 CASES = {
-    TerminationCause.PLANNING_FAILED: ("agent.step_tools", "plan"),
+    TerminationCause.PLANNING_FAILED: ("produce a plan", "plan"),
     TerminationCause.REPLY_REFUSED: ("refused", "run again"),
     TerminationCause.REGRESSED: ("python -m pytest -q", "failed"),
     TerminationCause.PROVIDER_TIMEOUT: ("local", "did not answer"),
@@ -184,7 +186,7 @@ CASES = {
     TerminationCause.ASSUMPTION_BURST: ("next:", "stopped:"),
     TerminationCause.HANDSHAKE_BLOCKED: ("next:", "stopped:"),
     TerminationCause.PROMPT_DRIFT: ("next:", "stopped:"),
-    TerminationCause.PROMPT_DIGEST_MISSING: ("next:", "stopped:"),
+    TerminationCause.PROMPT_DIGEST_MISSING: ("no recorded goal digest", "recompile"),
 }
 
 
@@ -192,14 +194,27 @@ CASES = {
 def test_every_stop_has_a_reason_and_one_next_step(cause: TerminationCause) -> None:
     text = _say(cause)
     for word in CASES[cause]:
-        assert word in text, text
+        assert word in " ".join(text.split()), text
     assert text.count("next:") == 1
     assert text.splitlines()[0].startswith("stopped:")
 
 
-def test_planning_failed_says_what_to_check() -> None:
-    text = _say(TerminationCause.PLANNING_FAILED)
-    assert "plan" in text and "agent.step_tools" in text and "tools" in text
+def test_planning_failed_says_what_to_check_without_naming_tools() -> None:
+    text = _say(TerminationCause.PLANNING_FAILED, hint="plan_unusable")
+    assert "check that the model can produce a plan" in " ".join(text.split())
+    assert "agent.step_tools" not in text and "tools" not in text
+
+
+def test_planning_failed_over_a_tool_step_names_the_tool_setting() -> None:
+    text = _say(TerminationCause.PLANNING_FAILED, hint="mcp")
+    assert "agent.step_tools" in text and "tools" in text
+
+
+def test_a_long_detail_is_cut_to_three_lines() -> None:
+    text = _say(TerminationCause.REPLY_REFUSED, error="word " * 80, hint="safety")
+    detail = text.split("detail:", 1)[1].split("next:", 1)[0]
+    assert text.count("\n") + 1 <= 9
+    assert detail.count("\n") <= 3 and "..." in detail
 
 
 def test_reply_refused_says_what_was_refused() -> None:
@@ -212,24 +227,53 @@ def test_reply_refused_says_what_was_refused() -> None:
 
 
 def test_budget_by_iterations_names_the_flag() -> None:
-    text = _say(TerminationCause.BUDGET_EXHAUSTED, "Reached max iterations (3).")
-    assert "--max-iterations" in text
+    text = _say(
+        TerminationCause.BUDGET_EXHAUSTED, "words differ", limit_question="Go on?"
+    )
+    assert "iteration limit" in text and "--max-iterations" in text
 
 
 def test_budget_by_novelty_names_the_setting_and_the_flag() -> None:
     text = _say(
-        TerminationCause.BUDGET_EXHAUSTED,
-        "stopped by the novelty guard: 41 of 40 points",
+        TerminationCause.BUDGET_EXHAUSTED, "words differ", hint="novelty-budget"
     )
     assert "novelty_budget" in text and "--allow-novelty-overrun" in text
 
 
-def test_budget_by_no_progress_says_so() -> None:
+def test_budget_by_tokens_names_the_token_setting() -> None:
+    error = "Planning failed: Provider call failed: stopped: this run used 9 tokens"
+    text = _say(TerminationCause.BUDGET_EXHAUSTED, "words differ", error=error)
+    assert "token budget" in text and "token_budget" in text
+    assert "progress" not in text
+
+
+def test_a_token_stop_on_the_last_iteration_is_still_a_token_stop() -> None:
+    error = "Planning failed: stopped: this run used 9 tokens"
     text = _say(
         TerminationCause.BUDGET_EXHAUSTED,
-        "Stopped after 3 iterations; no meaningful progress for 2 iterations.",
+        "words differ",
+        error=error,
+        limit_question="Go on?",
     )
+    assert "token budget" in text and "iteration limit" not in text
+
+
+def test_budget_by_wall_clock_names_the_time_setting() -> None:
+    error = "Planning failed: stopped: this run reached its wall-clock limit"
+    text = _say(TerminationCause.BUDGET_EXHAUSTED, "words differ", error=error)
+    assert "time limit" in text and "limits.wall_clock_minutes" in text
+
+
+def test_budget_by_no_progress_says_so() -> None:
+    text = _say(TerminationCause.BUDGET_EXHAUSTED, "words differ")
     assert "progress" in text and "goal" in text
+
+
+def test_a_step_that_hit_the_token_budget_is_not_called_a_test_failure() -> None:
+    error = "stopped: this run used 9 tokens; token_budget is 1."
+    text = _say(TerminationCause.REGRESSED, error=error, returncode=1)
+    assert "token budget" in text and "token_budget" in text
+    assert "tests failed" not in text
 
 
 def test_regression_says_what_failed_and_the_test_command() -> None:
@@ -338,7 +382,8 @@ def test_a_loop_whose_plan_is_unusable_says_planning_failed(
     out = seen.out
     assert code == 7, out + seen.err
     assert "stopped: planning failed" in out
-    assert "next:" in out and "agent.step_tools" in out
+    assert "next: check that the model can produce a" in out
+    assert "agent.step_tools" not in out
     assert out.index("next:") < out.index("loop report written to")
 
 
@@ -348,24 +393,35 @@ def test_a_loop_at_its_iteration_limit_names_the_flag(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    answer = {
-        "assumption": "a question",
-        "confidence": 0.8,
-        "steps": [
-            {
-                "action": "Explain add()",
-                "provider_hint": "local",
-                "expected_artifact": "",
-            }
-        ],
-    }
-    turns = [_text(json.dumps(answer)), _text("It adds.")] * 2
+    turns = [_text(json.dumps(WRITES)), _text(FIXED)] * 2
     ws = _loop_workspace(tmp_path, fake_model_server, turns)
     code = _cli_loop(ws, monkeypatch, "--max-iterations", "1")
     out = capsys.readouterr().out
-    assert code in (1, 4), out
+    assert code == 4, out
     assert "iteration 1 of 1" in out
-    assert "stopped:" in out and "next:" in out
+    assert "stopped: the iteration limit was reached" in out
+    assert "--max-iterations" in out
+
+
+def test_a_loop_that_runs_out_of_tokens_says_so(
+    tmp_path: Path,
+    fake_model_server: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    ws = _loop_workspace(tmp_path, fake_model_server, [_text(json.dumps(WRITES))] * 6)
+    config = ws / "ract.yaml"
+    config.write_text(
+        config.read_text(encoding="utf-8") + "\ntoken_budget: 1\n", encoding="utf-8"
+    )
+    code = _cli_loop(ws, monkeypatch)
+    seen = capsys.readouterr()
+    # The step, not the plan, hit the budget: the loop's exit stays 1.
+    assert code == 1, seen.out + seen.err
+    flat = " ".join(seen.out.split())
+    assert "stopped: the token budget for this run ran out" in flat
+    assert "tests failed" not in flat
+    assert "token_budget" in seen.out and "progress" not in seen.out
 
 
 def test_a_slow_fake_server_reply_prints_the_heartbeat_in_a_loop(
