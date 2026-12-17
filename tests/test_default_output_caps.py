@@ -153,3 +153,47 @@ def test_no_adapter_or_preset_sets_a_cap_of_its_own():
     for preset in provider_presets.PRESETS.values():
         for slot in preset["providers"].values():
             assert "max_tokens" not in slot
+
+
+class _Stop(Exception):
+    """Ends the request once the payload has been built."""
+
+
+def _milestone_payload(provider) -> dict:
+    """The payload the milestone request builds, without sending it."""
+    from unittest.mock import patch
+
+    from ract.manager import Manager
+
+    seen: dict = {}
+    real = provider._build_payload
+
+    def capture(*args, **kwargs):
+        seen.update(real(*args, **kwargs))
+        raise _Stop
+
+    with patch.object(provider, "_build_payload", side_effect=capture):
+        with pytest.raises(_Stop):
+            Manager(provider, "You are the manager.").ask_text("plan it")
+    return seen
+
+
+def test_the_milestone_request_sends_no_output_cap_to_a_hosted_provider():
+    # A thinking model spends its output on reasoning first; a fixed cap on
+    # the milestone request cuts it (output limits belong on the input side).
+    provider = OpenAICompatibleProvider({"url": "http://x/v1", "api_key": "k"})
+    payload = _milestone_payload(provider)
+    assert payload["messages"]
+    assert "max_tokens" not in payload
+
+
+def test_the_milestone_request_sends_no_output_cap_to_a_local_server():
+    provider = LocalHttpProvider({"url": "http://127.0.0.1:8080/v1"})
+    assert "max_tokens" not in _milestone_payload(provider)
+
+
+def test_a_configured_cap_still_applies_to_the_milestone_request():
+    provider = OpenAICompatibleProvider(
+        {"url": "http://x/v1", "api_key": "k", "max_tokens": 300}
+    )
+    assert _milestone_payload(provider)["max_tokens"] == 300

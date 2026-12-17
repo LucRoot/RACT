@@ -1707,8 +1707,11 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   reasoning around the JSON, so the plan is saved to `.ract/backlog.json` and
   shown, and a reply in plan shape gives one milestone per file step. A
   reply it cannot read, or one cut at the output limit, is kept as
-  `.ract/plan_reply.txt` and the message says where it went. Tests:
-  `tests/test_loop_planner_reply.py`.
+  `.ract/plan_reply.txt` and the message says where it went. The milestone
+  request sends no output cap, except 4096 to a host whose API needs one (a
+  `max_tokens` in the provider block still applies), so a model that thinks
+  first is not cut by a fixed limit. Tests:
+  `tests/test_loop_planner_reply.py`, `tests/test_default_output_caps.py`.
 - A step that would change an existing test, CI, build or control file,
   where nobody can approve it, now hints that a person must approve a
   change to that file, at a terminal, or that new tests go in a new test
