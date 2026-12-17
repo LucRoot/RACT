@@ -259,6 +259,9 @@ def health_check(config_path: Path, probe_tools: bool = False) -> Health:
             return Health(False, seconds, judged.detail + step)
         if judged is not None and judged.verdict == "reasoning_only":
             return Health(True, seconds, f"the model answered ({judged.detail})", tools)
+        if judged is not None and judged.verdict == "answered_cut":
+            seen = "the reply was cut at this check's 8 token limit"
+            return Health(True, seconds, f"the model answered ({seen})", tools)
         if judged is not None and judged.verdict != "answered":
             # Cut by the check's 8 tokens, as a model that thinks first can be.
             seen = judged.detail or "the reply hit this check's 8 token limit"

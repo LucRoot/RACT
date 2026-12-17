@@ -1578,9 +1578,11 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   model name and that it is a chat model). The reply is read the way a run
   reads it (`normalize`), so a reply with only the extra `reasoning` key is
   empty, and a reply that holds only a tool call is an answer. Each unsure
-  reply has its own next step. Setup's health check and the doctor's chat check now judge a
-  reply with one shared function,
-  `judge_chat_reply` in `src/ract/providers/model_reply.py`, so they agree.
+  reply has its own next step. A reply the run's reader cannot encode (NaN,
+  a lone surrogate, nesting too deep) is said as not the chat format and
+  never stops setup. Setup's health check and the doctor's chat check now
+  judge a reply with one shared function, `judge_chat_reply` in
+  `src/ract/providers/model_reply.py`, so they agree.
 - A `ract.yaml` parse (the repository's config, read through
   `trust.load_config_file` by every caller, such as the trust check, a
   headless run and `ract mcp import`) is now stopped after 30 s of waiting,

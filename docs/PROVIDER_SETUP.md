@@ -299,9 +299,11 @@ reasoning text and context size. Each line is a fact from one of those
 requests, or `unknown` with the reason. A gap has a next step. An `unknown`
 chat, such as a reply with reasoning text and no answer within the check's
 small token limit, is not a failure: its row passes and the exit code stays 0.
-Only a failure is FAIL and exits 1: an error, a reply not in the chat format,
-or a reply that was not cut and has no text and no reasoning text. Setup's
-health check judges a reply by the same rule, and also refuses those two
+A reply that holds only a tool call counts as an answer, and text of only
+blanks counts as no text. Only a failure is FAIL and exits 1: an error, a
+reply not in the chat format, or a reply that was not cut and has no text and
+no reasoning text. Setup's health check judges a reply by the same rule, and
+also refuses those two
 (`judge_chat_reply` in `src/ract/providers/model_reply.py`; tests in
 `tests/test_chat_reply_shapes.py`). A server that
 does not support tool calls still works: RACT uses its text fallback, which

@@ -153,7 +153,14 @@ def judge_chat_reply(raw: object) -> ChatJudgement:
         if not isinstance(raw, dict):
             raise ModelReplyError("not a mapping")
         reply = normalize(raw)
-    except ModelReplyError:
+    except (ModelReplyError, ValueError, TypeError, RecursionError) as exc:
+        # A body the run's reader refuses, or cannot encode (NaN, a lone
+        # surrogate, nesting too deep), is not a chat reply; say so once.
+        print(
+            f"[model_reply] the reply could not be read as a chat reply: "
+            f"{type(exc).__name__}: {str(exc)[:120]}",
+            flush=True,
+        )
         return ChatJudgement(
             "not_chat", "the server answered but not in the chat format"
         )

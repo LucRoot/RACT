@@ -183,6 +183,13 @@ def _msg(message: Any, finish: Any = "stop") -> dict[str, Any]:
     return {"choices": [{"message": message, "finish_reason": finish}]}
 
 
+def _deep(depth: int) -> Any:
+    node: Any = []
+    for _ in range(depth):
+        node = [node]
+    return node
+
+
 _CALL = {"id": "c", "type": "function", "function": {"name": "echo", "arguments": "{}"}}
 BODIES: list[tuple[str, Any, str]] = [
     ("string content", _msg({"content": "ok"}), "answered"),
@@ -214,6 +221,19 @@ BODIES: list[tuple[str, Any, str]] = [
     ("finish not text", _msg({"content": ""}, 7), "empty"),
     ("body not a mapping", "x", "not_chat"),
     ("body None", None, "not_chat"),
+    ("NaN in the body", {**_msg({"content": "ok"}), "x": float("nan")}, "not_chat"),
+    (
+        "Infinity in the body",
+        {**_msg({"content": "ok"}), "x": float("inf")},
+        "not_chat",
+    ),
+    (
+        "NaN in usage",
+        {**_msg({"content": "ok"}), "usage": {"prompt_tokens": float("nan")}},
+        "not_chat",
+    ),
+    ("lone surrogate content", _msg({"content": "\ud800"}), "not_chat"),
+    ("deeply nested body", {**_msg({"content": "ok"}), "x": _deep(5000)}, "not_chat"),
 ]
 
 
@@ -229,7 +249,7 @@ def test_the_judge_follows_what_the_run_path_reads(
     assert judged.verdict == verdict, name
     try:
         reply = normalize(body)
-    except (ModelReplyError, AttributeError):
+    except (ModelReplyError, AttributeError, ValueError, TypeError, RecursionError):
         assert judged.verdict == "not_chat"
         return
     if judged.verdict in ("answered", "answered_cut"):
@@ -238,3 +258,62 @@ def test_the_judge_follows_what_the_run_path_reads(
         assert not reply.text.strip() and not reply.tool_calls
     if judged.verdict == "reasoning_only":
         assert reply.reasoning_text.strip()
+
+
+UNREADABLE = (
+    b'{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}],"x":NaN}'
+)
+
+
+def test_setup_says_not_chat_for_an_unreadable_body_and_does_not_crash(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    from ract.providers.local_http_provider import LocalHttpProvider
+    from ract.rooted import Rooted
+
+    body = json.loads(UNREADABLE)
+    monkeypatch.setattr(
+        LocalHttpProvider,
+        "complete",
+        lambda self, messages, **kw: Rooted(value=body, assumption="a", confidence=1.0),
+    )
+    path = _config(tmp_path, "http://127.0.0.1:9/v1")
+    health = wizard.health_check(path, probe_tools=True)
+    assert health.ok is False
+    assert "not in the chat format" in health.detail
+    assert "[model_reply]" in capsys.readouterr().out
+
+
+def test_doctor_says_not_chat_for_an_unreadable_body() -> None:
+    import httpx
+
+    from ract.providers.capability_probe import probe_provider
+    from tests.test_capability_probe import MODEL, URL, _provider
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=UNREADABLE)
+
+    probe = probe_provider("local", _provider(handler), url=URL, model=MODEL)
+    chat = next(f for f in probe.findings if f.label == "chat")
+    assert chat.status == "failed"
+    assert chat.detail == "the server answered but not in the chat format"
+    assert "must serve the OpenAI chat format" in chat.next_step
+
+
+def test_setup_words_a_cut_reply_with_text_as_an_answer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ract.providers.local_http_provider import LocalHttpProvider
+    from ract.rooted import Rooted
+
+    body = _msg({"content": "re"}, "length")
+    monkeypatch.setattr(
+        LocalHttpProvider,
+        "complete",
+        lambda self, messages, **kw: Rooted(value=body, assumption="a", confidence=1.0),
+    )
+    health = wizard.health_check(_config(tmp_path, "http://127.0.0.1:9/v1"))
+    assert health.ok
+    assert health.detail == (
+        "the model answered (the reply was cut at this check's 8 token limit)"
+    )
