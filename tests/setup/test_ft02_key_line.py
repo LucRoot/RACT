@@ -38,6 +38,15 @@ def test_windows_without_a_unix_shell_gets_both_forms_labelled() -> None:
     assert lines == wizard._key_lines(VAR, {}, "nt")
 
 
+def test_the_cmd_form_says_no_quotes_and_no_trailing_spaces() -> None:
+    lines = wizard._key_lines(VAR, INHERITED, "nt")
+    at = lines.index(f"    set {VAR}=your key")
+    note = " ".join(line.strip() for line in lines[at + 1 : at + 3])
+    assert "no quotes" in note and "no trailing spaces" in note, lines
+    assert all(len(line) <= 80 for line in lines), lines
+    assert all("—" not in line and "–" not in line for line in lines)
+
+
 def test_the_setx_advice_says_plain_text_and_names_the_safer_choice() -> None:
     lines = wizard._key_lines(VAR, INHERITED, "nt")
     text = " ".join(line.strip() for line in lines)

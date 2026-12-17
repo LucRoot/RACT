@@ -669,6 +669,7 @@ def _key_lines(variable: str, environ: Any, platform: str | None = None) -> list
             f"    $env:{variable} = 'your key'",
             "  cmd:",
             f"    set {variable}=your key",
+            "  cmd takes no quotes and no trailing spaces after the key.",
             "  To keep it for new terminals:",
             f'    setx {variable} "your key"',
             "  setx stores the key as plain text in your user settings, where any",

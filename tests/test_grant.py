@@ -74,6 +74,50 @@ def test_a_signed_grant_holds(setup) -> None:
     assert state.policy.sandbox == "best_effort"
 
 
+LIMIT = 1_048_576
+
+
+def _no_parse(monkeypatch: pytest.MonkeyPatch) -> None:
+    def boom(*_a, **_k):
+        raise AssertionError("an oversized file must not reach the YAML parser")
+
+    monkeypatch.setattr("ract.policy.grant.yaml.safe_load", boom)
+    monkeypatch.setattr("ract.policy.grant.yaml.compose", boom)
+
+
+def _grow(path: Path, size: int) -> None:
+    with path.open("ab") as handle:
+        handle.truncate(size)
+
+
+def test_an_oversized_policy_is_an_invalid_grant(setup, monkeypatch) -> None:
+    cfg, key, project = setup
+    _write_and_sign(cfg, key, project)
+    policy = project / ".ract" / "policy.yaml"
+    policy.write_bytes(b"#" * (LIMIT + 1))
+    _no_parse(monkeypatch)
+    state = load_grant(project, config=cfg, now=NOW)
+    assert state.status == "invalid" and not state.holds
+    assert "policy.yaml is larger than 1 MB" in state.reason
+
+
+def test_an_oversized_signature_is_an_invalid_grant(setup, monkeypatch) -> None:
+    cfg, key, project = setup
+    _write_and_sign(cfg, key, project)
+    sig = project / ".ract" / "policy.yaml.sig"
+    _grow(sig, LIMIT + 1)
+    _no_parse(monkeypatch)
+    state = load_grant(project, config=cfg, now=NOW)
+    assert state.status == "invalid" and not state.holds
+    assert "policy.yaml.sig is larger than 1 MB" in state.reason
+
+
+def test_a_normal_grant_still_loads_with_the_limit(setup) -> None:
+    cfg, key, project = setup
+    _write_and_sign(cfg, key, project)
+    assert load_grant(project, config=cfg, now=NOW).holds
+
+
 def test_no_grant_and_an_unsigned_grant(setup) -> None:
     cfg, key, project = setup
     assert load_grant(project, config=cfg, now=NOW).status == "none"

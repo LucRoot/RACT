@@ -43,6 +43,7 @@ from ract.policy.operator_key import PublicKey, pinned
 
 POLICY_FILE = "policy.yaml"
 SIGNATURE_FILE = "policy.yaml.sig"
+MAX_GRANT_FILE_BYTES = 1_048_576
 SIG_FORMAT = "ract-policy-sig/1"
 _DOMAIN = b"ract-policy/1\n"
 MAX_DAYS = 365
@@ -537,6 +538,17 @@ def load_grant(
     now = now or datetime.now(timezone.utc)
     policy_path = project / ".ract" / POLICY_FILE
     sig_path = project / ".ract" / SIGNATURE_FILE
+    # A cloned repository may ship a huge file: check the size before any read,
+    # parse or git call, and refuse it as an invalid grant (fail closed).
+    for path in (policy_path, sig_path):
+        try:
+            size = path.stat().st_size if path.is_file() else 0
+        except OSError:
+            size = 0
+        if size > MAX_GRANT_FILE_BYTES:
+            return GrantState(
+                "invalid", f"{path.name} is larger than 1 MB", None, None, [], None
+            )
     data = policy_path.read_bytes() if policy_path.is_file() else None
     sig_bytes = sig_path.read_bytes() if sig_path.is_file() else None
     pin = _pin_of(data or b"", sig_bytes or b"")

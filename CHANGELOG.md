@@ -1580,6 +1580,9 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
 
 ### Fixed
 
+- A `policy.yaml` or `policy.yaml.sig` larger than 1 MB is refused as an invalid
+  grant before it is read, hashed or parsed, so a cloned repository cannot hand
+  the session a huge or alias-bomb policy. Tests: `tests/test_grant.py`.
 - A diff in a model reply may name only the step's own file. The write hold and
   the protected-file rules judge the step's file, so a diff (plain or
   `diff --git`) that named any other file, such as a test file, `AGENTS.md` or a
