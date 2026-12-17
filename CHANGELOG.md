@@ -1602,6 +1602,11 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
 
 ### Fixed
 
+- `ract setup` no longer prints a Python traceback when git cannot be
+  started at all, as in a background shell on Windows whose input and
+  output handles are not valid. It prints one line, `git could not be
+  run here, so setup skips the git steps`, and does not offer
+  `git init`. RACT also starts git with its input closed now.
 - The duplication guard leaves Python test files alone (a file in
   the project's top-level tests or test folder, or named test_* or
   *_test), so a new test that resembles an existing one is written,

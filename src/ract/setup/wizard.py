@@ -484,14 +484,18 @@ def _scalar(raw: str) -> object:
         return None
 
 
-def _is_git_repository(directory: Path) -> bool:
-    out = run_git(
-        "rev-parse",
-        "--is-inside-work-tree",
-        cwd=directory,
-        capture_output=True,
-        text=True,
-    )
+def _is_git_repository(directory: Path) -> bool | None:
+    """True or False; None when git could not be started at all."""
+    try:
+        out = run_git(
+            "rev-parse",
+            "--is-inside-work-tree",
+            cwd=directory,
+            capture_output=True,
+            text=True,
+        )
+    except OSError:
+        return None  # the caller says so once, in plain words
     return out.returncode == 0 and out.stdout.strip() == "true"
 
 
@@ -972,7 +976,10 @@ def _run(
             _offer_listed_model(path, settings, interactive, io)
     _set_step_tools(path, tools, io, why)
 
-    if not _is_git_repository(directory):
+    in_repository = _is_git_repository(directory)
+    if in_repository is None:
+        io.say("git could not be run here, so setup skips the git steps")
+    elif not in_repository:
         io.say(
             "This directory is not a git repository. RACT records each step on its own "
             "branch, so it works best in one. Command: git init"

@@ -203,6 +203,55 @@ def test_git_init_is_offered_outside_a_repository(tmp_path: Path) -> None:
     assert (tmp_path / ".git").is_dir()
 
 
+def test_setup_survives_git_that_cannot_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A background shell on Windows can hand over invalid handles, so starting
+    # any child process raises OSError (WinError 6) before git even runs.
+    real_run = subprocess.run
+    git_calls: list[Any] = []
+
+    def broken(argv: Any, *args: Any, **kwargs: Any) -> Any:
+        git_calls.append(argv)
+        raise OSError(6, "The handle is invalid")
+
+    monkeypatch.setattr("ract.git_run.subprocess.run", broken)
+    io, said, asked = _io([""], [SERVER])
+    io.probe = host_probe.probe_host
+
+    code = wizard.run(tmp_path, interactive=True, io=io)
+
+    monkeypatch.setattr("ract.git_run.subprocess.run", real_run)
+    assert code == 0
+    assert (tmp_path / "ract.yaml").is_file()
+    seen = capsys.readouterr()
+    text = "\n".join(said) + seen.out + seen.err
+    lines = [x for x in said if "git could not be run" in x]
+    assert lines == ["git could not be run here, so setup skips the git steps"]
+    assert "Traceback" not in text
+    assert "git: not found" not in text
+    assert not any("git init" in a for a in asked)
+    assert not (tmp_path / ".git").exists()
+    assert git_calls  # the stub was really reached
+
+
+def test_git_is_started_without_the_parents_stdin(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ract.git_run import run_git
+
+    seen: dict[str, Any] = {}
+
+    def fake(argv: Any, *args: Any, **kwargs: Any) -> Any:
+        seen.update(kwargs)
+        return subprocess.CompletedProcess(argv, 0, b"", b"")
+
+    monkeypatch.setattr("ract.git_run.subprocess.run", fake)
+    run_git("--version")
+    assert seen["stdin"] is subprocess.DEVNULL
+    assert seen["capture_output"] is True
+
+
 # ------------------------------------------------ existing config, atomicity
 
 
