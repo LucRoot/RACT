@@ -8,15 +8,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-### Changed
-
-- `ract setup` sends the tool-calling check once after its health check
-  works. A model that calls the tool gets `agent.step_tools: true` in
-  `ract.yaml`, so the first `ract -p --accept-edits "fix the failing test"`
-  run has its step agent loop; any other result leaves it off and setup
-  says how to turn it on. `ract --init-provider` makes no request and
-  prints the same hint.
-
 ## [0.7.0] - 2026-12-14
 
 The record of what the model saw, replay and comparison of runs, ship
@@ -1206,6 +1197,13 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   correct.
 
 ### Changed
+
+- `ract setup` sends the tool-calling check once after its health check
+  works. A model that calls the tool gets `agent.step_tools: true` in
+  `ract.yaml`, so the first `ract -p --accept-edits "fix the failing test"`
+  run has its step agent loop; any other result leaves it off and setup
+  says how to turn it on. `ract --init-provider` makes no request and
+  prints the same hint.
 
 - A hosted provider no longer gets an output cap from RACT by
   default. Before, plan, file, answer, brief and summary calls sent

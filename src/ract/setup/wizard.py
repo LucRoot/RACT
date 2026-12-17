@@ -131,8 +131,8 @@ class Health:
     seconds: float
     detail: str
     # The tool-calling probe after a successful check: "yes" (the model
-    # called the tool), "no" (it answered without one) or "" (not tried, or
-    # it could not run).
+    # called the tool), "no" (it answered without one), "unknown" (it was
+    # tried and could not run) or "" (not tried).
     tools: str = ""
 
 
@@ -215,8 +215,12 @@ def write_config(
     return target, ""
 
 
-def health_check(config_path: Path) -> Health:
-    """One tiny completion with the provider the config names."""
+def health_check(config_path: Path, probe_tools: bool = False) -> Health:
+    """One tiny completion with the provider the config names.
+
+    With ``probe_tools`` (first setup only), a good reply is followed by one
+    tool-calling request; see ``Health.tools``.
+    """
     from ract.providers.local_http_provider import LocalHttpProvider
     from ract.providers.openai_provider import OpenAICompatibleProvider
 
@@ -239,12 +243,13 @@ def health_check(config_path: Path) -> Health:
             temperature=0.0,
         )
         seconds = time.perf_counter() - started
-        if result.is_ok():
+        void = result.is_ok() and _void_reply(result.unwrap())
+        if probe_tools and result.is_ok() and not void:
             tools = _tool_check(name, provider, str(settings.get("model", "")))
     finally:
         provider.close()
     if result.is_ok():
-        if _void_reply(result.unwrap()):
+        if void:
             # The server answered, but the reply is cut or has no text: the
             # check's 8 tokens may have run out on a model that thinks first.
             return Health(
@@ -272,17 +277,53 @@ STEP_TOOLS_UNKNOWN = (
 
 
 def _set_step_tools(path: Path, tools: str, io: Io) -> None:
-    """Turn the step agent loop on when the probe saw a tool call; say which."""
+    """Turn the step agent loop on when the probe saw a tool call; say which.
+
+    Nothing is said when no check was tried (a failed or skipped health check
+    already said so).
+    """
     if tools == "yes":
-        text = path.read_text(encoding="utf-8")
-        if not text.endswith("\n"):
-            text += "\n"
-        _atomic_write(path, text + "agent:\n  step_tools: true\n")
-        io.say(STEP_TOOLS_ON)
+        if _write_step_tools(path):
+            io.say(STEP_TOOLS_ON)
+        else:
+            io.say(STEP_TOOLS_UNKNOWN)
     elif tools == "no":
         io.say(STEP_TOOLS_OFF)
-    else:
+    elif tools == "unknown":
         io.say(STEP_TOOLS_UNKNOWN)
+
+
+def _write_step_tools(path: Path) -> bool:
+    """Set agent.step_tools in the file, checked and written whole; else nothing."""
+    try:
+        config = yaml.safe_load(path.read_text(encoding="utf-8"))
+        if not isinstance(config, dict):
+            return False
+        agent = config.get("agent")
+        if agent is None:
+            agent = {}
+        if not isinstance(agent, dict):
+            return False
+        config["agent"] = {**agent, "step_tools": True}
+        text = yaml.safe_dump(config, sort_keys=False)
+        again = yaml.safe_load(text)
+        if (
+            not isinstance(again, dict)
+            or again.get("agent", {}).get("step_tools") is not True
+        ):
+            return False
+        _atomic_write(path, text)
+    except (OSError, yaml.YAMLError, ValueError) as exc:
+        print(f"[setup] could not set agent.step_tools: {exc}", flush=True)
+        return False
+    return True
+
+
+def _health(io: Io, path: Path, *, probe_tools: bool) -> Health:
+    """The health check; the tool probe rides along only for the real check."""
+    if probe_tools and io.health is health_check:
+        return health_check(path, probe_tools=True)
+    return io.health(path)
 
 
 def _tool_check(name: str, provider: Any, model: str) -> str:
@@ -292,7 +333,7 @@ def _tool_check(name: str, provider: Any, model: str) -> str:
     finding = probe_tool_calling(name, provider, model=model)
     if finding.status == "works":
         return "yes"
-    return "no" if finding.status == "not supported" else ""
+    return "no" if finding.status == "not supported" else "unknown"
 
 
 def _void_reply(raw: Any) -> bool:
@@ -843,7 +884,7 @@ def _run(
         )
     else:
         io.say(f"Checking {settings['url']} with one tiny request:")
-        health = io.health(path)
+        health = _health(io, path, probe_tools=True)
         if health.ok:
             io.say(f"  ok: {health.detail} in {health.seconds:.1f} s")
             tools = health.tools
