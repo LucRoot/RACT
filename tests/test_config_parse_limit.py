@@ -1,4 +1,4 @@
-"""The repository config parse limit counts a loaded machine's wait (FT-18).
+"""The repository config parse limit counts a loaded machine's wait.
 
 The parse runs in a child process, whose processing time cannot be read on
 every platform, so the limit is a wall-clock wait of 30 s. A slow parse stub

@@ -1575,12 +1575,16 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   and the exit code stays 0. Only a real failure is FAIL and exits 1: an
   HTTP error, a reply not in the chat format, or a reply that was not cut
   and has no text and no reasoning text (its next step says to check the
-  model name and that it is a chat model). Each unsure reply has its own
-  next step. Setup's health check and the doctor's chat check now judge a
+  model name and that it is a chat model). The reply is read the way a run
+  reads it (`normalize`), so a reply with only the extra `reasoning` key is
+  empty, and a reply that holds only a tool call is an answer. Each unsure
+  reply has its own next step. Setup's health check and the doctor's chat check now judge a
   reply with one shared function,
   `judge_chat_reply` in `src/ract/providers/model_reply.py`, so they agree.
-- A repository `ract.yaml` parse is now stopped after 30 s of waiting, not
-  5 s, so a tiny file on a heavily loaded machine is no longer refused with
+- A `ract.yaml` parse (the repository's config, read through
+  `trust.load_config_file` by every caller, such as the trust check, a
+  headless run and `ract mcp import`) is now stopped after 30 s of waiting,
+  not 5 s, so a tiny file on a heavily loaded machine is no longer refused with
   "the parse ran past 5 s and was stopped". The limit is a wall-clock wait
   because the parse runs in a child process whose processing time cannot be
   read on every platform. The size limit stays, and a parse past the limit

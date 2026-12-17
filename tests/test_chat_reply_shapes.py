@@ -1,4 +1,4 @@
-"""Setup and doctor judge a chat reply by one rule (field finding FT-13).
+"""Setup and doctor judge a chat reply by one rule.
 
 Five reply shapes come from the project's fake model server. Setup's health
 check and the doctor's chat probe must agree on each one, an unknown result is
@@ -121,8 +121,6 @@ def test_a_reasoning_only_reply_says_what_was_seen() -> None:
         "the reply had reasoning text only and no answer within the check's "
         "small token limit"
     )
-    other = {"choices": [{"message": {"content": None, "reasoning": "hmm"}}]}
-    assert judge_chat_reply(other).verdict == "reasoning_only"
 
 
 def test_the_judge_names_each_other_shape() -> None:
@@ -135,7 +133,6 @@ def test_the_judge_names_each_other_shape() -> None:
     assert judge_chat_reply(reply("o", "length")).verdict == "answered_cut"
     assert judge_chat_reply(reply("", "length")).verdict == "cut"
     assert judge_chat_reply(reply("", "stop")).verdict == "empty"
-    assert judge_chat_reply({"choices": []}).verdict == "not_chat"
     assert judge_chat_reply("x").verdict == "not_chat"
 
 
@@ -180,3 +177,64 @@ def test_setup_words_each_unsure_shape_as_it_was_seen(
     assert "answered but cut" in said["cut"]
     assert "no text and no reasoning" in said["empty"]
     assert "check that the model name is right" in said["empty"]
+
+
+def _msg(message: Any, finish: Any = "stop") -> dict[str, Any]:
+    return {"choices": [{"message": message, "finish_reason": finish}]}
+
+
+_CALL = {"id": "c", "type": "function", "function": {"name": "echo", "arguments": "{}"}}
+BODIES: list[tuple[str, Any, str]] = [
+    ("string content", _msg({"content": "ok"}), "answered"),
+    ("string content cut", _msg({"content": "o"}, "length"), "answered_cut"),
+    ("list content", _msg({"content": [{"type": "text", "text": "ok"}]}), "empty"),
+    ("null content", _msg({"content": None}), "empty"),
+    ("blank content", _msg({"content": "  \n "}), "empty"),
+    ("null content cut", _msg({"content": None}, "length"), "cut"),
+    (
+        "reasoning_content",
+        _msg({"content": "", "reasoning_content": "hm"}),
+        "reasoning_only",
+    ),
+    ("extra reasoning key", _msg({"content": "", "reasoning": "hm"}), "empty"),
+    (
+        "tool calls only",
+        _msg({"content": None, "tool_calls": [_CALL]}, "tool_calls"),
+        "answered",
+    ),
+    ("max_tokens finish", _msg({"content": ""}, "max_tokens"), "cut"),
+    ("choices missing", {}, "empty"),
+    ("choices None", {"choices": None}, "empty"),
+    ("choices empty", {"choices": []}, "empty"),
+    ("choices not a list", {"choices": "x"}, "not_chat"),
+    ("choice not a mapping", {"choices": ["x"]}, "empty"),
+    ("message missing", {"choices": [{"finish_reason": "stop"}]}, "empty"),
+    ("message not a mapping", _msg("hello"), "empty"),
+    ("tool_calls not a list", _msg({"content": "", "tool_calls": 5}), "not_chat"),
+    ("finish not text", _msg({"content": ""}, 7), "empty"),
+    ("body not a mapping", "x", "not_chat"),
+    ("body None", None, "not_chat"),
+]
+
+
+@pytest.mark.parametrize(
+    ("name", "body", "verdict"), BODIES, ids=[b[0] for b in BODIES]
+)
+def test_the_judge_follows_what_the_run_path_reads(
+    name: str, body: Any, verdict: str
+) -> None:
+    from ract.providers.model_reply import ModelReplyError, judge_chat_reply, normalize
+
+    judged = judge_chat_reply(body)
+    assert judged.verdict == verdict, name
+    try:
+        reply = normalize(body)
+    except (ModelReplyError, AttributeError):
+        assert judged.verdict == "not_chat"
+        return
+    if judged.verdict in ("answered", "answered_cut"):
+        assert reply.text.strip() or reply.tool_calls
+    else:
+        assert not reply.text.strip() and not reply.tool_calls
+    if judged.verdict == "reasoning_only":
+        assert reply.reasoning_text.strip()

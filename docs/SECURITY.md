@@ -163,8 +163,8 @@ advisory_reviewer: disabled  # or enabled (the default): see "The advisory revie
 ```
 
 It is read with a size cap and parsed in a bounded child process (5 s,
-`PARSE_SECONDS` in `src/ract/bounded_parse.py`; a repository's own `ract.yaml`
-gets 30 s, `CONFIG_PARSE_SECONDS`, tested in
+`PARSE_SECONDS` in `src/ract/bounded_parse.py`; every read of a `ract.yaml`
+through `trust.load_config_file` gets 30 s, `CONFIG_PARSE_SECONDS`, tested in
 `tests/test_config_parse_limit.py`). A user
 file that cannot be read, is reached through a link, or holds anything else
 refuses tier 3 (commands and web fetch) for every project until it is fixed,
