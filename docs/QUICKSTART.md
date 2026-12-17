@@ -501,7 +501,7 @@ ract handshakes defer <milestone-id>
 - `--auto`: prompt for approval before each step.
 - `--reload`: run the intent again after a successful first run.
 - `--stream`: stream provider responses to stdout as they are generated.
-- `--self-test`: run RACT's internal test suite.
+- `--self-test`: run pytest in the current folder and report the result. It runs that folder's tests, not a check of RACT itself. It needs pytest and times out after 300 seconds.
 
 ## Next steps
 
