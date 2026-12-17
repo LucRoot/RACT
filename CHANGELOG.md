@@ -8,33 +8,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-### Changed
-
-- A loop iteration whose plan was unusable now ends as its own cause, T10
-  `PLANNING_FAILED` (outcome `planning failed`, exit 7), not as T2
-  `REGRESSED`. Other planning errors keep the cause their words give: a
-  token or time stop is T5, a provider fault or timeout is T7, an interrupt,
-  a denied request or any other provider error is T2 as before. The loop
-  reads a marker the plan check sets (never the model's words) to tell an
-  unusable plan from these.
-- A model reply that RACT refuses (a malformed reply, or one the safety,
-  duplication, load-bearing or write guard blocked) now ends as T11
-  `REPLY_REFUSED` (outcome `reply refused`, exit 8), not as T2. Nothing that
-  step proposed was applied; earlier steps of the iteration may have been. A
-  cut answer is still T2 and the novelty guard is still T5.
-- `--loop` shows its milestone plan, one line each, and saves it whole to
-  `.ract/backlog.json` before iteration 1. A plan that could not be made, or
-  a backlog file that cannot be read (too large, more than 50 milestones, not
-  a list, a link) is said, kept aside as `backlog.json.unread`, and the loop
-  runs without it. A backlog that cannot be saved is said, not fatal.
-- The novelty budget is per run, not per project: every run and every loop
-  milestone starts fresh, and spending from an earlier run is never read
-  back from `.ract/novelty_budget.json` or allowed to lower the budget. A
-  loop milestone gets 40 points and a single run 15; the `budget` under
-  `novelty_budget` in `ract.yaml` always wins. A state file that cannot be
-  read is said in one line and treated as fresh, and a failing gravity
-  scorer is said and charges nothing.
-
 ## [0.7.0] - 2026-12-14
 
 The record of what the model saw, replay and comparison of runs, ship
@@ -1224,6 +1197,32 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   correct.
 
 ### Changed
+
+- A loop iteration whose plan was unusable now ends as its own cause, T10
+  `PLANNING_FAILED` (outcome `planning failed`, exit 7), not as T2
+  `REGRESSED`. Other planning errors keep the cause their words give: a
+  token or time stop is T5, a provider fault or timeout is T7, an interrupt,
+  a denied request or any other provider error is T2 as before. The loop
+  reads a marker the plan check sets (never the model's words) to tell an
+  unusable plan from these.
+- A model reply that RACT refuses (a malformed reply, or one the safety,
+  duplication, load-bearing or write guard blocked) now ends as T11
+  `REPLY_REFUSED` (outcome `reply refused`, exit 8), not as T2. Nothing that
+  step proposed was applied; earlier steps of the iteration may have been. A
+  cut answer is still T2 and the novelty guard is still T5.
+- `--loop` shows its milestone plan, one line each, and saves it whole to
+  `.ract/backlog.json` before iteration 1. A plan that could not be made, or
+  a backlog file that cannot be read (too large, more than 50 milestones, not
+  a list, a link), is said and the loop runs without it; a plain file is
+  kept aside as `backlog.json.unread`, a link is left as it is. A backlog
+  that cannot be saved is said, not fatal.
+- The novelty budget is per run, not per project: every run and every loop
+  milestone starts fresh, and spending from an earlier run is never read
+  back from `.ract/novelty_budget.json` or allowed to lower the budget. A
+  loop milestone gets 40 points and a single run 15; the `budget` under
+  `novelty_budget` in `ract.yaml` always wins. A state file that cannot be
+  read is said in one line and treated as fresh, and a failing gravity
+  scorer is said and charges nothing.
 
 - `ract setup` sends the tool-calling check once after its health check
   works. A model that calls the tool gets `agent.step_tools: true` in
