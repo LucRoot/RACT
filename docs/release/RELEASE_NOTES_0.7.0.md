@@ -154,6 +154,17 @@ cloud model and a small local one.
   the next step, not "the tests failed". When the block lists applied
   files it no longer says that nothing was applied; it names the step
   that did not apply its change.
+- **A loop on a project with no tests yet does not fail.** On an empty
+  project the first milestone often writes only package files, and
+  pytest then collects no tests and exits 5. The loop read that as
+  "the tests failed", ended as regressed, and left the milestone open, so
+  the next run did it again. Now exit 5 from pytest means no tests yet:
+  the loop prints `tests: none yet`, makes no repair attempt, judges the
+  milestone on its own acceptance and marks it done when that holds. The
+  reflection and `loop_report.json` say none yet too. Tests that were
+  passing and are no longer collected still end the loop as worse. A
+  failed test (exit 1) or an error (exit 2, 3 or 4) is a failure as
+  before, and so is exit 5 from a test command that is not pytest.
 - **A loop saves and shows its plan first.** The milestones are written to
   `.ract/backlog.json` and listed before iteration 1. A backlog file that
   cannot be read is moved aside as `backlog.json.unread` when it is a plain

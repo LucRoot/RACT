@@ -1606,6 +1606,16 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
 
 ### Fixed
 
+- A loop on a project with no tests yet no longer ends as "the tests
+  failed". When pytest collects no tests (exit code 5) the loop now
+  treats it as "no tests yet": it prints `tests: none yet`, makes no
+  repair attempt, does not stop as regressed, judges the milestone on
+  its own acceptance and marks it done, so a resumed run starts at the
+  first open milestone. The reflection and `loop_report.json` say none
+  yet. Tests that were passing and are no longer collected still count
+  as worse. Exit 1 (a failed test) and exits 2, 3 and 4 (errors) fail as
+  before, and exit 5 from a test command that is not pytest keeps
+  counting as a failure.
 - A plan whose steps depended on each other in a circle used to end a
   loop as "stopped: the tests failed", with no word about the plan.
   RACT now says so on screen and asks the model once for a plan
