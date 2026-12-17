@@ -82,6 +82,44 @@ class MilestoneContext:
     workspace: WorkspaceSnapshot | None = None
     # V7-R08: why the tests did not run (the strict sandbox setting), or "".
     tests_refused: str = ""
+    # True only when the loop's test run was pytest and collected no tests
+    # (exit 5): the project has no tests yet, which is not a failed run.
+    no_tests_yet: bool = False
+
+
+_TESTS_WORD = re.compile(
+    r"(?<![\w/\\.])"
+    r"(?:tests?|testing|tested|testable|suite|pytest|unittest|specs?|coverage|tdd)"
+    r"(?![\w/\\])(?!\s+(?:folders?|director(?:y|ies)|dirs?)\b)",
+    re.I,
+)
+# A test file path: test_*.py, *_test.py, or any .py under tests/ or test/,
+# except a package marker (__init__.py) or the runner's conftest.py.
+_TESTS_PATH = re.compile(
+    r"(?<![\w])test_[\w.-]*\.py|(?<![\w])\w+_test\.py"
+    r"|(?<![\w])tests?[/\\](?:[\w.-]+[/\\])*"
+    r"(?!(?:__init__|conftest)\.py(?![\w]))[\w.-]*\.py",
+    re.I,
+)
+# A milestone's description and acceptance are a sentence or two; this is far
+# more than either needs and keeps the scan short whatever the model wrote.
+_MENTION_SCAN_CHARS = 4000
+
+
+def mentions_tests(*texts: str) -> bool:
+    """True when a text is about tests.
+
+    A whole word (test, testing, suite, pytest, unittest, spec, coverage and
+    the like, also joined by a hyphen) or the path of a test file. A folder
+    alone (``src/ and tests/``, "the tests folder") is not a mention.
+    Milestone text comes from the model, so only its first
+    ``_MENTION_SCAN_CHARS`` characters are read: a very long text cannot stall
+    the loop.
+    """
+    return any(
+        _TESTS_WORD.search(part) or _TESTS_PATH.search(part)
+        for part in ((text or "")[:_MENTION_SCAN_CHARS] for text in texts)
+    )
 
 
 class MilestoneOracle(ProgressOracle):
@@ -130,6 +168,22 @@ class MilestoneOracle(ProgressOracle):
                 provenance=["milestone_oracle.evaluate"],
             )
 
+        # No tests were collected: a milestone that asks for tests is not
+        # done, whatever test files exist. Others are judged as usual.
+        if milestone_context.no_tests_yet and mentions_tests(
+            milestone.description, milestone.acceptance
+        ):
+            return Rooted(
+                value=ProgressVerdict(
+                    verdict="retry",
+                    reason="the milestone needs passing tests, but pytest collected none",
+                    confidence=1.0,
+                ),
+                assumption="A milestone that needs tests requires collected, passing tests.",
+                confidence=1.0,
+                provenance=["milestone_oracle.evaluate"],
+            )
+
         verifier = milestone_context.verifier or MilestoneVerifier()
         if verifier.category == VerifierCategory.TEST:
             return self._verify_test(milestone_context, verifier)
@@ -147,7 +201,11 @@ class MilestoneOracle(ProgressOracle):
         artifacts = self._artifacts_from_report(report)
 
         # Heuristic: acceptance mentions tests → require a new or existing test file.
-        if "test" in acceptance or "test" in description:
+        # With no tests yet, a milestone that does not ask for tests in words
+        # (it only names a tests/ folder) needs no test file.
+        if not milestone_context.no_tests_yet and (
+            "test" in acceptance or "test" in description
+        ):
             if not self._has_test_file(artifacts, project_dir):
                 return Rooted(
                     value=ProgressVerdict(
