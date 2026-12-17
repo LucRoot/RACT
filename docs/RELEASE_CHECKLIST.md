@@ -82,6 +82,30 @@ checks did not run here, and do not claim a pass.
 - `ract doctor --extensions`: lists each repository extension, or says that
   there are none.
 
+## Clean install check
+
+Nobody has used RACT from a built wheel until this passes. Run it on each
+platform you release for, from a Python that does not see the tree (not an
+editable install of it, no `PYTHONPATH` entry for it):
+
+```bash
+python scripts/clean_install_check.py --wheelhouse <folder of wheels>
+```
+
+It builds a wheel, makes a fresh virtual environment, installs the wheel
+with no network, and runs the installed `ract` from a folder outside the
+tree: `--version`, `--help`, `setup --print-defaults`, `doctor` and one
+`-p --ask` against the fake model server. It then compares the installed
+files with the tree. It exits 0 when every step passed, 1 when a step
+failed, and 2 when it could not run.
+
+It needs two things already on the machine, because it downloads nothing:
+the build tool `hatchling`, and a folder with a wheel for every dependency
+of the wheel (and their own dependencies). Exit 2 names what is missing.
+An exit 2 is not a pass: record that the check did not run here. It is
+not part of `scripts/release_gate.py`, which must stay usable on machines
+without those wheels.
+
 ## Last steps
 
 Do these in this order, after every check above has passed.
