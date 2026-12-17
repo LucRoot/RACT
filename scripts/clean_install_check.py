@@ -286,9 +286,9 @@ def _group_kwargs() -> dict[str, bool]:
 
 def kill_tree(proc: subprocess.Popen[str]) -> None:
     """Kill a child and its descendants (a venv launcher has a grandchild)."""
-    if proc.poll() is not None:
-        return
     if _is_windows():
+        if proc.poll() is not None:
+            return
         try:
             subprocess.run(
                 ["taskkill", "/T", "/F", "/PID", str(proc.pid)],
@@ -303,15 +303,16 @@ def kill_tree(proc: subprocess.Popen[str]) -> None:
     import signal
 
     killpg = getattr(os, "killpg")  # noqa: B009 - absent on Windows
-    try:
-        killpg(proc.pid, signal.SIGTERM)
-    except OSError as exc:
-        print(f"[clean_install_check] killpg: {exc}", flush=True)
-        proc.terminate()
-    try:
-        proc.wait(timeout=10)
-    except subprocess.TimeoutExpired:
-        print("[clean_install_check] child did not stop; killing", flush=True)
+    if proc.poll() is None:
+        try:
+            killpg(proc.pid, signal.SIGTERM)
+        except OSError as exc:
+            print(f"[clean_install_check] killpg: {exc}", flush=True)
+            proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            print("[clean_install_check] child did not stop; killing", flush=True)
     # The leader may have gone while a grandchild ignores the polite signal:
     # the whole group gets the hard one either way.
     try:
@@ -882,13 +883,19 @@ def run_all(
 def _make_writable(root: Path) -> None:
     """Clear read-only bits (git leaves some) so removal can work.
 
-    A link is never followed: a venv's python is a link to the base
-    interpreter, which must not be touched.
+    A link or a Windows junction is never followed or entered: a venv's
+    python is a link to the base interpreter, which must not be touched.
     """
-    for dirpath, dirs, files in os.walk(root):
+    isjunction = getattr(os.path, "isjunction", lambda _path: False)
+
+    def foreign(path: str) -> bool:
+        return os.path.islink(path) or bool(isjunction(path))
+
+    for dirpath, dirs, files in os.walk(root, topdown=True):
+        dirs[:] = [d for d in dirs if not foreign(os.path.join(dirpath, d))]
         for name in dirs + files:
             path = os.path.join(dirpath, name)
-            if os.path.islink(path):
+            if foreign(path):
                 continue
             try:
                 os.chmod(path, 0o700)

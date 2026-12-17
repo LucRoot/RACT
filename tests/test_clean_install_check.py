@@ -377,6 +377,63 @@ def test_the_group_is_killed_even_when_the_leader_exits_on_terminate(
     assert signal.SIGKILL in sent
 
 
+def test_the_group_is_killed_when_the_leader_already_exited(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import signal
+
+    monkeypatch.setattr(cic, "_is_windows", lambda: False)
+    monkeypatch.setattr(signal, "SIGKILL", 9, raising=False)
+    sent: list = []
+    monkeypatch.setattr(os, "killpg", lambda pgid, sig: sent.append(sig), raising=False)
+
+    class P:
+        pid = 80
+        stdout = None
+
+        def poll(self) -> int | None:
+            return 0
+
+        def terminate(self) -> None:
+            sent.append("terminate")
+
+        def kill(self) -> None:
+            sent.append("kill")
+
+        def wait(self, timeout: float | None = None) -> int:
+            return 0
+
+    cic.kill_tree(P())  # type: ignore[arg-type]
+    assert signal.SIGKILL in sent
+
+
+def test_making_files_writable_never_enters_a_junction(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "plain.txt").write_text("x", encoding="utf-8")
+    walked: list = []
+
+    def walk(root: str, topdown: bool = True):  # noqa: ANN202
+        dirs = ["outside"]
+        yield (str(tmp_path), dirs, ["plain.txt"])
+        walked.append(list(dirs))
+        for name in dirs:
+            yield (str(tmp_path / name), [], ["far.txt"])
+
+    monkeypatch.setattr(os, "walk", walk)
+    monkeypatch.setattr(
+        os.path, "isjunction", lambda p: os.path.basename(p) == "outside", raising=False
+    )
+    touched: list = []
+    monkeypatch.setattr(os, "chmod", lambda p, mode, **kw: touched.append(str(p)))
+
+    cic._make_writable(tmp_path)
+
+    assert walked == [[]]
+    assert not any("outside" in p for p in touched)
+    assert str(tmp_path / "plain.txt") in touched
+
+
 def test_making_files_writable_never_follows_a_link(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
