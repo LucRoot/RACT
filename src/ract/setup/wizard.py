@@ -215,11 +215,17 @@ def write_config(
     return target, ""
 
 
+# The verdicts that show a server speaking the chat format that answered
+# something, even if cut by the check's 8 tokens (a model that thinks first).
+_SPEAKS_CHAT = ("answered", "answered_cut", "cut", "reasoning_only")
+
+
 def health_check(config_path: Path, probe_tools: bool = False) -> Health:
     """One tiny completion with the provider the config names.
 
-    With ``probe_tools`` (first setup only), a good reply is followed by one
-    tool-calling request; see ``Health.tools``.
+    With ``probe_tools`` (first setup only), a reply that shows the server
+    speaks the chat format (answered, cut, or reasoning only) is followed by
+    one tool-calling request with its own token limit; see ``Health.tools``.
     """
     from ract.providers.local_http_provider import LocalHttpProvider
     from ract.providers.model_reply import judge_chat_reply
@@ -245,7 +251,7 @@ def health_check(config_path: Path, probe_tools: bool = False) -> Health:
         )
         seconds = time.perf_counter() - started
         judged = judge_chat_reply(result.unwrap()) if result.is_ok() else None
-        if probe_tools and judged is not None and judged.verdict == "answered":
+        if probe_tools and judged is not None and judged.verdict in _SPEAKS_CHAT:
             tools = _tool_check(name, provider, str(settings.get("model", "")))
     finally:
         provider.close()
@@ -283,21 +289,27 @@ STEP_TOOLS_UNKNOWN = (
 )
 
 
-def _set_step_tools(path: Path, tools: str, io: Io) -> None:
+def _step_tools_unknown(reason: str) -> str:
+    return STEP_TOOLS_UNKNOWN.replace("could not run;", f"could not run ({reason});", 1)
+
+
+def _set_step_tools(path: Path, tools: str, io: Io, reason: str = "") -> None:
     """Turn the step agent loop on when the probe saw a tool call; say which.
 
-    Nothing is said when no check was tried (a failed or skipped health check
-    already said so).
+    Always one line: on, off because the model did not call the tool, or off
+    because the tool check could not run (*reason* says why, in a few words).
     """
     if tools == "yes":
         if _write_step_tools(path):
             io.say(STEP_TOOLS_ON)
         else:
-            io.say(STEP_TOOLS_UNKNOWN)
+            io.say(_step_tools_unknown("ract.yaml could not be changed"))
     elif tools == "no":
         io.say(STEP_TOOLS_OFF)
     elif tools == "unknown":
-        io.say(STEP_TOOLS_UNKNOWN)
+        io.say(_step_tools_unknown("the check got no clear answer"))
+    else:
+        io.say(_step_tools_unknown(reason or "no tool check was made"))
 
 
 def _write_step_tools(path: Path) -> bool:
@@ -922,12 +934,15 @@ def _run(
         and _ENV_VARS[answers.cloud_preset] not in io.environ
     )
     tools = ""
+    why = "no tool check was made"
     if not answers.check:
         io.say("Skipped the health check (check: false).")
+        why = "the health check was skipped"
     elif key_missing:
         io.say(
             "Skipped the health check: the key variable is not set yet. Then run: ract doctor --check-providers"
         )
+        why = "the key variable is not set"
     else:
         io.say(f"Checking {settings['url']} with one tiny request:")
         health = _health(io, path, probe_tools=True)
@@ -937,9 +952,10 @@ def _run(
         else:
             _say_failed(io, health, str(settings.get("model", "")))
             code = EXIT_PROVIDER
+            why = "the model did not answer"
         if answers.provider == "cloud":
             _offer_listed_model(path, settings, interactive, io)
-    _set_step_tools(path, tools, io)
+    _set_step_tools(path, tools, io, why)
 
     if not _is_git_repository(directory):
         io.say(
@@ -1199,6 +1215,10 @@ def _add_provider(directory: Path, answers: Answers, interactive: bool, io: Io) 
         health = io.health(probe_path)
     if health.ok:
         io.say(f"  ok: {health.detail} in {health.seconds:.1f} s")
+        io.say(
+            "No tool check was made for it, so the step agent loop setting "
+            f"in {CONFIG_NAME} is unchanged."
+        )
         io.say("Both are listed by: ract doctor --check-providers")
         return EXIT_OK
     _say_failed(io, health, str(entry.get("model", "")))

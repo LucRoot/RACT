@@ -49,10 +49,18 @@ OFF_LINE = (
     "The model did not call a tool, so the step agent loop is off; turn it on "
     "with agent.step_tools: true in ract.yaml."
 )
-UNKNOWN_LINE = (
-    "The step agent loop is off because the tool check could not run; turn it "
-    "on with agent.step_tools: true in ract.yaml."
-)
+
+
+def unknown_line(reason: str) -> str:
+    return (
+        "The step agent loop is off because the tool check could not run "
+        f"({reason}); turn it on with agent.step_tools: true in ract.yaml."
+    )
+
+
+UNKNOWN_LINE = unknown_line("ract.yaml could not be changed")
+NO_ANSWER_LINE = unknown_line("the model did not answer")
+SKIPPED_LINE = unknown_line("the health check was skipped")
 
 
 def _server(echo_reply: dict[str, object]) -> FakeModelServer:
@@ -108,8 +116,9 @@ def test_nothing_listening_leaves_the_loop_off(tmp_path: Path) -> None:
     code, said, config = _setup(tmp_path, f"http://127.0.0.1:{port}/v1")
     assert code != 0
     assert "agent" not in config
-    assert UNKNOWN_LINE not in said  # the failed health check says it already
+    assert NO_ANSWER_LINE in said
     assert ON_LINE not in said
+    assert _loop_lines(said) == [NO_ANSWER_LINE]
 
 
 def test_the_probe_is_one_request_after_the_health_check(tmp_path: Path) -> None:
@@ -138,7 +147,7 @@ def test_a_skipped_health_check_makes_no_probe(tmp_path: Path) -> None:
         assert server.requests == [] or not [
             r for r in server.requests if r.method == "POST"
         ]
-    assert UNKNOWN_LINE not in said
+    assert _loop_lines(said) == [SKIPPED_LINE]
 
 
 def test_init_provider_prints_how_to_turn_the_loop_on(
@@ -171,27 +180,96 @@ def test_a_probe_that_gets_no_answer_says_it_could_not_run(tmp_path: Path) -> No
         code, said, config = _setup(tmp_path, server.base_url)
     assert code == 0
     assert "agent" not in config
-    assert UNKNOWN_LINE in said
+    assert _loop_lines(said) == [unknown_line("the check got no clear answer")]
 
 
-def test_a_void_health_reply_makes_one_request_and_leaves_the_loop_off(
-    tmp_path: Path,
-) -> None:
-    scenario = Scenario.from_dict(
+def _loop_lines(said: list[str]) -> list[str]:
+    return [line for line in said if "step agent loop" in line]
+
+
+def _health_scenario(health_reply: dict[str, object], echo_reply: dict[str, object]):
+    return Scenario.from_dict(
         {
-            "name": "void_health",
+            "name": "health_shapes",
             "turns": [
-                {**HEALTH, "reply": {"kind": "truncated", "content": "re"}},
-                {**ECHO, "reply": CALLS},
+                {**HEALTH, "reply": health_reply},
+                {**ECHO, "reply": echo_reply},
             ],
         }
     )
+
+
+# The health replies that show a chat server that answered something.
+SPEAKS_CHAT = {
+    "answered_cut": {"kind": "truncated", "content": "re"},
+    "cut": {"kind": "truncated", "content": ""},
+    "reasoning_only": {"kind": "text", "content": "", "reasoning": "Let me think"},
+}
+
+
+@pytest.mark.parametrize("shape", sorted(SPEAKS_CHAT))
+def test_a_cut_health_reply_still_gets_the_tool_check_and_turns_the_loop_on(
+    tmp_path: Path, shape: str
+) -> None:
+    scenario = _health_scenario(SPEAKS_CHAT[shape], CALLS)
     with FakeModelServer(scenario) as server:
-        _, said, config = _setup(tmp_path, server.base_url)
+        code, said, config = _setup(tmp_path, server.base_url)
+        probes = [r for r in server.chat_requests if r.body.get("tools")]
+    assert code == 0
+    assert len(probes) == 1
+    assert config["agent"] == {"step_tools": True}
+    assert _loop_lines(said) == [ON_LINE]
+
+
+@pytest.mark.parametrize("shape", sorted(SPEAKS_CHAT))
+def test_a_cut_health_reply_and_a_text_probe_reply_say_off_with_the_way_on(
+    tmp_path: Path, shape: str
+) -> None:
+    scenario = _health_scenario(SPEAKS_CHAT[shape], TEXT)
+    with FakeModelServer(scenario) as server:
+        code, said, config = _setup(tmp_path, server.base_url)
+    assert code == 0
+    assert "agent" not in config
+    assert _loop_lines(said) == [OFF_LINE]
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        {"kind": "text", "content": ""},
+        {"kind": "fault", "fault": "missing_choices"},
+    ],
+    ids=["empty", "not_chat"],
+)
+def test_an_empty_or_non_chat_health_reply_sends_no_tool_check(
+    tmp_path: Path, reply: dict[str, object]
+) -> None:
+    scenario = _health_scenario(reply, CALLS)
+    with FakeModelServer(scenario) as server:
+        code, said, config = _setup(tmp_path, server.base_url)
         posts = [r for r in server.requests if r.method == "POST"]
+    assert code != 0
     assert len(posts) == 1
     assert "agent" not in config
-    assert ON_LINE not in said
+    assert _loop_lines(said) == [NO_ANSWER_LINE]
+
+
+def test_exactly_one_loop_line_for_every_outcome(tmp_path: Path) -> None:
+    for name, echo in (("on", CALLS), ("off", TEXT)):
+        with FakeModelServer(_health_scenario(HEALTH["reply"], echo)) as server:
+            (tmp_path / name).mkdir()
+            _, said, _ = _setup(tmp_path / name, server.base_url)
+        assert len(_loop_lines(said)) == 1, name
+
+
+def test_the_tool_check_leaves_a_thinking_model_room_for_a_call(
+    tmp_path: Path,
+) -> None:
+    with _server(CALLS) as server:
+        _setup(tmp_path, server.base_url)
+        probes = [r for r in server.chat_requests if r.body.get("tools")]
+    assert probes[0].body.get("max_tokens", 0) >= 256
+    assert probes[0].body.get("max_tokens", 0) <= 1024
 
 
 def test_add_provider_makes_one_request(tmp_path: Path) -> None:
@@ -216,7 +294,10 @@ def test_add_provider_makes_one_request(tmp_path: Path) -> None:
         (r.path, str(r.body.get("messages"))[:90], r.body.get("max_tokens"))
         for r in server.requests
     ]
-    assert not [line for line in said if "step agent loop" in line]
+    # No tool request is sent for an added provider, and setup says so.
+    assert len(_loop_lines(said)) == 1
+    assert "No tool check was made" in _loop_lines(said)[0]
+    assert "unchanged" in _loop_lines(said)[0]
 
 
 def test_an_existing_agent_block_keeps_its_other_keys(tmp_path: Path) -> None:

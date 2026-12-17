@@ -55,6 +55,8 @@ SLOW_TOOLS_NEXT_STEP = (
 )
 CHAT_PROMPT = "reply with the word ok"
 TOOL_PROMPT = "call the echo tool with text hi"
+# Room for a model that thinks first and then emits the call.
+TOOL_PROBE_MAX_TOKENS = 256
 ECHO_TOOL: dict[str, Any] = {
     "type": "function",
     "function": {
@@ -388,7 +390,7 @@ def _probe_streaming(adapter: Any, name: str, model: str, scrub: _Scrubber) -> F
 
 
 def _probe_tools(adapter: Any, name: str, model: str, scrub: _Scrubber) -> Finding:
-    payload = _chat_payload(model, TOOL_PROMPT, 32)
+    payload = _chat_payload(model, TOOL_PROMPT, TOOL_PROBE_MAX_TOKENS)
     payload["tools"] = [ECHO_TOOL]
     payload["tool_choice"] = "auto"
     try:
@@ -419,8 +421,9 @@ def _probe_tools(adapter: Any, name: str, model: str, scrub: _Scrubber) -> Findi
     no_text = not isinstance(content, str) or not content.strip()
     cut = _finish(reply) == "length"
     if (not isinstance(calls, list) or not calls) and (cut or no_text):
-        # A reply with no call and no text, or one cut at the check's 32 tokens,
-        # is void: it does not show that the server lacks tool calls.
+        # A reply with no call and no text, or one cut at the check's token limit,
+        # is void: it does not show that the server lacks tool calls. A call in
+        # the reply counts even when the reply also holds reasoning text.
         return Finding(
             "tool calling",
             "unknown",
