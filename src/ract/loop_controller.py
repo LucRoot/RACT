@@ -86,6 +86,12 @@ class LoopIteration:
     tests_refused: str = ""
     # The hint the failed run carried (None when it ran), for the stop cause.
     hint: str | None = None
+    # (passing tests before, passing tests now) when fewer tests pass than in
+    # the iteration before; None otherwise. A stop for worse tests, nothing else.
+    tests_fewer: tuple[int, int] | None = None
+    # (lines added, lines kept, threshold) when this iteration ended the loop
+    # on the refactor ledger; None otherwise.
+    tax_breach: tuple[int, int, float] | None = None
 
 
 @dataclass(frozen=True)
@@ -145,6 +151,62 @@ def _applied_by(project_dir: Path, own: list[str]) -> tuple[list[str], int, bool
 
 
 PLANNING_FAILED_PREFIX = "Planning failed:"
+
+_PASSED_COUNT = re.compile(r"(\d+) passed")
+_FAILED_COUNT = re.compile(r"(\d+) (?:failed|errors?)\b")
+
+
+def _passed_count(summary: str) -> int | None:
+    """How many tests passed, from a test run's last line, or None.
+
+    "2 passed in 0.1s" is 2; "1 failed in 0.1s" is 0; a line that counts
+    nothing ("no tests ran", a runner that was not found) is None.
+    """
+    found = _PASSED_COUNT.search(summary)
+    if found is not None:
+        return int(found.group(1))
+    if _FAILED_COUNT.search(summary) is not None:
+        return 0
+    return None
+
+
+# What a failed step's own error says; true for that step only. The executor
+# writes these exact words, so they are matched exactly.
+_NOTHING_APPLIED_EXACT = (
+    "Nothing was applied to your files.",
+    "Nothing was applied.",
+)
+# Whole sentences, longest first; the summary keeps each without its final
+# full stop, so that form is listed too.
+_NOTHING_APPLIED = (
+    "Nothing was applied to your files, and no step was run.",
+    "Nothing was applied to your files, and no step was run",
+    *_NOTHING_APPLIED_EXACT,
+    "Nothing was applied to your files",
+    "Nothing was applied",
+)
+_FAILED_STEP = re.compile(r"\s*Step (\S+?)(?:'s| fails| ended| left| ran|:| would)")
+
+
+def _without_nothing_applied(text: str, applied: list[str] | None) -> str:
+    """*text* without the step's "Nothing was applied" sentence when the loop
+    did apply files (an earlier step or iteration); unchanged otherwise."""
+    if not applied:
+        return text
+    for sentence in _NOTHING_APPLIED:
+        text = text.replace(" " + sentence, "").replace(sentence, "")
+    return text.replace(".;", ";").strip()
+
+
+def _unapplied_step(error: str, applied: list[str] | None) -> str | None:
+    """ "step N did not apply its change" when files were applied and the
+    iteration's error is a failed step's, else None."""
+    if not applied or not any(s in error for s in _NOTHING_APPLIED_EXACT):
+        return None
+    found = _FAILED_STEP.match(error)
+    which = f"step {found.group(1)}" if found else "a step"
+    return f"{which} did not apply its change"
+
 
 # Who refused a reply, by the hint the refusal carried (the others read as a
 # plain "reply refused").
@@ -338,7 +400,9 @@ def stop_lines(
         by = _REFUSED_BY.get((last.hint if last else None) or "")
         reason = "a model reply was refused" + (f" by {by}" if by else "")
         error = (last.error if last else "") or ""
-        detail = error.replace(" Nothing was written.", "").strip()
+        detail = _without_nothing_applied(
+            error.replace(" Nothing was written.", "").strip(), result.applied
+        )
         step = "read what was refused, narrow the goal, and run again"
     elif cause is TerminationCause.BUDGET_EXHAUSTED:
         reason, step = _budget_stop(result, last)
@@ -354,10 +418,25 @@ def stop_lines(
             reason = "the project's tests did not run"
             detail = last.tests_refused
             step = f"run the tests yourself: {tests}"
+        elif last is not None and last.tests_fewer is not None:
+            before, now = last.tests_fewer
+            reason = "the tests failed"
+            detail = f"fewer tests pass: {now} now, {before} before"
+            step = f"run {tests} in the project to see what failed"
         elif last is not None and last.test_returncode not in (None, 0):
             reason = "the tests failed"
             detail = last.test_summary
             step = f"run {tests} in the project to see what failed"
+        elif last is not None and last.tax_breach is not None:
+            added, kept, threshold = last.tax_breach
+            reason = (
+                f"refactor tax: added {added} lines, kept {kept} "
+                f"(more than {threshold:g} to 1)"
+            )
+            step = (
+                "pass --allow-debt for a feature that only adds code, "
+                "or refactor as you add"
+            )
         else:
             reason = "the work got worse or failed"
             detail = last.test_summary if last is not None else ""
@@ -386,9 +465,13 @@ def stop_lines(
             textwrap.shorten(f"detail: {detail}", width=110, placeholder="...")
         )
     if cause is not TerminationCause.COMPLETE and result.applied is not None:
-        parts += _applied_lines(
+        applied_parts = _applied_lines(
             result.applied, result.applied_turns, result.applied_undo_in_order
         )
+        unapplied = _unapplied_step((last.error if last else "") or "", result.applied)
+        if unapplied:
+            applied_parts.insert(1, unapplied)
+        parts += applied_parts
     parts.append(f"next: {step}")
     lines: list[str] = []
     for part in parts:
@@ -484,6 +567,11 @@ class LoopController:
         self.allow_debt = allow_debt
         self.allow_load_bearing_override = allow_load_bearing_override
         self.allow_novelty_overrun = allow_novelty_overrun
+        self._tax_notes: list[str] = []
+        # Where the plan came from: "own" (made by this run, a plan set by
+        # code, or a resumed plan git does not track) or "tracked" (the
+        # repository ships it, so it does not lift the refactor tax).
+        self._plan_origin = "own"
         self._refactor_ledger = RefactorLedger(
             project_dir=self.project_dir,
             threshold=self.refactor_threshold,
@@ -666,6 +754,97 @@ class LoopController:
             f"(ratio {data['ratio']} > threshold {data['threshold']}). "
             "Pass --allow-debt to complete pure feature additions."
         )
+
+    def _tax_numbers(self) -> tuple[int, int, float]:
+        """``(lines added, lines kept, threshold)`` from the refactor ledger."""
+        ledger = self._refactor_ledger
+        return ledger.lines_added, ledger.maintained_lines, ledger.threshold
+
+    def _tax_over(self) -> bool:
+        """True when the ledger's numbers are over the threshold, whether or
+        not the tax is allowed (the plan and ``--allow-debt`` allow it)."""
+        added, kept, threshold = self._tax_numbers()
+        if added == 0:
+            return False
+        return kept == 0 or added / kept > threshold
+
+    def _allow_tax_for_plan(self) -> None:
+        """A loop that runs the milestones of its own plan adds features on
+        purpose: the refactor tax is allowed, as ``--allow-debt`` allows it,
+        and a breach is only noted (``_tax_note``)."""
+        if self._plan_origin == "tracked" or self._refactor_ledger.allow_debt_override:
+            return
+        self._refactor_ledger.allow_debt("the loop runs the milestones of its plan")
+
+    def _plan_is_tracked(self) -> bool:
+        """True when git tracks the plan file in the project, or cannot say.
+
+        A repository can ship ``.ract/backlog.json``; a plan it ships is not
+        one RACT made, so it never lifts the tax. Git failing counts as
+        tracked (fail closed): only "not tracked" (exit 1) frees the plan.
+        """
+        import subprocess
+
+        from ract.git_run import run_git
+
+        assert self.planner is not None
+        try:
+            name = Path(self.planner.backlog_path).relative_to(self.project_dir)
+            done = run_git(
+                "ls-files",
+                "--error-unmatch",
+                "--",
+                name.as_posix(),
+                cwd=self.project_dir,
+                timeout=30,
+            )
+        except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+            print(f"[loop] git could not say if the plan is tracked: {exc}", flush=True)
+            return True
+        return done.returncode != 1
+
+    def _plan_tax_words(self, origin: str) -> None:
+        """Record where the plan came from and say what that means for the tax."""
+        self._plan_origin = origin
+        if origin == "tracked":
+            self._say_lines(
+                ["refactor tax kept: .ract/backlog.json is part of the repository"]
+            )
+        else:
+            self._say_lines(["refactor tax allowed: the loop follows its own plan"])
+
+    def _tax_note(self) -> str | None:
+        """The note for an iteration over the tax that the plan allowed."""
+        if (
+            self.allow_debt
+            or self.backlog is None
+            or self._plan_origin == "tracked"
+            or not self._tax_over()
+        ):
+            return None
+        added, kept, threshold = self._tax_numbers()
+        note = (
+            f"refactor tax: added {added} lines, kept {kept} "
+            f"(more than {threshold:g} to 1); allowed, "
+            "the loop runs the milestones of its plan"
+        )
+        if note not in self._tax_notes:
+            self._tax_notes.append(note)
+        return note
+
+    def _fewer_tests(
+        self, summary: str, returncode: int | None, iterations: list[LoopIteration]
+    ) -> tuple[int, int] | None:
+        """``(before, now)`` when fewer tests pass than in the last iteration
+        that counted its passing tests, else None."""
+        now = _passed_count(summary) if returncode is not None else None
+        if now is None:
+            return None
+        for earlier in reversed(iterations):
+            before = _passed_count(earlier.test_summary)
+            if before is not None and earlier.test_returncode is not None:
+                return (before, now) if now < before else None
+        return None
 
     def _detect_intent_oscillation(
         self,
@@ -1047,14 +1226,21 @@ class LoopController:
 
         keep = self.keep_prompts or _configured_keep_prompts(self.config_path)
         self._own_turns = []
+        self._tax_notes = []
         with (
             bind_run_id(resolved_run_id),
             run_trace.run_trace(self.project_dir, trace_id, keep_prompts=keep),
         ):
             result = self._run_bound(intent, done_callback=done_callback)
         applied, turns, in_order = _applied_by(self.project_dir, self._own_turns)
+        summary = _without_nothing_applied(result.summary, applied)
+        if summary != result.summary and result.iterations:
+            which = _unapplied_step(result.iterations[-1].error or "", applied)
+            if which:
+                summary = f"{summary} ({which})"
         return replace(
             result,
+            summary=summary,
             applied=applied,
             applied_turns=turns,
             applied_undo_in_order=in_order,
@@ -1420,8 +1606,11 @@ class LoopController:
 
             test_returncode, test_summary, test_output = self._run_tests()
             quality_score = self._compute_quality_score(report)
+            if current_milestone is not None:
+                self._allow_tax_for_plan()
             self._update_refactor_ledger()
-            ledger_message = self._ledger_breach_message()
+            ledger_message = self._ledger_breach_message() or self._tax_note()
+            tests_fewer = self._fewer_tests(test_summary, test_returncode, iterations)
             current_snapshot = dict(self._previous_snapshot)
 
             reflection = self._reflect(
@@ -1452,6 +1641,7 @@ class LoopController:
                 content_snapshot=current_snapshot,
                 tests_refused=self._tests_refused,
                 hint=run_hint,
+                tests_fewer=tests_fewer,
             )
 
             if self._detect_intent_oscillation(current_snapshot, iterations):
@@ -1482,6 +1672,12 @@ class LoopController:
                 content_snapshot=iteration.content_snapshot,
                 tests_refused=iteration.tests_refused,
                 hint=iteration.hint,
+                tests_fewer=iteration.tests_fewer,
+                tax_breach=(
+                    self._tax_numbers()
+                    if decision == "stop" and self._ledger_breach_message()
+                    else None
+                ),
             )
             iterations.append(iteration)
             self._error_memory.record(iteration)
@@ -2671,6 +2867,7 @@ class LoopController:
         existing = self.planner.load()
         if existing is not None:
             self._show_plan(existing, "resumed")
+            self._plan_tax_words("tracked" if self._plan_is_tracked() else "own")
             return existing
         unread = getattr(self.planner, "last_unread", "")
         if isinstance(unread, str) and unread:
@@ -2698,6 +2895,7 @@ class LoopController:
         except OSError as exc:
             print(f"[loop] the plan was not saved: {exc}", flush=True)
         self._show_plan(backlog, "saved")
+        self._plan_tax_words("own")
         return backlog
 
     @staticmethod
@@ -3221,16 +3419,17 @@ class LoopController:
             if self._attempt_repair(iteration):
                 return "continue"
             return "regression"
-        if iteration.quality_score < self.quality_floor:
+        if iteration.tests_fewer is not None:
+            # Fewer passing tests than the iteration before: the work got worse.
             return "regression"
+        # A quality score under the floor, or lower than the last one, is
+        # shown in the reflection but never ends the loop by itself.
 
         if self._attempt_lint_repair():
             return "continue"
 
         if last_iteration is not None:
             previous_score = last_iteration.quality_score
-            if iteration.quality_score < previous_score:
-                return "regression"
             same_score = iteration.quality_score == previous_score
             same_content = self._report_fingerprint(
                 iteration.report
@@ -3365,6 +3564,8 @@ class LoopController:
             "metrics": rollup,
             "iterations": iterations_data,
         }
+        if self._tax_notes:
+            data["notes"] = list(self._tax_notes)
         # One writer for .ract/loop_report.json: the run_reporter export helper
         # (which re-checks the state path) writes the same JSON the old
         # write_text produced, so the two writers cannot disagree (B-213).

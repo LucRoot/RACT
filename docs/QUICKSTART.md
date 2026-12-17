@@ -412,8 +412,22 @@ out, when a step would change an existing test or control file that nobody
 can approve; `step N changed no file`, when a step ended without writing
 its file (ask again naming the file, or run the step alone with
 `ract -p`); `the tests failed`, with the test command to run;
+`refactor tax: added 8 lines, kept 2 (more than 3 to 1)`, with
+`--allow-debt` for a feature that only adds code;
 `<provider> did not answer in time`; and `the goal is done`, with where the
 work is. The exit codes and the `halt:` line do not change.
+
+A loop stops for quality only when its tests get worse: fewer tests pass
+than in the iteration before, or a test that passed now fails. A lower
+quality score alone never stops it. The refactor tax is not charged while
+the loop runs the milestones of its own plan, since a plan to add
+features adds code; a breach is written as a note in the iteration's
+reflection and in `loop_report.json`. A resumed plan counts as its own only
+when the repository does not ship `.ract/backlog.json`; a shipped one
+keeps the tax, and the loop says so in one line. A loop that runs without
+a plan keeps the tax, and stops with the words above. When a stop block lists
+applied files, a failed step is named (`step 2 did not apply its change`)
+instead of saying that nothing was applied.
 
 If a provider call hangs, the loop enforces a per-iteration timeout (default 900s, configurable in code) and feeds the previous iteration's error, test output, and any missing Rootknot sidecars into the next prompt.
 

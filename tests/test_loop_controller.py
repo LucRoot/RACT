@@ -1028,7 +1028,7 @@ def test_format_backlog_returns_empty_string_when_backlog_is_none(tmp_path):
     assert controller._format_backlog() == ""
 
 
-def test_decide_next_action_regression_on_score_decrease(tmp_path):
+def test_decide_next_action_continues_on_score_decrease_with_passing_tests(tmp_path):
     config_path = tmp_path / "ract.yaml"
     config_path.write_text("project:\n  name: test\n", encoding="utf-8")
     controller = LoopController(config_path)
@@ -1057,7 +1057,7 @@ def test_decide_next_action_regression_on_score_decrease(tmp_path):
         decision="continue",
     )
     decision = controller._decide(current, 0, None, previous)
-    assert decision == "regression"
+    assert decision == "continue"
 
 
 def test_attempt_repair_returns_false_when_diagnoser_fails(tmp_path):
