@@ -87,14 +87,15 @@ cloud model and a small local one.
 - **The step agent loop is on for a model that can call tools.** After its
   health check, `ract setup` sends one tool-calling request. A model that
   thinks first may have its check reply cut at the check's small token
-  limit; setup sends the request then too, with a limit of its own. When the
-  model answers with a tool call, setup writes `agent: {step_tools: true}`
-  and says so. Setup always prints one line about the loop: on, off because
-  the model did not call the tool, or off because the tool check could not
-  run (with the reason), and then how to turn it on. No request is sent when
-  the model gave no text and no reasoning, or did not answer in the chat
-  format. `ract setup --add-provider` sends no such request and says the
-  loop setting is unchanged. This is a changed default: before, the loop
+  limit; setup sends the request then too, with a limit of its own, and
+  waits up to 2 minutes for it. When the model answers with a tool call,
+  setup writes `agent: {step_tools: true}` and says so. After the health
+  check setup prints one line about the loop: on, off because the model did
+  not call the tool, or off because the tool check could not run (with the
+  reason), and then how to turn it on. No request is sent after an empty
+  reply, a reply not in the chat format, or a failed request.
+  `ract setup --add-provider` sends no such request and says the loop
+  setting is unchanged. This is a changed default: before, the loop
   was off unless you turned it on.
 - **A model the provider does not know is named plainly.** Setup says "the
   provider does not know the model" with the next step, instead of a raw

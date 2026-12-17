@@ -49,10 +49,19 @@ SLOW_CHAT_NEXT_STEP = (
     f"this check waits {PROBE_TIMEOUT_S:g} s, whatever timeout is set to; "
     "check that the server is not busy"
 )
-SLOW_TOOLS_NEXT_STEP = (
-    f"this check waits {PROBE_TIMEOUT_S:g} s, whatever timeout is set to; "
-    "a server slower than that to start a tool call shows unknown here"
-)
+# Setup's one tool request waits longer: a slow local model that thinks first
+# needs time for up to TOOL_PROBE_MAX_TOKENS tokens. Doctor keeps PROBE_TIMEOUT_S.
+SETUP_TOOL_PROBE_TIMEOUT_S = 120.0
+
+
+def slow_tools_next_step(timeout: float) -> str:
+    return (
+        f"this check waits {timeout:g} s, whatever timeout is set to; "
+        "a server slower than that to start a tool call shows unknown here"
+    )
+
+
+SLOW_TOOLS_NEXT_STEP = slow_tools_next_step(PROBE_TIMEOUT_S)
 CHAT_PROMPT = "reply with the word ok"
 TOOL_PROMPT = "call the echo tool with text hi"
 # Room for a model that thinks first and then emits the call.
@@ -175,14 +184,17 @@ def not_tried(
     return probe
 
 
-def probe_tool_calling(name: str, adapter: Any, *, model: str) -> Finding:
+def probe_tool_calling(
+    name: str, adapter: Any, *, model: str, timeout: float | None = None
+) -> Finding:
     """The tool-calling probe alone: one request, no retry (setup uses it).
 
+    Waits *timeout* seconds (``PROBE_TIMEOUT_S`` when None).
     Recorded in the egress ledger with the purpose "probe", like the full probe.
     """
     with egress_ledger.purpose("probe"):
         scrub = _Scrubber(getattr(adapter, "api_key", ""))
-        return _probe_tools(adapter, name, model, scrub)
+        return _probe_tools(adapter, name, model, scrub, timeout)
 
 
 def probe_provider(name: str, adapter: Any, *, url: str, model: str) -> ProviderProbe:
@@ -267,7 +279,12 @@ def _chat_payload(model: str, prompt: str, max_tokens: int) -> dict[str, Any]:
     }
 
 
-def _post(adapter: Any, name: str, payload: dict[str, Any]) -> dict[str, Any]:
+def _post(
+    adapter: Any,
+    name: str,
+    payload: dict[str, Any],
+    timeout: float | None = None,
+) -> dict[str, Any]:
     """POST one probe request through the provider's client and headers.
 
     V7-11: the request goes through the one request encoder
@@ -296,7 +313,7 @@ def _post(adapter: Any, name: str, payload: dict[str, Any]) -> dict[str, Any]:
         f"{adapter.url}/chat/completions",
         headers=adapter._stream_headers(),
         content=body,
-        timeout=PROBE_TIMEOUT_S,
+        timeout=PROBE_TIMEOUT_S if timeout is None else timeout,
     )
     response.raise_for_status()
     data = response.json()
@@ -334,13 +351,15 @@ def _chat_next_step(exc: Exception) -> str:
     return "the url in ract.yaml must serve the OpenAI chat format"
 
 
-def _explain(exc: Exception, adapter: Any, scrub: _Scrubber) -> str:
+def _explain(
+    exc: Exception, adapter: Any, scrub: _Scrubber, timeout: float | None = None
+) -> str:
     """The plain reason a probe request failed. Never a traceback, never a key."""
     if isinstance(exc, httpx.HTTPStatusError):
         body = scrub(exc.response.text, 120).strip()
         return f"HTTP {exc.response.status_code}" + (f": {body}" if body else "")
     if isinstance(exc, httpx.TimeoutException):
-        return f"did not answer within {PROBE_TIMEOUT_S:g} s"
+        return f"did not answer within {timeout or PROBE_TIMEOUT_S:g} s"
     if isinstance(exc, httpx.RequestError):
         return scrub(adapter.describe_error(exc))
     if isinstance(exc, (ValueError, KeyError, TypeError, IndexError)):
@@ -389,12 +408,19 @@ def _probe_streaming(adapter: Any, name: str, model: str, scrub: _Scrubber) -> F
         adapter._retry_policy = policy
 
 
-def _probe_tools(adapter: Any, name: str, model: str, scrub: _Scrubber) -> Finding:
+def _probe_tools(
+    adapter: Any,
+    name: str,
+    model: str,
+    scrub: _Scrubber,
+    timeout: float | None = None,
+) -> Finding:
+    wait = PROBE_TIMEOUT_S if timeout is None else timeout
     payload = _chat_payload(model, TOOL_PROMPT, TOOL_PROBE_MAX_TOKENS)
     payload["tools"] = [ECHO_TOOL]
     payload["tool_choice"] = "auto"
     try:
-        reply = _post(adapter, name, payload)
+        reply = _post(adapter, name, payload, wait)
     except httpx.HTTPStatusError as exc:
         if exc.response.status_code == 400 and "tool" in exc.response.text.lower():
             return Finding(
@@ -403,18 +429,18 @@ def _probe_tools(adapter: Any, name: str, model: str, scrub: _Scrubber) -> Findi
                 "the server rejects tool requests",
                 TOOLS_FALLBACK,
             )
-        return Finding("tool calling", "failed", _explain(exc, adapter, scrub))
+        return Finding("tool calling", "failed", _explain(exc, adapter, scrub, wait))
     except httpx.TimeoutException:
         # No answer is not a refusal: the server may be busy or may not get to the
         # tool request in time. The probe does not know, so it says unknown (B-094).
         return Finding(
             "tool calling",
             "unknown",
-            f"no answer in {PROBE_TIMEOUT_S:g} s",
-            SLOW_TOOLS_NEXT_STEP,
+            f"no answer in {wait:g} s",
+            slow_tools_next_step(wait),
         )
     except Exception as exc:  # noqa: BLE001 - every failure becomes a finding
-        return Finding("tool calling", "failed", _explain(exc, adapter, scrub))
+        return Finding("tool calling", "failed", _explain(exc, adapter, scrub, wait))
 
     calls = _message(reply).get("tool_calls")
     content = _message(reply).get("content")

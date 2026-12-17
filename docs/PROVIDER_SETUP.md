@@ -316,13 +316,15 @@ A provider whose key variable is not set is not contacted. The report names
 the variable to set.
 
 `ract setup` also sends the tool-calling request once, after its first health
-check, and always prints one line about the step agent loop. It sends the
+check, and prints one line about the step agent loop after it. It sends the
 request when the check reply shows a server that speaks the chat format and
 answered something: an answer, an answer cut at the check's 8 token limit, a
 cut reply, or reasoning text only (a model that thinks first). It sends none
 when the reply was empty, was not in the chat format, or the request failed.
-The request has its own limit of 256 tokens, and a tool call in the reply
-counts even if the reply also holds reasoning. The line says the loop is on
+The request has its own limit of 256 tokens, and setup waits up to 120
+seconds for it, after a line saying so (the doctor's check keeps its 15
+seconds). A tool call in the reply counts even if the reply also holds
+reasoning. The line says the loop is on
 (setup wrote `agent.step_tools: true`), off because the model did not call
 the tool, or off because the tool check could not run (with the reason). In
 both off cases it says how to turn the loop on. `ract setup --add-provider`

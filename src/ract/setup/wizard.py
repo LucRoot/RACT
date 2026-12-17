@@ -220,7 +220,14 @@ def write_config(
 _SPEAKS_CHAT = ("answered", "answered_cut", "cut", "reasoning_only")
 
 
-def health_check(config_path: Path, probe_tools: bool = False) -> Health:
+TOOL_CHECK_WAIT_LINE = "Checking whether the model can call tools (up to 2 minutes)."
+
+
+def health_check(
+    config_path: Path,
+    probe_tools: bool = False,
+    announce: Callable[[str], None] | None = None,
+) -> Health:
     """One tiny completion with the provider the config names.
 
     With ``probe_tools`` (first setup only), a reply that shows the server
@@ -252,6 +259,8 @@ def health_check(config_path: Path, probe_tools: bool = False) -> Health:
         seconds = time.perf_counter() - started
         judged = judge_chat_reply(result.unwrap()) if result.is_ok() else None
         if probe_tools and judged is not None and judged.verdict in _SPEAKS_CHAT:
+            if announce is not None:
+                announce(TOOL_CHECK_WAIT_LINE)
             tools = _tool_check(name, provider, str(settings.get("model", "")))
     finally:
         provider.close()
@@ -341,15 +350,21 @@ def _write_step_tools(path: Path) -> bool:
 def _health(io: Io, path: Path, *, probe_tools: bool) -> Health:
     """The health check; the tool probe rides along only for the real check."""
     if probe_tools and io.health is health_check:
-        return health_check(path, probe_tools=True)
+        return health_check(path, probe_tools=True, announce=io.say)
     return io.health(path)
 
 
 def _tool_check(name: str, provider: Any, model: str) -> str:
     """The one tool-calling probe request: "yes", "no", or "" when it could not run."""
+    from ract.providers import capability_probe
     from ract.providers.capability_probe import probe_tool_calling
 
-    finding = probe_tool_calling(name, provider, model=model)
+    finding = probe_tool_calling(
+        name,
+        provider,
+        model=model,
+        timeout=capability_probe.SETUP_TOOL_PROBE_TIMEOUT_S,
+    )
     if finding.status == "works":
         return "yes"
     return "no" if finding.status == "not supported" else "unknown"

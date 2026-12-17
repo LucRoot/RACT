@@ -338,3 +338,79 @@ def test_the_hint_lines_fit_forty_columns(
     hint = out[start : end + 1]
     assert any("agent.step_tools: true" in line for line in hint)
     assert all(len(line) <= 40 for line in hint), hint
+
+
+def _slow_scenario(delay: float) -> Scenario:
+    return Scenario.from_dict(
+        {
+            "name": "slow_tools",
+            "turns": [
+                HEALTH,
+                {**ECHO, "reply": {**CALLS, "first_byte_delay": delay}},
+            ],
+        }
+    )
+
+
+def test_setup_waits_longer_for_the_tool_reply_than_doctor_does(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ract.providers import capability_probe
+
+    monkeypatch.setattr(capability_probe, "PROBE_TIMEOUT_S", 0.3)
+    monkeypatch.setattr(capability_probe, "SETUP_TOOL_PROBE_TIMEOUT_S", 3.0)
+    assert capability_probe.SETUP_TOOL_PROBE_TIMEOUT_S > 0.3
+    with FakeModelServer(_slow_scenario(1.0)) as server:
+        code, said, config = _setup(tmp_path, server.base_url)
+    assert code == 0
+    assert config["agent"] == {"step_tools": True}
+    assert _loop_lines(said) == [ON_LINE]
+
+
+def test_setup_gives_up_after_its_own_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ract.providers import capability_probe
+
+    monkeypatch.setattr(capability_probe, "SETUP_TOOL_PROBE_TIMEOUT_S", 1.0)
+    with FakeModelServer(_slow_scenario(4.0)) as server:
+        _, said, config = _setup(tmp_path, server.base_url)
+    assert "agent" not in config
+    assert _loop_lines(said) == [unknown_line("the check got no clear answer")]
+
+
+def test_the_doctor_probe_keeps_its_own_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ract.providers import capability_probe
+    from ract.providers.openai_provider import OpenAICompatibleProvider
+
+    monkeypatch.setattr(capability_probe, "PROBE_TIMEOUT_S", 0.3)
+    monkeypatch.setattr(capability_probe, "SETUP_TOOL_PROBE_TIMEOUT_S", 3.0)
+    with FakeModelServer(_slow_scenario(1.0)) as server:
+        provider = OpenAICompatibleProvider(
+            {"url": server.base_url, "model": "fake-model", "max_retries": 0}
+        )
+        try:
+            finding = capability_probe.probe_tool_calling(
+                "p", provider, model="fake-model"
+            )
+        finally:
+            provider.close()
+    assert finding.status == "unknown"
+    assert "0.3 s" in finding.detail
+
+
+def test_setup_says_it_is_waiting_before_the_tool_check(tmp_path: Path) -> None:
+    with _server(CALLS) as server:
+        _, said, _ = _setup(tmp_path, server.base_url)
+    wait = [line for line in said if "up to 2 minutes" in line]
+    assert wait == ["Checking whether the model can call tools (up to 2 minutes)."]
+    assert said.index(wait[0]) < said.index(ON_LINE)
+
+
+def test_no_waiting_line_when_no_tool_check_is_sent(tmp_path: Path) -> None:
+    scenario = _health_scenario({"kind": "text", "content": ""}, CALLS)
+    with FakeModelServer(scenario) as server:
+        _, said, _ = _setup(tmp_path, server.base_url)
+    assert not [line for line in said if "up to 2 minutes" in line]
