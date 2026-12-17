@@ -145,9 +145,11 @@ def normalize(body: dict[str, Any]) -> ModelReply:
 def judge_chat_reply(raw: object) -> ChatJudgement:
     """Judge a chat reply made with a tiny output limit; the one rule for all.
 
-    The reply is read by ``normalize``, as the run reads it, so the check and a
-    run agree on what the server sent. Text of only blanks counts as no text
-    (stricter than a run, so the check fails closed).
+    The reply is read by ``normalize``. The check only passes a reply that
+    every part of a run can read: planning reads string content only, so
+    content sent as a list of parts is not an answer here. Text of only
+    blanks counts as no text, and a reply that cannot be read is not the chat
+    format (both stricter than a run, so the check fails closed).
     """
     try:
         if not isinstance(raw, dict):
