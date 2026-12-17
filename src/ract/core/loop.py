@@ -60,7 +60,8 @@ class TerminationCause(Enum):
 
     COMPLETE = 1  # T1: all required predicates evaluate ok against the snapshot.
     # T2: the work got worse or failed: tests worse or failing after repair,
-    # the refactor tax stopped it, or a step failed with no other cause.
+    # tests that could not run, generated tests that failed their checks,
+    # the refactor tax, or a step that failed with no other cause.
     REGRESSED = 2
     PROVENANCE_FAILURE = 3  # T3: RK-1 or RK-2 violated.
     ASSUMPTION_BURST = 4  # T4: too many assumptions violated.
