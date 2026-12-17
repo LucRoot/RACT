@@ -251,6 +251,9 @@ def test_the_hint_lines_fit_forty_columns(
 ) -> None:
     monkeypatch.chdir(tmp_path)
     assert cli.main(["--init-provider", "local"]) == 0
-    hint = [line for line in capsys.readouterr().out.splitlines() if "loop" in line]
-    assert hint
-    assert all(len(line) <= 40 for line in hint)
+    out = capsys.readouterr().out.splitlines()
+    start = next(i for i, line in enumerate(out) if "step agent loop" in line)
+    end = next(i for i in range(start, len(out)) if "ract.yaml" in out[i])
+    hint = out[start : end + 1]
+    assert any("agent.step_tools: true" in line for line in hint)
+    assert all(len(line) <= 40 for line in hint), hint
