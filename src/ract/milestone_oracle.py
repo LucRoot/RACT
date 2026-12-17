@@ -96,11 +96,14 @@ _TESTS_WORD = re.compile(
 # A test file path: test_*.py, *_test.py, or any .py under tests/ or test/,
 # except a package marker (__init__.py) or the runner's conftest.py.
 _TESTS_PATH = re.compile(
-    r"(?<![\w])test_[\w.-]*\.py|\w+_test\.py"
+    r"(?<![\w])test_[\w.-]*\.py|(?<![\w])\w+_test\.py"
     r"|(?<![\w])tests?[/\\](?:[\w.-]+[/\\])*"
     r"(?!(?:__init__|conftest)\.py(?![\w]))[\w.-]*\.py",
     re.I,
 )
+# A milestone's description and acceptance are a sentence or two; this is far
+# more than either needs and keeps the scan short whatever the model wrote.
+_MENTION_SCAN_CHARS = 4000
 
 
 def mentions_tests(*texts: str) -> bool:
@@ -109,10 +112,13 @@ def mentions_tests(*texts: str) -> bool:
     A whole word (test, testing, suite, pytest, unittest, spec, coverage and
     the like, also joined by a hyphen) or the path of a test file. A folder
     alone (``src/ and tests/``, "the tests folder") is not a mention.
+    Milestone text comes from the model, so only its first
+    ``_MENTION_SCAN_CHARS`` characters are read: a very long text cannot stall
+    the loop.
     """
     return any(
-        _TESTS_WORD.search(text or "") or _TESTS_PATH.search(text or "")
-        for text in texts
+        _TESTS_WORD.search(part) or _TESTS_PATH.search(part)
+        for part in ((text or "")[:_MENTION_SCAN_CHARS] for text in texts)
     )
 
 

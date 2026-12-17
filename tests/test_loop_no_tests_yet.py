@@ -518,3 +518,23 @@ def test_a_loop_on_an_empty_project_marks_the_milestone_done(
     saved = json.loads((ws / ".ract" / "backlog.json").read_text(encoding="utf-8"))
     status = {m["id"]: m.get("status") for m in saved["milestones"]}
     assert status["m1"] == "done", (saved, seen.out)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "a" * 100_000,
+        "a_" * 50_000,
+        "tests/" + "a" * 100_000,
+        "tests\\" * 20_000,
+    ],
+)
+def test_a_very_long_milestone_text_is_judged_quickly(text: str) -> None:
+    # Milestone text comes from the model: a long one must never stall the loop.
+    import time
+
+    from ract.milestone_oracle import mentions_tests
+
+    started = time.perf_counter()
+    mentions_tests(text)
+    assert time.perf_counter() - started < 1.0
