@@ -87,8 +87,9 @@ cloud model and a small local one.
 - **The step agent loop is on for a model that can call tools.** After its
   health check, `ract setup` sends one tool-calling request. When the model
   answers with a tool call, setup writes `agent: {step_tools: true}` and
-  says so; when the model answers without one, or the check could not
-  finish, the loop stays off and setup says how to turn it on.
+  says so; when the model answers without one, or the tool check could not
+  finish, the loop stays off and setup says how to turn it on (when the
+  health check itself fails, setup reports that failure instead).
   `ract setup --add-provider` sends no such request. This is a changed
   default: before, the loop was off unless you turned it on.
 - **A model the provider does not know is named plainly.** Setup says "the
@@ -213,9 +214,12 @@ together with an enforcing sandbox.
   unconfirmed with the date it was written.
 - The novelty guard stops a step whose new public names, files or
   dependencies would cost more than the budget has left. The points a
-  written step should spend are worked out after the file is already on
-  disk, so they come to nothing: in practice each step is checked alone
-  against the whole budget and spending does not add up across steps.
+  written step should spend for those are worked out after the file is
+  already on disk, so they come to nothing; only the small charge (2
+  points) for a Python file that uses none of the project's most-used names
+  adds up, and it is kept in the project across runs. In practice each
+  step's new files, names and dependencies are checked alone against what
+  is left of the budget.
 
 ## Not in this release
 
