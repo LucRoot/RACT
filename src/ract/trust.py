@@ -150,13 +150,21 @@ def load_config_file(path: Path) -> tuple[dict[str, Any], str | None]:
     if not os.path.lexists(path):
         return {}, None
     from ract import untrusted_file  # noqa: PLC0415
-    from ract.bounded_parse import Unparsed, parse  # noqa: PLC0415
+    from ract.bounded_parse import (  # noqa: PLC0415
+        CONFIG_PARSE_SECONDS,
+        Unparsed,
+        parse,
+    )
 
     try:
         raw = untrusted_file.read_untrusted(path, max_bytes=MAX_CONFIG_BYTES)
         if raw is None:
             return {}, None
-        data = parse("yaml-config", raw.decode("utf-8", "replace"))
+        data = parse(
+            "yaml-config",
+            raw.decode("utf-8", "replace"),
+            seconds=CONFIG_PARSE_SECONDS,
+        )
     except Unparsed as exc:
         return {}, f"{PARSE_REFUSAL}{exc.reason}"
     except UntrustedFileRefused as exc:

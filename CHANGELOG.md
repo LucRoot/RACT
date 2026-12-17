@@ -1567,6 +1567,21 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
 
 ### Fixed
 
+- `ract doctor --check-providers` no longer fails a provider whose chat
+  check is unknown. A reply that holds reasoning text and no answer within
+  the check's small token limit, or a reply cut by it, is now said as it
+  was seen ("the reply had reasoning text only and no answer within the
+  check's small token limit"), the row passes, the other checks still run
+  and the exit code stays 0. Only a real failure (an HTTP error, no answer,
+  a reply not in the chat format) is FAIL and exits 1. Setup's health check
+  and the doctor's chat check now judge a reply with one shared function,
+  `judge_chat_reply` in `src/ract/providers/model_reply.py`, so they agree.
+- A repository `ract.yaml` parse is now stopped after 30 s of waiting, not
+  5 s, so a tiny file on a heavily loaded machine is no longer refused with
+  "the parse ran past 5 s and was stopped". The limit is a wall-clock wait
+  because the parse runs in a child process whose processing time cannot be
+  read on every platform. The size limit stays, and a parse past the limit
+  still loads none of the repository's extensions.
 - A diff in a model reply may name only the step's own file. The write hold and
   the protected-file rules judge the step's file, so a diff (plain or
   `diff --git`) that named any other file, such as a test file, `AGENTS.md` or a

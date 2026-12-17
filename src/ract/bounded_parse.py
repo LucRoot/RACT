@@ -24,6 +24,11 @@ from typing import Any
 PARSE_SECONDS = 5.0
 """The limit for one parse. An honest manifest or workflow file parses in milliseconds."""
 
+CONFIG_PARSE_SECONDS = 30.0
+"""The wait for a repository ``ract.yaml`` parse. The child's processing time cannot be read on every
+platform, so this is a wall-clock wait, long enough for a heavily loaded machine; a parse that passes it
+is stopped and the repository loads none of its extensions."""
+
 KINDS = (
     "toml",
     "json",
