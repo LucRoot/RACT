@@ -14,7 +14,9 @@ REPO = Path(__file__).resolve().parents[1]
 
 
 def _quickstart() -> str:
-    return re.sub(r"\s+", " ", (REPO / "docs" / "QUICKSTART.md").read_text(encoding="utf-8"))
+    return re.sub(
+        r"\s+", " ", (REPO / "docs" / "QUICKSTART.md").read_text(encoding="utf-8")
+    )
 
 
 def test_the_curl_and_pip_lines_say_they_wait_for_the_release() -> None:
