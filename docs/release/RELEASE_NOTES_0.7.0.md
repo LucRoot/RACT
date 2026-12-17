@@ -115,10 +115,14 @@ cloud model and a small local one.
   refused" (exit 8), and so does a plan the plan guard holds because a step
   would change an existing test or control file that nobody can approve
   there (it names the step and the file, and says to use a new test file
-  or a terminal); a step the novelty guard blocks ends as a budget stop
-  (exit 4) that says what the step adds and what is left. None of these
-  three reads as a regression any more. Exits 7 and 8 are used by
-  `ract run --loop` only.
+  or a terminal), and so does an iteration whose step ended without
+  changing its file (it says the step changed no file and to ask again
+  naming the file, whatever the tests say; a step that answers without
+  writing its file is first reminded once to write it, and the stop
+  then quotes what the model said); a step the novelty guard blocks ends
+  as a budget stop (exit 4) that says what the step adds and what is
+  left. None of these three reads as a regression any more. Exits 7
+  and 8 are used by `ract run --loop` only.
 - **A loop shows its progress and says what to do next.** `ract run --loop`
   prints `iteration N of M: <milestone>` when each iteration starts, prints
   the same `waiting on model` line a single run prints while a model call

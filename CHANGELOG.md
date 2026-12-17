@@ -1614,13 +1614,17 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   check that cannot connect in 15 s fails with `could not connect
   within 15 s`, and a real HTTP error or a reply not in the chat format
   still fails.
+- A loop iteration whose step ended without changing its file now stops
+  as a refused reply (exit 8) that says the step changed no file, not
+  as "the tests failed" (exit 1). A step that answers without writing
+  its file is reminded once to write it, and when it still writes
+  nothing the error carries the model's own words.
 - The duplication guard leaves Python test files alone (a file in
   the project's top-level tests or test folder, or named test_* or
   *_test), so a new test that resembles an existing one is written,
   and a source write is no longer compared with test code. For a
-  source file the refusal now
-  says to reuse or extend the existing code instead of writing a
-  copy. Tests: `tests/test_duplication_guard.py`.
+  source file the refusal now says to reuse or extend the existing code
+  instead of writing a copy. Tests: `tests/test_duplication_guard.py`.
 - A `policy.yaml` or `policy.yaml.sig` larger than 1 MB is refused as an invalid
   grant before it is read, hashed or parsed, so a cloned repository cannot hand
   the session a huge or alias-bomb policy. Tests: `tests/test_grant.py`.

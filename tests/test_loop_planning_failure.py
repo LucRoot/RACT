@@ -311,9 +311,13 @@ def _refused_run(error: str, hint: str | None):
 
 def test_a_reply_the_checks_refuse_ends_as_reply_refused(tmp_path: Path) -> None:
     from ract.core.loop import TerminationCause, outcome_for
-    from ract.executor.steps import HINT_PLAN_HELD, REPLY_REFUSED_HINTS
+    from ract.executor.steps import (
+        HINT_PLAN_HELD,
+        HINT_STEP_NO_CHANGE,
+        REPLY_REFUSED_HINTS,
+    )
 
-    for hint in sorted(REPLY_REFUSED_HINTS - {HINT_PLAN_HELD}):
+    for hint in sorted(REPLY_REFUSED_HINTS - {HINT_PLAN_HELD, HINT_STEP_NO_CHANGE}):
         controller = LoopController(_config(tmp_path), max_iterations=3)
         error = "Step 1 refused to create a.py: not valid Python. Nothing was written."
         with patch("ract.loop_controller.run_ract", _refused_run(error, hint)):

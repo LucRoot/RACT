@@ -738,6 +738,41 @@ class StepWork:
     tool_calls: int = 0
     turns: int = 0
     tokens: int = 0
+    # RACT asked the model once to send its tool call again, or once to write
+    # the step's file; the step's error says so when nothing was written.
+    reformat_sent: bool = False
+    write_nudged: bool = False
+
+
+_WRITE_TOOLS = frozenset({"write_file", "edit_file", "apply_patch", "move_file"})
+
+
+def _wrote_file(changes: list[dict[str, Any]], expected: str) -> bool:
+    """True when a successful write tool touched *expected* in this step.
+
+    Decided from the paths the write tools recorded, never from words. A
+    test run, a verifier, a fetch or a git call is recorded as a change too
+    but does not write the step's file.
+    """
+    from ract.held_out import path_key
+
+    want = path_key(expected).casefold()
+    for change in changes:
+        if change.get("tool") not in _WRITE_TOOLS:
+            continue
+        paths = [change.get("path"), change.get("destination")]
+        paths += [f.get("path") for f in change.get("files") or []]
+        if any(p and path_key(str(p)).casefold() == want for p in paths):
+            return True
+    return False
+
+
+def _write_nudge(path: str) -> str:
+    """The one reminder when a final answer leaves the step's file unchanged."""
+    return (
+        f"The step is not done: {path} is unchanged. To change it, call "
+        "write_file (read_file first to get its digest) or edit_file."
+    )
 
 
 def work_with_tools(
@@ -753,6 +788,7 @@ def work_with_tools(
     context_window: int | None = None,
     plan_text: str | None = None,
     summary_complete: Complete | None = None,
+    expected_artifact: str | None = None,
 ) -> Rooted[StepWork]:
     """Carry out *instruction* in *root* (the step's worktree) with every tool (D5).
 
@@ -782,6 +818,7 @@ def work_with_tools(
         context_window=context_window,
         plan_text=plan_text,
         summary_complete=summary_complete,
+        expected_artifact=expected_artifact,
     )
     if not done.is_ok():
         return Rooted(
@@ -859,6 +896,7 @@ def _drive(
     context_window: int | None = None,
     plan_text: str | None = None,
     summary_complete: Complete | None = None,
+    expected_artifact: str | None = None,
 ) -> Rooted[str]:
     """The loop itself: turns until a final answer, a budget or a stop.
 
@@ -992,6 +1030,21 @@ def _drive(
                 continue
             if not answer:
                 return _stopped("The model returned an empty answer.", "empty_output")
+            if (
+                work is not None
+                and expected_artifact
+                and not _wrote_file(work.changes, expected_artifact)
+                and not work.write_nudged
+            ):
+                # Once per step: a final answer that left the step's file
+                # alone gets one reminder, which only asks; it approves
+                # nothing and the step's limits still apply.
+                work.write_nudged = True
+                messages += [
+                    {"role": "assistant", "content": content},
+                    {"role": "user", "content": _write_nudge(expected_artifact)},
+                ]
+                continue
             return Rooted(
                 value=answer,
                 assumption="The model answered after reading what it needed.",
@@ -1221,6 +1274,8 @@ def _drive(
                     "ask again, or use a model that calls tools reliably",
                 )
             wrong = "; ".join(extraction.problems) or "the call could not be read"
+            if work is not None:
+                work.reformat_sent = True
             messages += [
                 {"role": "assistant", "content": content},
                 {
@@ -1246,6 +1301,8 @@ def _drive(
         if summarize or action == "reformat_request":
             summary_asked = summary_asked or summarize
             reformat_tried = True
+            if work is not None and not summarize:
+                work.reformat_sent = True
             messages += [
                 {"role": "assistant", "content": content},
                 {
