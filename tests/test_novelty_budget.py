@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+import pytest
 
 from ract.executor import Executor
 from ract.manager import Plan, Step
@@ -271,16 +272,6 @@ def test_a_loop_without_milestones_refuses_a_step_over_its_budget(tmp_path):
     assert "novelty guard" in result.summary
 
 
-def test_the_reset_never_raises_the_configured_budget(tmp_path):
-    first = NoveltyBudget(tmp_path, budget=7)
-    first.spend(first.assess("n.py", "def f():\n    pass\n"))
-    spent = NoveltyBudget(tmp_path, budget=7).start_milestone()
-    assert spent == 9
-    fresh = NoveltyBudget(tmp_path, budget=7)
-    assert fresh.remaining == 7
-    assert fresh.summary()["budget"] == 7
-
-
 # ------------------------------------------ the budget is per run, not per project
 
 
@@ -467,10 +458,9 @@ def test_a_gravity_scorer_error_logs_one_line_and_charges_nothing(
 # ------------------------------------------- a budget that is not a positive number
 
 
-import pytest  # noqa: E402
-
-
-@pytest.mark.parametrize("bad", ["abc", "", 0, -5, True, [1], {"a": 1}, 2.5])
+@pytest.mark.parametrize(
+    "bad", ["abc", "", 0, -5, True, [1], {"a": 1}, 2.5, "²", "9" * 5000]
+)
 def test_a_budget_that_is_not_a_positive_whole_number_is_said_and_defaults(
     tmp_path, capsys, bad
 ) -> None:
@@ -487,6 +477,17 @@ def test_a_positive_budget_written_as_text_is_read(tmp_path, capsys) -> None:
 
     assert budget.budget == 20
     assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize("section", [None, [1, 2], "budget: 4"])
+def test_a_novelty_section_that_is_not_a_mapping_is_said_and_defaults(
+    tmp_path, capsys, section
+) -> None:
+    budget = NoveltyBudget.from_config(tmp_path, section, default_budget=40)
+
+    assert budget.budget == 40
+    if section is not None:
+        assert "novelty_budget" in capsys.readouterr().out
 
 
 def test_a_bad_gravity_top_k_is_said_and_defaults(tmp_path, capsys) -> None:

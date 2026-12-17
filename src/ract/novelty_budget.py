@@ -49,8 +49,12 @@ def _positive_whole(value: object, key: str) -> int | None:
     number: int | None = None
     if isinstance(value, int) and not isinstance(value, bool):
         number = value
-    elif isinstance(value, str) and value.strip().isdigit():
-        number = int(value.strip())
+    elif isinstance(value, str):
+        text = value.strip()
+        # ASCII digits only ("2" yes, a superscript two no), and short enough
+        # that int() cannot refuse it.
+        if text and len(text) <= 9 and all("0" <= c <= "9" for c in text):
+            number = int(text)
     if number is not None and number > 0:
         return number
     print(
@@ -68,7 +72,7 @@ class NoveltyBudget:
     def from_config(
         cls,
         project_dir: Path | str,
-        novelty_cfg: dict[str, Any],
+        novelty_cfg: object,
         *,
         default_budget: int | None = None,
     ) -> "NoveltyBudget":
@@ -78,6 +82,15 @@ class NoveltyBudget:
         number, a fraction, a list) is said in one line and the default is
         used, so a typo in ract.yaml never stops a run or blocks every step.
         """
+        if novelty_cfg is None:
+            novelty_cfg = {}
+        if not isinstance(novelty_cfg, dict):
+            print(
+                "[novelty] novelty_budget in ract.yaml is not a mapping; "
+                "using the defaults",
+                flush=True,
+            )
+            novelty_cfg = {}
         configured = _positive_whole(novelty_cfg.get("budget"), "budget")
         top_k = _positive_whole(novelty_cfg.get("gravity_top_k"), "gravity_top_k")
         return cls(
@@ -166,22 +179,6 @@ class NoveltyBudget:
         """Reset the budget to a fresh state."""
         self._state = NoveltyBudgetState(budget=self.budget, spent=0, charges=[])
         self.save()
-
-    def start_milestone(self) -> int:
-        """Start a loop milestone with nothing spent; return what was spent.
-
-        Only the loop controller calls this, when the loop moves to a new
-        milestone (``LoopController._start_milestone_budget``). The limit stays
-        what the state already holds, so nothing here raises it, and the model
-        has no way to call it. A budget with no state on disk is left alone.
-        What it returns is read from the file for the loop's message only.
-        """
-        if not self._state_path.is_file():
-            return 0
-        spent = self._stored_spent()
-        self._state = NoveltyBudgetState(budget=self._state.budget, spent=0, charges=[])
-        self.save()
-        return spent
 
     @property
     def remaining(self) -> int:
