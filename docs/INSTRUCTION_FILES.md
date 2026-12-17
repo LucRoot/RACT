@@ -19,9 +19,10 @@ was run and passes.
 - Asks: do not change a test to make it pass.
 - RACT does: the write tools treat a test file that already exists as tier 2,
   so changing, moving or deleting it needs a person's approval. Creating a new
-  test file stays tier 1. A held-out check is refused for every write tool. A
-  step that changes files outside its declared targets fails the step. The
-  step's own check runs in a copy the tools cannot write.
+  test file stays tier 1, and so does a test file with no bytes in it. A
+  held-out check is refused for every write tool. A step that changes files
+  outside its declared targets fails the step. The step's own check runs in a
+  copy the tools cannot write.
 - Not covered: this is an approval, not a ban. A person can approve the edit.
   The write tools are the gate; a command the model runs is judged by the
   command rules instead, not by the test-file list. A step with no declared
