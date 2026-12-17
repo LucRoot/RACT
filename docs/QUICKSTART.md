@@ -195,10 +195,11 @@ or type `skip` to write a config for Ollama's address; a second look that still
 finds nothing writes no config and exits 6. It
 asks at most four questions in the common path, writes `ract.yaml` and
 `prompts/manager.txt`, runs one tiny request to prove the config works, and
-prints what to run next. When that request works, setup also sends one
-tool-calling request, the one `ract doctor --check-providers` uses. A model
-that answers with a tool call gets `agent.step_tools: true` in `ract.yaml`,
-so the step agent loop is on and the headline run
+prints what to run next. When that request shows a server that speaks the
+chat format, setup also sends one tool-calling request, the same kind
+`ract doctor --check-providers` sends, with its own token limit and wait.
+A model that answers with a tool call gets `agent.step_tools: true` in
+`ract.yaml`, so the step agent loop is on and the headline run
 `ract -p --accept-edits "fix the failing test"` can plan. Otherwise the
 loop stays off and setup says how to turn it on. After the health check, setup
 prints one line about the loop, and waits up to 2 minutes for the tool

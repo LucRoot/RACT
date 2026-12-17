@@ -1707,11 +1707,11 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
 - First-run documents match the code. The README says what setup does when no
   server answers (the look-again step and the two cases that exit 6), and
   that setup never asks for an API key. The quickstart says setup sends one
-  tool-calling request after a good first reply, marks the curl and pip
-  lines as waiting for the release, gives the real clone address with both
-  activate lines, and says what `--self-test` runs: pytest in the current
-  folder, not started under `sandbox.strict`, non-zero for a folder with no
-  tests. Tests:
+  tool-calling request after a first reply that shows a chat server, marks
+  the curl and pip lines as waiting for the release, gives the real clone
+  address with both activate lines, and says what `--self-test` runs:
+  pytest in the current folder, not started under `sandbox.strict`,
+  non-zero for a folder with no tests. Tests:
   `tests/test_ft03_setup_wording.py`, `tests/test_ft07_self_test_wording.py`,
   `tests/test_ft08_install_lines.py`.
 - `ract run --loop` reads its milestone plan from a reply with a sentence or

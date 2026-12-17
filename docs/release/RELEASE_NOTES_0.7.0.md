@@ -129,15 +129,23 @@ cloud model and a small local one.
   own record files are left out. `ract undo` takes back one turn and each
   iteration is one turn, so the block says to run it once per turn; if
   another session recorded a newer turn, it says to check `/undo list`
-  first instead. Exit codes are
-  unchanged. A step that only answered now
+  first instead. Exit codes are unchanged. A step that only answered now
   ends `done` in the checklist, not `passed`, since no check ran for it.
 - **A loop saves and shows its plan first.** The milestones are written to
   `.ract/backlog.json` and listed before iteration 1. A backlog file that
   cannot be read is moved aside as `backlog.json.unread` when it is a plain
   file, and the loop starts without it. The plan is read from a reply
-  that has a sentence or reasoning around the JSON. A reply that cannot
-  be read is kept as `.ract/plan_reply.txt`, and the message says where.
+  that has a sentence or reasoning around the JSON, or from a reply in
+  plan shape (one milestone per file step). The request sends no output
+  cap (a host whose API needs one gets 4096), so a model that thinks
+  first is not cut. A reply that
+  cannot be read, or was cut, is kept as `.ract/plan_reply.txt`, and
+  the message says where.
+- **A new test is not blocked as a copy.** The duplication guard leaves
+  Python test files alone; for a source file it says to reuse or extend
+  the existing code. A step that would change an existing test, CI or
+  build file that nobody can approve now says a person must approve it at
+  a terminal, or that new tests go in a new test file.
 - **A clean install check.** `scripts/clean_install_check.py` builds the
   wheel, installs it offline into a fresh environment and runs the
   installed `ract`. It needs the build backend and every dependency as local
