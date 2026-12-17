@@ -226,6 +226,169 @@ def test_no_tests_yet_does_not_end_the_loop_and_is_reported(
     assert "tests=none yet" in run_reporter.render_markdown(data)
 
 
+# ------------------------------------- a milestone that needs tests (oracle)
+
+
+def _verdict(
+    tmp_path: Path, description: str, acceptance: str, *, none_yet: bool
+) -> str:
+    from ract.milestone_oracle import MilestoneContext, MilestoneOracle
+
+    context = MilestoneContext(
+        milestone=Milestone(id="m", description=description, acceptance=acceptance),
+        report=_make_report({}),
+        test_returncode=None,
+        project_dir=tmp_path,
+        no_tests_yet=none_yet,
+    )
+    rooted = MilestoneOracle().evaluate({"milestone_context": context})
+    return rooted.unwrap().verdict
+
+
+def test_a_test_file_that_collects_nothing_does_not_finish_a_tests_milestone(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_add.py").write_text(
+        "def helper():\n    return 1\n", encoding="utf-8"
+    )
+    assert _verdict(tmp_path, "Add tests", "tests for add pass", none_yet=True) == (
+        "retry"
+    )
+    # The same milestone is judged as before when tests were collected.
+    assert _verdict(tmp_path, "Add tests", "tests for add pass", none_yet=False) == (
+        "proceed"
+    )
+
+
+def test_the_retry_says_why_in_plain_words(tmp_path: Path) -> None:
+    from ract.milestone_oracle import MilestoneContext, MilestoneOracle
+
+    context = MilestoneContext(
+        milestone=Milestone(id="m", description="Run the Suite", acceptance="a"),
+        report=_make_report({}),
+        test_returncode=None,
+        project_dir=tmp_path,
+        no_tests_yet=True,
+    )
+    verdict = MilestoneOracle().evaluate({"milestone_context": context}).unwrap()
+    assert verdict.verdict == "retry"
+    assert verdict.reason == (
+        "the milestone needs passing tests, but pytest collected none"
+    )
+
+
+@pytest.mark.parametrize(
+    "description",
+    ["Create the package folders", "Create src/ and tests/"],
+)
+def test_a_milestone_that_does_not_ask_for_tests_is_done_with_no_tests_yet(
+    tmp_path: Path, description: str
+) -> None:
+    assert _verdict(tmp_path, description, "the folders exist", none_yet=True) == (
+        "proceed"
+    )
+
+
+def test_a_loop_does_not_mark_a_tests_milestone_done_on_exit_5(
+    tmp_path: Path,
+) -> None:
+    controller = LoopController(_config(tmp_path), max_iterations=3)
+    controller.backlog = [
+        Milestone(id="m1", description="Add tests", acceptance="tests for add pass"),
+    ]
+    with (
+        patch("ract.loop_controller.run_ract", return_value=_ok()),
+        patch.object(controller, "_run_tests", return_value=(5, NONE_YET, "")),
+    ):
+        controller.run("add a feature")
+    assert controller.backlog[0].status == "open"
+
+
+# ------------------------------------------------ complete with no tests
+
+
+def test_a_loop_is_not_complete_while_its_goal_wants_tests_and_none_ran(
+    tmp_path: Path,
+) -> None:
+    controller = LoopController(_config(tmp_path), max_iterations=2)
+    with (
+        patch("ract.loop_controller.run_ract", return_value=_ok()),
+        patch.object(controller, "_run_tests", return_value=(5, NONE_YET, "")),
+    ):
+        result = controller.run("add tests for add", done_callback=lambda _i: True)
+    assert result.cause is not TerminationCause.COMPLETE
+    assert len(result.iterations) == 2
+
+
+def test_a_milestone_that_wants_tests_blocks_complete_too(tmp_path: Path) -> None:
+    controller = LoopController(_config(tmp_path), max_iterations=2)
+    controller.backlog = [
+        Milestone(id="m1", description="Create src", acceptance="a"),
+        Milestone(id="m2", description="Add tests", acceptance="b"),
+    ]
+    with (
+        patch("ract.loop_controller.run_ract", return_value=_ok()),
+        patch.object(controller, "_run_tests", return_value=(5, NONE_YET, "")),
+    ):
+        result = controller.run("add a feature", done_callback=lambda _i: True)
+    assert result.cause is not TerminationCause.COMPLETE
+
+
+def test_a_loop_that_wants_no_tests_may_complete_with_none_yet(
+    tmp_path: Path,
+) -> None:
+    controller = LoopController(_config(tmp_path), max_iterations=2)
+    with (
+        patch("ract.loop_controller.run_ract", return_value=_ok()),
+        patch.object(controller, "_run_tests", return_value=(5, NONE_YET, "")),
+    ):
+        result = controller.run("add a feature", done_callback=lambda _i: True)
+    assert result.cause is TerminationCause.COMPLETE
+
+
+# --------------------------------------- a milestone finished at the limit
+
+
+def test_a_milestone_finished_in_the_last_iteration_is_kept(tmp_path: Path) -> None:
+    controller = LoopController(_config(tmp_path), max_iterations=1)
+    controller.backlog = [
+        Milestone(id="m1", description="Create src", acceptance="a"),
+        Milestone(id="m2", description="Add more", acceptance="b"),
+    ]
+    with (
+        patch("ract.loop_controller.run_ract", return_value=_ok()),
+        patch.object(controller, "_run_tests", return_value=(0, "2 passed", "")),
+    ):
+        result = controller.run("add a feature")
+    assert result.cause is TerminationCause.BUDGET_EXHAUSTED
+    assert [m.status for m in controller.backlog] == ["done", "open"]
+
+
+def test_a_failed_last_iteration_marks_nothing_done(tmp_path: Path) -> None:
+    controller = LoopController(_config(tmp_path), max_iterations=1)
+    controller.repair_attempts_remaining = 0
+    controller.backlog = [Milestone(id="m1", description="Create src", acceptance="a")]
+    with (
+        patch("ract.loop_controller.run_ract", return_value=_ok()),
+        patch.object(controller, "_run_tests", return_value=(1, "1 failed", "")),
+    ):
+        controller.run("add a feature")
+    assert controller.backlog[0].status == "open"
+
+
+# ------------------------------------------------------ the loop memory
+
+
+def test_the_loop_memory_says_none_yet_not_false(tmp_path: Path) -> None:
+    controller = _controller(tmp_path)
+    memory = controller._augment_intent("go", [_iteration(5, NONE_YET)], None)
+    assert "tests_passed=none yet" in memory
+    assert "tests_passed=False" not in memory
+    failed = controller._augment_intent("go", [_iteration(1, "1 failed")], None)
+    assert "tests_passed=False" in failed
+
+
 # --------------------------------------------- the real loop, a fake model
 
 
@@ -285,6 +448,22 @@ def _empty_project(tmp_path: Path, fake_model_server: Any) -> Path:
     return ws
 
 
+def test_the_last_iteration_of_an_empty_project_loop_keeps_its_milestone(
+    tmp_path: Path,
+    fake_model_server: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    ws = _empty_project(tmp_path, fake_model_server)
+    _cli_loop(ws, monkeypatch, "--max-iterations", "1")
+    seen = capsys.readouterr()
+    assert "the tests failed" not in " ".join(seen.out.split())
+    saved = json.loads((ws / ".ract" / "backlog.json").read_text(encoding="utf-8"))
+    status = {m["id"]: m.get("status") for m in saved["milestones"]}
+    assert status["m1"] == "done", (saved, seen.out)
+    assert status["m2"] != "done"
+
+
 def test_a_loop_on_an_empty_project_marks_the_milestone_done(
     tmp_path: Path,
     fake_model_server: Any,
@@ -302,4 +481,3 @@ def test_a_loop_on_an_empty_project_marks_the_milestone_done(
     saved = json.loads((ws / ".ract" / "backlog.json").read_text(encoding="utf-8"))
     status = {m["id"]: m.get("status") for m in saved["milestones"]}
     assert status["m1"] == "done", (saved, seen.out)
-    assert status["m2"] != "done"

@@ -82,6 +82,20 @@ class MilestoneContext:
     workspace: WorkspaceSnapshot | None = None
     # V7-R08: why the tests did not run (the strict sandbox setting), or "".
     tests_refused: str = ""
+    # True only when the loop's test run was pytest and collected no tests
+    # (exit 5): the project has no tests yet, which is not a failed run.
+    no_tests_yet: bool = False
+
+
+_TESTS_WORD = re.compile(r"(?<![\w/\\.])(?:tests?|suite|pytest)(?![\w/\\])", re.I)
+
+
+def mentions_tests(*texts: str) -> bool:
+    """True when a text asks for tests: the word test, tests, suite or pytest.
+
+    A folder or file name (``tests/``, ``test_add.py``) is not the word.
+    """
+    return any(_TESTS_WORD.search(text or "") for text in texts)
 
 
 class MilestoneOracle(ProgressOracle):
@@ -130,6 +144,22 @@ class MilestoneOracle(ProgressOracle):
                 provenance=["milestone_oracle.evaluate"],
             )
 
+        # No tests were collected: a milestone that asks for tests is not
+        # done, whatever test files exist. Others are judged as usual.
+        if milestone_context.no_tests_yet and mentions_tests(
+            milestone.description, milestone.acceptance
+        ):
+            return Rooted(
+                value=ProgressVerdict(
+                    verdict="retry",
+                    reason="the milestone needs passing tests, but pytest collected none",
+                    confidence=1.0,
+                ),
+                assumption="A milestone that needs tests requires collected, passing tests.",
+                confidence=1.0,
+                provenance=["milestone_oracle.evaluate"],
+            )
+
         verifier = milestone_context.verifier or MilestoneVerifier()
         if verifier.category == VerifierCategory.TEST:
             return self._verify_test(milestone_context, verifier)
@@ -147,7 +177,11 @@ class MilestoneOracle(ProgressOracle):
         artifacts = self._artifacts_from_report(report)
 
         # Heuristic: acceptance mentions tests → require a new or existing test file.
-        if "test" in acceptance or "test" in description:
+        # With no tests yet, a milestone that does not ask for tests in words
+        # (it only names a tests/ folder) needs no test file.
+        if not milestone_context.no_tests_yet and (
+            "test" in acceptance or "test" in description
+        ):
             if not self._has_test_file(artifacts, project_dir):
                 return Rooted(
                     value=ProgressVerdict(

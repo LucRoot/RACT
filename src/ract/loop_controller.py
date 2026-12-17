@@ -46,7 +46,7 @@ from ract.handshake_registry import HandshakeRegistry
 from ract.lint_format_repair import LintFormatRepair
 from ract.loop_planner import LoopPlanner, Milestone
 from ract.manager import PLAN_UNUSABLE_HINTS, Plan
-from ract.milestone_oracle import MilestoneContext, MilestoneOracle
+from ract.milestone_oracle import MilestoneContext, MilestoneOracle, mentions_tests
 from ract.harness import LOOP_MILESTONE_BUDGET
 from ract.module_family_tracker import (
     build_diversity_prompt,
@@ -616,6 +616,8 @@ class LoopController:
         self._snapshot_initialized: bool = False
         # V7-R08: why the last test run was refused (strict sandbox), or "".
         self._tests_refused: str = ""
+        # The goal the run was given, for the tests-wanted check.
+        self._run_goal: str = ""
         self._failure_diagnoser = TestFailureDiagnoser(
             self.project_dir,
             python_executable=self.python_executable,
@@ -1231,6 +1233,7 @@ class LoopController:
         done_callback: Callable[[LoopIteration], bool] | None = None,
     ) -> LoopResult:
         """Run the loop and return the final result."""
+        self._run_goal = intent
         # v0.5.1 module_06: bind the ambient run_id for the whole run.
         # Every subsystem that would otherwise fabricate a default
         # (WAL entries, WorkspaceDigestChain edges, SuiteChain
@@ -1747,6 +1750,25 @@ class LoopController:
                     handshake_milestones=list(self.handshake_milestones),
                 )
 
+            if (
+                decision in {"done", "stop"}
+                and self.backlog is not None
+                and current_milestone is not None
+                and report is not None
+                and not iteration.tests_refused
+                and iteration.tests_fewer is None
+                and not self._ledger_breach_message()
+                and (test_returncode == 0 or none_yet)
+            ):
+                # The iteration itself succeeded and the loop ends here (the
+                # iteration limit, or done): its milestone is still judged
+                # and saved, so the work of the last iteration is kept.
+                early = self._judge_milestone(
+                    current_milestone, report, test_returncode, none_yet, iterations
+                )
+                if early is not None:
+                    return early
+
             if decision in {"done", "stop", "regression"}:
                 cause = self._cause_of(decision, iteration)
                 at_limit = (
@@ -1785,61 +1807,15 @@ class LoopController:
             else:
                 stagnation_count = 0
                 if self.backlog is not None and current_milestone is not None:
-                    oracle_result = self.milestone_oracle.evaluate(
-                        {
-                            "milestone_context": MilestoneContext(
-                                milestone=current_milestone,
-                                report=report,
-                                # No tests yet is not a failed run: the
-                                # milestone is judged on its own acceptance.
-                                test_returncode=None if none_yet else test_returncode,
-                                project_dir=self.project_dir,
-                                tests_refused=self._tests_refused,
-                            )
-                        }
+                    early = self._judge_milestone(
+                        current_milestone,
+                        report,
+                        test_returncode,
+                        none_yet,
+                        iterations,
                     )
-                    if not oracle_result.is_ok():
-                        return LoopResult(
-                            iterations=iterations,
-                            final_decision="regression",
-                            cause=TerminationCause.REGRESSED,
-                            summary=f"Milestone oracle failed: {oracle_result.error}",
-                            handshake_milestones=list(self.handshake_milestones),
-                        )
-                    verdict = oracle_result.unwrap()
-                    if verdict.knot is not MILESTONE_KNOT:
-                        return LoopResult(
-                            iterations=iterations,
-                            final_decision="regression",
-                            cause=TerminationCause.PROVENANCE_FAILURE,
-                            summary="Milestone verdict missing canonical milestone sentinel.",
-                            handshake_milestones=list(self.handshake_milestones),
-                        )
-                    if verdict.verdict in {"proceed", "handshake"}:
-                        self.backlog = LoopPlanner.mark_done(
-                            self.backlog, current_milestone.id
-                        )
-                        self._completed_families.append(
-                            classify_milestone(current_milestone)
-                        )
-                        if verdict.verdict == "handshake":
-                            self.handshake_milestones.append(current_milestone.id)
-                            if self.handshake_registry is not None:
-                                self.handshake_registry.add(
-                                    current_milestone.id,
-                                    current_milestone.description,
-                                    current_milestone.acceptance,
-                                )
-                        self._save_backlog()
-                    elif verdict.verdict == "stop":
-                        return LoopResult(
-                            iterations=iterations,
-                            final_decision="stop",
-                            cause=TerminationCause.REGRESSED,
-                            summary=f"Milestone oracle stopped the loop: {verdict.reason}",
-                            handshake_milestones=list(self.handshake_milestones),
-                        )
-                    # verdict == "retry" leaves the milestone open.
+                    if early is not None:
+                        return early
 
             previous_score = quality_score
 
@@ -1863,6 +1839,76 @@ class LoopController:
             handshake_milestones=list(self.handshake_milestones),
             limit_question=self._limit_question(iterations),
         )
+
+    def _judge_milestone(
+        self,
+        current_milestone: Milestone,
+        report: ExecutionReport | Plan | None,
+        test_returncode: int | None,
+        none_yet: bool,
+        iterations: list[LoopIteration],
+    ) -> LoopResult | None:
+        """Judge the iteration's milestone; mark it done and save the backlog.
+
+        Returns a result only when the oracle itself failed or stopped the
+        loop; ``None`` otherwise (a ``retry`` leaves the milestone open).
+        """
+        if self.backlog is None:
+            return None
+        oracle_result = self.milestone_oracle.evaluate(
+            {
+                "milestone_context": MilestoneContext(
+                    milestone=current_milestone,
+                    report=report,
+                    # No tests yet is not a failed run: the milestone is
+                    # judged on its own acceptance, and needs tests only
+                    # when it asks for them.
+                    test_returncode=None if none_yet else test_returncode,
+                    project_dir=self.project_dir,
+                    tests_refused=self._tests_refused,
+                    no_tests_yet=none_yet,
+                )
+            }
+        )
+        if not oracle_result.is_ok():
+            return LoopResult(
+                iterations=iterations,
+                final_decision="regression",
+                cause=TerminationCause.REGRESSED,
+                summary=f"Milestone oracle failed: {oracle_result.error}",
+                handshake_milestones=list(self.handshake_milestones),
+            )
+        verdict = oracle_result.unwrap()
+        if verdict.knot is not MILESTONE_KNOT:
+            return LoopResult(
+                iterations=iterations,
+                final_decision="regression",
+                cause=TerminationCause.PROVENANCE_FAILURE,
+                summary="Milestone verdict missing canonical milestone sentinel.",
+                handshake_milestones=list(self.handshake_milestones),
+            )
+        if verdict.verdict in {"proceed", "handshake"}:
+            self.backlog = LoopPlanner.mark_done(self.backlog, current_milestone.id)
+            self._completed_families.append(classify_milestone(current_milestone))
+            if verdict.verdict == "handshake":
+                self.handshake_milestones.append(current_milestone.id)
+                if self.handshake_registry is not None:
+                    self.handshake_registry.add(
+                        current_milestone.id,
+                        current_milestone.description,
+                        current_milestone.acceptance,
+                    )
+            self._save_backlog()
+        elif verdict.verdict == "stop":
+            return LoopResult(
+                iterations=iterations,
+                final_decision="stop",
+                cause=TerminationCause.REGRESSED,
+                summary=f"Milestone oracle stopped the loop: {verdict.reason}",
+                handshake_milestones=list(self.handshake_milestones),
+            )
+        # verdict == "retry" leaves the milestone open.
+        return None
 
     def _limit_question(self, iterations: list[LoopIteration]) -> str:
         """The question a limit stop puts to the operator (ADR-0049 D10).
@@ -3173,10 +3219,13 @@ class LoopController:
             )
         if iterations:
             last = iterations[-1]
+            passed: bool | str = last.test_returncode == 0
+            if no_tests_yet(last.test_returncode, self.test_command):
+                passed = "none yet"
             memory = (
                 f"[Loop memory: iteration {last.index} ended with decision="
                 f"'{last.decision}', quality_score={last.quality_score}, "
-                f"tests_passed={last.test_returncode == 0}. "
+                f"tests_passed={passed}. "
                 f"Reflection: {last.reflection}]"
             )
             parts.append(memory)
@@ -3482,7 +3531,13 @@ class LoopController:
             if same_score and same_content:
                 return "stagnant"
 
-        if done_callback is not None and done_callback(iteration):
+        # A goal or milestone that asks for tests is not complete while the
+        # last run collected none: the loop goes on, or ends at the limit.
+        if (
+            done_callback is not None
+            and done_callback(iteration)
+            and not self._tests_wanted_but_none(iteration)
+        ):
             ledger_message = self._ledger_breach_message()
             if ledger_message:
                 return "stop"
@@ -3495,6 +3550,16 @@ class LoopController:
             return "stop"
 
         return "continue"
+
+    def _tests_wanted_but_none(self, iteration: LoopIteration) -> bool:
+        """True when the run's last test run collected none (no tests yet) and
+        the goal or any milestone of the plan asks for tests."""
+        if not no_tests_yet(iteration.test_returncode, self.test_command):
+            return False
+        texts = [self._run_goal]
+        for milestone in self.backlog or []:
+            texts += [milestone.description, milestone.acceptance]
+        return mentions_tests(*texts)
 
     def _attempt_repair(self, iteration: LoopIteration) -> bool:
         """Diagnose test failures and queue a repair intent if attempts remain."""
