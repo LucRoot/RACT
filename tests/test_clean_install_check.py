@@ -443,7 +443,7 @@ def test_making_files_writable_never_follows_a_link(
     monkeypatch.setattr(
         os,
         "walk",
-        lambda root: iter([(str(tmp_path), [], ["plain.txt", "python"])]),
+        lambda root, topdown=True: iter([(str(tmp_path), [], ["plain.txt", "python"])]),
     )
     monkeypatch.setattr(
         os.path,
