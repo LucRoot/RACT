@@ -229,6 +229,20 @@ class TurnBackup:
 
 
 _current: ContextVar[TurnBackup | None] = ContextVar("ract_undo_backup", default=None)
+# The ids of the turns opened where a caller asked to know them (a loop).
+_collector: ContextVar[list[str] | None] = ContextVar(
+    "ract_undo_turn_ids", default=None
+)
+
+
+@contextmanager
+def collect_turn_ids(into: list[str]) -> Iterator[None]:
+    """Append the id of every outermost turn opened inside to *into*."""
+    token = _collector.set(into)
+    try:
+        yield
+    finally:
+        _collector.reset(token)
 
 
 def current_backup_id() -> str | None:
@@ -306,6 +320,9 @@ def turn(
         return
     backup = TurnBackup(Path(root), kind, _request_label(request))
     token = _current.set(backup)
+    sink = _collector.get()
+    if sink is not None:
+        sink.append(backup.turn_id)
     try:
         yield backup
     finally:

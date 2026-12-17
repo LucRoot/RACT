@@ -111,8 +111,13 @@ HINT_NO_FILE_ANSWER = (
     "use /ask (or `ract -p --ask`) for an answer that writes no "
     "file, or name the change you want in the intent"
 )
+# The hint of a plan the plan guard held before any step ran, because a step
+# would change a protected file and nobody can approve that here. The loop
+# ends such an iteration as a refused reply, not as failed tests.
+HINT_PLAN_HELD = "run it at a terminal, or put the test in a new test file"
 REPLY_REFUSED_HINTS = frozenset(
     {
+        HINT_PLAN_HELD,
         "empty_output",
         "diff",
         "safety",
@@ -2472,7 +2477,7 @@ class Executor:
                     "here. Nothing was applied to your files, and no step "
                     "was run."
                 ),
-                hint=("run it at a terminal, or put the test in a new test file"),
+                hint=HINT_PLAN_HELD,
             )
         return None
 

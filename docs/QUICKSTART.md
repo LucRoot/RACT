@@ -406,7 +406,9 @@ The other stops read the same way: `the iteration limit was reached`, with
 in `ract.yaml` and `--allow-novelty-overrun`; `the token budget for this run
 ran out`, with `token_budget` in `ract.yaml`; a plan that used a tool that is
 not set up names `agent.step_tools`; `a model reply was refused`, with
-what was refused; `the tests failed`, with the test command to run;
+what was refused; `the plan guard held step N`, with the file and the way
+out, when a step would change an existing test or control file that nobody
+can approve; `the tests failed`, with the test command to run;
 `<provider> did not answer in time`; and `the goal is done`, with where the
 work is. The exit codes and the `halt:` line do not change.
 

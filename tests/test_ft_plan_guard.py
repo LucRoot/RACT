@@ -20,7 +20,7 @@ from typing import Any
 
 import pytest
 
-from ract.executor.steps import Executor
+from ract.executor.steps import HINT_PLAN_HELD, Executor
 from ract.manager import Plan, Step
 from ract.session_events import EventStream, SessionEvent
 from ract.session_turn import TurnRequest, _partly_done, run_turn
@@ -70,7 +70,7 @@ def test_an_existing_test_in_a_later_step_stops_the_plan(project: Path) -> None:
     assert "Step 2" in error and OLD_TEST in error and "tier 2" in error
     assert "nobody can answer here" in error
     assert "Nothing was applied" in error
-    assert held.hint == "run it at a terminal, or put the test in a new test file"
+    assert held.hint == HINT_PLAN_HELD
 
 
 def test_a_new_test_file_and_plain_files_are_not_stopped(project: Path) -> None:

@@ -16,7 +16,7 @@ from unittest.mock import patch
 
 import pytest
 
-from ract.core.loop import TerminationCause
+from ract.core.loop import TerminationCause, outcome_for
 from ract.loop_controller import LoopController, LoopIteration, LoopResult, stop_lines
 from ract.loop_planner import Milestone
 from ract.rooted import Rooted
@@ -141,6 +141,8 @@ def test_a_quick_iteration_prints_no_heartbeat(
 
 def _result(cause: TerminationCause, summary: str = "s", **kw: Any) -> LoopResult:
     limit_question = kw.pop("limit_question", None)
+    keys = ("applied", "applied_turns", "applied_undo_in_order")
+    extra = {k: kw.pop(k) for k in keys if k in kw}
     iteration = LoopIteration(
         index=1,
         intent="i",
@@ -161,6 +163,7 @@ def _result(cause: TerminationCause, summary: str = "s", **kw: Any) -> LoopResul
         handshake_milestones=[],
         cause=cause,
         limit_question=limit_question,
+        **extra,
     )
 
 
@@ -302,6 +305,137 @@ def test_regression_says_what_failed_and_the_test_command() -> None:
     assert "python -m pytest -q" in text
 
 
+PLAN_HELD_ERROR = (
+    "Step 7 would change tests/test_calc.py, a test, CI, build or control "
+    "file (tier 2), which needs the operator's approval in every mode; "
+    "nobody can answer here. Nothing was applied to your files, and no "
+    "step was run."
+)
+
+
+def test_a_plan_the_guard_held_is_a_refused_reply_not_a_regression() -> None:
+    from ract.executor.steps import HINT_PLAN_HELD, REPLY_REFUSED_HINTS
+
+    assert HINT_PLAN_HELD in REPLY_REFUSED_HINTS
+    controller = LoopController(Path("unused.yaml"))
+    iteration = _result(
+        TerminationCause.REGRESSED, error=PLAN_HELD_ERROR, hint=HINT_PLAN_HELD
+    ).iterations[0]
+    assert controller._decide(iteration, 0, None, None) == "stop"
+    cause = controller._cause_of("stop", iteration)
+    assert cause is TerminationCause.REPLY_REFUSED
+    assert outcome_for(cause) == ("reply refused", 8)
+
+
+def test_a_plan_the_guard_held_names_the_step_the_file_and_the_way_out() -> None:
+    from ract.executor.steps import HINT_PLAN_HELD
+
+    text = _say(
+        TerminationCause.REPLY_REFUSED, error=PLAN_HELD_ERROR, hint=HINT_PLAN_HELD
+    )
+    flat = " ".join(text.split())
+    assert "stopped: the plan guard held step 7" in flat
+    assert "tests/test_calc.py" in flat
+    assert "nobody can approve that here" in flat
+    assert "next: put new tests in a new test file" in flat
+    assert "so a person can approve the change" in flat
+    assert "failed" not in flat and "python -m pytest" not in flat
+    assert text.count("next:") == 1
+
+
+def test_a_plan_guard_stop_escapes_the_file_name() -> None:
+    from ract.executor.steps import HINT_PLAN_HELD
+
+    error = PLAN_HELD_ERROR.replace("tests/test_calc.py", "tests/a\x1b[31mb.py")
+    text = _say(TerminationCause.REPLY_REFUSED, error=error, hint=HINT_PLAN_HELD)
+    assert "\x1b" not in text
+
+
+def test_a_stop_lists_the_files_the_loop_applied_and_the_undo_step() -> None:
+    text = _say(
+        TerminationCause.REGRESSED,
+        returncode=1,
+        applied=["src/calc.py", "src/cli.py"],
+        applied_turns=1,
+    )
+    flat = " ".join(text.split())
+    assert "applied: src/calc.py, src/cli.py" in flat
+    assert "to take them back: ract undo" in flat
+    assert "run it" not in flat
+    assert text.count("next:") == 1
+    assert text.index("applied:") < text.index("next:")
+
+
+def test_a_stop_after_several_turns_says_undo_runs_once_per_turn() -> None:
+    names = [f"src/m{n}.py" for n in range(6)]
+    text = _say(
+        TerminationCause.REPLY_REFUSED, applied=names, applied_turns=3, hint="diff"
+    )
+    flat = " ".join(text.split())
+    assert "src/m0.py, src/m1.py, src/m2.py and 3 more" in flat
+    assert "src/m5.py" not in flat
+    assert "ract undo" in flat and "3 times" in flat and "one per turn" in flat
+    assert text.count("next:") == 1
+
+
+def test_a_stop_with_a_newer_outside_turn_does_not_say_run_undo_n_times() -> None:
+    text = _say(
+        TerminationCause.REGRESSED,
+        returncode=1,
+        applied=["a.py", "b.py"],
+        applied_turns=2,
+        applied_undo_in_order=False,
+    )
+    flat = " ".join(text.split())
+    assert "applied: a.py, b.py" in flat
+    assert "newest turn first" in flat and "/undo list" in flat
+    assert "times" not in flat and "one per turn" not in flat
+    assert text.count("next:") == 1
+
+
+def test_the_loops_own_turns_are_found_by_id_and_sidecars_are_hidden(
+    tmp_path: Path,
+) -> None:
+    from ract import undo_backup
+    from ract.loop_controller import _applied_by
+    from tests.test_undo import _turn
+
+    own: list[str] = []
+    with undo_backup.collect_turn_ids(own):
+        _turn(tmp_path, {"a.py": "1", ".a.py.rootknot.json": "{}"})
+    files, turns, in_order = _applied_by(tmp_path, own)
+    assert (files, turns, in_order) == (["a.py"], 1, True)
+
+    _turn(tmp_path, {"other.py": "x"})  # a turn from outside the loop
+    with undo_backup.collect_turn_ids(own):
+        _turn(tmp_path, {"b.py": "2"})
+    files, turns, in_order = _applied_by(tmp_path, own)
+    assert files == ["a.py", "b.py"] and turns == 2
+    assert in_order is False
+
+
+def test_a_stop_with_nothing_applied_says_so() -> None:
+    text = _say(TerminationCause.REGRESSED, returncode=1, applied=[], applied_turns=0)
+    flat = " ".join(text.split())
+    assert "nothing was applied" in flat
+    assert "ract undo" not in flat and "applied:" not in flat
+
+
+def test_a_finished_loop_adds_no_applied_lines() -> None:
+    text = _say(TerminationCause.COMPLETE, applied=["a.py"], applied_turns=1)
+    assert "applied" not in text and "undo" not in text
+
+
+def test_an_applied_file_name_is_escaped() -> None:
+    text = _say(
+        TerminationCause.REGRESSED,
+        returncode=1,
+        applied=["a\x1b[31m.py"],
+        applied_turns=1,
+    )
+    assert "\x1b" not in text
+
+
 def test_a_stop_line_escapes_model_text() -> None:
     text = _say(
         TerminationCause.REPLY_REFUSED,
@@ -438,6 +572,140 @@ def test_a_loop_that_runs_out_of_tokens_says_so(
     assert "stopped: the token budget for this run ran out" in flat
     assert "tests failed" not in flat
     assert "token_budget" in seen.out and "progress" not in seen.out
+
+
+def test_a_loop_whose_plan_would_change_a_test_says_the_plan_guard_held_it(
+    tmp_path: Path,
+    fake_model_server: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    plan = {
+        "assumption": "add() is wrong",
+        "confidence": 0.8,
+        "steps": [
+            WRITES["steps"][0],
+            {
+                "action": "Update the add test in tests/test_calc.py",
+                "provider_hint": "local",
+                "expected_artifact": "tests/test_calc.py",
+            },
+        ],
+    }
+    ws = _loop_workspace(tmp_path, fake_model_server, [_text(json.dumps(plan))] * 6)
+    code = _cli_loop(ws, monkeypatch)
+    seen = capsys.readouterr()
+    out = seen.out
+    flat = " ".join(out.split())
+    assert code == 8, out + seen.err
+    assert "stopped: the plan guard held step 2" in flat
+    assert "tests/test_calc.py" in flat
+    assert "next: put new tests in a new test file" in flat
+    assert "tests failed" not in flat and "REGRESSED" not in out
+    assert "python -m pytest" not in flat
+    assert (ws / "src" / "calc.py").read_text(encoding="utf-8") != FIXED
+    assert "nothing was applied" in flat and "ract undo" not in flat
+
+
+def test_a_loop_that_applied_a_file_then_was_held_lists_it_and_undo(
+    tmp_path: Path,
+    fake_model_server: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    held = {
+        "assumption": "the test needs a case",
+        "confidence": 0.8,
+        "steps": [
+            {
+                "action": "Add a case to tests/test_calc.py",
+                "provider_hint": "local",
+                "expected_artifact": "tests/test_calc.py",
+            }
+        ],
+    }
+    turns = [_text(json.dumps(WRITES)), _text(FIXED), _text(json.dumps(held))] * 3
+    ws = _loop_workspace(tmp_path, fake_model_server, turns)
+    code = _cli_loop(ws, monkeypatch)
+    seen = capsys.readouterr()
+    flat = " ".join(seen.out.split())
+    assert code == 8, seen.out + seen.err
+    assert "stopped: the plan guard held" in flat
+    assert "applied: src/calc.py to take them back: ract undo next:" in flat
+    assert "rootknot" not in flat.split("applied:", 1)[1].split("next:", 1)[0]
+    assert flat.count("next:") == 1
+    assert "nothing was applied" not in flat
+
+
+def test_a_loop_names_only_its_own_files_when_another_turn_came_between(
+    tmp_path: Path,
+    fake_model_server: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import threading
+
+    from ract import loop_controller, undo_backup
+
+    held = {
+        "assumption": "the test needs a case",
+        "confidence": 0.8,
+        "steps": [
+            {
+                "action": "Add a case to tests/test_calc.py",
+                "provider_hint": "local",
+                "expected_artifact": "tests/test_calc.py",
+            }
+        ],
+    }
+    turns = [_text(json.dumps(WRITES)), _text(FIXED), _text(json.dumps(held))] * 3
+    ws = _loop_workspace(tmp_path, fake_model_server, turns)
+    real = loop_controller.run_ract
+    calls: list[int] = []
+
+    def outside_turn() -> None:
+        with undo_backup.turn(ws) as backup:
+            backup.save([ws / "other.txt"])
+            (ws / "other.txt").write_text("not the loop's\n", encoding="utf-8")
+
+    def run_then_another_session(*args: Any, **kwargs: Any) -> Any:
+        result = real(*args, **kwargs)
+        calls.append(1)
+        if len(calls) == 1:
+            # A second session records a turn in the same project, in a
+            # thread of its own so it does not share the loop's context.
+            worker = threading.Thread(target=outside_turn)
+            worker.start()
+            worker.join()
+        return result
+
+    monkeypatch.setattr(loop_controller, "run_ract", run_then_another_session)
+    code = _cli_loop(ws, monkeypatch)
+    seen = capsys.readouterr()
+    flat = " ".join(seen.out.split())
+    assert code == 8, seen.out + seen.err
+    shown = flat.split("applied:", 1)[1].split("next:", 1)[0]
+    assert "src/calc.py" in shown and "other.txt" not in shown
+    assert "newest turn first" in shown and "/undo list" in shown
+    assert "times" not in shown
+    assert flat.count("next:") == 1
+
+
+def test_a_loop_whose_tests_fail_still_says_the_tests_failed(
+    tmp_path: Path,
+    fake_model_server: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    broken = "def add(a, b):\n    return a - b\n\n\ndef sub(a, b):\n    return a - b\n"
+    turns = [_text(json.dumps(WRITES)), _text(broken)] * 3
+    ws = _loop_workspace(tmp_path, fake_model_server, turns)
+    code = _cli_loop(ws, monkeypatch)
+    seen = capsys.readouterr()
+    flat = " ".join(seen.out.split())
+    assert code == 1, seen.out + seen.err
+    assert "stopped: the tests failed" in flat
+    assert "plan guard" not in flat
 
 
 def test_a_slow_fake_server_reply_prints_the_heartbeat_in_a_loop(

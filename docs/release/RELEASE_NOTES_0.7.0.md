@@ -112,7 +112,10 @@ cloud model and a small local one.
 - **A loop says why it stopped.** A loop whose plan was unusable ends with
   "planning failed" (exit 7); one whose reply a check in RACT refused (an
   empty or malformed reply, or one a guard blocked) ends with "reply
-  refused" (exit 8); a step the novelty guard blocks ends as a budget stop
+  refused" (exit 8), and so does a plan the plan guard holds because a step
+  would change an existing test or control file that nobody can approve
+  there (it names the step and the file, and says to use a new test file
+  or a terminal); a step the novelty guard blocks ends as a budget stop
   (exit 4) that says what the step adds and what is left. None of these
   three reads as a regression any more. Exits 7 and 8 are used by
   `ract run --loop` only.
@@ -120,7 +123,14 @@ cloud model and a small local one.
   prints `iteration N of M: <milestone>` when each iteration starts, prints
   the same `waiting on model` line a single run prints while a model call
   runs long, and ends with `stopped: <reason>` and one `next:` step before
-  the report path. Exit codes are unchanged. A step that only answered now
+  the report path. When it stops for any reason but done, the block also
+  says what the loop already applied: a few file names and `and N more`, or
+  `nothing was applied`. Only the loop's own turns are listed, and RACT's
+  own record files are left out. `ract undo` takes back one turn and each
+  iteration is one turn, so the block says to run it once per turn; if
+  another session recorded a newer turn, it says to check `/undo list`
+  first instead. Exit codes are
+  unchanged. A step that only answered now
   ends `done` in the checklist, not `passed`, since no check ran for it.
 - **A loop saves and shows its plan first.** The milestones are written to
   `.ract/backlog.json` and listed before iteration 1. A backlog file that

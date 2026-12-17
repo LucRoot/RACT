@@ -311,9 +311,9 @@ def _refused_run(error: str, hint: str | None):
 
 def test_a_reply_the_checks_refuse_ends_as_reply_refused(tmp_path: Path) -> None:
     from ract.core.loop import TerminationCause, outcome_for
-    from ract.executor.steps import REPLY_REFUSED_HINTS
+    from ract.executor.steps import HINT_PLAN_HELD, REPLY_REFUSED_HINTS
 
-    for hint in sorted(REPLY_REFUSED_HINTS):
+    for hint in sorted(REPLY_REFUSED_HINTS - {HINT_PLAN_HELD}):
         controller = LoopController(_config(tmp_path), max_iterations=3)
         error = "Step 1 refused to create a.py: not valid Python. Nothing was written."
         with patch("ract.loop_controller.run_ract", _refused_run(error, hint)):
@@ -327,6 +327,28 @@ def test_a_reply_the_checks_refuse_ends_as_reply_refused(tmp_path: Path) -> None
         assert result.summary.endswith("; nothing that step proposed was applied")
         if hint == "safety":
             assert result.summary.startswith("reply refused by the safety guard: ")
+
+
+def test_a_plan_the_guard_held_ends_as_reply_refused(tmp_path: Path) -> None:
+    from ract.core.loop import TerminationCause, outcome_for
+    from ract.executor.steps import HINT_PLAN_HELD
+
+    controller = LoopController(_config(tmp_path), max_iterations=3)
+    error = (
+        "Step 2 would change tests/test_a.py, a test, CI, build or control "
+        "file (tier 2), which needs the operator's approval in every mode; "
+        "nobody can answer here. Nothing was applied to your files, and no "
+        "step was run."
+    )
+    with patch("ract.loop_controller.run_ract", _refused_run(error, HINT_PLAN_HELD)):
+        result = controller.run("add a feature")
+    assert result.cause is TerminationCause.REPLY_REFUSED
+    assert outcome_for(result.cause) == ("reply refused", 8)
+    assert result.final_decision == "stop"
+    assert len(result.iterations) == 1
+    assert result.summary == (
+        "plan guard held step 2: it would change tests/test_a.py; none of that plan ran"
+    )
 
 
 def test_other_failures_are_not_reply_refused(tmp_path: Path) -> None:
