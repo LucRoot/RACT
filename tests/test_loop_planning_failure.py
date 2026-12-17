@@ -320,10 +320,11 @@ def test_a_reply_the_checks_refuse_ends_as_reply_refused(tmp_path: Path) -> None
         assert outcome_for(result.cause) == ("reply refused", 8)
         assert result.final_decision == "stop"
         assert len(result.iterations) == 1
-        assert result.summary == (
-            "reply refused: Step 1 refused to create a.py: not valid Python"
-            "; nothing was changed by that step"
-        )
+        assert result.summary.startswith("reply refused")
+        assert "Step 1 refused to create a.py: not valid Python" in result.summary
+        assert result.summary.endswith("; nothing that step proposed was applied")
+        if hint == "safety":
+            assert result.summary.startswith("reply refused by the safety guard: ")
 
 
 def test_other_failures_are_not_reply_refused(tmp_path: Path) -> None:
@@ -426,3 +427,55 @@ def test_a_plan_that_could_not_be_made_is_said_not_dropped(
     assert "Failed to generate milestones: not JSON" in " ".join(
         x.strip() for x in lines
     )
+
+
+# ------------------------------------------- a wrapped error keeps its cause
+
+
+def _cause_for(tmp_path: Path, error: str):
+    controller = LoopController(_config(tmp_path), max_iterations=3)
+    with patch("ract.loop_controller.run_ract", _planning_run(error)):
+        return controller.run("add a feature").cause
+
+
+def test_a_wrapped_planning_error_is_classified_by_its_cause(
+    tmp_path: Path,
+) -> None:
+    from ract.core.loop import TerminationCause as T
+
+    wrapped = "Planning failed: Provider call failed: "
+    cases = {
+        "token budget": (
+            wrapped + "stopped: this run used its token budget",
+            T.BUDGET_EXHAUSTED,
+        ),
+        "wall clock": (
+            wrapped + "stopped: this run reached its wall-clock limit",
+            T.BUDGET_EXHAUSTED,
+        ),
+        "connect error": (wrapped + "ConnectError: refused", T.PROVIDER_TIMEOUT),
+        "server error": (wrapped + "HTTP 503", T.PROVIDER_TIMEOUT),
+        "rate limit": (wrapped + "HTTP 429", T.PROVIDER_TIMEOUT),
+        "interrupt": (
+            "Planning failed: Interrupted at the next checkpoint",
+            T.REGRESSED,
+        ),
+        "denied": (
+            wrapped + "the model request was denied by a hook",
+            T.REGRESSED,
+        ),
+        "bad plan": ("Planning failed: the plan had no steps", T.PLANNING_FAILED),
+    }
+    for name, (error, expected) in cases.items():
+        assert _cause_for(tmp_path, error) is expected, name
+
+
+def test_the_stop_summary_escapes_text_the_model_could_shape(
+    tmp_path: Path,
+) -> None:
+    controller = LoopController(_config(tmp_path), max_iterations=3)
+    run = _planning_run("Planning failed: bad \x1b[31mred\x1b[0m plan")
+    with patch("ract.loop_controller.run_ract", run):
+        result = controller.run("add a feature")
+    assert "\x1b" not in result.summary
+    assert "planning failed:" in result.summary

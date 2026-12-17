@@ -15,10 +15,17 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+from ract.atomic_write import write_atomic
 from ract.workspace_state import check_state_path
 from ract.codebase_historian import CodebaseHistorian
 from ract.harness import Harness
 from ract.rooted import Rooted
+
+
+# A backlog file may have been written by someone else: it is read with a size
+# cap, and a plan (from the file or the model) has at most this many milestones.
+MAX_BACKLOG_BYTES = 256 * 1024
+MAX_MILESTONES = 50
 
 
 @dataclass(frozen=True)
@@ -125,6 +132,14 @@ class LoopPlanner:
     def _json_to_milestones(self, data: dict[str, Any]) -> Rooted[list[Milestone]]:
         """Convert parsed milestone JSON into Milestone objects."""
         milestones: list[Milestone] = []
+        if len(data["milestones"]) > MAX_MILESTONES:
+            return Rooted(
+                value=None,
+                assumption="The plan has a sensible number of milestones.",
+                confidence=0.0,
+                provenance=["loop_planner.json_to_milestones"],
+                error=f"The plan has more than {MAX_MILESTONES} milestones.",
+            )
         for idx, raw in enumerate(data["milestones"]):
             if not isinstance(raw, dict):
                 return Rooted(
@@ -217,32 +232,80 @@ class LoopPlanner:
             )
         return self._json_to_milestones(parsed.unwrap())
 
+    last_unread: str = ""
+
     def load(self) -> list[Milestone] | None:
-        """Load a previously persisted backlog, if any."""
-        if not self.backlog_path.is_file():
+        """Load a previously persisted backlog, if any.
+
+        The file may have been written by someone else: it is read with a size
+        cap and a milestone cap, a link is refused, a row that is not an object
+        or has no text fields is skipped. A file that cannot be used is
+        reported as unread in ``last_unread`` (and None is returned).
+        """
+        self.last_unread = ""
+        path = self.backlog_path
+        try:
+            if path.is_symlink():
+                return self._unread("it is a link")
+            if not path.is_file():
+                return None
+            with path.open("rb") as handle:
+                raw = handle.read(MAX_BACKLOG_BYTES + 1)
+        except OSError as exc:
+            return self._unread(f"it cannot be read: {exc.__class__.__name__}")
+        if len(raw) > MAX_BACKLOG_BYTES:
+            return self._unread("it is too large")
+        try:
+            data = json.loads(raw.decode("utf-8"))
+        except (ValueError, RecursionError):
+            return self._unread("it is not valid JSON")
+        rows = data.get("milestones") if isinstance(data, dict) else None
+        if not isinstance(rows, list):
+            return self._unread("it has no list of milestones")
+        if len(rows) > MAX_MILESTONES:
+            return self._unread(f"it has more than {MAX_MILESTONES} milestones")
+        milestones: list[Milestone] = []
+        for row in rows:
+            milestone = self._milestone_from(row)
+            if milestone is not None:
+                milestones.append(milestone)
+        if not milestones:
+            return self._unread("it has no usable milestone")
+        return milestones
+
+    def _unread(self, why: str) -> list[Milestone] | None:
+        self.last_unread = why
+        return None
+
+    @staticmethod
+    def _text(value: Any) -> str:
+        """A text field: text or a plain number as text, anything else empty."""
+        if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+            return ""
+        return str(value).strip()
+
+    def _milestone_from(self, row: Any) -> Milestone | None:
+        if not isinstance(row, dict):
+            return None
+        fields = {
+            name: self._text(row.get(name))
+            for name in ("id", "description", "acceptance")
+        }
+        status = row.get("status", "open")
+        if not all(fields.values()) or not isinstance(status, str):
             return None
         try:
-            data = json.loads(self.backlog_path.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError):
+            return Milestone(status=status, **fields)
+        except ValueError:
             return None
-        if not isinstance(data, dict) or "milestones" not in data:
-            return None
-        milestones: list[Milestone] = []
-        for raw in data["milestones"]:
-            try:
-                milestones.append(Milestone(**raw))
-            except (TypeError, ValueError):
-                continue
-        return milestones if milestones else None
 
     def save(self, milestones: list[Milestone]) -> Path:
-        """Persist the backlog to disk."""
+        """Persist the backlog to disk, whole or not at all."""
         check_state_path(self.backlog_path)  # B-213: never through a link
-        self.backlog_path.parent.mkdir(parents=True, exist_ok=True)
         payload = {
             "milestones": [asdict(milestone) for milestone in milestones],
         }
-        self.backlog_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        write_atomic(self.backlog_path, json.dumps(payload, indent=2).encode("utf-8"))
         return self.backlog_path
 
     @staticmethod

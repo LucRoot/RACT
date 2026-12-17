@@ -102,6 +102,16 @@ class LoopResult:
 
 PLANNING_FAILED_PREFIX = "Planning failed:"
 
+# Who refused a reply, by the hint the refusal carried (the others read as a
+# plain "reply refused").
+_REFUSED_BY = {
+    "safety": "the safety guard",
+    "duplication": "the duplication guard",
+    "load-bearing": "the load-bearing guard",
+    "empty_output": "the empty-reply check",
+    "diff": "the patch check",
+}
+
 
 class LoopController:
     """Run a RACT intent in a quality-anchored loop.
@@ -2364,6 +2374,9 @@ class LoopController:
         if existing is not None:
             self._show_plan(existing, "resumed")
             return existing
+        unread = getattr(self.planner, "last_unread", "")
+        if isinstance(unread, str) and unread:
+            self._say_lines(["backlog not read", f"{unread}; starting without it"])
         try:
             rooted = self.planner.generate_backlog(intent)
         except Exception as exc:  # noqa: BLE001
@@ -2383,16 +2396,21 @@ class LoopController:
         return backlog
 
     @staticmethod
-    def _say_no_plan(reason: str) -> None:
-        """Say that no milestone plan was made, in lines of at most 40 columns."""
+    def _say_lines(parts: list[str]) -> None:
+        """Print each part escaped and wrapped to at most 40 columns."""
         import textwrap
 
         from ract.session_events import safe_text
 
-        lines = ["no plan was made"]
-        lines += textwrap.wrap(safe_text(reason), width=40) or []
-        lines.append("the loop runs without milestones")
-        print(chr(10).join(line[:40] for line in lines), flush=True)
+        lines: list[str] = []
+        for part in parts:
+            lines += textwrap.wrap(safe_text(part), width=40) or [""]
+        print(chr(10).join(lines), flush=True)
+
+    @classmethod
+    def _say_no_plan(cls, reason: str) -> None:
+        """Say that no milestone plan was made, in lines of at most 40 columns."""
+        cls._say_lines(["no plan was made", reason, "the loop runs without milestones"])
 
     @staticmethod
     def _show_plan(backlog: list[Milestone], how: str) -> None:
@@ -2401,18 +2419,21 @@ class LoopController:
 
         from ract.session_events import safe_text
 
-        count = len(backlog)
-        word = "milestone" if count == 1 else "milestones"
-        lines = [f"plan: {count} {word} {how}"]
-        for number, milestone in enumerate(backlog, start=1):
-            mark = "[x]" if milestone.status == "done" else "[ ]"
-            text = safe_text(" ".join(milestone.description.split()))
-            lines.append(
-                textwrap.shorten(
-                    f"{mark} {number}. {text}", width=40, placeholder="..."
+        try:
+            count = len(backlog)
+            word = "milestone" if count == 1 else "milestones"
+            lines = [f"plan: {count} {word} {how}"]
+            for number, milestone in enumerate(backlog, start=1):
+                mark = "[x]" if milestone.status == "done" else "[ ]"
+                text = safe_text(" ".join(str(milestone.description).split()))
+                lines.append(
+                    textwrap.shorten(
+                        f"{mark} {number}. {text}", width=40, placeholder="..."
+                    )
                 )
-            )
-        print(chr(10).join(lines), flush=True)
+            print(chr(10).join(lines), flush=True)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[loop] the plan could not be shown: {exc}", flush=True)
 
     def _start_milestone_budget(self, milestone: Milestone | None) -> None:
         """Give a new loop milestone a fresh novelty budget (FT-16).
@@ -2749,10 +2770,14 @@ class LoopController:
             return TerminationCause.PLANNING_FAILED
         if decision == "stop" and self._reply_refused(iteration):
             return TerminationCause.REPLY_REFUSED
+        if decision == "stop" and self._planning_code(iteration) == 4:
+            return TerminationCause.BUDGET_EXHAUSTED
         if decision == "regression":
             error = (iteration.error or "").lower()
             if iteration.report is None and (
-                "timed out" in error or "timeout" in error
+                "timed out" in error
+                or "timeout" in error
+                or self._planning_code(iteration) == 6
             ):
                 return TerminationCause.PROVIDER_TIMEOUT
             return TerminationCause.REGRESSED
@@ -2761,13 +2786,26 @@ class LoopController:
         return TerminationCause.BUDGET_EXHAUSTED
 
     @staticmethod
-    def _planning_failed(iteration: LoopIteration) -> bool:
-        """True when planning failed (not by a timeout) and no report exists."""
+    def _planning_code(iteration: LoopIteration) -> int | None:
+        """The exit code the turn path gives a planning error, else None.
+
+        The harness puts "Planning failed:" before every planning error, a
+        token budget stop and a provider fault among them, so the prefix says
+        nothing about the cause: the turn path's own classification does
+        (4 budget, 5 interrupted, 6 provider, 3 refused, 2 configuration,
+        1 none of those: the plan itself was unusable).
+        """
+        from ract.session_turn import exit_code_for
+
         error = iteration.error or ""
         if iteration.report is not None or not error.startswith(PLANNING_FAILED_PREFIX):
-            return False
-        lowered = error.lower()
-        return "timed out" not in lowered and "timeout" not in lowered
+            return None
+        return exit_code_for(error)
+
+    @classmethod
+    def _planning_failed(cls, iteration: LoopIteration) -> bool:
+        """True when the model's plan was unusable and nothing else explains it."""
+        return cls._planning_code(iteration) == 1
 
     @staticmethod
     def _reply_refused(iteration: LoopIteration) -> bool:
@@ -2781,13 +2819,19 @@ class LoopController:
         iterations: list[LoopIteration],
     ) -> str:
         """The loop summary of a stop; the two refusals say nothing was changed."""
-        error = iteration.error or ""
+        from ract.session_events import safe_text
+
+        error = safe_text(iteration.error or "")
         if cause is TerminationCause.PLANNING_FAILED:
             reason = error[len(PLANNING_FAILED_PREFIX) :].strip()
             return f"planning failed: {reason}; nothing was changed"
         if cause is TerminationCause.REPLY_REFUSED:
             reason = error.replace(" Nothing was written.", "").strip().rstrip(".")
-            return f"reply refused: {reason}; nothing was changed by that step"
+            by = _REFUSED_BY.get(iteration.hint or "")
+            who = f" by {by}" if by else ""
+            return (
+                f"reply refused{who}: {reason}; nothing that step proposed was applied"
+            )
         return self._summarize(iterations)
 
     def _decide(
@@ -2799,7 +2843,11 @@ class LoopController:
     ) -> str:
         """Return the next decision: continue, done, stop, regression, or stagnant."""
         if iteration.report is None:
-            if self._planning_failed(iteration) or self._reply_refused(iteration):
+            if (
+                self._planning_failed(iteration)
+                or self._planning_code(iteration) == 4
+                or self._reply_refused(iteration)
+            ):
                 # Planning failed, or RACT refused the reply, before anything
                 # was written: not a worse result, so the loop stops here
                 # (T10, T11) and says so.
