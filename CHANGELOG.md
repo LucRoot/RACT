@@ -1602,6 +1602,18 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
 
 ### Fixed
 
+- `ract setup` no longer prints a Python traceback when git cannot be
+  started at all, as in a background shell on Windows whose input and
+  output handles are not valid. It prints one line, `git could not be
+  run here, so setup skips the git steps`, and does not offer
+  `git init`. RACT also starts git with its input closed now.
+- `ract doctor --check-providers` no longer fails a chat check that
+  connected but got no answer within its 15 s. Like the tool calling
+  check, it shows `unknown` with `did not answer within 15 s; the route
+  may be busy, run doctor again`, and the exit code stays 0. A chat
+  check that cannot connect in 15 s fails with `could not connect
+  within 15 s`, and a real HTTP error or a reply not in the chat format
+  still fails.
 - The duplication guard leaves Python test files alone (a file in
   the project's top-level tests or test folder, or named test_* or
   *_test), so a new test that resembles an existing one is written,

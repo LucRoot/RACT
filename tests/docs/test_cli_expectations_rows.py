@@ -117,7 +117,8 @@ def test_the_troubleshooting_guide_tells_a_timeout_from_a_refusal() -> None:
 
     wait = f"{capability_probe.PROBE_TIMEOUT_S:g} s"
     assert f"`did not answer within {wait}`" in section
-    assert f"`no answer in {wait}`" in section
+    busy = capability_probe.busy_route_detail(capability_probe.PROBE_TIMEOUT_S)
+    assert f"`{busy}`" in section
     half = openai_provider._LOOPBACK_CONNECT_TIMEOUT
     assert half == 0.5 and "within half a second" in section
 

@@ -34,6 +34,8 @@ class HostProfile:
     free_disk_bytes: int | None
     git_version: str | None
     gpu_hint: str | None
+    # False when starting git raised an OS error; setup then says so once.
+    git_runs: bool = True
 
 
 def _windows_memory() -> tuple[int | None, int | None]:
@@ -103,17 +105,20 @@ def memory() -> tuple[int | None, int | None]:
         return None, None
 
 
-def _git_version() -> str | None:
+def _git_probe() -> tuple[str | None, bool]:
+    """Git's version, and whether git could be started at all."""
     if (
         programs.git() == "git"
     ):  # B-214: not on PATH (the current folder is not searched)
-        return None
+        return None, True
     try:
         out = run_git("--version", capture_output=True, text=True, timeout=10)
-    except (OSError, subprocess.SubprocessError):
-        return None
+    except OSError:
+        return None, False
+    except subprocess.SubprocessError:
+        return None, True
     m = re.search(r"(\d+\.\d+(?:\.\d+)?)", out.stdout)
-    return m.group(1) if m else None
+    return (m.group(1) if m else None), True
 
 
 def _gpu_hint() -> str | None:
@@ -130,6 +135,7 @@ def _gpu_hint() -> str | None:
 def probe_host(directory: Path | None = None) -> HostProfile:
     """Read this machine's profile. Nothing here touches the network."""
     total, available = memory()
+    git_version, git_runs = _git_probe()
     try:
         free = shutil.disk_usage(directory or Path.cwd()).free
     except OSError:
@@ -142,8 +148,9 @@ def probe_host(directory: Path | None = None) -> HostProfile:
         total_ram_bytes=total,
         available_ram_bytes=available,
         free_disk_bytes=free,
-        git_version=_git_version(),
+        git_version=git_version,
         gpu_hint=_gpu_hint(),
+        git_runs=git_runs,
     )
 
 
@@ -153,9 +160,10 @@ def _gb(value: int | None) -> str:
 
 def describe(profile: HostProfile) -> list[str]:
     """Plain lines for the machine check."""
+    git_line = f"git {profile.git_version}" if profile.git_version else "git: not found"
     return [
         f"Python {profile.python_version} on {profile.platform} {profile.arch}",
-        f"git {profile.git_version}" if profile.git_version else "git: not found",
+        *([git_line] if profile.git_runs else []),  # else setup says it once
         f"memory: {_gb(profile.total_ram_bytes)} total, "
         f"{_gb(profile.available_ram_bytes)} available",
         f"CPU cores: {profile.cpu_logical or 'unknown'}",

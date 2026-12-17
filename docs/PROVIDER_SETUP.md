@@ -299,13 +299,20 @@ reasoning text and context size. Each line is a fact from one of those
 requests, or `unknown` with the reason. A gap has a next step. An `unknown`
 chat, such as a reply with reasoning text and no answer within the check's
 small token limit, is not a failure: its row passes and the exit code stays 0.
-A reply that holds only a tool call counts as an answer, and text of only
-blanks counts as no text. Only a failure is FAIL and exits 1: an error, a
-reply not in the chat format, or a reply that was not cut and has no text and
-no reasoning text. Reasoning sent only in an extra `reasoning` key counts as
-none, and so does content sent as a list of parts, since planning reads
-string content only. Setup's health check judges a reply by the same rule, and
-also refuses those two
+A chat or tool calling request that connects but gets no answer in the
+check's 15 s is `unknown` too, with `did not answer within 15 s; the route may
+be busy, run doctor again`: a busy cloud route can be slow right after setup
+passed it, so the row passes and the exit code stays 0. A chat request that
+cannot even connect in 15 s (a host that drops packets) is a failure:
+`could not connect within 15 s; check that the server is running and the url is
+right`. Setup waits up to 120 s for its tool request; doctor keeps 15 s. A
+reply that holds only a tool call counts as an answer, and text of only blanks
+counts as no text. Only a failure is FAIL and exits 1: an error, a failed
+connection, a reply not in the chat format, or a reply that was not cut and has
+no text and no reasoning text. Reasoning sent only in an extra `reasoning` key
+counts as none, and so does content sent as a list of parts, since planning
+reads string content only. Setup's health check judges a reply by the same
+rule, and also refuses those two
 (`judge_chat_reply` in `src/ract/providers/model_reply.py`; tests in
 `tests/test_chat_reply_shapes.py`). A server that
 does not support tool calls still works: RACT uses its text fallback, which

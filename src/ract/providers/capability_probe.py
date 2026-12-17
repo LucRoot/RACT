@@ -54,6 +54,24 @@ SLOW_CHAT_NEXT_STEP = (
 SETUP_TOOL_PROBE_TIMEOUT_S = 120.0
 
 
+def busy_route_detail(wait: float) -> str:
+    """What a chat or tool probe says when nothing came back in *wait* seconds."""
+    return f"did not answer within {wait:g} s; the route may be busy, run doctor again"
+
+
+def no_connection_detail(wait: float) -> str:
+    """The wait ended before a connection was made: not a busy route."""
+    return (
+        f"could not connect within {wait:g} s; check that the server is "
+        "running and the url is right"
+    )
+
+
+def _connected_timeout(exc: Exception) -> bool:
+    """A timeout after the connection was made (the server is there, slow)."""
+    return isinstance(exc, (httpx.ReadTimeout, httpx.WriteTimeout))
+
+
 def slow_tools_next_step(timeout: float) -> str:
     return (
         f"this check waits {timeout:g} s, whatever timeout is set to; "
@@ -234,9 +252,21 @@ def _run_probes(name: str, adapter: Any, *, url: str, model: str) -> ProviderPro
         step = REASONING_NEXT_STEP if exc.verdict == "reasoning_only" else CUT_NEXT_STEP
         probe.findings.append(Finding("chat", "unknown", str(exc), step))
     except Exception as exc:  # noqa: BLE001 - every failure becomes a finding
+        # No answer in time says nothing about the route: it may be busy, as a
+        # cloud route can be right after setup passed it. Unknown, not failed.
+        timed_out = _connected_timeout(exc)
+        if timed_out:
+            detail = busy_route_detail(PROBE_TIMEOUT_S)
+        elif isinstance(exc, httpx.TimeoutException):
+            detail = no_connection_detail(PROBE_TIMEOUT_S)
+        else:
+            detail = _explain(exc, adapter, scrub)
         probe.findings.append(
             Finding(
-                "chat", "failed", _explain(exc, adapter, scrub), _chat_next_step(exc)
+                "chat",
+                "unknown" if timed_out else "failed",
+                detail,
+                _chat_next_step(exc),
             )
         )
         for label in ("streaming", "tool calling", "reasoning text", "context window"):
@@ -343,7 +373,7 @@ def _chat_next_step(exc: Exception) -> str:
                 "of ract.yaml"
             )
         return "read the server log for this request"
-    if isinstance(exc, httpx.TimeoutException):
+    if _connected_timeout(exc):
         return SLOW_CHAT_NEXT_STEP
     if isinstance(exc, httpx.RequestError):
         return "start your model server, or fix the provider url in ract.yaml"
@@ -429,13 +459,15 @@ def _probe_tools(
                 TOOLS_FALLBACK,
             )
         return Finding("tool calling", "failed", _explain(exc, adapter, scrub, wait))
-    except httpx.TimeoutException:
+    except httpx.TimeoutException as exc:
         # No answer is not a refusal: the server may be busy or may not get to the
         # tool request in time. The probe does not know, so it says unknown (B-094).
         return Finding(
             "tool calling",
             "unknown",
-            f"no answer in {wait:g} s",
+            busy_route_detail(wait)
+            if _connected_timeout(exc)
+            else no_connection_detail(wait),
             slow_tools_next_step(wait),
         )
     except Exception as exc:  # noqa: BLE001 - every failure becomes a finding
