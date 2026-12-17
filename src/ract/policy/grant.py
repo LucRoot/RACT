@@ -43,6 +43,7 @@ from ract.policy.operator_key import PublicKey, pinned
 
 POLICY_FILE = "policy.yaml"
 SIGNATURE_FILE = "policy.yaml.sig"
+MAX_GRANT_FILE_BYTES = 1_048_576
 SIG_FORMAT = "ract-policy-sig/1"
 _DOMAIN = b"ract-policy/1\n"
 MAX_DAYS = 365
@@ -489,11 +490,25 @@ def pin_digest(project: Path | str) -> str:
     operator confirms at the terminal.
     """
     project = Path(project)
-    parts = []
-    for name in (POLICY_FILE, SIGNATURE_FILE):
-        path = project / ".ract" / name
-        parts.append(path.read_bytes() if path.is_file() else b"")
+    parts = [
+        _pin_part(project / ".ract" / name) for name in (POLICY_FILE, SIGNATURE_FILE)
+    ]
     return _pin_of(*parts)
+
+
+def _file_size(path: Path) -> int:
+    try:
+        return path.stat().st_size if path.is_file() else 0
+    except OSError:
+        return 0
+
+
+def _pin_part(path: Path) -> bytes:
+    """The bytes a file adds to the pin; an oversized file adds a marker, unread."""
+    size = _file_size(path)
+    if size > MAX_GRANT_FILE_BYTES:
+        return b"oversized:" + str(size).encode()
+    return path.read_bytes() if path.is_file() else b""
 
 
 def _pin_of(policy: bytes, signature: bytes) -> str:
@@ -537,6 +552,15 @@ def load_grant(
     now = now or datetime.now(timezone.utc)
     policy_path = project / ".ract" / POLICY_FILE
     sig_path = project / ".ract" / SIGNATURE_FILE
+    # A cloned repository may ship a huge file: check the size before any read,
+    # parse or git call, and refuse it as an invalid grant (fail closed).
+    for path in (policy_path, sig_path):
+        if _file_size(path) > MAX_GRANT_FILE_BYTES:
+            # The pin is of the same markers pin_digest uses, so they agree.
+            pin = _pin_of(_pin_part(policy_path), _pin_part(sig_path))
+            return GrantState(
+                "invalid", f"{path.name} is larger than 1 MB", None, None, [], pin
+            )
     data = policy_path.read_bytes() if policy_path.is_file() else None
     sig_bytes = sig_path.read_bytes() if sig_path.is_file() else None
     pin = _pin_of(data or b"", sig_bytes or b"")

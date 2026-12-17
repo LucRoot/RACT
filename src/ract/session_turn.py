@@ -81,6 +81,37 @@ class TurnRequest:
     tier3_facts: str = ""
 
 
+def _grant_line(checks: list[Any], project: Path) -> str | None:
+    """FT-05: which line the verdict prints for an unbacked claim whose check tier 3 refused.
+
+    ``"init"`` when the project has no grant, ``"doctor"`` when a grant exists
+    but does not hold (or cannot be read), ``None`` when tier 3 was not the
+    reason. The claim's ``why`` holds the producer's own words
+    (``claim_check.TIER3_NO_CONTEXT`` and ``TIER3_OFF_PREFIX``); which of the
+    two lines follows is read from the grant itself, not from those words.
+    """
+    from ract import claim_check
+
+    off = any(
+        not item.backed
+        and (
+            claim_check.TIER3_NO_CONTEXT in (item.why or "")
+            or claim_check.TIER3_OFF_PREFIX in (item.why or "")
+        )
+        for item in checks
+    )
+    if not off:
+        return None
+    from ract.policy.grant import load_grant
+
+    try:
+        status = load_grant(project).status
+    except Exception as exc:  # noqa: BLE001 - an unreadable grant is not "no grant"
+        print(f"[session_turn] the grant was not read: {exc}", flush=True)
+        return "doctor"
+    return "init" if status == "none" else "doctor"
+
+
 def tier3_facts_block(grant: Any) -> str:
     """The manager-facing line about this project's grant, or "" without one.
 
@@ -806,6 +837,10 @@ def run_turn(
             # so a passing run of another kind no longer clears it.
             verification["claims"] = list(claims or [])
             verification["claim_checks"] = [c.to_event() for c in claim_checks]
+            grant_line = _grant_line(claim_checks, project)
+            if grant_line:
+                # FT-05: the verdict says what a person does about tier 3.
+                verification["grant_line"] = grant_line
         if verification.get("status") == "not-run" and turn_summary.names_a_test(
             request.intent
         ):

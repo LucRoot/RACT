@@ -1224,6 +1224,19 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   `novelty_budget` in `ract.yaml` wins. A state file that cannot be
   read is said in one line and treated as fresh, and a failing gravity
   scorer is said and charges nothing.
+- When a turn claims tests pass and RACT could not run them because tier 3
+  is off, the verdict says a person at a terminal can fix it: with no
+  grant it names `ract policy init --guided`, and with a grant that does
+  not hold it names `ract doctor --tier3`. A setup without a terminal says
+  the same, prints nothing when no test runner is found, and points to the
+  doctor when the grant file cannot be read.
+- When the model key is not set, `ract setup` and `ract setup
+  --add-provider` print the command for your shell, each on its own line so
+  it can be copied. On Windows, Git Bash gets the `export` form and any
+  other shell gets both the PowerShell and cmd forms, labelled; elsewhere
+  the form follows `SHELL` (bash and zsh, fish, csh and tcsh). The `setx`
+  advice says it keeps the key as plain text, and names a secret manager or
+  a private profile file as safer.
 
 - `ract setup` sends the tool-calling check once after its health check
   works. A model that calls the tool gets `agent.step_tools: true` in
@@ -1567,6 +1580,9 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
 
 ### Fixed
 
+- A `policy.yaml` or `policy.yaml.sig` larger than 1 MB is refused as an invalid
+  grant before it is read, hashed or parsed, so a cloned repository cannot hand
+  the session a huge or alias-bomb policy. Tests: `tests/test_grant.py`.
 - A diff in a model reply may name only the step's own file. The write hold and
   the protected-file rules judge the step's file, so a diff (plain or
   `diff --git`) that named any other file, such as a test file, `AGENTS.md` or a

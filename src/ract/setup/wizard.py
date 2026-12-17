@@ -651,6 +651,49 @@ def _local_guidance(io: Io, profile: host_probe.HostProfile, answers: Answers) -
         answers.local_model = advice.tier.ollama
 
 
+def _key_lines(variable: str, environ: Any, platform: str | None = None) -> list[str]:
+    """FT-02: the command that sets the key in this machine's shell.
+
+    A placeholder ("your key"), never a value: the environment is read for the
+    shell's kind only. Every Windows process inherits PSModulePath, so it says
+    nothing about the shell; on Windows only SHELL or MSYSTEM (Git Bash) picks
+    one, and otherwise both the PowerShell and the cmd forms are shown. Each
+    command is alone on its own indented line so it can be copied at any width.
+    """
+    name = platform if platform is not None else os.name
+    unix_shell = str(environ.get("SHELL") or "")
+    if name == "nt" and not (unix_shell or environ.get("MSYSTEM")):
+        return [
+            "  To set the key for this window only:",
+            "  PowerShell:",
+            f"    $env:{variable} = 'your key'",
+            "  cmd:",
+            f"    set {variable}=your key",
+            "  cmd takes no quotes and no trailing spaces after the key.",
+            "  To keep it for new terminals:",
+            f'    setx {variable} "your key"',
+            "  setx stores the key as plain text in your user settings, where any",
+            "  program you run can read it. A secret manager, or a profile file",
+            "  only you can read, is safer.",
+        ]
+    shell = unix_shell.replace("\\", "/").rsplit("/", 1)[-1].lower()
+    if shell.endswith(".exe"):
+        shell = shell[:-4]
+    if shell == "fish":
+        command, profile = f"set -x {variable} 'your key'", "~/.config/fish/config.fish"
+    elif shell in ("csh", "tcsh"):
+        command, profile = f"setenv {variable} 'your key'", "~/.cshrc"
+    else:
+        command = f"export {variable}='your key'"
+        profile = "~/.zshrc" if shell == "zsh" else "~/.bashrc"
+    return [
+        "  To set the key for this window only:",
+        f"    {command}",
+        f"  To keep it, put that line in {profile}, and make that file",
+        "  readable only by you.",
+    ]
+
+
 def _key_note(name: str) -> str:
     """``(key in VAR)``, or ``(no key needed)`` for a preset that reads no key (B-160e)."""
     variable = _ENV_VARS[name]
@@ -683,6 +726,8 @@ def _cloud(io: Io, answers: Answers, interactive: bool) -> None:
             f"  {variable} is not set. ract.yaml will refer to it as ${{{variable}}}; set it "
             "in your shell before running RACT. Setup never reads or stores the key."
         )
+        for line in _key_lines(variable, io.environ):
+            io.say(line)
 
 
 @dataclass
@@ -911,6 +956,8 @@ def _run(
     # only, offer the guided grant so RACT can run the project's tests.
     if interactive:
         code = _offer_test_grant(directory, io, code)
+    else:
+        _say_grant_line(directory, io)
 
     if opens_session:
         io.say(f"Opening the session. Try: {_first_request(directory)}")
@@ -919,6 +966,34 @@ def _run(
             'Next: run `ract` to open a session here, or try: ract -p --ask "what does this project do?"'
         )
     return code
+
+
+def _say_grant_line(directory: Path, io: Any) -> None:
+    """FT-05: a headless setup never asks for the test grant, so it says how to give it.
+
+    Nothing is printed when a grant already holds or when no test runner is found
+    (there is nothing to grant). With no grant file it names the guided grant; a
+    grant that exists but does not hold, or cannot be read, names the doctor.
+    """
+    from ract.policy.grant import load_grant
+    from ract.policy.guided import detect_runner
+
+    if detect_runner(directory) is None:
+        return
+    try:
+        grant = load_grant(directory)
+    except Exception as exc:  # noqa: BLE001 - an unreadable grant file: say so
+        print(f"[setup] the grant was not read: {exc}", flush=True)
+        io.say("The grant file cannot be read. To see why, run: ract doctor --tier3")
+        return
+    if getattr(grant, "holds", False):
+        return
+    if getattr(grant, "status", "none") != "none":
+        io.say("A test grant exists here but does not hold. To see why, run:")
+        io.say("  ract doctor --tier3")
+        return
+    io.say("To let RACT run your tests (so a fix can be checked), run:")
+    io.say("  ract policy init --guided   (asks you, at this terminal, once)")
 
 
 def _offer_test_grant(directory: Path, io: Any, code: int) -> int:
@@ -1110,6 +1185,8 @@ def _add_provider(directory: Path, answers: Answers, interactive: bool, io: Io) 
             "Skipped the health check: the key variable is not set yet. Then run: "
             "ract doctor --check-providers"
         )
+        for line in _key_lines(variable, io.environ):
+            io.say(line)
         return EXIT_OK
     io.say(f"Checking {entry.get('url', '')} with one tiny request:")
     with tempfile.TemporaryDirectory() as scratch:

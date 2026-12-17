@@ -38,6 +38,10 @@ Reason = str  # "no_receipt", "stale" or "failed"
 
 # A check never runs in place: without a copy the tools cannot write, it is not run.
 NO_COPY = "not run: no copy the tools cannot write could be made: "
+# What ``rerun`` says when tier 3 is off: no tier-3 context for the step, or a
+# grant that exists and does not hold (then followed by the grant's reason).
+TIER3_NO_CONTEXT = "tier 3 is off for this step"
+TIER3_OFF_PREFIX = "tier 3 is off: "
 
 
 @dataclass(frozen=True)
@@ -188,11 +192,11 @@ def rerun(root: Path, kind: str, *, acceptance: bool = False) -> str:
         return "the turn was stopped"
     ctx = tier3.current()
     if ctx is None:
-        return "tier 3 is off for this step"
+        return TIER3_NO_CONTEXT
     try:
         ctx.check_pin()
         if not ctx.grant.holds or ctx.grant.policy is None:
-            return f"tier 3 is off: {ctx.grant.reason}"
+            return f"{TIER3_OFF_PREFIX}{ctx.grant.reason}"
         policy = ctx.grant.policy
         rule = _test_rule(policy) if kind == "tests" else rule_for(policy, kind)
         if rule is None:
