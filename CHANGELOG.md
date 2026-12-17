@@ -1216,11 +1216,12 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   a list, a link), is said and the loop runs without it; a plain file is
   kept aside as `backlog.json.unread`, a link is left as it is. A backlog
   that cannot be saved is said, not fatal.
-- The novelty budget is per run, not per project: every run and every loop
-  milestone starts fresh, and spending from an earlier run is never read
-  back from `.ract/novelty_budget.json` or allowed to lower the budget. A
-  loop milestone gets 40 points and a single run 15; the `budget` under
-  `novelty_budget` in `ract.yaml` always wins. A state file that cannot be
+- The novelty budget is per run, not per project: every run starts fresh
+  (a loop's iterations are runs, so each milestone and each retry does), and
+  spending from an earlier run is never read back from
+  `.ract/novelty_budget.json` or allowed to lower the budget. A loop
+  iteration gets 40 points and a single run 15; a positive `budget` under
+  `novelty_budget` in `ract.yaml` wins. A state file that cannot be
   read is said in one line and treated as fresh, and a failing gravity
   scorer is said and charges nothing.
 

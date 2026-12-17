@@ -213,8 +213,9 @@ together with an enforcing sandbox.
   providers with a live call; `docs/PRESET_MODELS.md` marks each one
   unconfirmed with the date it was written.
 - The novelty guard judges each step's new files, public names and
-  dependencies alone against the budget. The budget is fresh for each run
-  and each loop milestone (40 in a loop, 15 otherwise; `novelty_budget` in
+  dependencies alone against the budget. The budget is fresh for each run;
+  a loop's iterations are runs, so each milestone and each retry starts
+  fresh (40 in a loop, 15 otherwise; a positive `novelty_budget` in
   `ract.yaml` wins). No spending is carried from one run to the next.
 
 ## Not in this release

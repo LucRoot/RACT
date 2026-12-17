@@ -45,7 +45,6 @@ from ract.loop_planner import LoopPlanner, Milestone
 from ract.manager import PLAN_UNUSABLE_HINTS, Plan
 from ract.milestone_oracle import MilestoneContext, MilestoneOracle
 from ract.harness import LOOP_MILESTONE_BUDGET
-from ract.novelty_budget import NoveltyBudget
 from ract.module_family_tracker import (
     build_diversity_prompt,
     classify_milestone,
@@ -2443,27 +2442,22 @@ class LoopController:
             print(f"[loop] the plan could not be shown: {exc}", flush=True)
 
     def _start_milestone_budget(self, milestone: Milestone | None) -> None:
-        """Give a new loop milestone a fresh novelty budget (FT-16).
+        """Say when the loop moves to a new milestone (FT-16).
 
-        The harness owns the budget; the loop only starts each milestone with
-        nothing spent. The reset happens once, when the loop moves from one
-        milestone to the next, so a retry of the same milestone and a loop
-        without milestones keep one budget, and the iteration cap bounds the
-        number of resets. The limit itself is never raised.
+        Every loop iteration is its own run, and every run starts with a
+        fresh novelty budget (the harness builds it; LOOP_MILESTONE_BUDGET by
+        default, a positive budget in ract.yaml wins), so a new milestone, and
+        a retry of the same one, starts with nothing spent. Nothing is reset
+        or written here; the line only tells the person the milestone
+        changed. The iteration cap bounds how many fresh budgets a loop gets.
         """
         if milestone is None:
             return
         previous, self._budget_milestone = self._budget_milestone, milestone.id
         if previous is None or previous == milestone.id:
             return
-        try:
-            spent = NoveltyBudget(self.project_dir).start_milestone()
-        except (OSError, ValueError) as exc:
-            print(f"[loop] novelty budget not reset: {exc}", flush=True)
-            return
         print(
-            f"[loop] milestone {milestone.id}: novelty budget starts fresh "
-            f"({spent} spent before)",
+            f"[loop] milestone {milestone.id}: novelty budget starts fresh",
             flush=True,
         )
 
