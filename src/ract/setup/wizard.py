@@ -651,6 +651,30 @@ def _local_guidance(io: Io, profile: host_probe.HostProfile, answers: Answers) -
         answers.local_model = advice.tier.ollama
 
 
+def _key_lines(variable: str, environ: Any, platform: str | None = None) -> list[str]:
+    """FT-02: the one command that sets the key in this machine's shell.
+
+    A placeholder ("your key"), never a value: the environment is read for the
+    shell's kind only. The PowerShell and cmd forms last for this window; setx
+    and the profile line keep the key for later sessions.
+    """
+    name = platform if platform is not None else os.name
+    if name == "nt":
+        if "PSModulePath" in environ:
+            return [
+                f'  in PowerShell, for this window only: $env:{variable} = "your key"',
+                f'  to keep it: setx {variable} "your key", then open a new terminal',
+            ]
+        return [
+            f"  in cmd, for this window only: set {variable}=your key",
+            f'  to keep it: setx {variable} "your key", then open a new terminal',
+        ]
+    return [
+        f'  in your shell, for this window only: export {variable}="your key"',
+        "  to keep it, put that line in your shell profile",
+    ]
+
+
 def _key_note(name: str) -> str:
     """``(key in VAR)``, or ``(no key needed)`` for a preset that reads no key (B-160e)."""
     variable = _ENV_VARS[name]
@@ -683,6 +707,8 @@ def _cloud(io: Io, answers: Answers, interactive: bool) -> None:
             f"  {variable} is not set. ract.yaml will refer to it as ${{{variable}}}; set it "
             "in your shell before running RACT. Setup never reads or stores the key."
         )
+        for line in _key_lines(variable, io.environ):
+            io.say(line)
 
 
 @dataclass
