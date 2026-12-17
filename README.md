@@ -105,10 +105,14 @@ In the directory you want to work in, run:
 ract setup
 ```
 
-Setup finds a model server already running, or suggests a local model that
-fits your machine (it never downloads) or a cloud provider (it never asks
-for the key). It writes `ract.yaml` and checks it with one request. Bare
-`ract` offers it too; see `docs/QUICKSTART.md`.
+Setup uses a model server that is already running. If none answers and you are
+at a terminal, it asks for an address, then whether to use a local model or a cloud
+provider. For a local model it asks how much memory to use, suggests a model size
+for that memory with the install steps, and downloads nothing. Without a terminal
+(for example with `--yolo`), it writes a config for Ollama's default address and
+checks it; if nothing runs there, the check fails and setup exits 6. Setup writes
+`ract.yaml` and checks it with one request. Bare `ract` offers it too; see
+`docs/QUICKSTART.md`.
 
 In a repository you cloned, RACT first lists any commands the repository
 asks it to run (hooks, MCP servers, test gates) and runs them only if you
