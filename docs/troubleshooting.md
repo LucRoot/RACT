@@ -41,8 +41,11 @@ The failed request says which of these happened:
 
 `ract doctor` checks a provider with its own wait of 15 s, whatever `timeout` is
 set to: it says `did not answer within 15 s` for the streaming check. For the
-chat and tool calling checks the same wait gives `unknown`, not a failure,
-with `did not answer within 15 s; the route may be busy, run doctor again`.
+chat and tool calling checks, a server that took the connection but did not
+answer gives `unknown`, not a failure, with `did not answer within 15 s; the
+route may be busy, run doctor again`. A chat check that cannot connect in that
+time fails with `could not connect within 15 s; check that the server is
+running and the url is right`.
 
 ## Thermal throttling during long runs
 

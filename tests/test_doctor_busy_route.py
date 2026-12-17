@@ -11,6 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 
 from ract import cli
@@ -70,6 +71,69 @@ def test_a_chat_that_never_answers_is_unknown_and_exits_zero(
     out = capsys.readouterr().out
     assert "FAIL" not in out
     assert code == 0
+
+
+@pytest.mark.parametrize(
+    ("raised", "passes", "status", "code"),
+    [
+        (httpx.ReadTimeout("slow"), True, "unknown", 0),
+        (httpx.WriteTimeout("slow"), True, "unknown", 0),
+        (httpx.ConnectTimeout("dropped"), False, "failed", 1),
+        (httpx.PoolTimeout("none free"), False, "failed", 1),
+    ],
+)
+def test_only_a_timeout_after_connecting_counts_as_busy(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    raised: Exception,
+    passes: bool,
+    status: str,
+    code: int,
+) -> None:
+    def refuse(*args: Any, **kwargs: Any) -> Any:
+        raise raised
+
+    monkeypatch.setattr(capability_probe, "_post", refuse)
+    first = {"kind": "text", "content": "ok"}
+    with FakeModelServer(_scenario(first)) as server:
+        config = _config(tmp_path, server.base_url)
+        doctor = RactDoctor(config)
+        results = doctor.diagnose(check_providers=True)
+        exit_code = cli._doctor_command(
+            ["--config", str(config), "--check-providers"]
+        )
+    row = next(r for r in results if r.name == "provider_capabilities:main")
+    chat = next(f for f in doctor.probes[0].findings if f.label == "chat")
+    assert row.passed is passes
+    assert chat.status == status
+    if passes:
+        assert chat.detail == WORDS
+    else:
+        assert chat.detail.startswith("could not connect within 15 s")
+    assert exit_code == code
+    capsys.readouterr()
+
+
+def test_a_tool_probe_connect_timeout_says_could_not_connect() -> None:
+    import httpx as _httpx
+
+    scrub = capability_probe._Scrubber("")
+
+    class Adapter:
+        pass
+
+    def refuse(*args: Any, **kwargs: Any) -> Any:
+        raise _httpx.ConnectTimeout("dropped")
+
+    original = capability_probe._post
+    capability_probe._post = refuse  # type: ignore[assignment]
+    try:
+        finding = capability_probe._probe_tools(Adapter(), "main", "m", scrub)
+    finally:
+        capability_probe._post = original
+    assert finding.status == "unknown"
+    assert finding.detail.startswith("could not connect within 15 s")
 
 
 def test_the_words_name_the_wait_and_the_next_step() -> None:

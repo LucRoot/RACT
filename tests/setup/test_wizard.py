@@ -251,6 +251,18 @@ def test_git_is_started_without_the_parents_stdin(
     assert seen["stdin"] is subprocess.DEVNULL
     assert seen["capture_output"] is True
 
+    # input=None (read-tree, write-tree and others pass it) must not leave
+    # stdin inherited, and the empty key must not clash with stdin.
+    seen.clear()
+    run_git("write-tree", input=None)
+    assert seen["stdin"] is subprocess.DEVNULL
+    assert "input" not in seen
+
+    seen.clear()
+    run_git("hash-object", "--stdin", input=b"x")
+    assert seen["input"] == b"x"
+    assert "stdin" not in seen
+
 
 # ------------------------------------------------ existing config, atomicity
 

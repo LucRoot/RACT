@@ -46,9 +46,11 @@ def run_git(
         env.update(extra_env)
     kwargs.setdefault("capture_output", True)
     kwargs.setdefault("check", False)
-    if "input" not in kwargs and "stdin" not in kwargs:
+    if kwargs.get("input") is None and kwargs.get("stdin") is None:
         # Never inherit the parent's stdin: a background shell can hand over
-        # an invalid handle, and copying it fails before git starts.
+        # an invalid handle, and copying it fails before git starts. An
+        # empty input key is dropped so it does not clash with stdin.
+        kwargs.pop("input", None)
         kwargs["stdin"] = subprocess.DEVNULL
     return subprocess.run(git_command(*args, hooks=hooks), cwd=cwd, env=env, **kwargs)
 
