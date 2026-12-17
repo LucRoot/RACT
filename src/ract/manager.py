@@ -295,9 +295,14 @@ class Manager:
         messages = [{"role": "user", "content": prompt}]
         self.last_finish = ""
         temperature = self.temperature_router.for_plan(intent)
+        # 4096 is one of the harness's default sizes, which the provider does
+        # not send as a cap (output limits belong on the input side): a model
+        # that thinks first is not cut by a fixed limit. A max_tokens in the
+        # provider block still applies, and a host whose API needs a cap gets
+        # 4096. A reply the provider reports as cut is never used as a plan.
         with egress_ledger.purpose("plan", role="manager"):
             response = self.provider.complete(
-                messages, max_tokens=2048, temperature=temperature
+                messages, max_tokens=4096, temperature=temperature
             )
         if not response.is_ok():
             return Rooted(
