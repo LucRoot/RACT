@@ -635,9 +635,17 @@ class PlainRenderer:
             self._line("  verified: RACT ran no tests this turn")
         else:
             self._line(f"  verified: {verification.get('status')}")
-        if verification.get("grant_line"):
-            # FT-05: the claim could not be checked because tier 3 is off.
-            self._line("  to let RACT run your tests, run: ract policy init --guided")
+        grant_line = verification.get("grant_line")
+        if grant_line == "doctor":
+            # FT-05: a grant exists and does not hold; only the doctor says why.
+            self._line("  The test grant does not hold.")
+            self._line("  A person at a terminal can see why:")
+            self._line("    ract doctor --tier3")
+        elif grant_line:
+            # FT-05: no grant yet; the grant is made by a person, not by RACT.
+            self._line("  RACT cannot run your tests yet.")
+            self._line("  A person at a terminal can allow it:")
+            self._line("    ract policy init --guided")
         for name in verification.get("no_project_code") or []:
             # B-120: a warning, never a verdict.
             self._line(f"  {safe_text(str(name))} does not use project code")
