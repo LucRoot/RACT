@@ -876,6 +876,7 @@ def _run_ract(
     stream_callback: Callable[[str], None] | None = None,
     allow_load_bearing_override: bool = False,
     allow_novelty_overrun: bool = False,
+    novelty_default_budget: int | None = None,
     ask: bool = False,
     profile: str | None = None,
     accept_version_change: bool = False,
@@ -1061,6 +1062,7 @@ def _run_ract(
         config_path,
         allow_load_bearing_override=allow_load_bearing_override,
         allow_novelty_overrun=allow_novelty_overrun,
+        novelty_default_budget=novelty_default_budget,
         profile=profile or STANDARD,
     )
     if not harness_rooted.is_ok():

@@ -444,6 +444,12 @@ def skill_text(registry: Any, name: str, context: dict[str, Any]) -> str | None:
     return None
 
 
+# A loop milestone gets this novelty budget when ract.yaml sets none. A
+# milestone that adds four public functions costs 24 points (6 each), more
+# than the 15 a single run gets; a configured budget always wins.
+LOOP_MILESTONE_BUDGET = 40
+
+
 class Harness:
     """RACT runtime harness."""
 
@@ -460,6 +466,7 @@ class Harness:
         allow_novelty_overrun: bool = False,
         legacy_whisperer: LegacyWhisperer | None = None,
         profile: str = STANDARD,
+        novelty_default_budget: int | None = None,
     ) -> None:
         if profile not in self.PROFILES:
             raise ValueError(
@@ -525,10 +532,8 @@ class Harness:
         self.model_strength = strong_path.WEAK
         if self.project_dir is not None:
             nb_cfg = config.get("novelty_budget", {})
-            self.novelty_budget = NoveltyBudget(
-                self.project_dir,
-                budget=int(nb_cfg.get("budget", NoveltyBudget.DEFAULT_BUDGET)),
-                gravity_top_k=int(nb_cfg.get("gravity_top_k", 10)),
+            self.novelty_budget = NoveltyBudget.from_config(
+                self.project_dir, nb_cfg, default_budget=novelty_default_budget
             )
         cg_cfg = config.get("coverage_gate", {})
         # A repository can switch these gates on in its own ract.yaml, and
@@ -842,6 +847,7 @@ class Harness:
         allow_load_bearing_override: bool = False,
         allow_novelty_overrun: bool = False,
         profile: str = STANDARD,
+        novelty_default_budget: int | None = None,
     ) -> Rooted["Harness"]:
         """Build a Harness from a YAML config path.
 
@@ -988,6 +994,7 @@ class Harness:
                 allow_novelty_overrun=allow_nb_overrun,
                 legacy_whisperer=whisperer,
                 profile=profile,
+                novelty_default_budget=novelty_default_budget,
             ),
             assumption="Harness initialized from configuration.",
             confidence=1.0,
