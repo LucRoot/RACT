@@ -81,6 +81,17 @@ class TurnRequest:
     tier3_facts: str = ""
 
 
+def _grant_line_due(checks: list[Any]) -> bool:
+    """FT-05: an unbacked claim whose check the harness could not run because tier 3 is off.
+
+    The claim check's ``why`` carries the reason (claim_check.with_note); the verdict
+    then names the one command that lets RACT run the project's tests.
+    """
+    return any(
+        not item.backed and "tier 3 is off" in (item.why or "") for item in checks
+    )
+
+
 def tier3_facts_block(grant: Any) -> str:
     """The manager-facing line about this project's grant, or "" without one.
 
@@ -806,6 +817,9 @@ def run_turn(
             # so a passing run of another kind no longer clears it.
             verification["claims"] = list(claims or [])
             verification["claim_checks"] = [c.to_event() for c in claim_checks]
+            if _grant_line_due(claim_checks):
+                # FT-05: the verdict says how to let RACT run the tests.
+                verification["grant_line"] = True
         if verification.get("status") == "not-run" and turn_summary.names_a_test(
             request.intent
         ):
