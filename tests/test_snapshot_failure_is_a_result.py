@@ -16,10 +16,13 @@ from ract.manager import Plan, Step
 
 
 def _harness(project: Path) -> SimpleNamespace:
+    # The substrate asks the executor's plan guard first; this plan needs no
+    # approval, so the stand-in guard holds nothing.
     executor = SimpleNamespace(
         hold_step_report=False,
         step_number_offset=0,
         release_held_step=lambda *args, **kwargs: None,
+        _hold_unanswerable_plan=lambda plan: None,
     )
     return SimpleNamespace(project_dir=project, executor=executor)
 
