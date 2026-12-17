@@ -118,7 +118,11 @@ cloud model and a small local one.
   prints `iteration N of M: <milestone>` when each iteration starts, prints
   the same `waiting on model` line a single run prints while a model call
   runs long, and ends with `stopped: <reason>` and one `next:` step before
-  the report path. Exit codes are unchanged. A step that only answered now
+  the report path. When it stops for any reason but done, the block also
+  says what the loop already applied: a few file names and `and N more`, or
+  `nothing was applied`. `ract undo` takes back one turn and each iteration
+  is one turn, so the block says to run it once per turn. Exit codes are
+  unchanged. A step that only answered now
   ends `done` in the checklist, not `passed`, since no check ran for it.
 - **A loop saves and shows its plan first.** The milestones are written to
   `.ract/backlog.json` and listed before iteration 1. A backlog file that

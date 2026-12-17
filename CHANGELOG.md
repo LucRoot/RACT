@@ -1205,7 +1205,10 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   the end `stopped: <reason>` with one `next: <step>` line for the cause
   (planning failed, reply refused, budget or novelty, regression with the
   test command, provider timeout, done with where the work is), before the
-  report path. Exit codes and outcome words are unchanged.
+  report path. Unless the loop is done, the block also names the files the
+  loop applied (read from the undo record of its turns, a few names and
+  `and N more`) with the `ract undo` step, once per turn, or says nothing
+  was applied. Exit codes and outcome words are unchanged.
 - In the step checklist a step that only answered now ends `done`, not
   `passed`: no check ran for it, and `passed` next to an unchecked step read
   as a test result. A step that wrote a file keeps `passed`.

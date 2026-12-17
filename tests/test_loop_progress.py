@@ -141,6 +141,7 @@ def test_a_quick_iteration_prints_no_heartbeat(
 
 def _result(cause: TerminationCause, summary: str = "s", **kw: Any) -> LoopResult:
     limit_question = kw.pop("limit_question", None)
+    extra = {k: kw.pop(k) for k in ("applied", "applied_turns") if k in kw}
     iteration = LoopIteration(
         index=1,
         intent="i",
@@ -161,6 +162,7 @@ def _result(cause: TerminationCause, summary: str = "s", **kw: Any) -> LoopResul
         handshake_milestones=[],
         cause=cause,
         limit_question=limit_question,
+        **extra,
     )
 
 
@@ -348,6 +350,55 @@ def test_a_plan_guard_stop_escapes_the_file_name() -> None:
     assert "\x1b" not in text
 
 
+def test_a_stop_lists_the_files_the_loop_applied_and_the_undo_step() -> None:
+    text = _say(
+        TerminationCause.REGRESSED,
+        returncode=1,
+        applied=["src/calc.py", "src/cli.py"],
+        applied_turns=1,
+    )
+    flat = " ".join(text.split())
+    assert "applied: src/calc.py, src/cli.py" in flat
+    assert "to take them back: ract undo" in flat
+    assert "run it" not in flat
+    assert text.count("next:") == 1
+    assert text.index("applied:") < text.index("next:")
+
+
+def test_a_stop_after_several_turns_says_undo_runs_once_per_turn() -> None:
+    names = [f"src/m{n}.py" for n in range(6)]
+    text = _say(
+        TerminationCause.REPLY_REFUSED, applied=names, applied_turns=3, hint="diff"
+    )
+    flat = " ".join(text.split())
+    assert "src/m0.py, src/m1.py, src/m2.py and 3 more" in flat
+    assert "src/m5.py" not in flat
+    assert "ract undo" in flat and "3 times" in flat and "one per turn" in flat
+    assert text.count("next:") == 1
+
+
+def test_a_stop_with_nothing_applied_says_so() -> None:
+    text = _say(TerminationCause.REGRESSED, returncode=1, applied=[], applied_turns=0)
+    flat = " ".join(text.split())
+    assert "nothing was applied" in flat
+    assert "ract undo" not in flat and "applied:" not in flat
+
+
+def test_a_finished_loop_adds_no_applied_lines() -> None:
+    text = _say(TerminationCause.COMPLETE, applied=["a.py"], applied_turns=1)
+    assert "applied" not in text and "undo" not in text
+
+
+def test_an_applied_file_name_is_escaped() -> None:
+    text = _say(
+        TerminationCause.REGRESSED,
+        returncode=1,
+        applied=["a\x1b[31m.py"],
+        applied_turns=1,
+    )
+    assert "\x1b" not in text
+
+
 def test_a_stop_line_escapes_model_text() -> None:
     text = _say(
         TerminationCause.REPLY_REFUSED,
@@ -516,6 +567,37 @@ def test_a_loop_whose_plan_would_change_a_test_says_the_plan_guard_held_it(
     assert "tests failed" not in flat and "REGRESSED" not in out
     assert "python -m pytest" not in flat
     assert (ws / "src" / "calc.py").read_text(encoding="utf-8") != FIXED
+    assert "nothing was applied" in flat and "ract undo" not in flat
+
+
+def test_a_loop_that_applied_a_file_then_was_held_lists_it_and_undo(
+    tmp_path: Path,
+    fake_model_server: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    held = {
+        "assumption": "the test needs a case",
+        "confidence": 0.8,
+        "steps": [
+            {
+                "action": "Add a case to tests/test_calc.py",
+                "provider_hint": "local",
+                "expected_artifact": "tests/test_calc.py",
+            }
+        ],
+    }
+    turns = [_text(json.dumps(WRITES)), _text(FIXED), _text(json.dumps(held))] * 3
+    ws = _loop_workspace(tmp_path, fake_model_server, turns)
+    code = _cli_loop(ws, monkeypatch)
+    seen = capsys.readouterr()
+    flat = " ".join(seen.out.split())
+    assert code == 8, seen.out + seen.err
+    assert "stopped: the plan guard held" in flat
+    assert "applied: src/calc.py" in flat
+    assert "to take them back: ract undo" in flat
+    assert flat.count("next:") == 1
+    assert "nothing was applied" not in flat
 
 
 def test_a_loop_whose_tests_fail_still_says_the_tests_failed(

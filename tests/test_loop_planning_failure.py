@@ -347,7 +347,7 @@ def test_a_plan_the_guard_held_ends_as_reply_refused(tmp_path: Path) -> None:
     assert result.final_decision == "stop"
     assert len(result.iterations) == 1
     assert result.summary == (
-        "plan guard held step 2: it would change tests/test_a.py; nothing was applied"
+        "plan guard held step 2: it would change tests/test_a.py; none of that plan ran"
     )
 
 

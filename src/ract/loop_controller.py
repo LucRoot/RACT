@@ -17,7 +17,7 @@ import re
 import subprocess
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -101,6 +101,47 @@ class LoopResult:
     # ADR-0049 D10 (B-175): at the iteration limit, the question the operator is asked: what ran,
     # the last decision and tests, and the files the last round changed. None before the limit.
     limit_question: str | None = None
+    # The files the loop's own turns wrote (changed or created), from the undo
+    # records of those turns, and how many turns that was. None when not known.
+    applied: list[str] | None = None
+    applied_turns: int = 0
+
+
+def _undo_turn_ids(project_dir: Path) -> set[str]:
+    """The ids of the turns the undo record already holds for this project."""
+    from ract import undo_backup
+
+    try:
+        return {str(row["turn"]) for row in undo_backup.checkpoints(project_dir)}
+    except OSError as exc:
+        print(f"[loop] undo record not read: {exc}", flush=True)
+        return set()
+
+
+def _applied_since(project_dir: Path, before: set[str]) -> tuple[list[str], int]:
+    """``(files, turns)`` the turns recorded after *before* wrote and left.
+
+    Read from the undo record, never from text. Turns already undone and the
+    undo and redo records themselves are left out.
+    """
+    from ract import undo_backup
+
+    try:
+        rows = undo_backup.checkpoints(project_dir)
+    except OSError as exc:
+        print(f"[loop] undo record not read: {exc}", flush=True)
+        return [], 0
+    mine = [
+        row
+        for row in reversed(rows)
+        if row["turn"] not in before and row["kind"] == "turn" and not row["done"]
+    ]
+    files: list[str] = []
+    for row in mine:
+        for name in [*row["saved"], *row["created"]]:
+            if name not in files:
+                files.append(name)
+    return files, len(mine)
 
 
 PLANNING_FAILED_PREFIX = "Planning failed:"
@@ -196,6 +237,24 @@ def _budget_stop(result: LoopResult, last: LoopIteration | None) -> tuple[str, s
         "no progress for several iterations",
         "make the goal smaller or clearer and run again",
     )
+
+
+def _applied_lines(applied: list[str], turns: int) -> list[str]:
+    """What the loop already wrote, a few names, and how to take it back.
+
+    ``ract undo`` reverses one turn, the latest not yet reversed, and each
+    loop iteration (a repair included) is one turn, so it is run once per turn.
+    """
+    if not applied:
+        return ["nothing was applied"]
+    shown = ", ".join(applied[:3])
+    if len(applied) > 3:
+        shown += f" and {len(applied) - 3} more"
+    if turns <= 1:
+        undo = "ract undo"
+    else:
+        undo = f"run ract undo {turns} times (one per turn)"
+    return [f"applied: {shown}", f"to take them back: {undo}"]
 
 
 def stop_lines(
@@ -295,6 +354,8 @@ def stop_lines(
         parts.append(
             textwrap.shorten(f"detail: {detail}", width=110, placeholder="...")
         )
+    if cause is not TerminationCause.COMPLETE and result.applied is not None:
+        parts += _applied_lines(result.applied, result.applied_turns)
     parts.append(f"next: {step}")
     lines: list[str] = []
     for part in parts:
@@ -951,11 +1012,14 @@ class LoopController:
         from ract.ract_runner import _configured_keep_prompts  # noqa: PLC0415
 
         keep = self.keep_prompts or _configured_keep_prompts(self.config_path)
+        turns_before = _undo_turn_ids(self.project_dir)
         with (
             bind_run_id(resolved_run_id),
             run_trace.run_trace(self.project_dir, trace_id, keep_prompts=keep),
         ):
-            return self._run_bound(intent, done_callback=done_callback)
+            result = self._run_bound(intent, done_callback=done_callback)
+        applied, applied_turns = _applied_since(self.project_dir, turns_before)
+        return replace(result, applied=applied, applied_turns=applied_turns)
 
     def _resolve_or_mint_run_id(self) -> str:
         """Resolve the run_id for this run, minting one if necessary.
@@ -3069,7 +3133,7 @@ class LoopController:
             return f"planning failed: {reason}; nothing was changed"
         if cause is TerminationCause.REPLY_REFUSED and iteration.hint == HINT_PLAN_HELD:
             held = _plan_held_words(error)
-            return f"plan guard held {held}; nothing was applied"
+            return f"plan guard held {held}; none of that plan ran"
         if cause is TerminationCause.REPLY_REFUSED:
             reason = error.replace(" Nothing was written.", "").strip().rstrip(".")
             by = _REFUSED_BY.get(iteration.hint or "")
