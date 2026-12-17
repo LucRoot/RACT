@@ -126,7 +126,7 @@ def _provider_name(config_path: Path) -> str:
             name, _error = resolve_manager_provider(data)
             if name:
                 return name
-    except (OSError, ValueError, ImportError) as exc:
+    except Exception as exc:  # noqa: BLE001 - the stop lines must still print
         print(f"[loop] the provider name was not read: {exc}", flush=True)
     return "the model provider"
 
@@ -139,8 +139,9 @@ def _run_limit_stop(error: str) -> tuple[str, str] | None:
     because a planning error wraps them.
     """
     from ract.run_token_budget import STOP_PREFIX
+    from ract.wall_clock import STOP_PREFIX as WALL_CLOCK_STOP_PREFIX
 
-    if "stopped: this run reached its wall-clock limit" in error:
+    if WALL_CLOCK_STOP_PREFIX in error:
         return (
             "the time limit for this run ran out",
             "raise limits.wall_clock_minutes in ract.yaml, or run again "

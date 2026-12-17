@@ -264,6 +264,22 @@ def test_budget_by_wall_clock_names_the_time_setting() -> None:
     assert "time limit" in text and "limits.wall_clock_minutes" in text
 
 
+def test_the_wall_clock_words_come_from_the_run_that_writes_them() -> None:
+    from ract.wall_clock import STOP_PREFIX
+
+    error = f"Planning failed: {STOP_PREFIX} (reworded tail)"
+    text = _say(TerminationCause.BUDGET_EXHAUSTED, "words differ", error=error)
+    assert "time limit" in text
+
+
+def test_a_broken_config_still_names_a_provider(tmp_path: Path) -> None:
+    from ract.loop_controller import _provider_name
+
+    config = tmp_path / "ract.yaml"
+    config.write_text("manager: [unclosed\n", encoding="utf-8")
+    assert _provider_name(config) == "the model provider"
+
+
 def test_budget_by_no_progress_says_so() -> None:
     text = _say(TerminationCause.BUDGET_EXHAUSTED, "words differ")
     assert "progress" in text and "goal" in text
