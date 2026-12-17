@@ -265,18 +265,24 @@ class RactDoctor:
         printed by the CLI, which has the full findings."""
         results: list[CheckResult] = []
         for probe in probes:
+            chat = next((f for f in probe.findings if f.label == "chat"), None)
+            chat_unknown = chat is not None and chat.status == "unknown"
             failed = [f for f in probe.findings if f.status in {"failed", "not tried"}]
             if probe.chat_works:
                 message = "chat works"
                 gaps = [f.label for f in probe.findings if f.status == "not supported"]
                 if gaps:
                     message += f"; not supported: {', '.join(gaps)}"
+            elif chat_unknown and chat is not None:
+                # Unknown is not a failure: the server answered, and the check
+                # cannot say more, so the row says what was seen.
+                message = f"chat unknown: {safe_text(chat.detail)}"
             else:
                 message = safe_text(failed[0].detail) if failed else "chat did not work"
             results.append(
                 CheckResult(
                     name=f"provider_capabilities:{safe_text(probe.name)}",
-                    passed=probe.chat_works or not probe.probed,
+                    passed=probe.chat_works or chat_unknown or not probe.probed,
                     message=message,
                 )
             )

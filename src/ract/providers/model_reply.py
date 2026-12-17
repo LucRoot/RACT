@@ -42,6 +42,56 @@ def alias_finish(value: object) -> str:
     return _FINISH_ALIASES.get(word, word)
 
 
+REASONING_KEYS = ("reasoning_content", "reasoning")
+
+
+@dataclass(frozen=True)
+class ChatJudgement:
+    """What one bounded chat reply shows; setup and the doctor both read it.
+
+    ``verdict`` is one of: ``answered`` (text), ``answered_cut`` (text, cut by
+    the output limit), ``reasoning_only`` (reasoning text and no answer),
+    ``cut`` (no text, cut by the limit), ``empty`` (no text and no reasoning)
+    and ``not_chat`` (not the chat format).
+    """
+
+    verdict: str
+    detail: str
+
+    @property
+    def spoke(self) -> bool:
+        """True when the server answered in the chat format, whatever it said."""
+        return self.verdict != "not_chat"
+
+
+def judge_chat_reply(raw: object) -> ChatJudgement:
+    """Judge a chat reply made with a tiny output limit; the one rule for all."""
+    choices = raw.get("choices") if isinstance(raw, dict) else None
+    choice = choices[0] if isinstance(choices, list) and choices else None
+    if not isinstance(choice, dict):
+        return ChatJudgement(
+            "not_chat", "the server answered but not in the chat format"
+        )
+    message = choice.get("message")
+    if not isinstance(message, dict):
+        message = {}
+    cut = alias_finish(choice.get("finish_reason")) == "length"
+    text = message.get("content")
+    if isinstance(text, str) and text.strip():
+        return ChatJudgement("answered_cut" if cut else "answered", "")
+    if cut:
+        return ChatJudgement("cut", "the reply was cut off before any text")
+    for key in REASONING_KEYS:
+        thought = message.get(key)
+        if isinstance(thought, str) and thought.strip():
+            return ChatJudgement(
+                "reasoning_only",
+                "the reply had reasoning text only and no answer within the "
+                "check's small token limit",
+            )
+    return ChatJudgement("empty", "the reply had no text and no reasoning text")
+
+
 class ModelReplyError(ValueError):
     """A provider body was refused. The message says why in plain words."""
 

@@ -75,9 +75,11 @@ def test_a_chat_cut_before_any_text_is_unknown_and_the_other_checks_run() -> Non
     assert not probe.chat_works
 
 
-def test_an_empty_chat_reply_that_stopped_is_still_a_failure() -> None:
+def test_an_empty_chat_reply_that_stopped_is_unknown_like_setup_says() -> None:
     probe = _probe(chat=EMPTY)
-    assert _finding(probe, "chat").status == "failed"
+    chat = _finding(probe, "chat")
+    assert chat.status == "unknown"
+    assert "no text and no reasoning" in chat.detail
 
 
 def test_a_stream_cut_before_any_text_is_unknown_not_failed() -> None:

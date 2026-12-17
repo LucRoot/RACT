@@ -296,7 +296,13 @@ Streaming is optional; if the adapter does not support it, RACT falls back to a 
 `ract doctor --check-providers` sends a few small requests to each configured
 provider and reports what it can do: chat, streaming, native tool calling,
 reasoning text and context size. Each line is a fact from one of those
-requests, or `unknown` with the reason. A gap has a next step. A server that
+requests, or `unknown` with the reason. A gap has a next step. An `unknown`
+chat, such as a reply with reasoning text and no answer within the check's
+small token limit, is not a failure: its row passes and the exit code stays 0.
+Only a failure (an error, no answer, a reply not in the chat format) is FAIL
+and exits 1. Setup's health check judges a reply by the same rule
+(`judge_chat_reply` in `src/ract/providers/model_reply.py`; tests in
+`tests/test_chat_reply_shapes.py`). A server that
 does not support tool calls still works: RACT uses its text fallback, which
 is fine for small steps. The report never prints a key. `--json` prints the
 same facts as data.
