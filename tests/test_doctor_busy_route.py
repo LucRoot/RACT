@@ -100,9 +100,7 @@ def test_only_a_timeout_after_connecting_counts_as_busy(
         config = _config(tmp_path, server.base_url)
         doctor = RactDoctor(config)
         results = doctor.diagnose(check_providers=True)
-        exit_code = cli._doctor_command(
-            ["--config", str(config), "--check-providers"]
-        )
+        exit_code = cli._doctor_command(["--config", str(config), "--check-providers"])
     row = next(r for r in results if r.name == "provider_capabilities:main")
     chat = next(f for f in doctor.probes[0].findings if f.label == "chat")
     assert row.passed is passes
