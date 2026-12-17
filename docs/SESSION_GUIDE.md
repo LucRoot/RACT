@@ -254,6 +254,13 @@ no files were changed
   1 model request, 1.0 s, 167 tokens in / 10 out
 ```
 
+When a step fails or is refused after earlier steps already wrote their
+files, the verdict says so instead of the plain form above: "The turn was
+partly done: step 1 applied, then the turn failed." (or "was refused";
+"steps 1, 2" when several applied). The outcome and exit code are those
+of the plain failure. A turn that wrote nothing, such as a sketch, keeps
+the plain form.
+
 ## Known issues
 
 - The checklist, the approval prompts, `/help`, `/cost`, `/mode`, `/settings` and

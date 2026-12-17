@@ -2379,6 +2379,77 @@ class Executor:
         )
         return self._ask_tier_2(index, [step.expected_artifact], args, "would change")
 
+    def _hold_unanswerable_plan(self, plan: Plan) -> Rooted[Any] | None:
+        """Stop before step 1 when a later step needs an answer nobody can give.
+
+        LR:: A step that changes an existing test, CI, build or control file
+        is tier 2 and is asked about in every mode (``path_tier``, the same
+        rule ``_hold_protected_write`` applies once the step has its text).
+        Where nobody can answer (headless, --yolo: no ``tier_2_approver``) it
+        would be refused after the steps before it had been applied, leaving
+        the files half changed. So a plan whose steps name their target files
+        is checked first and nothing is written. The operator's earlier answers are not kept across steps by
+        text that does not exist yet, so none excuses a plan here. None lets
+        the plan run; a held-out sketch writes nothing and is not checked.
+        """
+        if (
+            self.project_dir is None
+            or self.tier_2_approver is not None
+            or self.held_change is not None
+        ):
+            return None
+        from ract.core.threat_model import CapabilityTier
+        from ract.tools import ToolRefused
+        from ract.tools.write import path_tier
+
+        from ract.held_out import path_key
+
+        # LR:: A file an earlier step names is there by the time a later step
+        # on it runs, so that later step is judged as a file that exists
+        # (a test file that exists is tier 2). Only steps that name their
+        # target file are seen here; a step that writes through tools, or has
+        # no named file, is asked at the moment it writes.
+        named: set[str] = set()
+        for index, step in enumerate(plan.steps, start=1):
+            if step.tool_call is not None or not step.expected_artifact:
+                continue
+            key = path_key(step.expected_artifact).casefold()
+            earlier = key in named
+            named.add(key)
+            if run_checkpoint.already_finished(self._shown(index)):
+                continue
+            if plan_gate.is_skipped(self._shown(index)):
+                continue
+            try:
+                tier = path_tier(
+                    self.project_dir,
+                    step.expected_artifact,
+                    existed=True if earlier else None,
+                )
+            except ToolRefused:
+                continue  # the write path refuses it with its own reason
+            if tier is not CapabilityTier.TIER_2_ENV:
+                continue
+            shown = _safe_label(step.expected_artifact)
+            turn_context.record_denial("T2", f"write_file {shown}", rule="tier-2 write")
+            return Rooted(
+                value=None,
+                assumption=(
+                    "Every step of the plan can be applied where nobody can answer."
+                ),
+                confidence=0.0,
+                provenance=[f"executor.step:{index}", "tier_2"],
+                error=(
+                    f"Step {self._shown(index)} would change {shown}, a test, "
+                    "CI, build or control file (tier 2), which needs the "
+                    "operator's approval in every mode; nobody can answer "
+                    "here. Nothing was applied to your files, and no step "
+                    "was run."
+                ),
+                hint=("run it at a terminal, or put the test in a new test file"),
+            )
+        return None
+
     def _hold_command_changes(self, index: int, runs: list[Any]) -> Rooted[Any] | None:
         """Hold the protected files the step's own commands changed.
 
@@ -3369,6 +3440,9 @@ class Executor:
         novelty_scores: list[dict[str, Any]] = []
         assumptions = [plan.assumption]
 
+        stopped = self._hold_unanswerable_plan(plan)
+        if stopped is not None:
+            return stopped
         refusals: list[Refusal] = []
         unsigned_artifacts: list[str] = []
         for index, step in enumerate(plan.steps, start=1):

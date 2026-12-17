@@ -34,6 +34,14 @@ PINNED = [
     "When the intent is only a question, the plan is a single answer step.",
 ]
 
+# Pinned in the bundled default only: the repository's own copy sits outside
+# the usual folders and is not changed with it.
+PINNED_DEFAULT = [
+    "creating a new test file is an ordinary write, so put new tests in a new "
+    "test file.",
+    "Changing an existing test, CI, build or control file needs a person to approve it",
+]
+
 FORBIDDEN = [
     "must not be empty",
     "test_results.txt",
@@ -48,6 +56,9 @@ def test_answer_step_rules_are_in_the_prompt(path: Path) -> None:
 
     for sentence in PINNED:
         assert sentence in text, sentence
+    if path.parent.name == "default_prompts":
+        for sentence in PINNED_DEFAULT:
+            assert sentence in text, sentence
     for phrase in FORBIDDEN:
         assert phrase not in text, phrase
 
