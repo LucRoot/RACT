@@ -303,19 +303,23 @@ def kill_tree(proc: subprocess.Popen[str]) -> None:
     import signal
 
     killpg = getattr(os, "killpg")  # noqa: B009 - absent on Windows
-    for sig in (signal.SIGTERM, getattr(signal, "SIGKILL", signal.SIGTERM)):
-        try:
-            killpg(proc.pid, sig)
-        except OSError as exc:
-            print(f"[clean_install_check] killpg: {exc}", flush=True)
-            if sig == signal.SIGTERM:
-                proc.terminate()
-        try:
-            proc.wait(timeout=10)
-            return
-        except subprocess.TimeoutExpired:
-            continue
-    proc.kill()
+    try:
+        killpg(proc.pid, signal.SIGTERM)
+    except OSError as exc:
+        print(f"[clean_install_check] killpg: {exc}", flush=True)
+        proc.terminate()
+    try:
+        proc.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        print("[clean_install_check] child did not stop; killing", flush=True)
+    # The leader may have gone while a grandchild ignores the polite signal:
+    # the whole group gets the hard one either way.
+    try:
+        killpg(proc.pid, getattr(signal, "SIGKILL", signal.SIGTERM))
+    except OSError as exc:
+        print(f"[clean_install_check] group already gone: {exc}", flush=True)
+    if proc.poll() is None:
+        proc.kill()
 
 
 def _dist_key(name: str) -> str:
@@ -876,11 +880,18 @@ def run_all(
 
 
 def _make_writable(root: Path) -> None:
-    """Clear read-only bits (git leaves some) so removal can work."""
+    """Clear read-only bits (git leaves some) so removal can work.
+
+    A link is never followed: a venv's python is a link to the base
+    interpreter, which must not be touched.
+    """
     for dirpath, dirs, files in os.walk(root):
         for name in dirs + files:
+            path = os.path.join(dirpath, name)
+            if os.path.islink(path):
+                continue
             try:
-                os.chmod(os.path.join(dirpath, name), 0o700)
+                os.chmod(path, 0o700)
             except OSError:
                 continue
 

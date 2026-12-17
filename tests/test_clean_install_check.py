@@ -346,6 +346,62 @@ def test_stop_terminates_then_kills_elsewhere(monkeypatch: pytest.MonkeyPatch) -
     assert "kill" in seen or len(seen) >= 2
 
 
+def test_the_group_is_killed_even_when_the_leader_exits_on_terminate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import signal
+
+    monkeypatch.setattr(cic, "_is_windows", lambda: False)
+    monkeypatch.setattr(signal, "SIGKILL", 9, raising=False)
+    sent: list = []
+    monkeypatch.setattr(os, "killpg", lambda pgid, sig: sent.append(sig), raising=False)
+
+    class P:
+        pid = 79
+        stdout = None
+
+        def poll(self) -> int | None:
+            return None
+
+        def terminate(self) -> None:
+            sent.append("terminate")
+
+        def kill(self) -> None:
+            sent.append("kill")
+
+        def wait(self, timeout: float | None = None) -> int:
+            return 0
+
+    cic.kill_tree(P())  # type: ignore[arg-type]
+    assert sent[0] == signal.SIGTERM
+    assert signal.SIGKILL in sent
+
+
+def test_making_files_writable_never_follows_a_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "plain.txt").write_text("x", encoding="utf-8")
+    link = tmp_path / "python"
+    real_islink = os.path.islink
+    monkeypatch.setattr(
+        os,
+        "walk",
+        lambda root: iter([(str(tmp_path), [], ["plain.txt", "python"])]),
+    )
+    monkeypatch.setattr(
+        os.path,
+        "islink",
+        lambda p: os.path.basename(p) == "python" or real_islink(p),
+    )
+    touched: list = []
+    monkeypatch.setattr(os, "chmod", lambda p, mode, **kw: touched.append(p))
+
+    cic._make_writable(tmp_path)
+
+    assert str(link) not in [str(p) for p in touched]
+    assert str(tmp_path / "plain.txt") in [str(p) for p in touched]
+
+
 def test_a_timed_out_child_gets_a_tree_kill(monkeypatch: pytest.MonkeyPatch) -> None:
     killed: list = []
     real = cic.kill_tree
