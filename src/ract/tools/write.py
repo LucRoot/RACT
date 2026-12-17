@@ -19,17 +19,23 @@ a ``tests``, ``test`` or ``__tests__`` folder, ``test_*.py``,
 ``*_test.py``, ``conftest.py``, the test runner's own configuration, and
 ``*.test.*`` or ``*.spec.*`` files) is tier 2 as well, so a fix cannot
 quietly rewrite the check that judges it; creating a new test file stays
-tier 1, so writing tests first is not slowed. A held-out check
+tier 1, so writing tests first is not slowed. A file that exists with no
+bytes is judged as a new file at its path, and is judged again when the
+write happens. A held-out check
 (``verify.held_out``) is refused for every write tool.
 """
 
 from __future__ import annotations
 
 import ast
+import contextlib
+import contextvars
 import fnmatch
 import hashlib
 import os
 import re
+import stat
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -210,6 +216,8 @@ def path_tier(root: Path, rel: str, *, existed: bool | None = None) -> Capabilit
     test file that exists (``is_test_path``; *existed* says so when the file
     may since have changed) is tier 2 and a new one tier 1; a runner or
     build configuration file (``is_runner_config``) is tier 2 even when new.
+    A file of zero bytes is judged as a new file at that path; a link, or a
+    size that cannot be read, is judged as a file that exists.
     """
     from ract.held_out import path_key
 
@@ -242,10 +250,67 @@ def path_tier(root: Path, rel: str, *, existed: bool | None = None) -> Capabilit
         return CapabilityTier.TIER_2_ENV
     if is_runner_config(posix):
         return CapabilityTier.TIER_2_ENV
-    there = os.path.lexists(root / posix) if existed is None else existed
+    there = _exists_for_tier(root / posix) if existed is None else existed
     if is_test_path(posix) and there:
         return CapabilityTier.TIER_2_ENV
     return CapabilityTier.TIER_1_WRITE
+
+
+def _exists_for_tier(full: Path) -> bool:
+    """Whether *full* counts as a file that exists, for its tier.
+
+    A regular file of zero bytes counts as not there (it is judged as a new
+    file at its path). A link, a folder, a file with bytes, or a path whose
+    state cannot be read counts as there. The path is read once, without
+    following a link.
+    """
+    try:
+        info = os.lstat(full)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        return True
+    return not (stat.S_ISREG(info.st_mode) and info.st_size == 0)
+
+
+_approved_tier: contextvars.ContextVar[CapabilityTier | None] = contextvars.ContextVar(
+    "ract_write_approved_tier", default=None
+)
+
+
+def current_approved_tier() -> CapabilityTier | None:
+    """The tier the tool gate judged for the write now running, or None."""
+    return _approved_tier.get()
+
+
+@contextlib.contextmanager
+def approved_tier(tier: CapabilityTier) -> Iterator[None]:
+    """Run a write under the tier the gate judged for it (see ``_still_judged``)."""
+    token = _approved_tier.set(tier)
+    try:
+        yield
+    finally:
+        _approved_tier.reset(token)
+
+
+def _still_judged(root: Path, rel: str, current: bytes) -> None:
+    """Refuse a write whose file gained content after the gate judged it.
+
+    LR:: The gate reads the size of an empty file once, to give it the tier a
+    new file has. The write reads the file again: when it now has bytes and
+    that tier is below tier 2 while the file would be tier 2, the file
+    changed in between and the write is refused, so the tier is never stale.
+    A write outside the gate (no judged tier) is not compared.
+    """
+    judged = _approved_tier.get()
+    if judged is None or _ORDER[judged] >= _ORDER[CapabilityTier.TIER_2_ENV]:
+        return
+    if current and path_tier(root, rel, existed=True) is CapabilityTier.TIER_2_ENV:
+        raise ToolRefused(
+            f"{rel} changed since it was checked (it has content now) and is a "
+            "tier 2 file",
+            "re-read the file and ask again",
+        )
 
 
 _ORDER = {
@@ -380,6 +445,7 @@ def write_file(root: Path, args: WriteFileArgs) -> ToolResult:
                 f"{rel} exists; create refuses it", "pass expected_digest to replace it"
             )
         old = _existing(full, rel, args.expected_digest)
+        _still_judged(root, rel, old)
         _text_of(old, rel)
         data = _styled(args.content, old)
         _replace(full, data)
@@ -396,6 +462,7 @@ def write_file(root: Path, args: WriteFileArgs) -> ToolResult:
 def edit_file(root: Path, args: EditFileArgs) -> ToolResult:
     full, rel = _target(root, args.path)
     old = _existing(full, rel, args.expected_digest)
+    _still_judged(root, rel, old)
     text = _text_of(old, rel).replace("\r\n", "\n")
     needle = args.old.replace("\r\n", "\n")
     count = text.count(needle)
@@ -422,6 +489,7 @@ def edit_file(root: Path, args: EditFileArgs) -> ToolResult:
 def delete_file(root: Path, args: DeleteFileArgs) -> ToolResult:
     full, rel = _target(root, args.path)
     old = _existing(full, rel, args.expected_digest)
+    _still_judged(root, rel, old)
     full.unlink()
     return _result("deleted", rel, old, None)
 
@@ -434,6 +502,7 @@ def move_file(root: Path, args: MoveFileArgs) -> ToolResult:
             f"{dest_rel} exists; move_file refuses it", "choose a new destination"
         )
     old = _existing(full, rel, args.expected_digest)
+    _still_judged(root, rel, old)
     dest.parent.mkdir(parents=True, exist_ok=True)
     os.replace(full, dest)
     result = _result("moved", rel, old, old)
@@ -570,6 +639,7 @@ def apply_patch(root: Path, args: ApplyPatchArgs) -> ToolResult:
         if not full.is_file():
             raise ToolRefused(f"{rel} does not exist", "list_dir shows what is there")
         current = full.read_bytes()
+        _still_judged(root, rel, current)
         text = _text_of(current, rel).replace("\r\n", "\n")
         if file.new_path is None:  # a deleted file
             if _patched(text, file, rel).strip():
