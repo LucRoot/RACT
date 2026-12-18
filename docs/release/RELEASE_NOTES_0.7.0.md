@@ -280,6 +280,11 @@ together with an enforcing sandbox.
 
 ## Known limits and departures
 
+- A loop does not change an untracked file it did not create in the same
+  run, so a resumed loop on a project where nothing is committed stops at
+  the first change to a file the earlier run made. The stop says which
+  file and where the change is saved; `git add` the files RACT made, then
+  run again.
 - Three environment variables can widen a control, where the design says a
   security variable may only tighten one. `RACT_EMBED_ONLINE=1` allows an
   embedding model download, `RACT_KEY_HOSTS` names more hosts an environment

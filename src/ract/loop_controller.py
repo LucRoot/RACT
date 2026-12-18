@@ -221,6 +221,42 @@ def _without_nothing_applied(text: str, applied: list[str] | None) -> str:
     return text.replace(".;", ";").strip()
 
 
+# The test summary when the loop's test command could not start at all.
+TEST_RUN_NOT_STARTED = "the test run could not start:"
+
+# RACT's own sentence when a step's change could not be applied to a path
+# (executor/substrate_adapter.py), and where it saved that change.
+_LEFT_PATHS = re.compile(r"Step (\d+) left these paths as they are: ")
+_PENDING_PATCH = re.compile(r"The step's changes for them are in (\S+?\.patch)\.")
+_UNTRACKED_WORDS = "the file is yours and untracked"
+
+
+def _failed_run_stop(error: str) -> tuple[str, str, str]:
+    """``(reason, detail, next step)`` for a run that failed before its end."""
+    left = _LEFT_PATHS.match(error)
+    if left is None:
+        return "the run failed", error, "fix what the detail names, then run again"
+    # Paths are names a model may have chosen, so RACT's own sentences are
+    # read from the end: the last "Already applied" and the last patch line.
+    head = error.rpartition(" Already applied to your files in this run: ")[0] or error
+    found = list(_PENDING_PATCH.finditer(head))
+    patch = found[-1].group(1) if found else ""
+    body = head[left.end() :]
+    paths = (body.rpartition(". The step's changes")[0] or body).rstrip(".")
+    reason = f"step {left.group(1)}'s change was not applied"
+    if _UNTRACKED_WORDS in error:
+        # Git does not track the file, so RACT will not overwrite it; once
+        # the files are added to git, a later run may change them.
+        step = "git add the files RACT made (listed above), then run again"
+        if patch:
+            step += f"; the change is in {patch}"
+    elif patch:
+        step = f"review {patch} and apply it with git apply"
+    else:
+        step = "see the step's branch for its change, then run again"
+    return reason, paths, step
+
+
 def _unapplied_step(error: str, applied: list[str] | None) -> str | None:
     """ "step N did not apply its change" when files were applied and the
     iteration's error is a failed step's, else None."""
@@ -461,6 +497,18 @@ def stop_lines(
             reason = "the project's tests did not run"
             detail = last.tests_refused
             step = f"run the tests yourself: {tests}"
+        elif last is not None and last.report is None and last.error:
+            # The run itself failed: its error says why; the test line after a
+            # failed run says nothing about the work.
+            reason, detail, step = _failed_run_stop(last.error)
+        elif (
+            last is not None
+            and last.test_returncode is None
+            and last.test_summary.startswith(TEST_RUN_NOT_STARTED)
+        ):
+            reason = "the test run could not start"
+            detail = last.test_summary[len(TEST_RUN_NOT_STARTED) :].strip()
+            step = f"run {tests} in the project to see why it does not start"
         elif last is not None and last.tests_fewer is not None:
             before, now = last.tests_fewer
             if no_tests_yet(last.test_returncode, test_command):
@@ -605,6 +653,9 @@ class LoopController:
         self.iteration_timeout = max(iteration_timeout, 0.0)
         self.project_dir = self.config_path.parent
         self._own_turns: list[str] = []
+        # Files this loop run's iterations added; later iterations may change
+        # them though git does not track them (substrate_adapter).
+        self._loop_added: dict[str, str] = {}
         self.planner = planner
         self.backlog: list[Milestone] | None = None
         self.milestone_oracle = milestone_oracle or MilestoneOracle()
@@ -1283,6 +1334,7 @@ class LoopController:
 
         keep = self.keep_prompts or _configured_keep_prompts(self.config_path)
         self._own_turns = []
+        self._loop_added = {}
         self._tax_notes = []
         with (
             bind_run_id(resolved_run_id),
@@ -3175,9 +3227,13 @@ class LoopController:
         from ract.runtime import run_with_ambient
 
         from ract import undo_backup
+        from ract.executor.substrate_adapter import remember_loop_files
 
         def run_and_note_turn(*args: Any, **kwargs: Any) -> Any:
-            with undo_backup.collect_turn_ids(self._own_turns):
+            with (
+                undo_backup.collect_turn_ids(self._own_turns),
+                remember_loop_files(self._loop_added),
+            ):
                 return run_ract(*args, **kwargs)
 
         with self._heartbeat(), ThreadPoolExecutor(max_workers=1) as executor:
@@ -3308,6 +3364,10 @@ class LoopController:
             )
         except (subprocess.TimeoutExpired, FileNotFoundError):
             return None, "test runner unavailable or timed out", ""
+        except OSError as exc:
+            # The test command could not start (for example, no usable
+            # standard input): not a failed test.
+            return None, f"{TEST_RUN_NOT_STARTED} {exc}", ""
         full_output = redact((proc.stdout or "") + (proc.stderr or ""))
         summary = full_output.strip().splitlines()[-1] if full_output else ""
         return proc.returncode, summary, full_output
