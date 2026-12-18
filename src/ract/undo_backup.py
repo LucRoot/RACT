@@ -342,6 +342,18 @@ def turn(
 # ------------------------------------------------------------------ undo
 
 
+def _sidecar_owner(path: str) -> str | None:
+    """The file whose RACT record *path* is (``src/.calc.py.rootknot.json``), or None."""
+    head, _, base = path.rpartition("/")
+    suffix = ".rootknot.json"
+    if not base.startswith(".") or not base.endswith(suffix):
+        return None
+    if len(base) <= 1 + len(suffix):
+        return None
+    name = base[1 : -len(suffix)]
+    return f"{head}/{name}" if head else name
+
+
 @dataclass
 class UndoResult:
     restored: list[str] = field(default_factory=list)
@@ -351,12 +363,42 @@ class UndoResult:
     folder: str | None = None
 
     def lines(self, verb: str) -> list[str]:
+        """What *verb* (undo or redo) did, one line per file, paths escaped.
+
+        B-105: undo puts a file back to the version before the turn; redo
+        applies the turn's change again. RACT's own record file of a file is
+        named by that file, and left out when the file itself is listed.
+        """
+        from ract.session_events import safe_text  # noqa: PLC0415
+
         if self.folder is None:
             return [f"nothing to {verb}: no turn RACT can reverse is recorded here"]
-        out = [f"restored {p}" for p in self.restored]
-        out += [f"removed {p} (the turn created it)" for p in self.removed]
+        listed = set(self.restored) | set(self.removed)
+
+        def shown(path: str) -> str | None:
+            owner = _sidecar_owner(path)
+            if owner is None:
+                return safe_text(path)
+            if owner in listed:
+                return None
+            return f"RACT's record of {safe_text(owner)}"
+
+        out: list[str] = []
+        for path in self.restored:
+            name = shown(path)
+            if name is None:
+                continue
+            if verb == "redo":
+                out.append(f"re-applied {name}")
+            else:
+                out.append(f"restored {name} to the version before the turn")
+        for path in self.removed:
+            name = shown(path)
+            if name is not None:
+                out.append(f"removed {name} (the turn created it)")
         out += [
-            f"skipped {p}: it changed after RACT wrote it; /{verb} --force overwrites it"
+            f"skipped {safe_text(p)}: it changed after RACT wrote it; "
+            f"/{verb} --force overwrites it"
             for p in self.skipped
         ]
         out += [f"refused {entry!r}: {why}" for entry, why in self.refused]
