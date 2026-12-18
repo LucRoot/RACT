@@ -1686,11 +1686,17 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
 - A plan whose steps depended on each other in a circle used to end a
   loop as "stopped: the tests failed", with no word about the plan.
   RACT now says so on screen and asks the model once for a plan
-  without a circle, inside the run's own token budget and limits. If
-  the second plan has a circle too, or the request fails, the run
-  stops as a planning failure with "Plan contains a dependency
-  cycle", and a loop ends as "planning failed" (exit 7), with
-  nothing changed. A single run takes the same one retry.
+  without a circle, inside the run's own token budget and limits,
+  naming the steps in the circle and saying that a step depends on
+  every file of the plan its action names. If the request fails the
+  run stops as a planning failure. If the second plan has a circle
+  too, its steps run in the order listed, as steps always do, with
+  one line on screen and a note in `.ract/loop_report.json`; every
+  gate, tier and write hold applies to each step as usual. A resumed
+  run's saved plan runs as listed too. A single run takes the same
+  one retry. A loop that stops on a planning failure after earlier
+  iterations applied files says "this iteration changed nothing", not
+  "nothing was changed".
 - A loop is stopped for quality only when its tests get worse (fewer
   passing tests than the iteration before, or a test that passed now
   fails), never by a lower quality score alone. While it runs the

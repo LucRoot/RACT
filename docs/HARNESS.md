@@ -53,7 +53,7 @@ not covered.
 1. `PreflightValidator(config_path).is_valid()` confirms the config exists and contains required fields.
 2. `Harness.from_config_path(path)` loads YAML, instantiates the router, and returns an `Assumed[Harness]`.
 3. `Harness.run(intent)` plans and executes in one call.
-4. Before execution, the plan is validated structurally by `PlanValidator` and checked for dependency cycles by `DependencyGraph`.
+4. Before execution, the plan is validated structurally by `PlanValidator` and checked for dependency cycles by `DependencyGraph`. A step depends on every file of the plan its action names. A plan with a cycle is asked for once more, naming the steps in the circle; if the second plan has one too, its steps run in the order listed (they always do), with one line on screen and, in a loop, a note in `.ract/loop_report.json`. Every gate, tier and write hold applies to each step as usual.
 5. `Executor` runs each step through the provider `Router`, applies `SafetyGuardrail` checks, and records provenance and artifacts.
 6. Every step returns an `Assumed` result; failures short-circuit with a clear assumption.
 7. A finished turn reports what changed in the turn summary and, headless, in the `ract.result/1` object (see `EVENTS_SESSION.md`); there is no separate report enricher to wrap.

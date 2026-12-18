@@ -84,6 +84,12 @@ a feature changes before the release is cut.
 These came from running the release as a new user would, against a real
 cloud model and a small local one.
 
+In the last of those runs, `ract run --loop` with one cloud model and an
+empty project built a calculator with four operations, a test file for
+each, and 17 passing tests across two iterations. It then stopped on a
+plan whose steps named each other's files; such a plan now runs in the
+order listed (below).
+
 - **The step agent loop is on for a model that can call tools.** After its
   health check, `ract setup` sends one tool-calling request. A model that
   thinks first may have its check reply cut at the check's small token
@@ -110,9 +116,8 @@ cloud model and a small local one.
   that writes through tools is still asked when it writes, so earlier steps
   may have applied; the verdict then says the turn was partly done.
 - **A loop says why it stopped.** A loop whose plan was unusable ends with
-  "planning failed" (exit 7), and that includes a plan whose steps
-  depend on each other in a circle, which the model is asked once to
-  redo first, and a plan reply cut at the output limit, which says the
+  "planning failed" (exit 7), and that includes a plan reply cut at
+  the output limit, which says the
   model hit its limit while thinking and whose limit it was (the
   provider's own unless `max_tokens` is set, RACT's own only at
   api.anthropic.com); one whose reply a check in RACT refused (an
@@ -128,6 +133,16 @@ cloud model and a small local one.
   as a budget stop (exit 4) that says what the step adds and what is
   left. None of these three reads as a regression any more. Exits 7
   and 8 are used by `ract run --loop` only.
+- **A plan whose steps name each other's files still runs.** A step
+  depends on every file of the plan its action names, so a plan whose
+  steps name each other's files has a circle. RACT asks the model once
+  for a plan without one, naming the steps in the circle; if the second
+  plan has one too, its steps run in the order listed, as steps always
+  do, with one line on screen and a note in `.ract/loop_report.json`.
+  Every gate, tier and write hold applies to each step as usual. When a
+  loop stops after earlier iterations applied files, a planning failure
+  says "this iteration changed nothing" instead of "nothing was
+  changed".
 - **A loop shows its progress and says what to do next.** `ract run --loop`
   prints `iteration N of M: <milestone>` when each iteration starts, prints
   the same `waiting on model` line a single run prints while a model call
@@ -304,6 +319,10 @@ together with an enforcing sandbox.
   limit ends the run.
 - A loop judges that tests got worse by the passed count in pytest's summary
   line; a test that newly fails stops the loop through the failing test run.
+- A milestone is marked done only by the iteration that runs it. One
+  whose files an earlier iteration already wrote stays open and runs
+  again; milestones are plain sentences, so RACT does not guess which
+  files they name.
 - In a loop nobody is watching, a plan that changes an existing test file is
   held by the plan guard and the loop stops (exit 8). The loop does not yet
   ask the model for a new plan after that hold, though the hold names a new

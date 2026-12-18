@@ -267,6 +267,8 @@ def _without_nothing_applied(text: str, applied: list[str] | None) -> str:
         return text
     for sentence in _NOTHING_APPLIED:
         text = text.replace(" " + sentence, "").replace(sentence, "")
+    # A failed plan changed nothing in its own iteration; earlier ones did.
+    text = text.replace("; nothing was changed", "; this iteration changed nothing")
     return text.replace(".;", ";").strip()
 
 
@@ -741,6 +743,8 @@ class LoopController:
         self.allow_load_bearing_override = allow_load_bearing_override
         self.allow_novelty_overrun = allow_novelty_overrun
         self._tax_notes: list[str] = []
+        # Notes a run leaves for the report (a plan run in its listed order).
+        self._run_notes: list[str] = []
         # Where the plan came from: "own" (made by this run, a plan set by
         # code, or a resumed plan git does not track) or "tracked" (the
         # repository ships it, so it does not lift the refactor tax).
@@ -1408,6 +1412,7 @@ class LoopController:
         # that still hold what it left; any other untracked file stays protected.
         self._loop_added = _files_loops_left(self.project_dir)
         self._tax_notes = []
+        self._run_notes = []
         with (
             bind_run_id(resolved_run_id),
             run_trace.run_trace(self.project_dir, trace_id, keep_prompts=keep),
@@ -3300,11 +3305,13 @@ class LoopController:
 
         from ract import undo_backup
         from ract.executor.substrate_adapter import remember_loop_files
+        from ract.harness import collect_run_notes
 
         def run_and_note_turn(*args: Any, **kwargs: Any) -> Any:
             with (
                 undo_backup.collect_turn_ids(self._own_turns),
                 remember_loop_files(self._loop_added),
+                collect_run_notes(self._run_notes),
             ):
                 return run_ract(*args, **kwargs)
 
@@ -3835,8 +3842,9 @@ class LoopController:
             "metrics": rollup,
             "iterations": iterations_data,
         }
-        if self._tax_notes:
-            data["notes"] = list(self._tax_notes)
+        notes = [*self._tax_notes, *self._run_notes]
+        if notes:
+            data["notes"] = notes
         # One writer for .ract/loop_report.json: the run_reporter export helper
         # (which re-checks the state path) writes the same JSON the old
         # write_text produced, so the two writers cannot disagree (B-213).
