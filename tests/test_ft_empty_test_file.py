@@ -365,7 +365,20 @@ def test_a_zero_byte_link_is_not_empty_even_when_links_are_unavailable(
             return _Link()
         return real(path, *args, **kwargs)
 
-    monkeypatch.setattr(write_mod.os, "lstat", fake)
+    class _Os:
+        """``os`` as the write module sees it, with only ``lstat`` faked.
+
+        Patching ``os.lstat`` itself would also reach ``os.path.realpath``,
+        which on POSIX reads every part with it and then fails to read a
+        link that is not one.
+        """
+
+        lstat = staticmethod(fake)
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(os, name)
+
+    monkeypatch.setattr(write_mod, "os", _Os())
     assert path_tier(project, "tests/test_link.py") is T2
 
 
