@@ -9,7 +9,9 @@ operation returns a Rooted result so callers can inspect assumptions.
 """
 
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from importlib import resources
 from pathlib import Path
 from typing import Any
@@ -51,18 +53,62 @@ def _plan_cycle(plan: Plan) -> list[str]:
     return graph.find_cycle()
 
 
-def _cycle_request(cycle: list[str]) -> str:
-    """One short sentence that names the cycle for the corrected plan."""
-    names = [name.strip()[:60] for name in cycle if name.strip()][:5]
+def _cycle_request(cycle: list[str], plan: Plan | None = None) -> str:
+    """Name the steps of the cycle, and say how RACT reads a dependency.
+
+    A step depends on every file of the plan its action names
+    (``DependencyGraph.add_plan``), so the way out is a plan whose actions
+    name only the files of steps listed before them.
+    """
+    numbers: dict[str, int] = {}
+    for index, step in enumerate(plan.steps if plan is not None else [], 1):
+        numbers.setdefault(step.expected_artifact, index)
+    names = [
+        f"step {numbers[name]} ({name.strip()[:60]})"
+        if name in numbers
+        else name.strip()[:60]
+        for name in cycle
+        if name.strip()
+    ][:5]
+    rule = (
+        " A step depends on every file of the plan that its action names, so "
+        "name in a step's action only the files of steps listed before it."
+    )
     if len(names) < 2:
         return (
             "The plan you gave had steps that depended on each other in a "
-            "circle. Give a plan whose steps do not."
+            f"circle.{rule} Give a plan whose steps do not."
         )
     return (
         "The plan you gave had steps that depended on each other in a circle: "
-        f"{', '.join(names)}. Give a plan whose steps do not."
+        f"{', '.join(names)}.{rule} Give a plan whose steps do not."
     )
+
+
+# Notes a run leaves for the loop's report (``collect_run_notes``); outside
+# a loop nothing is collected.
+_run_notes: ContextVar[list[str] | None] = ContextVar("_run_notes", default=None)
+
+
+@contextmanager
+def collect_run_notes(into: list[str]) -> Iterator[None]:
+    """Collect into *into* the notes each run inside leaves for a report."""
+    token = _run_notes.set(into)
+    try:
+        yield
+    finally:
+        _run_notes.reset(token)
+
+
+def _note(text: str) -> None:
+    """Show *text* as a notice, and keep it for the loop's report."""
+    if turn_context.has_reporter():
+        turn_context.report("notice", {"level": "info", "text": text})
+    else:
+        print(f"note: {text}", flush=True)
+    notes = _run_notes.get()
+    if notes is not None and text not in notes:
+        notes.append(text)
 
 
 from ract.memory_arena import MemoryArena
@@ -1271,12 +1317,14 @@ class Harness:
             )
 
         plan = plan_rooted.unwrap()
+        # A resumed run's saved plan already ran as listed before it stopped.
+        cycle_runs_as_listed = plan_override is not None
         if plan_override is None and not ask:
             cycle = _plan_cycle(plan)
             if cycle:
                 # One corrected plan is asked for, inside the run's own budget
-                # and limits; a second cycle ends below with the hinted error.
-                sentence = _cycle_request(cycle)
+                # and limits; a second cycle runs in its listed order (below).
+                sentence = _cycle_request(cycle, plan)
                 notice = (
                     "the plan had a dependency cycle; asking the model once "
                     "for a plan without one"
@@ -1296,6 +1344,20 @@ class Harness:
                         hint=plan_rooted.hint,
                     )
                 plan = plan_rooted.unwrap()
+                again = _plan_cycle(plan)
+                if again:
+                    # The cycle is read from names in the actions, not from an
+                    # order the steps need: steps always run as listed, so the
+                    # same plan runs as listed. Every gate, tier and write
+                    # hold applies to each step as it would to any plan.
+                    from ract.session_events import safe_text  # noqa: PLC0415
+
+                    shown = ", ".join(safe_text(n.strip()[:40]) for n in again[:3])
+                    _note(
+                        "the plan's steps still name each other's files in a "
+                        f"circle ({shown}); they run in the order listed"
+                    )
+                    cycle_runs_as_listed = True
         if not plan.planned:
             # B-137: the one step is the user's own request. The planner was
             # given the augmented prompt (dialect brief, context), which the
@@ -1339,7 +1401,7 @@ class Harness:
 
         dependency_graph = DependencyGraph()
         dependency_graph.add_plan(plan)
-        if dependency_graph.has_cycle():
+        if dependency_graph.has_cycle() and not cycle_runs_as_listed:
             return Rooted(
                 value=None,
                 assumption="The generated plan is acyclic.",

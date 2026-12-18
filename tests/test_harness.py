@@ -229,7 +229,7 @@ def test_harness_rejects_plan_with_empty_steps(tmp_project):
     assert "did not return a plan" in (report_rooted.error or "")
 
 
-def test_harness_rejects_plan_with_dependency_cycle(tmp_project):
+def test_harness_runs_a_plan_whose_cycle_stays_in_the_listed_order(tmp_project):
     config = {
         "manager_provider": "local",
         "providers": {
@@ -267,9 +267,19 @@ def test_harness_rejects_plan_with_dependency_cycle(tmp_project):
         return_value=Rooted(value=cyclic_plan, assumption="ok", confidence=1.0)
     )
 
-    report_rooted = harness.run("write code")
-    assert not report_rooted.is_ok()
-    assert "dependency cycle" in (report_rooted.error or "").lower()
+    from ract.plan_gate import Resolution
+
+    seen = []
+
+    def approval(plan):
+        seen.append(plan)
+        return Resolution(kind="refused", error="stopped for the test")
+
+    report_rooted = harness.run("write code", plan_approval=approval)
+    # Asked once more, then the plan reaches the approval gate as listed.
+    assert harness.manager.provider.complete.call_count == 2
+    assert [s.expected_artifact for s in seen[0].steps] == ["A", "B"]
+    assert "dependency cycle" not in (report_rooted.error or "").lower()
 
 
 def test_harness_uses_configured_skill(tmp_project):
