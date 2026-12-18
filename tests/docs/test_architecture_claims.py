@@ -25,7 +25,8 @@ def test_termination_contract_names_every_cause():
     """The contract bullet must cover each TerminationCause (ranges expanded)."""
     bullet = ARCH.split("**Termination contract.**", 1)[1].split("\n", 1)[0]
     named: set[str] = set()
-    for a, b in re.findall(r"T(\d+)–T(\d+)", bullet):
+    # A range is written "T1 to T11" (the documents use no long dash).
+    for a, b in re.findall(r"T(\d+)(?:–| to )T(\d+)", bullet):
         named.update(str(n) for n in range(int(a), int(b) + 1))
     named.update(re.findall(r"T(\d+)", bullet))
     assert named == {str(m.value) for m in TerminationCause}, named

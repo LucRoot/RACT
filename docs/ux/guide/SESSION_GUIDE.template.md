@@ -18,13 +18,17 @@ settings and the context of each turn until you exit.
 
 Type what you want changed. RACT plans first. With two or more steps, the plan
 prints as a checklist. Each step's line changes as the step starts and ends:
-`[ ]` pending, `[>]` running, `[x]` passed, `[!]` failed or refused, `[-]`
+`[ ]` pending, `[>]` running, `[x]` done, `[!]` failed or refused, `[-]`
 skipped. The final block at the end of the turn shows the state of every step.
 
 {{sample checklist_three_steps.txt 8 26}}
 
-Read the checklist top to bottom. A step marked `[x]` passed its check. The
-duration and the file are on the same line.
+Read the checklist top to bottom. A step marked `[x]` ended without a fault.
+The duration and the file are on the same line. The last word is `passed` for
+a step that wrote a file RACT checked, and `done` for a step that only
+answered (`-> answer (2.1s) done`): no check ran for it. Neither word says
+the tests ran; the `verified:` line at the end of the turn says that
+(`_checklist_line` in `src/ract/session_render.py`).
 
 ## Approve each step
 
@@ -105,6 +109,13 @@ The capture below is a real run: one turn that changed three files, then the rev
 capture below is a failed run: the fake server returned an empty reply.
 
 {{sample ask_cost_undo.txt 15 27}}
+
+When a step fails or is refused after earlier steps already wrote their
+files, the verdict says so instead of the plain form above: "The turn was
+partly done: step 1 applied, then the turn failed." (or "was refused";
+"steps 1, 2" when several applied). The outcome and exit code are those
+of the plain failure. A turn that wrote nothing, such as a sketch, keeps
+the plain form.
 
 ## Known issues
 

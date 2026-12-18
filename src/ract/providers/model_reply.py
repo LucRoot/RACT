@@ -12,6 +12,7 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
+from ract import redaction
 from ract.canonical import dumps_jcs
 
 FINISH_REASONS: tuple[str, ...] = (
@@ -157,10 +158,11 @@ def judge_chat_reply(raw: object) -> ChatJudgement:
         reply = normalize(raw)
     except (ModelReplyError, ValueError, TypeError, RecursionError) as exc:
         # A body the run's reader refuses, or cannot encode (NaN, a lone
-        # surrogate, nesting too deep), is not a chat reply; say so once.
+        # surrogate, nesting too deep), is not a chat reply; say so once. The
+        # error can quote the reply, so it is masked whole before it is cut.
         print(
             f"[model_reply] the reply could not be read as a chat reply: "
-            f"{type(exc).__name__}: {str(exc)[:120]}",
+            f"{type(exc).__name__}: {redaction.body(str(exc), 120)}",
             flush=True,
         )
         return ChatJudgement(

@@ -240,6 +240,15 @@ def test_doctor_reports_the_runs_and_prompts_folders(tmp_path: Path) -> None:
     assert "never deletes" in check.message
 
 
+def _done():  # noqa: ANN202
+    """The result a stubbed loop body returns: the loop reads its summary."""
+    from ract.loop_controller import LoopResult
+
+    return LoopResult(
+        iterations=[], final_decision="done", summary="done", handshake_milestones=[]
+    )
+
+
 def _controller(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body):  # noqa: ANN001, ANN202
     from ract.loop_controller import LoopController
 
@@ -262,10 +271,10 @@ def test_a_loop_run_keeps_one_trace_for_the_whole_loop(
         ) as inner:  # an iteration's run_ract
             assert inner is sink.current_writer()
             sink.emit("prompt.sent", {"step": "iteration"})
-        return "done"
+        return _done()
 
     repo, controller = _controller(tmp_path, monkeypatch, body)
-    assert controller.run(str(repo)) == "done"
+    assert controller.run(str(repo)).final_decision == "done"
     assert not sink.has_writer()
     [trace] = list(run_trace.repository_folder(repo).glob("*/events.jsonl"))
     steps = [e.payload["step"] for e in EventReader.read_all_events(trace)]
@@ -279,7 +288,7 @@ def test_a_loop_whose_trace_cannot_be_made_does_not_run(
 
     def body(intent: str, done_callback: object = None) -> str:
         ran.append(True)
-        return "done"
+        return _done()
 
     blocker = tmp_path / "state_file"
     blocker.write_text("not a folder", encoding="utf-8")
@@ -369,11 +378,11 @@ def test_a_loop_keeps_bodies_when_asked(
 ) -> None:
     def body(intent: str, done_callback: object = None) -> str:
         assert sink.current_writer().keep_prompts is True
-        return "done"
+        return _done()
 
     _repo, controller = _controller(tmp_path, monkeypatch, body)
     controller.keep_prompts = True
-    assert controller.run("intent") == "done"
+    assert controller.run("intent").final_decision == "done"
 
 
 def _fail_on(kind: str, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -659,7 +668,7 @@ def test_a_loop_named_by_a_non_hex_id_is_found_by_that_id(
 
     def body(intent: str, done_callback: object = None) -> str:
         sink.emit("prompt.sent", {"step": "planning"})
-        return "done"
+        return _done()
 
     repo, controller = _controller(tmp_path, monkeypatch, body)
     monkeypatch.setattr(controller, "_resolve_or_mint_run_id", lambda: "loop-run-7")

@@ -86,9 +86,10 @@ def test_setup_checks_the_overridden_address(tmp_path: Path, paired: bool) -> No
     )
     assert code == 0, output
     assert "ok: the model answered" in output
-    assert [path for path, _ in _Recorder.seen] == ["/v1/chat/completions"]
+    # The health check, then setup's tool check, both at the overridden address.
+    assert [path for path, _ in _Recorder.seen] == ["/v1/chat/completions"] * 2
     # The key goes to the overridden host only when the operator paired them.
-    assert [carried for _, carried in _Recorder.seen] == [paired]
+    assert [carried for _, carried in _Recorder.seen] == [paired] * 2
     assert FAKE_KEY not in output and FAKE_KEY not in config
     assert "127.0.0.1" in config
 

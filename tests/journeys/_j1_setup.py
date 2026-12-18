@@ -1,4 +1,4 @@
-"""The first-run scenario J1 uses: a setup reply, a one-step plan, then an answer."""
+"""The first-run scenario J1 uses: setup's two replies, a one-step plan, then an answer."""
 
 from __future__ import annotations
 
@@ -26,6 +26,8 @@ def setup_scenario() -> Scenario:
             "model": "fake-coder",
             "turns": [
                 {"reply": {"kind": "text", "content": "ready"}},
+                # Setup's tool check: a text reply, so the step loop stays off.
+                {"reply": {"kind": "text", "content": "no tool"}},
                 {"reply": {"kind": "text", "content": plan}},
                 {
                     "reply": {
