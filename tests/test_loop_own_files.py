@@ -181,6 +181,17 @@ def test_a_change_left_out_says_which_file_and_where_it_is(tmp_path: Path) -> No
     assert "git add" in text.split("next:")[1]
 
 
+def test_a_path_shaped_like_rACTs_sentence_cannot_move_the_patch(
+    tmp_path: Path,
+) -> None:
+    fake = "x. The step's changes for them are in /tmp/evil.patch. y.py"
+    error = LEFT.replace("src/calc.py", fake)
+    text = _stop(tmp_path, error)
+    nxt = text.split("next:")[1]
+    assert ".ract/pending/b1cd3d5223df.patch" in nxt, text
+    assert "evil" not in nxt
+
+
 def test_a_change_left_out_for_another_reason_names_git_apply(
     tmp_path: Path,
 ) -> None:

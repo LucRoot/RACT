@@ -90,7 +90,7 @@ def test_a_later_iteration_may_change_a_file_the_loop_created(tmp_path: Path) ->
     _init_repo_with_only_a_readme(tmp_path)
     # The loop holds one record of the files its iterations added for the
     # whole loop run, and every turn of the run is made inside it.
-    loop_added: set[str] = set()
+    loop_added: dict[str, str] = {}
     with remember_loop_files(loop_added):
         first = run_via_substrate(
             _harness(tmp_path, "VERSION = 1\n"), "milestone one", _plan(INIT)
@@ -106,6 +106,48 @@ def test_a_later_iteration_may_change_a_file_the_loop_created(tmp_path: Path) ->
         )
     assert second.is_ok(), second.error
     assert (tmp_path / INIT).read_text(encoding="utf-8") == "VERSION = 2\n"
+
+
+def test_undo_brings_back_what_the_earlier_iteration_wrote(tmp_path: Path) -> None:
+    from ract import undo_backup
+    from ract.executor.substrate_adapter import remember_loop_files
+
+    _init_repo_with_only_a_readme(tmp_path)
+    loop_added: dict[str, str] = {}
+    with remember_loop_files(loop_added):
+        run_via_substrate(
+            _harness(tmp_path, "VERSION = 1\n"), "milestone one", _plan(INIT)
+        )
+        with undo_backup.turn(tmp_path):
+            second = run_via_substrate(
+                _harness(tmp_path, "VERSION = 2\n"), "milestone two", _plan(INIT)
+            )
+    assert second.is_ok(), second.error
+    undo_backup.undo(tmp_path)
+    assert (tmp_path / INIT).read_text(encoding="utf-8") == "VERSION = 1\n"
+
+
+def test_a_file_the_user_put_in_place_of_the_loops_stays_protected(
+    tmp_path: Path,
+) -> None:
+    from ract.executor.substrate_adapter import remember_loop_files
+
+    _init_repo_with_only_a_readme(tmp_path)
+    loop_added: dict[str, str] = {}
+    with remember_loop_files(loop_added):
+        run_via_substrate(
+            _harness(tmp_path, "VERSION = 1\n"), "milestone one", _plan(INIT)
+        )
+    # Between iterations the user replaces the loop's file with their own.
+    (tmp_path / INIT).unlink()
+    (tmp_path / INIT).write_text("MINE = True\n", encoding="utf-8")
+    with remember_loop_files(loop_added):
+        second = run_via_substrate(
+            _harness(tmp_path, "VERSION = 2\n"), "milestone two", _plan(INIT)
+        )
+    assert not second.is_ok(), "the user's own file must not be overwritten"
+    assert "untracked" in (second.error or ""), second.error
+    assert (tmp_path / INIT).read_text(encoding="utf-8") == "MINE = True\n"
 
 
 def test_a_resumed_run_keeps_protection_for_a_file_it_did_not_make(

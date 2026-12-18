@@ -1644,8 +1644,8 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   left out as "the file is yours and untracked" and saved under
   `.ract/pending/`, and the loop could not go past its first milestone.
   The old version is saved first, as for the run's own files. A file
-  that was untracked before the run, or one from an earlier run, is
-  still left alone.
+  that was untracked before the run, one from an earlier run, or one
+  changed or replaced since the loop wrote it, is still left alone.
 - When a loop's run fails, the stop block shows that run's error, not
   the last test line ("no tests ran"). A step whose change was left out
   names the files and where the change is saved, and for an untracked

@@ -236,14 +236,18 @@ def _failed_run_stop(error: str) -> tuple[str, str, str]:
     left = _LEFT_PATHS.match(error)
     if left is None:
         return "the run failed", error, "fix what the detail names, then run again"
-    patch_found = _PENDING_PATCH.search(error)
-    patch = patch_found.group(1) if patch_found else ""
-    paths = error[left.end() :].split(". The step's changes")[0].rstrip(".")
+    # Paths are names a model may have chosen, so RACT's own sentences are
+    # read from the end: the last "Already applied" and the last patch line.
+    head = error.rpartition(" Already applied to your files in this run: ")[0] or error
+    found = list(_PENDING_PATCH.finditer(head))
+    patch = found[-1].group(1) if found else ""
+    body = head[left.end() :]
+    paths = (body.rpartition(". The step's changes")[0] or body).rstrip(".")
     reason = f"step {left.group(1)}'s change was not applied"
     if _UNTRACKED_WORDS in error:
         # Git does not track the file, so RACT will not overwrite it; once
         # the files are added to git, a later run may change them.
-        step = "git add the files RACT made, then run again"
+        step = "git add the files RACT made (listed above), then run again"
         if patch:
             step += f"; the change is in {patch}"
     elif patch:
@@ -631,7 +635,7 @@ class LoopController:
         self._own_turns: list[str] = []
         # Files this loop run's iterations added; later iterations may change
         # them though git does not track them (substrate_adapter).
-        self._loop_added: set[str] = set()
+        self._loop_added: dict[str, str] = {}
         self.planner = planner
         self.backlog: list[Milestone] | None = None
         self.milestone_oracle = milestone_oracle or MilestoneOracle()
@@ -1310,7 +1314,7 @@ class LoopController:
 
         keep = self.keep_prompts or _configured_keep_prompts(self.config_path)
         self._own_turns = []
-        self._loop_added = set()
+        self._loop_added = {}
         self._tax_notes = []
         with (
             bind_run_id(resolved_run_id),
