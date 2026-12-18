@@ -100,6 +100,7 @@ class SelfTestBenchmarkMode:
         start = time.perf_counter()
         proc = subprocess.run(
             command,
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             timeout=300,

@@ -125,6 +125,7 @@ def _self_test(backend: Any) -> str | None:
         try:
             done = subprocess.run(
                 list(rendered.argv),
+                stdin=subprocess.DEVNULL,
                 env=rendered.env,
                 capture_output=True,
                 timeout=30,

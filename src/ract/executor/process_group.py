@@ -604,6 +604,7 @@ def _enumerate_group_descendants(
                     "get",
                     "ProcessId",
                 ],
+                stdin=subprocess.DEVNULL,
                 capture_output=True,
                 text=True,
                 check=False,
@@ -624,6 +625,7 @@ def _enumerate_group_descendants(
             try:
                 result = subprocess.run(
                     ["pgrep", "-g", str(handle.pgid)],
+                    stdin=subprocess.DEVNULL,
                     capture_output=True,
                     text=True,
                     check=False,
@@ -862,6 +864,7 @@ def _taskkill_tree(pid: int) -> None:
     try:
         subprocess.run(
             ["taskkill", "/F", "/T", "/PID", str(pid)],
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             check=False,
             timeout=10,

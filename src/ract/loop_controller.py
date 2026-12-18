@@ -3428,6 +3428,7 @@ class LoopController:
         try:
             proc = subprocess.run(
                 [self.python_executable, *self.test_command],
+                stdin=subprocess.DEVNULL,
                 cwd=self.project_dir,
                 capture_output=True,
                 timeout=300,

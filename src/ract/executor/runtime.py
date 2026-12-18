@@ -85,7 +85,9 @@ def _which_first(*candidates: str) -> str | None:
 
 def _run(cmd: list[str]) -> subprocess.CompletedProcess[str]:
     """Run a subprocess capturing text output. Never raises on non-zero."""
-    return subprocess.run(cmd, capture_output=True, text=True, check=False)
+    return subprocess.run(
+        cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False
+    )
 
 
 # ---------------------------------------------------------------------------

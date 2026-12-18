@@ -1671,6 +1671,11 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   `/redo` already did: "restored <file> to the version before the turn"
   and "re-applied <file>". RACT's record file of a file is named as
   "RACT's record of <file>", and not listed when the file itself is.
+- A child process RACT starts and does not feed (the loop's test run,
+  lint and format checks, the sandboxed command, mutation and coverage
+  runs, file listing, process clean-up) now gets an empty standard
+  input. Started from a background shell or a service with no usable
+  input, these used to fail before they ran ("Bad file descriptor").
 - When a loop's run fails, the stop block shows that run's error, not
   the last test line ("no tests ran"). A step whose change was left out
   names the files and where the change is saved, and for an untracked

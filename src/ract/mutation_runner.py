@@ -107,6 +107,7 @@ def _detect_wsl_distro() -> str | None:
     try:
         result = subprocess.run(
             ["wsl", "-l", "--running", "--quiet"],
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             timeout=10.0,
             check=False,
@@ -265,6 +266,7 @@ def run_mutation_tests(
     try:
         result = subprocess.run(
             cmd,
+            stdin=subprocess.DEVNULL,
             cwd=project_dir,
             capture_output=True,
             text=True,

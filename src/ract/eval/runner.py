@@ -172,6 +172,7 @@ def run_task(task_dir: Path, provider: str = "mock", seed: int = 42) -> EvalResu
 
         proc = subprocess.run(
             [sys.executable, str(success_script), str(workspace)],
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
         )

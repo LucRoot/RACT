@@ -831,6 +831,7 @@ def _run_reproduce_phase(
     try:
         completed = subprocess.run(
             command,
+            stdin=subprocess.DEVNULL,
             shell=True,
             cwd=str(repo_root),
             capture_output=True,
