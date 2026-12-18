@@ -172,6 +172,7 @@ def run_snapshot(
     try:
         result = subprocess.run(
             cmd,
+            stdin=subprocess.DEVNULL,
             cwd=project_dir,
             capture_output=True,
             text=True,

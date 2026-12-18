@@ -412,6 +412,7 @@ def _grep_ripgrep(
     try:
         done = subprocess.run(
             argv,
+            stdin=subprocess.DEVNULL,
             cwd=base,
             env=_scrubbed_env(program),
             capture_output=True,

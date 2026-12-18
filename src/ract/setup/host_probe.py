@@ -74,10 +74,20 @@ def _linux_memory() -> tuple[int | None, int | None]:
 
 def _macos_memory() -> tuple[int | None, int | None]:
     total_out = subprocess.run(
-        ["sysctl", "-n", "hw.memsize"], capture_output=True, text=True, timeout=5
+        ["sysctl", "-n", "hw.memsize"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=5,
     )
     total = int(total_out.stdout.strip()) if total_out.returncode == 0 else None
-    vm = subprocess.run(["vm_stat"], capture_output=True, text=True, timeout=5)
+    vm = subprocess.run(
+        ["vm_stat"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=5,
+    )
     available = None
     if vm.returncode == 0:
         size = re.search(r"page size of (\d+) bytes", vm.stdout)

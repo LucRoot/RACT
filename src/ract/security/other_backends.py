@@ -63,7 +63,12 @@ def _text(out: Any) -> str:
 
 def default_distro(*, run: Run = subprocess.run) -> str:
     """The distribution ``wsl.exe`` uses when none is named."""
-    done = run(["wsl.exe", "--list", "--quiet"], capture_output=True, timeout=30)
+    done = run(
+        ["wsl.exe", "--list", "--quiet"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        timeout=30,
+    )
     names = [n.strip().strip("\x00") for n in _text(done.stdout).splitlines()]
     names = [n for n in names if n]
     if done.returncode != 0 or not names:
@@ -84,6 +89,7 @@ def resolve_in_wsl(
     distro = distro or default_distro(run=run)
     done = run(
         ["wsl.exe", "-d", distro, "--", "sh", "-c", 'command -v -- "$1"', "sh", name],
+        stdin=subprocess.DEVNULL,
         capture_output=True,
         timeout=30,
     )
@@ -113,6 +119,7 @@ class ContainerBackend:
         """True when the pinned image is already on this machine; nothing is pulled."""
         done = self.run(
             ["docker", "image", "inspect", "--format", "{{.Id}}", self.image],
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             timeout=30,
         )

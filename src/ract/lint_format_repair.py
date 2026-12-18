@@ -128,6 +128,7 @@ class LintFormatRepair:
             try:
                 proc = subprocess.run(
                     args,
+                    stdin=subprocess.DEVNULL,
                     cwd=self.project_dir,
                     capture_output=True,
                     text=True,
