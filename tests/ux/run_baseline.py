@@ -453,6 +453,8 @@ def _setup_scenario() -> Any:
             "model": "fake-coder",
             "turns": [
                 {"reply": {"kind": "text", "content": "ready"}},
+                # Setup's tool check: a text reply, so the step loop stays off.
+                {"reply": {"kind": "text", "content": "no tool"}},
                 {"reply": {"kind": "text", "content": plan}},
                 {
                     "reply": {
