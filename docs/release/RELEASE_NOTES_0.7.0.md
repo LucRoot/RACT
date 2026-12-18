@@ -85,10 +85,12 @@ These came from running the release as a new user would, against a real
 cloud model and a small local one.
 
 In the last of those runs, `ract run --loop` with one cloud model and an
-empty project built a calculator with four operations, a test file for
-each, and 17 passing tests across two iterations. It then stopped on a
-plan whose steps named each other's files; such a plan now runs in the
-order listed (below).
+empty project built a calculator with a command line and 17 passing
+tests, across 5 loop runs and 5 of 6 milestones; each run resumed at the
+first open milestone. The loop stopped on replies the model's route cut
+off and on the novelty budget of the last milestone. An earlier run had
+stopped on a plan whose steps named each other's files; such a plan now
+runs in the order listed (below), and did in that last run.
 
 - **The step agent loop is on for a model that can call tools.** After its
   health check, `ract setup` sends one tool-calling request. A model that
