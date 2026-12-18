@@ -144,6 +144,24 @@ def test_a_second_cycle_runs_in_the_listed_order(tmp_path: Path, capsys: Any) ->
     assert "(A, B)" in notes[0] or "(B, A)" in notes[0]
 
 
+def test_a_resumed_plan_with_a_cycle_runs_without_a_retry(tmp_path: Path) -> None:
+    from ract.manager import Plan, Step
+
+    harness, complete = _harness(tmp_path, [ACYCLIC] * 6)
+    saved = Plan(
+        assumption="a",
+        confidence=0.9,
+        steps=[
+            Step(action="use B", provider_hint="chat", expected_artifact="A"),
+            Step(action="use A", provider_hint="chat", expected_artifact="B"),
+        ],
+    )
+    result = harness.run("write code", plan_override=saved)
+    assert "dependency cycle" not in (result.error or ""), result.error
+    sent = json.dumps([c.args for c in complete.call_args_list], default=str)
+    assert "in a circle" not in sent
+
+
 def test_outside_a_loop_no_note_is_kept(tmp_path: Path) -> None:
     from ract import harness as harness_module
 
@@ -224,6 +242,14 @@ def test_a_failed_plan_after_applied_files_does_not_say_nothing_changed() -> Non
     assert _without_nothing_applied(text, []) == text
     assert _without_nothing_applied(text, ["src/calculator.py"]) == (
         "planning failed: Plan contains a dependency cycle; "
+        "this iteration changed nothing"
+    )
+    # Only RACT's own closing words change, never a quoted reason.
+    quoted = (
+        "planning failed: model said '; nothing was changed' here; nothing was changed"
+    )
+    assert _without_nothing_applied(quoted, ["a.py"]) == (
+        "planning failed: model said '; nothing was changed' here; "
         "this iteration changed nothing"
     )
     assert outcome_for(TerminationCause.PLANNING_FAILED) == ("planning failed", 7)

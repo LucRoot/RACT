@@ -268,8 +268,10 @@ def _without_nothing_applied(text: str, applied: list[str] | None) -> str:
     for sentence in _NOTHING_APPLIED:
         text = text.replace(" " + sentence, "").replace(sentence, "")
     # A failed plan changed nothing in its own iteration; earlier ones did.
-    text = text.replace("; nothing was changed", "; this iteration changed nothing")
-    return text.replace(".;", ";").strip()
+    text = text.replace(".;", ";").strip()
+    if text.endswith("; nothing was changed"):
+        text = text[: -len("nothing was changed")] + "this iteration changed nothing"
+    return text
 
 
 # The test summary when the loop's test command could not start at all.
