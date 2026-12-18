@@ -88,8 +88,12 @@ PLAN_UNUSABLE_HINT = "plan_unusable"
 # The hint of a plan whose steps depend on each other in a circle, after the
 # model was asked once for a plan without one.
 PLAN_CYCLE_HINT = "plan_dependency_cycle"
+# The hint of a plan reply the provider cut at its output limit, so the stop
+# can say the model ran out of room (often while thinking), not only that the
+# plan could not be used.
+PLAN_CUT_HINT = "plan_cut"
 PLAN_UNUSABLE_HINTS = frozenset(
-    {NO_STEPS_HINT, PLAN_UNUSABLE_HINT, PLAN_CYCLE_HINT, "mcp"}
+    {NO_STEPS_HINT, PLAN_UNUSABLE_HINT, PLAN_CYCLE_HINT, PLAN_CUT_HINT, "mcp"}
 )
 _REPLY_ECHO_CHARS = 4000
 PLAN_SHAPE_REQUEST = (
@@ -400,10 +404,8 @@ class Manager:
                     "Could not parse JSON plan from model response. "
                     + describe_output_problem(raw, wanted="JSON plan")
                     + " The cut reply was not used."
-                    + " Ask for a smaller task, or set max_tokens in that "
-                    "provider's block in ract.yaml."
                 ),
-                hint=PLAN_UNUSABLE_HINT,
+                hint=PLAN_CUT_HINT,
             )
         parsed = _extract_json(strip_reasoning(content))
         if parsed is None:
