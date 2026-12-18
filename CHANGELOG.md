@@ -1661,7 +1661,16 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   `timeout`, the message now says that a model that thinks can need
   minutes and to raise `timeout` in that provider's block in
   `ract.yaml`. A loop step asks for the whole reply at once, so a model
-  still thinking sends nothing until it is done.
+  still thinking sends nothing until it is done. A loop that ends this
+  way stops as "<provider> did not answer within N s" and says to raise
+  `timeout`, where it used to say "the run failed".
+- The loop's test output is read as text whatever encoding the test
+  command wrote. Output in UTF-16, as some Windows tools write it, used
+  to reach the loop report as letters split by zero bytes.
+- `ract undo` and `ract redo` now say what each did, as `/undo` and
+  `/redo` already did: "restored <file> to the version before the turn"
+  and "re-applied <file>". RACT's record file of a file is named as
+  "RACT's record of <file>", and not listed when the file itself is.
 - When a loop's run fails, the stop block shows that run's error, not
   the last test line ("no tests ran"). A step whose change was left out
   names the files and where the change is saved, and for an untracked

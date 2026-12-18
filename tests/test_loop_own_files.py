@@ -230,6 +230,66 @@ def _stop(tmp_path: Path, error: str, summary: str = "no tests ran in 0.4s") -> 
     return " ".join(" ".join(lines).split())
 
 
+TIMED_OUT = (
+    "openai_compatible: Request failed: https://h.example/v1 did not answer "
+    "within 60 s."
+)
+
+
+def test_a_provider_that_sends_no_reply_ends_the_loop_as_a_timeout(
+    tmp_path: Path,
+) -> None:
+    # Round 7: this error ended the loop as "the run failed", T2 REGRESSED.
+    from dataclasses import replace
+
+    from ract.core.loop import TerminationCause
+    from ract.loop_controller import (
+        LoopController,
+        LoopIteration,
+        LoopResult,
+        stop_lines,
+    )
+
+    config = tmp_path / "ract.yaml"
+    config.write_text("project:\n  name: t\n", encoding="utf-8")
+    iteration = LoopIteration(
+        index=1,
+        intent="go",
+        report=None,
+        test_returncode=None,
+        test_summary="",
+        test_output="",
+        quality_score=0.0,
+        reflection="",
+        decision="regression",
+        error=TIMED_OUT,
+    )
+    cause = LoopController(config)._cause_of("regression", iteration)
+    assert cause is TerminationCause.PROVIDER_TIMEOUT
+    result = LoopResult(
+        iterations=[iteration],
+        final_decision="regression",
+        summary="",
+        handshake_milestones=[],
+        cause=cause,
+    )
+    lines = stop_lines(
+        result, project_dir=tmp_path, test_command=["-m", "pytest"], provider="nim"
+    )
+    assert all(len(line) <= 40 for line in lines), lines
+    text = " ".join(" ".join(lines).split())
+    assert "stopped: nim did not answer within 60 s" in text, text
+    assert "raise timeout in its block in ract.yaml" in text, text
+
+    # The same words inside a quoted model reply do not make a timeout.
+    quoted = (
+        "Planning failed: the reply could not be read. It began: "
+        "Request failed: x did not answer within 5 s"
+    )
+    other = replace(iteration, error=quoted)
+    assert LoopController(config)._cause_of("regression", other) is not cause
+
+
 def test_a_change_left_out_says_which_file_and_where_it_is(tmp_path: Path) -> None:
     text = _stop(tmp_path, LEFT)
     assert "stopped: step 1's change was not applied" in text, text
@@ -287,6 +347,51 @@ def test_the_test_run_that_cannot_start_says_so(tmp_path: Path) -> None:
     assert code is None
     assert summary.startswith("the test run could not start:"), summary
     assert "Bad file descriptor" in summary
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        "Built 1 passed\n".encode("utf-16"),  # with a byte order mark
+        "Built 1 passed\n".encode("utf-16-le"),  # zero bytes, no mark
+        "Built 1 passed\n".encode("utf-8"),
+    ],
+)
+def test_child_output_in_any_encoding_reads_as_text(data: bytes) -> None:
+    from ract.loop_controller import decode_child_output
+
+    assert decode_child_output(data) == "Built 1 passed\n"
+
+
+def test_output_that_is_not_text_never_raises() -> None:
+    from ract.loop_controller import decode_child_output
+
+    text = decode_child_output(b"\xff\xfe\x00\x00\x80\x81 ok")
+    assert "\x00" not in text
+    assert decode_child_output(b"caf\xe9 1 passed").endswith("1 passed")
+
+
+def test_the_loop_report_keeps_utf16_test_output_as_text(tmp_path: Path) -> None:
+    # A test command that writes UTF-16 (as some Windows tools do) used to be
+    # saved as "B\u0000u\u0000..." in the loop report.
+    from unittest.mock import patch
+
+    from ract.loop_controller import LoopController
+
+    config = tmp_path / "ract.yaml"
+    config.write_text("project:\n  name: t\n", encoding="utf-8")
+    controller = LoopController(config)
+
+    class Done:
+        returncode = 1
+        stdout = "FAILED test_calc.py\n1 failed\n".encode("utf-16-le")
+        stderr = b""
+
+    with patch("ract.loop_controller.subprocess.run", return_value=Done()):
+        code, summary, output = controller._run_tests()
+    assert code == 1
+    assert summary == "1 failed"
+    assert "\x00" not in output and "FAILED test_calc.py" in output
 
 
 def test_a_test_run_that_could_not_start_is_not_a_failed_test(

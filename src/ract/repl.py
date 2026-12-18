@@ -983,20 +983,11 @@ class ReplSession:
         """Print an undo or redo result. B-105: each verb says what it did to a file.
 
         ``undo`` puts a file back to the version before the turn; ``redo`` applies
-        the turn's change again. Both words come from the verb here, not from the
-        shared result text, which says "restored" for both.
+        the turn's change again. The words, with paths escaped, come from the
+        shared result, so ``ract undo`` and ``ract redo`` say the same.
         """
         for line in result.lines(verb):
-            if verb == "redo" and line.startswith("restored "):
-                path = line[len("restored ") :]
-                self._print_wrapped(f"re-applied {safe_text(path)}")
-            elif verb == "undo" and line.startswith("restored "):
-                path = line[len("restored ") :]
-                self._print_wrapped(
-                    f"restored {safe_text(path)} to the version before the turn"
-                )
-            else:
-                self._print_wrapped(line)
+            self._print_wrapped(line)
 
     def _turn_checkpoints(self) -> list[dict[str, Any]]:
         """The checkpoints /restore can go back to: turns and redos, newest first."""

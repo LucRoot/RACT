@@ -122,6 +122,33 @@ def _is_sidecar(name: str) -> bool:
     return base.startswith(".") and base.endswith(".rootknot.json")
 
 
+def decode_child_output(data: bytes) -> str:
+    """Text of a child process's output, whatever encoding it wrote.
+
+    UTF-16 (with a byte order mark, or the zero bytes of UTF-16LE that a
+    Windows console tool may write) is read as UTF-16; otherwise UTF-8, then
+    this system's code page, with bytes that do not decode replaced. No NUL
+    is left in the text.
+    """
+    import codecs
+    import locale
+
+    if not data:
+        return ""
+    text: str
+    if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        text = data.decode("utf-16", errors="replace")
+    elif len(data) >= 4 and data[1::2].count(0) > len(data) // 4:
+        text = data.decode("utf-16-le", errors="replace")
+    else:
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            encoding = locale.getpreferredencoding(False) or "utf-8"
+            text = data.decode(encoding, errors="replace")
+    return text.replace("\x00", "")
+
+
 def _files_loops_left(project_dir: Path) -> dict[str, str]:
     """``path -> blob`` for the files a loop made and nobody changed since.
 
@@ -251,6 +278,19 @@ TEST_RUN_NOT_STARTED = "the test run could not start:"
 _LEFT_PATHS = re.compile(r"Step (\d+) left these paths as they are: ")
 _PENDING_PATCH = re.compile(r"The step's changes for them are in (\S+?\.patch)\.")
 _UNTRACKED_WORDS = "the file is yours and untracked"
+
+
+# The provider's own words for a reply that did not come in its timeout
+# (openai_provider.describe_error); the number is RACT's, never the model's.
+_WAITED = re.compile(r"Request failed: \S+ did not answer within (\d+(?:\.\d+)?) s")
+
+
+def _waited(error: str | None) -> re.Match[str] | None:
+    """The provider's no-reply sentence in RACT's own part of *error*.
+
+    Text after "It began:" is the model's reply, quoted; it is not read.
+    """
+    return _WAITED.search((error or "").split("It began:")[0])
 
 
 def _failed_run_stop(error: str) -> tuple[str, str, str]:
@@ -564,8 +604,16 @@ def stop_lines(
             detail = last.test_summary if last is not None else ""
             step = f"run {tests} in the project to see what failed"
     elif cause is TerminationCause.PROVIDER_TIMEOUT:
-        reason = f"{provider} did not answer in time"
-        step = f"check that {provider} is running and answers, then run again"
+        waited = _waited(last.error) if last is not None else None
+        if waited:
+            reason = f"{provider} did not answer within {waited.group(1)} s"
+            step = (
+                f"if {provider} is running, raise timeout in its block in "
+                "ract.yaml (a model that thinks can need minutes), then run again"
+            )
+        else:
+            reason = f"{provider} did not answer in time"
+            step = f"check that {provider} is running and answers, then run again"
     elif cause is TerminationCause.PROVENANCE_FAILURE:
         reason = "a provenance check failed"
         step = "run ract doctor to see which check failed"
@@ -3382,7 +3430,6 @@ class LoopController:
                 [self.python_executable, *self.test_command],
                 cwd=self.project_dir,
                 capture_output=True,
-                text=True,
                 timeout=300,
                 env=env,
             )
@@ -3392,7 +3439,10 @@ class LoopController:
             # The test command could not start (for example, no usable
             # standard input): not a failed test.
             return None, f"{TEST_RUN_NOT_STARTED} {exc}", ""
-        full_output = redact((proc.stdout or "") + (proc.stderr or ""))
+        full_output = redact(
+            decode_child_output(proc.stdout or b"")
+            + decode_child_output(proc.stderr or b"")
+        )
         summary = full_output.strip().splitlines()[-1] if full_output else ""
         return proc.returncode, summary, full_output
 
@@ -3512,6 +3562,7 @@ class LoopController:
             if iteration.report is None and (
                 "timed out" in error
                 or "timeout" in error
+                or _waited(iteration.error) is not None
                 or self._planning_code(iteration) == 6
             ):
                 return TerminationCause.PROVIDER_TIMEOUT
