@@ -51,8 +51,7 @@ substrate modules plus a release-close module:
   and composition override (`src/ract/memory/budget.py`).
 - **Three query indexes**: the symbol index (tree-sitter + SQLite +
   FTS5), the graph index (LSP-populated call/type edges), and the
-  semantic index (LanceDB + `bge-small-en-v1.5`). An incremental file
-  watcher keeps them current.
+  semantic index (LanceDB + `bge-small-en-v1.5`).
 - **Retrieve primitive** with a four-level cascade (symbol → graph →
   semantic → best-effort), a query cache keyed on
   `(query_hash, repo_commit_hash)`, and four chunk formats.
@@ -63,11 +62,6 @@ each with a typed contract, a v1 prompt, and a paired test file.
 - **Three self-adjustment probes**: `needle`, `coherence`,
   `adherence`, writing a per-repo capability fingerprint to
   `.ract/probes/capability.json`.
-- **Integration wiring.** `SubstrateLoop` reads a retrieval bundle
-  off `SubstrateStepSpec.metadata`; `Rootknot` payload carries an
-  optional `retrieval_attestation`; seven new EventKind members;
-  three new CLI subverbs (`ract memory init`,
-  `ract memory apply-narrowings`, `ract retrieval query`).
 
 Earlier releases: [CHANGELOG.md](CHANGELOG.md). Open work: `docs/ROADMAP.md`.
 
@@ -281,7 +275,7 @@ exist as library functions the test suite exercises.
 
 - **Provenance-anchored artifacts**: every file the loop writes carries a signed `Rootknot` binding it to its plan step, assumption, generator, and parent artifacts; a run that could not sign its files says so in the turn summary. See [`docs/PROVENANCE.md`](docs/PROVENANCE.md).
 - **Assumption-driven programming**: assumptions live in a registry with a four-state lifecycle (`proposed`, `active`, `discharged`, `violated`); violations propagate through the dependency graph.
-- **Milestone-halting recursion**: the loop halts on completion, regression, provenance violation, assumption cascade, budget exhaustion, handshake block, or provider fault, each with a distinct termination cause. On a refactoring task this spends measurably fewer tokens than a naive fixed-iteration loop, see [`evals/benchmarks/refactor-token-usage/report.md`](evals/benchmarks/refactor-token-usage/report.md).
+- **Milestone-halting recursion**: the loop plans a goal into milestones, saves the plan, resumes at the first open milestone, applies changes you can undo, and stops in plain words; finishing a large goal with a real model is not yet reliable: it depends on the model, on its provider timeout (raise timeout in the provider block for a model that thinks), and on whether a plan edits existing test files, which an unattended run cannot approve.
 - **Operator Handshake**: high-risk actions queue for async review instead of blocking the loop.
 
 ## Architecture

@@ -379,7 +379,7 @@ ract doctor --adapters                               # each verifier adapter; in
 
 ## Run the self-recursing loop
 
-For tasks that need multiple iterations of plan/execute/verify, use `--loop`. The loop plans milestones, executes one per iteration, runs your test command, and continues until the work is done, a regression is detected, or the iteration limit is reached.
+For tasks that need multiple iterations of plan/execute/verify, use `--loop`. The loop plans a goal into milestones, saves the plan, resumes at the first open milestone, applies changes you can undo, and stops in plain words; finishing a large goal with a real model is not yet reliable: it depends on the model, on its provider timeout (raise timeout in the provider block for a model that thinks), and on whether a plan edits existing test files, which an unattended run cannot approve. Each iteration runs one milestone and then your test command.
 
 ```bash
 ract run "add input validation to the login endpoint" --config ract.yaml --loop --yolo --max-iterations 10
