@@ -348,12 +348,46 @@ def test_run_tool_sets_the_approved_tier_around_the_write(
     assert write_mod.current_approved_tier() is None
 
 
+@pytest.mark.parametrize(
+    "spelling",
+    ["tests/./test_link.py", "tests//test_link.py", "tests/away/../test_link.py"],
+)
+def test_a_zero_byte_link_is_not_empty_however_it_is_spelled(
+    project: Path, spelling: str
+) -> None:
+    # ``away`` is a link to a folder elsewhere in the project: ``..`` from it
+    # is that folder's parent, where the second link is, as the system opens it.
+    target = _put(project, "tests/real_empty.txt", b"")
+    other = project / "elsewhere" / "deep"
+    other.mkdir(parents=True)
+    try:
+        (project / "tests" / "test_link.py").symlink_to(target)
+        (other.parent / "test_link.py").symlink_to(target)
+        (project / "tests" / "away").symlink_to(other, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("links are not available here")
+    assert path_tier(project, spelling) is T2
+
+
 def test_a_zero_byte_link_is_not_empty_even_when_links_are_unavailable(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import stat
 
+    from ract import held_out
+
+    # The link as written resolves to another, regular, empty file: judged
+    # by its target alone (the old reading) it would be a new file, tier 1.
     _put(project, "tests/test_link.py", b"")
+    _put(project, "tests/test_target.py", b"")
+    real_key = held_out.path_key
+
+    def resolve(rel: str, root: Any = None) -> str:
+        if root is not None and rel.endswith("test_link.py"):
+            return "tests/test_target.py"
+        return real_key(rel, root)
+
+    monkeypatch.setattr(held_out, "path_key", resolve)
     real = os.lstat
 
     class _Link:
@@ -365,7 +399,20 @@ def test_a_zero_byte_link_is_not_empty_even_when_links_are_unavailable(
             return _Link()
         return real(path, *args, **kwargs)
 
-    monkeypatch.setattr(write_mod.os, "lstat", fake)
+    class _Os:
+        """``os`` as the write module sees it, with only ``lstat`` faked.
+
+        Patching ``os.lstat`` itself would also reach ``os.path.realpath``,
+        which on POSIX reads every part with it and then fails to read a
+        link that is not one.
+        """
+
+        lstat = staticmethod(fake)
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(os, name)
+
+    monkeypatch.setattr(write_mod, "os", _Os())
     assert path_tier(project, "tests/test_link.py") is T2
 
 

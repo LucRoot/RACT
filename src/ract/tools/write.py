@@ -217,7 +217,8 @@ def path_tier(root: Path, rel: str, *, existed: bool | None = None) -> Capabilit
     may since have changed) is tier 2 and a new one tier 1; a runner or
     build configuration file (``is_runner_config``) is tier 2 even when new.
     A file of zero bytes is judged as a new file at that path; a link, or a
-    size that cannot be read, is judged as a file that exists.
+    size that cannot be read, is judged as a file that exists. The file is
+    read both as written (its own name, not followed) and where it leads.
     """
     from ract.held_out import path_key
 
@@ -250,10 +251,37 @@ def path_tier(root: Path, rel: str, *, existed: bool | None = None) -> Capabilit
         return CapabilityTier.TIER_2_ENV
     if is_runner_config(posix):
         return CapabilityTier.TIER_2_ENV
-    there = _exists_for_tier(root / posix) if existed is None else existed
+    # The path as written is read too: ``posix`` has links followed, so a
+    # link to a file of zero bytes would read as that empty file, not a link.
+    there = (
+        (_is_link(root, rel) or _exists_for_tier(root / posix))
+        if existed is None
+        else existed
+    )
     if is_test_path(posix) and there:
         return CapabilityTier.TIER_2_ENV
     return CapabilityTier.TIER_1_WRITE
+
+
+def _is_link(root: Path, rel: str) -> bool:
+    """Whether the file *rel* names in *root*, read as written, is a link.
+
+    The folder it is in is resolved the way the file system opens it (links
+    and ``..`` followed), and the file's own name is read there without
+    following it. A file whose state cannot be read counts as a link (it
+    fails closed); a file that is not there does not.
+    """
+    text = rel.replace(chr(92), "/").rstrip("/")
+    name = text.rsplit("/", 1)[-1]
+    if name in ("", ".", ".."):
+        return False
+    folder = os.path.realpath(os.path.dirname(os.path.join(root, text)))
+    try:
+        return stat.S_ISLNK(os.lstat(os.path.join(folder, name)).st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        return True
 
 
 def _exists_for_tier(full: Path) -> bool:
