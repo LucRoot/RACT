@@ -217,7 +217,8 @@ def path_tier(root: Path, rel: str, *, existed: bool | None = None) -> Capabilit
     may since have changed) is tier 2 and a new one tier 1; a runner or
     build configuration file (``is_runner_config``) is tier 2 even when new.
     A file of zero bytes is judged as a new file at that path; a link, or a
-    size that cannot be read, is judged as a file that exists.
+    size that cannot be read, is judged as a file that exists. The file is
+    read both as written (its own name, not followed) and where it leads.
     """
     from ract.held_out import path_key
 
