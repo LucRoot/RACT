@@ -268,6 +268,10 @@ def test_the_turn_context_reaches_the_loop_controller_worker(
     controller.allow_load_bearing_override = False
     controller.allow_novelty_overrun = False
     controller.iteration_timeout = 30
+    # What __init__ would set for the run's own turns, files and notes.
+    controller._own_turns = []
+    controller._loop_added = {}
+    controller._run_notes = []
     reported: list[str] = []
     cancel = threading.Event()
     turn_context.bind(cancel, lambda kind, data: reported.append(kind))

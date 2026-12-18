@@ -119,6 +119,10 @@ ALLOWED_IMPORT_ROOTS = {
     # so held-out predicate ids do not leak into ``predicate.evaluated``
     # trace events. Stdlib.
     "contextvars",
+    # The loop decodes its test command's output (UTF-16 by mark, else
+    # UTF-8, else the locale's code page): ``codecs`` and ``locale``. Stdlib.
+    "codecs",
+    "locale",
     # security substrate (module_03) — small stdlib deps used by the
     # OS-enforced sandbox backends
     "fnmatch",
