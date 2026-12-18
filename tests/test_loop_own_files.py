@@ -240,6 +240,8 @@ def test_a_provider_that_sends_no_reply_ends_the_loop_as_a_timeout(
     tmp_path: Path,
 ) -> None:
     # Round 7: this error ended the loop as "the run failed", T2 REGRESSED.
+    from dataclasses import replace
+
     from ract.core.loop import TerminationCause
     from ract.loop_controller import (
         LoopController,
@@ -278,6 +280,14 @@ def test_a_provider_that_sends_no_reply_ends_the_loop_as_a_timeout(
     text = " ".join(" ".join(lines).split())
     assert "stopped: nim did not answer within 60 s" in text, text
     assert "raise timeout in its block in ract.yaml" in text, text
+
+    # The same words inside a quoted model reply do not make a timeout.
+    quoted = (
+        "Planning failed: the reply could not be read. It began: "
+        "Request failed: x did not answer within 5 s"
+    )
+    other = replace(iteration, error=quoted)
+    assert LoopController(config)._cause_of("regression", other) is not cause
 
 
 def test_a_change_left_out_says_which_file_and_where_it_is(tmp_path: Path) -> None:

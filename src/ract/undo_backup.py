@@ -390,6 +390,8 @@ class UndoResult:
                 continue
             if verb == "redo":
                 out.append(f"re-applied {name}")
+            elif verb == "restore":
+                out.append(f"restored {name}")
             else:
                 out.append(f"restored {name} to the version before the turn")
         for path in self.removed:

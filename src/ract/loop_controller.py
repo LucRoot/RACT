@@ -285,6 +285,14 @@ _UNTRACKED_WORDS = "the file is yours and untracked"
 _WAITED = re.compile(r"Request failed: \S+ did not answer within (\d+(?:\.\d+)?) s")
 
 
+def _waited(error: str | None) -> re.Match[str] | None:
+    """The provider's no-reply sentence in RACT's own part of *error*.
+
+    Text after "It began:" is the model's reply, quoted; it is not read.
+    """
+    return _WAITED.search((error or "").split("It began:")[0])
+
+
 def _failed_run_stop(error: str) -> tuple[str, str, str]:
     """``(reason, detail, next step)`` for a run that failed before its end."""
     left = _LEFT_PATHS.match(error)
@@ -596,7 +604,7 @@ def stop_lines(
             detail = last.test_summary if last is not None else ""
             step = f"run {tests} in the project to see what failed"
     elif cause is TerminationCause.PROVIDER_TIMEOUT:
-        waited = _WAITED.search(last.error or "") if last is not None else None
+        waited = _waited(last.error) if last is not None else None
         if waited:
             reason = f"{provider} did not answer within {waited.group(1)} s"
             step = (
@@ -3554,7 +3562,7 @@ class LoopController:
             if iteration.report is None and (
                 "timed out" in error
                 or "timeout" in error
-                or _WAITED.search(iteration.error or "") is not None
+                or _waited(iteration.error) is not None
                 or self._planning_code(iteration) == 6
             ):
                 return TerminationCause.PROVIDER_TIMEOUT
