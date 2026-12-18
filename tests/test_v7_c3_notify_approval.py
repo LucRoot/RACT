@@ -781,6 +781,7 @@ NOT_IN_A_RUN = {
     "setup/wizard.py:_wrapping": "ract setup",
     "setup/wizard.py:_run": "ract setup",
     "setup/wizard.py:_offer_test_grant": "ract setup",
+    "setup/wizard.py:_offer_listed_model": "ract setup",
     "setup/wizard.py:_add_provider": "ract setup",
     "setup/local_probe.py:detect": "a probe, not a question",
     "spec_guide.py:walk": "the guided spec, the operator's own command",
