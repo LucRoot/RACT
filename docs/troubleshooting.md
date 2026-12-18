@@ -34,9 +34,11 @@ The failed request says which of these happened:
 - `<url> did not answer within N s; a model that thinks can need minutes:
   raise timeout in this provider's block in ract.yaml`: the server took the
   connection but sent no reply within the provider's `timeout` (60 s by
-  default). RACT asks for the whole reply at once, so a model that is still
-  thinking sends nothing until it is done; a server that is busy or stuck
-  looks the same. Raise `timeout` (in seconds) in that provider's block.
+  default, 600 s for a `local` provider). A loop step asks for the whole
+  reply at once, so a model that is still thinking sends nothing until it is
+  done. A streamed reply that pauses that long between parts, or a server
+  that is busy or stuck, looks the same. Raise `timeout` (in seconds) in that
+  provider's block.
 - `<url> did not answer within N s`: a server on another machine did not take
   the connection within the provider's `timeout`; a firewall that drops
   packets looks like this.

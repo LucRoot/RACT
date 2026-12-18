@@ -1660,8 +1660,8 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
 - When a provider takes the connection but sends no reply within its
   `timeout`, the message now says that a model that thinks can need
   minutes and to raise `timeout` in that provider's block in
-  `ract.yaml`. RACT asks for the whole reply at once, so a model still
-  thinking sends nothing until it is done.
+  `ract.yaml`. A loop step asks for the whole reply at once, so a model
+  still thinking sends nothing until it is done.
 - When a loop's run fails, the stop block shows that run's error, not
   the last test line ("no tests ran"). A step whose change was left out
   names the files and where the change is saved, and for an untracked

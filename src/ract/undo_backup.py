@@ -479,6 +479,11 @@ def checkpoints(root: Path | str) -> list[dict[str, Any]]:
     return rows
 
 
+# A file a loop made that is larger than this is not hashed at the start of
+# a run; it stays protected, as a file from before the run is.
+_LOOP_FILE_CAP = 16 * 1024 * 1024
+
+
 def files_loops_left_unchanged(root: Path | str) -> list[str]:
     """Files a loop's turns created that still hold exactly what RACT left.
 
@@ -515,6 +520,8 @@ def files_loops_left_unchanged(root: Path | str) -> list[str]:
         try:
             if target.is_symlink() or not target.is_file():
                 continue
+            if target.stat().st_size > _LOOP_FILE_CAP:
+                continue  # not read whole into memory; stays protected
             if _sha256(target) == left[name]:
                 unchanged.append(name)
         except OSError as exc:

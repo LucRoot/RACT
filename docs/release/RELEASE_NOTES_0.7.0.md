@@ -285,8 +285,9 @@ together with an enforcing sandbox.
   version of RACT, or one whose turn was pruned from the record, stops
   the loop at its first change; the stop says which file and where the
   change is saved. `git add` the files RACT made, then run again.
-- A provider's `timeout` (60 s by default) is how long RACT waits for a
-  whole reply. A model that thinks for longer is cut off; raise `timeout`
+- A provider's `timeout` (60 s by default, 600 s for a `local` provider)
+  is how long a loop step waits for a whole reply. A model that thinks
+  for longer is cut off; raise `timeout`
   in that provider's block in `ract.yaml`. Setup does not yet write a
   longer one for such a model.
 - Three environment variables can widen a control, where the design says a

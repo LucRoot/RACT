@@ -603,8 +603,9 @@ class OpenAICompatibleProvider(ProviderAdapter):
                 return f"nothing is answering at {shown_url(self.url)}"
             return f"could not connect to {shown_url(self.url)}"
         if isinstance(exc, httpx.ReadTimeout):
-            # The reply is not streamed, so a model still thinking sends
-            # nothing until it is done: this wait is the provider's timeout.
+            # Nothing came for the provider's timeout. A loop step's reply is
+            # not streamed, so a model still thinking sends nothing until it
+            # is done; a stream may also pause that long between parts.
             return (
                 f"{shown_url(self.url)} did not answer within {self.timeout:g} s; "
                 "a model that thinks can need minutes: raise timeout in this "

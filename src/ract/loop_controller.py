@@ -133,7 +133,7 @@ def _files_loops_left(project_dir: Path) -> dict[str, str]:
 
     try:
         names = undo_backup.files_loops_left_unchanged(project_dir)
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
         print(f"[loop] undo record not read: {exc}", flush=True)
         return {}
     found: dict[str, str] = {}
