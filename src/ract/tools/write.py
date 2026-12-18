@@ -265,12 +265,18 @@ def path_tier(root: Path, rel: str, *, existed: bool | None = None) -> Capabilit
 def _is_link(root: Path, rel: str) -> bool:
     """Whether the file *rel* names in *root*, read as written, is a link.
 
-    The file is read without following it. A file whose state cannot be read
-    counts as a link (it fails closed); a file that is not there does not.
+    The folder it is in is resolved the way the file system opens it (links
+    and ``..`` followed), and the file's own name is read there without
+    following it. A file whose state cannot be read counts as a link (it
+    fails closed); a file that is not there does not.
     """
-    full = Path(os.path.normpath(root / rel.replace(chr(92), "/")))
+    text = rel.replace(chr(92), "/").rstrip("/")
+    name = text.rsplit("/", 1)[-1]
+    if name in ("", ".", ".."):
+        return False
+    folder = os.path.realpath(os.path.dirname(os.path.join(root, text)))
     try:
-        return stat.S_ISLNK(os.lstat(full).st_mode)
+        return stat.S_ISLNK(os.lstat(os.path.join(folder, name)).st_mode)
     except (FileNotFoundError, NotADirectoryError):
         return False
     except OSError:
