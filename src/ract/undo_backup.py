@@ -212,9 +212,14 @@ class TurnBackup:
             return
         check_state_path(self.folder / MANIFEST)  # B-213: never through a link
         self.folder.mkdir(parents=True, exist_ok=True)
+        from ract.runtime import get_current_run_id  # noqa: PLC0415
+
         manifest = {
             "kind": self.kind,
             "turn": self.turn_id,
+            # The loop run this turn belongs to, so a resumed run knows which
+            # files it made in an earlier process (None outside a loop).
+            "run": get_current_run_id(),
             "root": repository_key(self.root),
             "saved": self.saved,
             "created": self.created,
@@ -472,6 +477,49 @@ def checkpoints(root: Path | str) -> list[dict[str, Any]]:
     ]
     rows.reverse()
     return rows
+
+
+def files_loops_left_unchanged(root: Path | str) -> list[str]:
+    """Files a loop's turns created that still hold exactly what RACT left.
+
+    Read from this user's own record (outside the project, so a cloned or
+    edited repository cannot add to it). Only loop turns (those with a run
+    id) that are not undone count; each process of a loop has its own run
+    id, so a resumed loop finds the files of the process before it here.
+    A file changed, replaced or removed since, a link, or a path that fails
+    ``check_entry`` is left out, so it stays protected.
+    """
+    base = Path(os.path.realpath(root))
+    created: set[str] = set()
+    left: dict[str, str] = {}
+    for _folder, data in _manifests(base):
+        if not data.get("run") or data.get("done"):
+            continue
+        if (data.get("kind") or "turn") != "turn":
+            continue
+        after_raw = data.get("after")
+        after: dict[str, Any] = after_raw if isinstance(after_raw, dict) else {}
+        made = _names(data.get("created"))
+        created.update(made)
+        for name in [*_names(data.get("saved")), *made]:
+            value = after.get(name)
+            if isinstance(value, str):
+                left[name] = value
+            else:
+                left.pop(name, None)
+    unchanged: list[str] = []
+    for name in sorted(created):
+        if name not in left or check_entry(base, base, name) is not None:
+            continue
+        target = base / name
+        try:
+            if target.is_symlink() or not target.is_file():
+                continue
+            if _sha256(target) == left[name]:
+                unchanged.append(name)
+        except OSError as exc:
+            print(f"[undo] {name} not read: {exc}", flush=True)
+    return unchanged
 
 
 def last_turn_changes(

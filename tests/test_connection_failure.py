@@ -128,6 +128,12 @@ def test_what_counts_as_nothing_listening() -> None:
     assert remote._nothing_listening(httpx.ConnectError("dns", request=request))
     assert not remote._nothing_listening(httpx.ConnectTimeout("t", request=request))
     assert remote.describe_error(httpx.ReadTimeout("t", request=request)) == (
+        "https://api.example.invalid/v1 did not answer within 60 s; a model "
+        "that thinks can need minutes: raise timeout in this provider's block "
+        "in ract.yaml"
+    )
+    # A connect timeout is not a model thinking: no advice about it.
+    assert remote.describe_error(httpx.ConnectTimeout("t", request=request)) == (
         "https://api.example.invalid/v1 did not answer within 60 s"
     )
 

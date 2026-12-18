@@ -132,6 +132,66 @@ def test_an_untracked_file_from_before_the_run_stays_protected(
     assert "untracked" in flat
 
 
+def test_a_resumed_loop_changes_a_file_the_loop_before_it_made(
+    tmp_path: Path,
+    fake_model_server: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # Two processes: the first makes the file and stops (a timeout, Ctrl-C);
+    # the second, a new run with its own run id, carries on from the plan.
+    ws = _project(tmp_path, fake_model_server)
+    _loop(ws, monkeypatch, 1)
+    made = (ws / "src" / "calc.py").read_text(encoding="utf-8")
+    assert made.replace("\r\n", "\n") == FIRST
+    capsys.readouterr()
+    _loop(ws, monkeypatch, 1)
+    seen = capsys.readouterr()
+    flat = " ".join((seen.out + seen.err).split())
+    text = (ws / "src" / "calc.py").read_text(encoding="utf-8")
+    assert text.replace("\r\n", "\n") == SECOND, flat
+    assert "untracked" not in flat
+
+
+def test_a_resumed_loop_leaves_a_file_the_user_changed_since(
+    tmp_path: Path,
+    fake_model_server: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    ws = _project(tmp_path, fake_model_server)
+    _loop(ws, monkeypatch, 1)
+    mine = "def add(a, b):\n    return 'mine'\n"
+    (ws / "src" / "calc.py").write_text(mine, encoding="utf-8")
+    capsys.readouterr()
+    _loop(ws, monkeypatch, 1)
+    seen = capsys.readouterr()
+    flat = " ".join((seen.out + seen.err).split())
+    text = (ws / "src" / "calc.py").read_text(encoding="utf-8")
+    assert text.replace("\r\n", "\n") == mine, flat
+    assert "untracked" in flat
+
+
+def test_only_a_loop_turn_not_undone_counts(tmp_path: Path) -> None:
+    from ract import undo_backup
+    from ract.runtime import bind_run_id
+
+    def made(name: str, text: str) -> None:
+        with undo_backup.turn(tmp_path):
+            undo_backup.save_before_replace(tmp_path, [name])
+            (tmp_path / name).write_text(text, encoding="utf-8")
+
+    with bind_run_id("aaaa1111"):
+        made("loop.py", "x = 1\n")
+    made("plain.py", "y = 1\n")  # a turn outside a loop
+    with bind_run_id("bbbb2222"):
+        made("undone.py", "z = 1\n")
+    undo_backup.undo(tmp_path)  # takes back the newest turn: undone.py
+    assert undo_backup.files_loops_left_unchanged(tmp_path) == ["loop.py"]
+    (tmp_path / "loop.py").write_text("x = 2\n", encoding="utf-8")
+    assert undo_backup.files_loops_left_unchanged(tmp_path) == []
+
+
 LEFT = (
     "Step 1 left these paths as they are: src/calc.py (the file is yours "
     "and untracked, so git has no copy to restore it from). The step's "

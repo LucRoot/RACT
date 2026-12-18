@@ -122,6 +122,28 @@ def _is_sidecar(name: str) -> bool:
     return base.startswith(".") and base.endswith(".rootknot.json")
 
 
+def _files_loops_left(project_dir: Path) -> dict[str, str]:
+    """``path -> blob`` for the files a loop made and nobody changed since.
+
+    From the undo record outside the project (see
+    ``undo_backup.files_loops_left_unchanged``).
+    """
+    from ract import undo_backup
+    from ract.executor.worktree import _blob_of_working_file
+
+    try:
+        names = undo_backup.files_loops_left_unchanged(project_dir)
+    except OSError as exc:
+        print(f"[loop] undo record not read: {exc}", flush=True)
+        return {}
+    found: dict[str, str] = {}
+    for name in names:
+        blob = _blob_of_working_file(Path(project_dir), name)
+        if blob:
+            found[name] = blob
+    return found
+
+
 def _applied_by(project_dir: Path, own: list[str]) -> tuple[list[str], int, bool]:
     """``(files, turns, undo in order)`` for the loop's own turns *own*.
 
@@ -1334,7 +1356,9 @@ class LoopController:
 
         keep = self.keep_prompts or _configured_keep_prompts(self.config_path)
         self._own_turns = []
-        self._loop_added = {}
+        # A resumed loop starts with the files a loop made in an earlier process
+        # that still hold what it left; any other untracked file stays protected.
+        self._loop_added = _files_loops_left(self.project_dir)
         self._tax_notes = []
         with (
             bind_run_id(resolved_run_id),
