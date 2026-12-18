@@ -295,6 +295,13 @@ together with an enforcing sandbox.
 
 ## Known limits and departures
 
+- `ract run --loop` plans a goal into milestones, saves the plan,
+  resumes at the first open milestone, applies changes you can undo,
+  and stops in plain words; finishing a large goal with a real model is
+  not yet reliable: it depends on the model, on its provider timeout
+  (raise timeout in the provider block for a model that thinks), and on
+  whether a plan edits existing test files, which an unattended run
+  cannot approve.
 - A loop changes an untracked file only while it holds exactly what a
   loop left, as RACT's undo record says. A file a loop made in an older
   version of RACT, or one whose turn was pruned from the record, stops
