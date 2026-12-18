@@ -1316,10 +1316,10 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   text was shown as a whole answer. The step's assumption in the
   report also says the answer was cut off.
 - The hint for a reply cut at the output limit says whose limit it
-  was: unless `max_tokens` is set on the provider in `ract.yaml`, it
-  is the provider's own (RACT sends one only to api.anthropic.com),
-  or a self-hosted server's (llama-server `--n-predict` and its
-  context size). It suggests a model that thinks less, a smaller
+  was: unless a number is set as `max_tokens` on the provider in
+  `ract.yaml`, it is the provider's own or a self-hosted server's
+  (llama-server `--n-predict` and its context size); only at
+  api.anthropic.com is it RACT's own 4096 or 1024. It suggests a model that thinks less, a smaller
   task, or a larger `max_tokens` where the provider allows one, and
   a cut plan no longer gives that advice twice.
 - A loop whose plan reply was cut at the output limit stops with
