@@ -1,0 +1,257 @@
+"""A loop may change a file it created in an earlier iteration of the run.
+
+Each step runs on its own snapshot and its changes are then applied to the
+project. A file that git does not track is the operator's, so a change to
+it is left out: git has no copy to restore it from. On a project where
+nothing is committed, every file the loop makes is untracked, so the next
+iteration could never change the loop's own work. Files the loop itself
+applied earlier in the same run may change, as files made earlier in the
+same turn already may; the old version is saved first. A file from before
+the run stays protected.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from tests.fixtures.fake_model_server import Scenario
+from tests.test_step_tools_wired import _text
+from tests.ux import run_baseline as rb
+
+FIRST = "def add(a, b):\n    raise NotImplementedError\n"
+SECOND = "def add(a, b):\n    return a + b\n"
+
+
+def _plan(path: str, action: str) -> dict[str, Any]:
+    return _text(
+        json.dumps(
+            {
+                "assumption": "one file.",
+                "confidence": 0.9,
+                "steps": [
+                    {
+                        "action": action,
+                        "provider_hint": "local",
+                        "expected_artifact": path,
+                    }
+                ],
+            }
+        )
+    )
+
+
+def _project(
+    tmp_path: Path, fake_model_server: Any, *, before: str | None = None
+) -> Path:
+    ws = rb._workspace(tmp_path, "own", git=True, files={"README.md": "# demo\n"})
+    if before is not None:
+        # Written after the helper's commit, so git does not track it.
+        (ws / "src").mkdir(exist_ok=True)
+        (ws / "src" / "calc.py").write_text(before, encoding="utf-8")
+    # The plain step path: the step's reply is the file's new content, so a
+    # change to an existing file needs no digest from the model.
+    first_write: list[dict[str, Any]] = []
+    if before is None:
+        first_write = [_plan("src/calc.py", "Create src/calc.py"), _text(FIRST)]
+    turns = [
+        *first_write,
+        _plan("src/calc.py", "Implement add in src/calc.py"),
+        {**_text(SECOND), "repeat": True},
+    ]
+    server = fake_model_server(Scenario.from_dict({"name": "own", "turns": turns}))
+    rb._configure(ws, server.base_url, "fake-coder")
+    milestones = [
+        {"id": "m1", "description": "Create src/calc.py", "acceptance": "it exists"},
+        {"id": "m2", "description": "Implement add", "acceptance": "add adds"},
+        {"id": "m3", "description": "Document it", "acceptance": "a README"},
+    ]
+    if before is not None:
+        milestones[0]["status"] = "done"
+    (ws / ".ract").mkdir(exist_ok=True)
+    (ws / ".ract" / "backlog.json").write_text(
+        json.dumps({"milestones": milestones}), encoding="utf-8"
+    )
+    return ws
+
+
+def _loop(ws: Path, monkeypatch: pytest.MonkeyPatch, iterations: int) -> int:
+    from ract import cli
+
+    monkeypatch.setattr("ract.trust.confirm_loop", lambda *_a, **_kw: True)
+    monkeypatch.chdir(ws)
+    return cli.main(
+        [
+            "run",
+            "--config",
+            str(ws / "ract.yaml"),
+            "--loop",
+            "--yolo",
+            "--max-iterations",
+            str(iterations),
+            "build the calculator",
+        ]
+    )
+
+
+def test_a_later_iteration_changes_a_file_an_earlier_one_made(
+    tmp_path: Path,
+    fake_model_server: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    ws = _project(tmp_path, fake_model_server)
+    _loop(ws, monkeypatch, 2)
+    seen = capsys.readouterr()
+    flat = " ".join((seen.out + seen.err).split())
+    text = (ws / "src" / "calc.py").read_text(encoding="utf-8")
+    assert text.replace("\r\n", "\n") == SECOND, flat
+    assert "left these paths as they are" not in flat
+    assert (
+        not list((ws / ".ract" / "pending").glob("*.patch"))
+        if (ws / ".ract" / "pending").is_dir()
+        else True
+    )
+
+
+def test_an_untracked_file_from_before_the_run_stays_protected(
+    tmp_path: Path,
+    fake_model_server: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    ws = _project(tmp_path, fake_model_server, before=FIRST)
+    _loop(ws, monkeypatch, 1)
+    seen = capsys.readouterr()
+    flat = " ".join((seen.out + seen.err).split())
+    text = (ws / "src" / "calc.py").read_text(encoding="utf-8")
+    assert text.replace("\r\n", "\n") == FIRST, flat
+    assert "untracked" in flat
+
+
+LEFT = (
+    "Step 1 left these paths as they are: src/calc.py (the file is yours "
+    "and untracked, so git has no copy to restore it from). The step's "
+    "changes for them are in .ract/pending/b1cd3d5223df.patch. Already "
+    "applied to your files in this run: nothing."
+)
+
+
+def _stop(tmp_path: Path, error: str, summary: str = "no tests ran in 0.4s") -> str:
+    from ract.core.loop import TerminationCause
+    from ract.loop_controller import LoopIteration, LoopResult, stop_lines
+
+    iteration = LoopIteration(
+        index=2,
+        intent="go",
+        report=None,
+        test_returncode=5,
+        test_summary=summary,
+        test_output="",
+        quality_score=0.0,
+        reflection="",
+        decision="regression",
+        error=error,
+    )
+    result = LoopResult(
+        iterations=[iteration],
+        final_decision="regression",
+        summary="",
+        handshake_milestones=[],
+        cause=TerminationCause.REGRESSED,
+    )
+    lines = stop_lines(
+        result, project_dir=tmp_path, test_command=["-m", "pytest"], provider="p"
+    )
+    assert all(len(line) <= 40 for line in lines), lines
+    return " ".join(" ".join(lines).split())
+
+
+def test_a_change_left_out_says_which_file_and_where_it_is(tmp_path: Path) -> None:
+    text = _stop(tmp_path, LEFT)
+    assert "stopped: step 1's change was not applied" in text, text
+    assert "no tests ran" not in text
+    assert "the work got worse" not in text
+    assert "src/calc.py" in text
+    assert ".ract/pending/b1cd3d5223df.patch" in text
+    # Untracked: adding the files to git lets RACT change them next time.
+    assert "git add" in text.split("next:")[1]
+
+
+def test_a_change_left_out_for_another_reason_names_git_apply(
+    tmp_path: Path,
+) -> None:
+    error = LEFT.replace(
+        "the file is yours and untracked, so git has no copy to restore it from",
+        "you changed this file during the step",
+    )
+    text = _stop(tmp_path, error)
+    assert "git apply" in text.split("next:")[1]
+    assert "git add" not in text
+
+
+def test_a_failed_run_shows_its_error_not_the_test_line(tmp_path: Path) -> None:
+    text = _stop(tmp_path, "Step 2 failed: the substrate lost its branch.")
+    assert "stopped: the run failed" in text, text
+    assert "the substrate lost its branch" in text
+    assert "no tests ran" not in text
+
+
+def test_the_test_run_that_cannot_start_says_so(tmp_path: Path) -> None:
+    from unittest.mock import patch
+
+    from ract.loop_controller import LoopController
+
+    config = tmp_path / "ract.yaml"
+    config.write_text("project:\n  name: t\n", encoding="utf-8")
+    controller = LoopController(config)
+    with patch(
+        "ract.loop_controller.subprocess.run",
+        side_effect=OSError(9, "Bad file descriptor"),
+    ):
+        code, summary, _output = controller._run_tests()
+    assert code is None
+    assert summary.startswith("the test run could not start:"), summary
+    assert "Bad file descriptor" in summary
+
+
+def test_a_test_run_that_could_not_start_is_not_a_failed_test(
+    tmp_path: Path,
+) -> None:
+    from ract.core.loop import TerminationCause
+    from ract.loop_controller import LoopIteration, LoopResult, stop_lines
+
+    iteration = LoopIteration(
+        index=1,
+        intent="go",
+        report=_report(),
+        test_returncode=None,
+        test_summary="the test run could not start: [Errno 9] Bad file descriptor",
+        test_output="",
+        quality_score=0.0,
+        reflection="",
+        decision="regression",
+    )
+    result = LoopResult(
+        iterations=[iteration],
+        final_decision="regression",
+        summary="",
+        handshake_milestones=[],
+        cause=TerminationCause.REGRESSED,
+    )
+    lines = stop_lines(
+        result, project_dir=tmp_path, test_command=["-m", "pytest"], provider="p"
+    )
+    text = " ".join(" ".join(lines).split())
+    assert "stopped: the test run could not start" in text, text
+    assert "Bad file descriptor" in text
+    assert "the tests failed" not in text
+
+
+def _report() -> Any:
+    from tests.test_loop_controller import _make_report
+
+    return _make_report({"src/calc.py": SECOND})

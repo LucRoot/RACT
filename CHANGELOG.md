@@ -1638,6 +1638,20 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   limit ended the run before the milestone was judged. A failed
   iteration still marks nothing done. The loop memory line says
   `tests_passed=none yet` when no tests were collected.
+- A later iteration of a loop can now change a file an earlier iteration
+  of the same run created. Before, on a project where nothing was
+  committed, every file the loop made was untracked, so its change was
+  left out as "the file is yours and untracked" and saved under
+  `.ract/pending/`, and the loop could not go past its first milestone.
+  The old version is saved first, as for the run's own files. A file
+  that was untracked before the run, or one from an earlier run, is
+  still left alone.
+- When a loop's run fails, the stop block shows that run's error, not
+  the last test line ("no tests ran"). A step whose change was left out
+  names the files and where the change is saved, and for an untracked
+  file says to `git add` the files RACT made and run again. A test
+  command that cannot start reads "the test run could not start", not
+  as failed tests.
 - A plan whose steps depended on each other in a circle used to end a
   loop as "stopped: the tests failed", with no word about the plan.
   RACT now says so on screen and asks the model once for a plan

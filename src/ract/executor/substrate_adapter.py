@@ -40,6 +40,7 @@ from dataclasses import dataclass
 
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -66,6 +67,24 @@ from ract.rooted import Rooted
 
 if TYPE_CHECKING:  # pragma: no cover
     from ract.harness import Harness
+
+# The files a loop's earlier iterations added to the working tree in this
+# loop run. A file the operator never committed is protected from change
+# (git has no copy of it), but files RACT added itself earlier in this run
+# may change, as files an earlier step of the same turn already may. Only
+# what was added in this process is here; nothing is read from disk, so a
+# project cannot name the operator's files as RACT's own.
+_loop_added: ContextVar[set[str] | None] = ContextVar("_loop_added", default=None)
+
+
+@contextmanager
+def remember_loop_files(into: set[str]) -> Iterator[None]:
+    """Collect into *into* the files each turn inside adds, and let later turns change them."""
+    token = _loop_added.set(into)
+    try:
+        yield
+    finally:
+        _loop_added.reset(token)
 
 
 # Every executor-held helper that captured project_dir at construction
@@ -478,7 +497,8 @@ def _run_via_substrate_steps(
     if snapshot.left_out:
         print(snapshot.notice(), flush=True)
     applied_so_far: list[str] = []
-    created_by_run: set[str] = set()
+    loop_added = _loop_added.get()
+    created_by_run: set[str] = set(loop_added or ())
 
     loop = SubstrateLoop(
         repo_root=harness.project_dir,
@@ -693,6 +713,8 @@ def _run_via_substrate_steps(
                 hint="interrupted",
             )
         created_by_run.update(outcome.added)
+        if loop_added is not None:
+            loop_added.update(outcome.added)
         applied_so_far.extend(outcome.applied)
         if outcome.applied:
             # The step's base snapshot, kept as this turn's checkpoint (B-110 D6).
