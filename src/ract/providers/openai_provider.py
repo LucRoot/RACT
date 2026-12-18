@@ -602,6 +602,15 @@ class OpenAICompatibleProvider(ProviderAdapter):
                 # guess, so it says neither (CLI_EXPECTATIONS.md row 17).
                 return f"nothing is answering at {shown_url(self.url)}"
             return f"could not connect to {shown_url(self.url)}"
+        if isinstance(exc, httpx.ReadTimeout):
+            # Nothing came for the provider's timeout. A loop step's reply is
+            # not streamed, so a model still thinking sends nothing until it
+            # is done; a stream may also pause that long between parts.
+            return (
+                f"{shown_url(self.url)} did not answer within {self.timeout:g} s; "
+                "a model that thinks can need minutes: raise timeout in this "
+                "provider's block in ract.yaml"
+            )
         if isinstance(exc, httpx.TimeoutException):
             return f"{shown_url(self.url)} did not answer within {self.timeout:g} s"
         if isinstance(exc, httpx.HTTPStatusError):

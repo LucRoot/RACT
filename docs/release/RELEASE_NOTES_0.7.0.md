@@ -280,11 +280,16 @@ together with an enforcing sandbox.
 
 ## Known limits and departures
 
-- A loop does not change an untracked file it did not create in the same
-  run, so a resumed loop on a project where nothing is committed stops at
-  the first change to a file the earlier run made. The stop says which
-  file and where the change is saved; `git add` the files RACT made, then
-  run again.
+- A loop changes an untracked file only while it holds exactly what a
+  loop left, as RACT's undo record says. A file a loop made in an older
+  version of RACT, or one whose turn was pruned from the record, stops
+  the loop at its first change; the stop says which file and where the
+  change is saved. `git add` the files RACT made, then run again.
+- A provider's `timeout` (60 s by default, 600 s for a `local` provider)
+  is how long a loop step waits for a whole reply. A model that thinks
+  for longer is cut off; raise `timeout`
+  in that provider's block in `ract.yaml`. Setup does not yet write a
+  longer one for such a model.
 - Three environment variables can widen a control, where the design says a
   security variable may only tighten one. `RACT_EMBED_ONLINE=1` allows an
   embedding model download, `RACT_KEY_HOSTS` names more hosts an environment

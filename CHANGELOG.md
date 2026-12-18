@@ -1648,13 +1648,20 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
   iteration still marks nothing done. The loop memory line says
   `tests_passed=none yet` when no tests were collected.
 - A later iteration of a loop can now change a file an earlier iteration
-  of the same run created. Before, on a project where nothing was
-  committed, every file the loop made was untracked, so its change was
-  left out as "the file is yours and untracked" and saved under
-  `.ract/pending/`, and the loop could not go past its first milestone.
-  The old version is saved first, as for the run's own files. A file
-  that was untracked before the run, one from an earlier run, or one
-  changed or replaced since the loop wrote it, is still left alone.
+  created, also after the loop was stopped and run again. Before, on a
+  project where nothing was committed, every file the loop made was
+  untracked, so its change was left out as "the file is yours and
+  untracked" and saved under `.ract/pending/`, and the loop could not go
+  past its first milestone. A file counts as the loop's own only while
+  it holds exactly what a loop left, as RACT's undo record in your user
+  folder (not in the project) says; the old version is saved first. A
+  file that was untracked before, that a loop did not make, or that was
+  changed or replaced since, is still left alone.
+- When a provider takes the connection but sends no reply within its
+  `timeout`, the message now says that a model that thinks can need
+  minutes and to raise `timeout` in that provider's block in
+  `ract.yaml`. A loop step asks for the whole reply at once, so a model
+  still thinking sends nothing until it is done.
 - When a loop's run fails, the stop block shows that run's error, not
   the last test line ("no tests ran"). A step whose change was left out
   names the files and where the change is saved, and for an untracked
