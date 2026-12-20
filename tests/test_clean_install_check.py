@@ -548,6 +548,29 @@ def test_comparing_zero_files_fails(tmp_path: Path) -> None:
     assert "no files" in step.detail
 
 
+def test_a_verb_is_always_the_first_word_of_a_ract_call(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # After a flag, a verb word is read as a task to plan, so a call such
+    # as `--config ract.yaml doctor` starts a model run instead of doctor.
+    from ract.cli import CLI_VERBS
+
+    calls: list[list[str]] = []
+
+    def fake_ract(venv, args, env, cwd):  # type: ignore[no-untyped-def]
+        calls.append(list(args))
+        return subprocess.CompletedProcess(args, 0, cic.SCENARIO_ANSWER, "")
+
+    monkeypatch.setattr(cic, "_ract", fake_ract)
+    monkeypatch.setattr(cic, "start_fake_server", lambda s, e: (None, "u"))
+    monkeypatch.setattr(cic, "write_workspace", lambda ws, url, venv: None)
+    cic.step_doctor_and_ask(tmp_path, tmp_path, {}, tmp_path / "s.json")
+    assert ["doctor", "--config", "ract.yaml"] in calls
+    for args in calls:
+        verbs = [i for i, word in enumerate(args) if word in CLI_VERBS]
+        assert verbs in ([], [0]), args
+
+
 def test_the_installed_package_must_sit_inside_the_venv(tmp_path: Path) -> None:
     venv = tmp_path / "venv"
     (venv / "Lib" / "ract").mkdir(parents=True)

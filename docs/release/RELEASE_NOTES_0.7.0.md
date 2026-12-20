@@ -391,16 +391,18 @@ together with an enforcing sandbox.
 
 ## Platforms, licence and the release
 
-- The full suite, all shards, ran on commit a5a0964, the source this release
+- The full suite, all shards, ran on commit 2cde8aa, the source this release
   locks. On Linux (Ubuntu 24.04, arm64, Python 3.12, as a user without admin
   rights) 13,512 passed and 2 failed. On Windows ARM64 13,457 passed and the
   same 2 failed. One is the release tag check, which waits for the tag. The
   other is the source digest check, which waits for the lock.
-- The lock is commit 418bbdf, which changes only the pinned digest. On it,
+- The lock is commit 3f28845, which changes only the pinned digest. On it,
   on Linux and on Windows, the digest, release surface, release table,
   document hash, closed term, release command and release script tests were
   run again: 206 passed, 1 skipped and 1 failed, the release tag check.
 - macOS is type-checked only.
+- On Windows ARM64 the semantic index is off: lancedb and pyarrow, which it
+  needs, have no wheels there, so they are left out of the install.
 - RACT is licensed under the PolyForm Noncommercial License 1.0.0. Commercial
   use needs a separate agreement; see `COMMERCIAL.md`.
 - No step of a run, a ship or a session publishes, pushes, tags, deploys or

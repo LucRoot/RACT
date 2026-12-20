@@ -717,8 +717,9 @@ def step_doctor_and_ask(
         ws = workdir / "project"
         write_workspace(ws, url, venv)
         # Plain `ract doctor` reads the config only; the provider ping is
-        # opt-in (--check-providers) and is not used here.
-        proc = _ract(venv, ["--config", "ract.yaml", "doctor"], env, ws)
+        # opt-in (--check-providers) and is not used here. The verb comes
+        # first: after a flag, a verb word is read as a task to plan.
+        proc = _ract(venv, ["doctor", "--config", "ract.yaml"], env, ws)
         text = proc.stdout + proc.stderr
         if proc.returncode == 0 and "Traceback" not in text:
             out.append(StepResult("ract doctor", OK))

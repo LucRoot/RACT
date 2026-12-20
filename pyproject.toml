@@ -45,8 +45,11 @@ dependencies = [
     # fallback (:class:`~ract.memory.embedding.SyntheticHashEmbedding`)
     # for offline / CI paths without torch; it becomes required
     # only when a caller loads a real BGE / Nomic model.
-    "lancedb>=0.20,<1.0",
-    "pyarrow>=14.0,<26",
+    # Neither has a wheel for Windows ARM64, so there they are left out
+    # and the semantic index stays off (the probe in
+    # memory/cpu_fallback.py reports it); every other platform gets them.
+    "lancedb>=0.20,<1.0; sys_platform!='win32' or platform_machine!='ARM64'",
+    "pyarrow>=14.0,<26; sys_platform!='win32' or platform_machine!='ARM64'",
 ]
 
 [project.optional-dependencies]
