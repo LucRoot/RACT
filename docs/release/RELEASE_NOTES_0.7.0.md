@@ -391,17 +391,15 @@ together with an enforcing sandbox.
 
 ## Platforms, licence and the release
 
-- The full suite, all shards, was run on Linux (Ubuntu 24.04, arm64,
-  Python 3.12, as a user without admin rights) on the locked source:
-  12,881 passed and 2 failed. One is the release tag check, which waits for
-  the tag. The other is the test that lists every place that asks a person:
-  it named a helper that only sends a model request, and the list was
-  corrected in the test after the run.
-- On Windows ARM64 the full suite ran in parts while the last fixes landed,
-  the last parts on the locked source: 12,827 passed. Besides the tag check
-  and the same list case, three tests failed that were corrected after (a
-  README line, a retry test and a generated command table), and one failed
-  under load and passed when run alone.
+- The full suite, all shards, ran on commit a5a0964, the source this release
+  locks. On Linux (Ubuntu 24.04, arm64, Python 3.12, as a user without admin
+  rights) 13,512 passed and 2 failed. On Windows ARM64 13,457 passed and the
+  same 2 failed. One is the release tag check, which waits for the tag. The
+  other is the source digest check, which waits for the lock.
+- The lock is commit 418bbdf, which changes only the pinned digest. On it,
+  on Linux and on Windows, the digest, release surface, release table,
+  document hash, closed term, release command and release script tests were
+  run again: 206 passed, 1 skipped and 1 failed, the release tag check.
 - macOS is type-checked only.
 - RACT is licensed under the PolyForm Noncommercial License 1.0.0. Commercial
   use needs a separate agreement; see `COMMERCIAL.md`.
