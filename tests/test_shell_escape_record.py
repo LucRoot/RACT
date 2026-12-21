@@ -452,6 +452,11 @@ def test_the_paste_flag_is_cleared_by_a_slash_command_that_reads_input(
     monkeypatch.setattr(
         console_interrupt, "input_waiting", lambda: next(waiting, False)
     )
+    # The grant pins an operator key in the user config folder: give the
+    # test its own, so the pin does not outlive it in the shared one.
+    cfg = tmp_path / "user-config"
+    monkeypatch.setenv("APPDATA", str(cfg))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(cfg))
     _grant(tmp_path)
     session, _, _ = _ready(
         tmp_path,
