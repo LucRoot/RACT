@@ -44,4 +44,4 @@ def test_cli_explain_plan_json_outputs_fields(tmp_path):
     assert any(step.get("expected_artifact") == "hello.py" for step in data["steps"])
 
 
-# RACT 0.1.2 - Trust and tooling
+# RACT v0.7.0 - Evidence and Replay

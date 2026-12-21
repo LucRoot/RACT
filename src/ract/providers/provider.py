@@ -121,4 +121,4 @@ def send_with_trace(
 __all__ = ["Provider", "ResponseShape", "send_with_trace"]
 
 
-# RACT 0.4.0
+# RACT v0.7.0 - Evidence and Replay

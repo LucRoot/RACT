@@ -304,4 +304,4 @@ def test_no_forbidden_imports_in_source() -> None:
     )
 
 
-# RACT 0.3.0
+# RACT v0.7.0 - Evidence and Replay

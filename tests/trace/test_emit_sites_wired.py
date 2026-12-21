@@ -183,4 +183,4 @@ def test_synthetic_three_step_run_emits_every_expected_kind(
     assert not missing, f"missing kinds: {sorted(missing)}"
 
 
-# RACT 0.4.0
+# RACT v0.7.0 - Evidence and Replay

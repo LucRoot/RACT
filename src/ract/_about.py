@@ -53,4 +53,4 @@ def about_lines() -> tuple[str, ...]:
     )
 
 
-# RACT 0.4.0
+# RACT v0.7.0 - Evidence and Replay

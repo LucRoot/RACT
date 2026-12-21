@@ -87,4 +87,4 @@ def test_classify_error_returns_error_info() -> None:
         assert "no access" in info.message
 
 
-# RACT 0.1.1 - Trust and tooling
+# RACT v0.7.0 - Evidence and Replay

@@ -386,4 +386,4 @@ def authorize_action(
     return Authorization(decision=decision, tier=tier, refusals=refusals)
 
 
-# RACT 0.2.0
+# RACT v0.7.0 - Evidence and Replay

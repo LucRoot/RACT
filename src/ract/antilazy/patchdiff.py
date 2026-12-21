@@ -823,4 +823,4 @@ def write_patchdiff_snapshot(run_dir: Path, report: PatchDifferentiationReport) 
     return path
 
 
-# RACT 0.4.0
+# RACT v0.7.0 - Evidence and Replay

@@ -991,7 +991,7 @@ def test_a_trace_refusal_names_its_kind_whatever_the_path_says(
 ) -> None:
     from ract.trace import run_trace
 
-    base = tmp_path / "capstone"
+    base = tmp_path / "nested"
     for name, value in _homes(base).items():
         monkeypatch.setenv(name, value)
     root = base / "proj"

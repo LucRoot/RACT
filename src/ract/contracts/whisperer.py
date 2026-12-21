@@ -207,4 +207,4 @@ class WhispererContract:
         return tuple(line.strip() for line in proc.stdout.splitlines() if line.strip())
 
 
-# RACT 0.4.0
+# RACT v0.7.0 - Evidence and Replay

@@ -67,4 +67,4 @@ def main(argv: Optional[List[str]] | _SentinelType = _SENTINEL_DEFAULT) -> int:
     return 0
 
 
-# RACT v0.6.0 - Interactive Session
+# RACT v0.7.0 - Evidence and Replay

@@ -95,4 +95,4 @@ def test_root_author_is_display_only_via_grep() -> None:
     assert not violators, violators
 
 
-# RACT 0.4.0
+# RACT v0.7.0 - Evidence and Replay

@@ -146,4 +146,4 @@ Callers that never construct an ``IntentCompiler`` with a ``companion``
 observe the substrate return type and the substrate T1 semantics.
 
 
-# RACT 0.4.0
+<!-- RACT v0.7.0 - Evidence and Replay -->

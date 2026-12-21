@@ -116,4 +116,4 @@ def test_clone_directory_name_is_not_required(tmp_path):
     assert "expected 'RACT'" not in result.stderr
 
 
-# RACT 0.1.1 - Trust and tooling
+# RACT v0.7.0 - Evidence and Replay

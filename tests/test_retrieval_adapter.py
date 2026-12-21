@@ -306,4 +306,4 @@ def test_web_search_adapter_parse_results_directly():
     assert adapter._parse_results(malformed) == []
 
 
-# RACT 0.1.1 - Trust and tooling
+# RACT v0.7.0 - Evidence and Replay

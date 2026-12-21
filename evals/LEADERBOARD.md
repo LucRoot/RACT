@@ -60,4 +60,4 @@ module_07).
   speculative until a v0.5 empirical calibration lands (Flagged gap
   in module_07).
 
-RACT 0.4.0
+<!-- RACT v0.7.0 - Evidence and Replay -->

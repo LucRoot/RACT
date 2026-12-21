@@ -184,4 +184,4 @@ The run is deterministic; `report.json` and `report.md` are regenerated in place
 if __name__ == "__main__":
     raise SystemExit(main())
 
-# RACT 0.3.0
+# RACT v0.7.0 - Evidence and Replay

@@ -308,4 +308,4 @@ def main(argv: list[str] | None = None) -> int:
 if __name__ == "__main__":
     sys.exit(main())
 
-# RACT 0.1.1 - Trust and Tooling
+# RACT v0.7.0 - Evidence and Replay

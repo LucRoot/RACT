@@ -565,4 +565,4 @@ def bind_assumption(value: T, registry: AssumptionRegistry, text: str) -> Assume
 # Re-export shortcut kept for any downstream module that reached in.
 __all__ = ["AssumptionRegistry", "bind_assumption", "_AssumptionIdType"]
 
-# RACT 0.5.1
+# RACT v0.7.0 - Evidence and Replay

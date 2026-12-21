@@ -70,10 +70,10 @@ v0.6.0 is published. This tree is v0.7.0, the Evidence and Replay release: `VERS
 
 ## 7. Working as a team
 
-Several agents can work in parallel under a manager and a senior builder.
+Several agents can work in parallel under a manager and a senior reviewer.
 
 - Each worker has its own git worktree in a sibling folder and branches named `work/<name>/<card-id>`; workers never edit the main checkout or check out the integration branch.
-- A worker logs `READY <hash>`; the senior builder reviews the diff and lands it by cherry-pick at fixed times each hour, keeping the worker's message and author. A card that does not pass is returned with reasons.
+- A worker logs `READY <hash>`; the senior reviewer reviews the diff and lands it by cherry-pick at fixed times each hour, keeping the worker's message and author. A card that does not pass is returned with reasons.
 - A marker file in the coordination folder (`QUIET.md`) exists while a full-suite or Linux run owns the machine; nobody else runs tests then.
 - Some areas are senior-only (path handling and any reader of workspace files, the trust store, key handling, egress, tiers, signing and events, the digest and allowlist rules, the sandbox, harness gates, the planner prompt, the config schema, session modes and undo, the security tests, release files). A worker who thinks a card needs a change there stops and asks.
 - Cards are small (about two hours) and say what the user sees when done, which files may change, which tests are needed, how to run it for real and when to stop and ask.

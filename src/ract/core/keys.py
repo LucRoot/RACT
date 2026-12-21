@@ -129,4 +129,4 @@ def verify(message: bytes, signature: bytes, pubkey: bytes) -> bool:
     return True
 
 
-# RACT 0.3.0
+# RACT v0.7.0 - Evidence and Replay

@@ -30,3 +30,4 @@ jobs:
           pip install -e ".[dev]"
       - name: Run the sharded full suite
         run: python tools/gate_shards.py --shards 2
+# RACT v0.7.0 - Evidence and Replay

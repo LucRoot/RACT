@@ -88,4 +88,4 @@ CLI verbs are secondary tools that share the same core logic.
   ``src/ract/chestertons_fence.py``,
   ``src/ract/dead_code_auction.py``.
 
-<!-- RACT 0.4.0 -->
+<!-- RACT v0.7.0 - Evidence and Replay -->

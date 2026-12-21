@@ -44,4 +44,4 @@ def test_cli_mutation_run_json_emits_json_or_fails_cleanly(tmp_path):
         assert "mutation" in (result.stderr or "").lower()
 
 
-# RACT 0.1.2 - Trust and tooling
+# RACT v0.7.0 - Evidence and Replay

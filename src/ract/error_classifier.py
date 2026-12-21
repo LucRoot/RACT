@@ -41,4 +41,4 @@ def get_error_category(exc: Exception) -> str:
     return classify_error(exc).category
 
 
-# RACT v0.6.0 - Interactive Session
+# RACT v0.7.0 - Evidence and Replay

@@ -8,4 +8,4 @@ No pressure. Use RACT however it helps you build better software.
 
 — Dr. Lucas Root, Ph.D.
 
-<!-- RACT v0.6.0 - Interactive Session -->
+<!-- RACT v0.7.0 - Evidence and Replay -->

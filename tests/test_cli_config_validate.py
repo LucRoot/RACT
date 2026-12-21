@@ -55,4 +55,4 @@ def test_cli_config_validate_fails_with_missing_project_name(tmp_path):
     assert "project.name" in result.stderr
 
 
-# RACT 0.1.1 - Trust and tooling
+# RACT v0.7.0 - Evidence and Replay

@@ -84,4 +84,4 @@ def test_parse_mypy_line():
     assert issue.line == 10
 
 
-# RACT 0.1.1 - Trust and tooling
+# RACT v0.7.0 - Evidence and Replay

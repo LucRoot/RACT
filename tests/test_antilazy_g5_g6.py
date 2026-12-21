@@ -563,4 +563,4 @@ def test_unsupported_language_emits_advisory(tmp_path: Path) -> None:
     assert outcome.passed, "advisory alone must not fail the gate"
 
 
-# RACT 0.4.0
+# RACT v0.7.0 - Evidence and Replay

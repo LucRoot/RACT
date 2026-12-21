@@ -111,4 +111,4 @@ def test_leading_dot_slash_normalized() -> None:
     enforce_g6_edit(diff, plan)
 
 
-# RACT 0.5.0
+# RACT v0.7.0 - Evidence and Replay

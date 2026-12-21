@@ -7,6 +7,8 @@ title: RACT
 
 Model-agnostic, local-first agentic coding with signed provenance and assumption-driven planning.
 
+The current release is RACT v0.7.0 - Evidence and Replay.
+
 ## Install
 
 ```bash
@@ -51,4 +53,4 @@ RACT is licensed under the **PolyForm Noncommercial License 1.0.0**: free for pe
 
 Commercial use requires a separate agreement. See [`COMMERCIAL.md`](../COMMERCIAL.md) for details.
 
-<!-- RACT v0.6.0 - Interactive Session -->
+<!-- RACT v0.7.0 - Evidence and Replay -->

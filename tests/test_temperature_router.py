@@ -46,4 +46,4 @@ def test_custom_temperatures_respected():
     assert router.for_action("check status") == 0.2
 
 
-# RACT 0.1.1 - Trust and tooling
+# RACT v0.7.0 - Evidence and Replay

@@ -97,4 +97,4 @@ def fresh_workspace(dest: Path) -> Path:
     return dest
 
 
-# RACT 0.3.0
+# RACT v0.7.0 - Evidence and Replay

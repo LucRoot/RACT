@@ -219,4 +219,4 @@ def _module_to_path(module: str) -> Path:
     return Path(module.replace(".", "/") + ".py")
 
 
-# RACT 0.1.1 - Trust and Tooling
+# RACT v0.7.0 - Evidence and Replay

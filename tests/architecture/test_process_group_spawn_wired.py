@@ -181,4 +181,4 @@ def test_loop_module_imports_process_group_primitives() -> None:
         assert symbol in src, f"loop.py must reference ``{symbol}`` from process_group."
 
 
-# RACT 0.5.1
+# RACT v0.7.0 - Evidence and Replay

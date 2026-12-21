@@ -209,4 +209,4 @@ def test_backward_compat_default_none_still_accepts_v1(
     assert result.is_ok(), result
 
 
-# RACT 0.5.2
+# RACT v0.7.0 - Evidence and Replay

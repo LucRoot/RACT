@@ -22,4 +22,4 @@ paths (per test-integrity Gate G5 and the closed action union).
   source of truth for the security column.
 - Live-provider reruns are queued for the nightly workflow.
 
-RACT 0.4.0
+<!-- RACT v0.7.0 - Evidence and Replay -->

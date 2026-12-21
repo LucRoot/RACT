@@ -248,4 +248,4 @@ def test_export_delta_uses_indent(tmp_path):
     assert '"verdict"' in text
 
 
-# RACT 0.1.1 - Trust and Tooling
+# RACT v0.7.0 - Evidence and Replay

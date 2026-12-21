@@ -6,7 +6,7 @@ throwaway HOME. The key is a throwaway value and appears only in the environment
 walk checks that it is absent from every record it writes.
 
 Needs the B-160d override (RACT_PRESET_BASE_URL) to point a hosted preset at the fake
-server. Until work/builder/B-160d is landed, only the local and unreachable cases run.
+server. Until a work branch is landed, only the local and unreachable cases run.
 """
 
 import sys

@@ -63,4 +63,4 @@ def test_diff_diverging_runs_surfaces_first_divergence(tmp_path: Path) -> None:
     assert div["b"]["payload"]["intent_id"] == "right"
 
 
-# RACT 0.4.0
+# RACT v0.7.0 - Evidence and Replay

@@ -192,4 +192,4 @@ def test_fixture_streams_declare_schema_v2(path: Path) -> None:
     )
 
 
-# RACT 0.4.0
+# RACT v0.7.0 - Evidence and Replay

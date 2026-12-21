@@ -12,3 +12,4 @@ Which files or inputs you treated as hostile, and the test that would fail if th
 
 ## Not done
 Anything the issue asked for that this pull request does not do, and why.
+<!-- RACT v0.7.0 - Evidence and Replay -->

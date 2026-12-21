@@ -151,4 +151,4 @@ def test_cli_ai_sbom_reads_current_receipts(tmp_path: Path) -> None:
     assert manifest["components"][0]["file"].startswith("plan:")
 
 
-# RACT 0.3.0
+# RACT v0.7.0 - Evidence and Replay

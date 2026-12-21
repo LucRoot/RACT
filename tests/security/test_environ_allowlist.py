@@ -392,4 +392,4 @@ def test_sp_q3d_still_refuses_wholly_malformed(tmp_path: Path) -> None:
         load_allowlist_file(p)
 
 
-# RACT 0.5.1
+# RACT v0.7.0 - Evidence and Replay

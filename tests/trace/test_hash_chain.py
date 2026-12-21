@@ -67,4 +67,4 @@ def test_rebuild_hash_matches_declared_hash(tmp_path: Path) -> None:
     assert rebuild_hash(ev) == ev.hash
 
 
-# RACT 0.4.0
+# RACT v0.7.0 - Evidence and Replay

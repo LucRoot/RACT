@@ -25,4 +25,4 @@ def test_render_html_report_includes_key_sections():
     assert "#0" in html
 
 
-# RACT 0.1.1 - Trust and tooling
+# RACT v0.7.0 - Evidence and Replay

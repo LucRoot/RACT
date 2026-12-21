@@ -108,4 +108,4 @@ def test_replay_until_step_truncates(tmp_path: Path) -> None:
     assert out["summary"]["events_replayed"] == 5
 
 
-# RACT 0.4.0
+# RACT v0.7.0 - Evidence and Replay

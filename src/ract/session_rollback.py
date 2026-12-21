@@ -191,4 +191,4 @@ class SessionRollback:
         return [p.stem for p in self.snapshot_dir.glob("*.json") if p.is_file()]
 
 
-# RACT v0.6.0 - Interactive Session
+# RACT v0.7.0 - Evidence and Replay

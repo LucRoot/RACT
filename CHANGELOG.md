@@ -10,6 +10,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [0.7.0] - 2026-12-14
 
+RACT v0.7.0 - Evidence and Replay.
+
 The record of what the model saw, replay and comparison of runs, ship
 gates with outside verifiers, the extension seam and a round of
 hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
@@ -4598,3 +4600,4 @@ option added by either pipeline appears in the bullets below.
 ## 0.1.0
 
 - Initial public release of RACT.
+<!-- RACT v0.7.0 - Evidence and Replay -->

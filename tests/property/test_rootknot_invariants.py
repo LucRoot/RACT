@@ -291,4 +291,4 @@ def test_tampered_sidecar_fails_verification(
     )
 
 
-# RACT 0.3.0
+# RACT v0.7.0 - Evidence and Replay

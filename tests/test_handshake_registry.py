@@ -49,4 +49,4 @@ def test_add_rejects_invalid_status(tmp_path):
         )
 
 
-# RACT 0.1.1 - Trust and tooling
+# RACT v0.7.0 - Evidence and Replay

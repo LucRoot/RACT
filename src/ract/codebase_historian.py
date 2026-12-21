@@ -281,4 +281,4 @@ def _module_to_path(module: str) -> Path:
 
 
 _SPLIT_RE = re.compile(r"[^a-zA-Z0-9]+")
-# RACT v0.6.0 - Interactive Session
+# RACT v0.7.0 - Evidence and Replay

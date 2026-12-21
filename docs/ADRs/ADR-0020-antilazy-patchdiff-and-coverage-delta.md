@@ -148,4 +148,4 @@ Substrate callers that never construct a ``Patch`` or invoke
 unchanged.
 
 
-# RACT 0.4.0
+<!-- RACT v0.7.0 - Evidence and Replay -->

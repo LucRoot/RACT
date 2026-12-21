@@ -113,4 +113,4 @@ def test_health_check_returns_false_when_adapter_cannot_be_created():
     assert result.unwrap() is False
 
 
-# RACT 0.1.1 - Trust and tooling
+# RACT v0.7.0 - Evidence and Replay

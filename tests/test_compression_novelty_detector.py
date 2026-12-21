@@ -699,4 +699,4 @@ def test_executor_routes_low_novelty_to_handshake_queue(tmp_path):
     assert scores[0]["artifact"] == "src/new.py"
 
 
-# RACT 0.1.1 - Trust and Tooling
+# RACT v0.7.0 - Evidence and Replay

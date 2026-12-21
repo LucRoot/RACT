@@ -496,4 +496,4 @@ def test_harness_run_keeps_isolation_when_tree_dirty(tmp_path):
     assert not executor_execute.called, "in-place executor must not run on a dirty tree"
 
 
-# RACT 0.4.0
+# RACT v0.7.0 - Evidence and Replay

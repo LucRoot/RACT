@@ -592,4 +592,4 @@ ract handshakes defer <milestone-id>
 - Read `PROVIDER_SETUP.md` to connect your preferred LLM.
 - Read `SKILL_AUTHORING.md` to create reusable skill templates.
 
-<!-- RACT v0.6.0 - Interactive Session -->
+<!-- RACT v0.7.0 - Evidence and Replay -->

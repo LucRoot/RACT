@@ -38,4 +38,4 @@ def test_preset_has_required_keys():
     assert "context_budget_tokens" in preset
 
 
-# RACT 0.1.1 - Trust and tooling
+# RACT v0.7.0 - Evidence and Replay

@@ -226,4 +226,4 @@ def test_relative_path_handles_os_error(tmp_path):
     assert diagnoser._relative_path("\x00invalid") is None
 
 
-# RACT 0.1.1 - Trust and tooling
+# RACT v0.7.0 - Evidence and Replay

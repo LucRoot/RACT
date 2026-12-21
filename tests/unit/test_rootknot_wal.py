@@ -408,4 +408,4 @@ def test_every_transition_emits_matching_event(tmp_path: Path) -> None:
     assert kinds.count("assumption.violated") == 1
 
 
-# RACT 0.5.1
+# RACT v0.7.0 - Evidence and Replay

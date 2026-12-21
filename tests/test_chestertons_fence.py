@@ -133,4 +133,4 @@ def test_cli_fence_inspect(capsys, tmp_path: Path):
     assert "guard, not a veto" in out
 
 
-# RACT 0.1.1 - Trust and tooling
+# RACT v0.7.0 - Evidence and Replay

@@ -52,4 +52,4 @@ def test_negative_verdict_raises() -> None:
     assert "undefined behavior at line 42" in str(exc.value)
 
 
-# RACT 0.5.0
+# RACT v0.7.0 - Evidence and Replay

@@ -91,4 +91,4 @@ def test_cli_operator_queue_answer_json_reports_recorded_answer(tmp_path):
     assert data["id"] == request_id
 
 
-# RACT 0.1.2 - Trust and tooling
+# RACT v0.7.0 - Evidence and Replay

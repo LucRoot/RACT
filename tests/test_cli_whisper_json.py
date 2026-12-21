@@ -53,4 +53,4 @@ def test_cli_whisper_json_outputs_brief(tmp_path):
     assert data["intent"] == "refactor module"
 
 
-# RACT 0.1.2 - Trust and tooling
+# RACT v0.7.0 - Evidence and Replay

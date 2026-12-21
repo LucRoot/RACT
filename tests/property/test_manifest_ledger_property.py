@@ -153,4 +153,4 @@ def test_middle_tamper_detected_at_next_entry(
         assert result.tail_valid_count == tamper_index + 1
 
 
-# RACT 0.5.1
+# RACT v0.7.0 - Evidence and Replay

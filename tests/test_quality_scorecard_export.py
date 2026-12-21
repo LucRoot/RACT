@@ -21,4 +21,4 @@ def test_export_scorecard_round_trip(tmp_path):
     assert loaded == scorecard
 
 
-# RACT 0.1.1 - Trust and tooling
+# RACT v0.7.0 - Evidence and Replay

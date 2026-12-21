@@ -67,4 +67,4 @@ def test_cli_novelty_scan_html_output(capsys, tmp_path):
     assert "familiar.py" in out
 
 
-# RACT 0.1.1 - Trust and tooling
+# RACT v0.7.0 - Evidence and Replay

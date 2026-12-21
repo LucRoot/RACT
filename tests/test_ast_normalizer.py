@@ -102,4 +102,4 @@ def test_structural_similarity_normalized_returns_zero_for_dissimilar_sizes():
     assert structural_similarity_normalized(small, large) == 0.0
 
 
-# RACT 0.1.1 - Trust and Tooling
+# RACT v0.7.0 - Evidence and Replay

@@ -30,4 +30,4 @@ def test_missing_repr() -> None:
     assert repr(MISSING) == "MISSING"
 
 
-# RACT 0.4.1
+# RACT v0.7.0 - Evidence and Replay

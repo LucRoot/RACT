@@ -172,4 +172,4 @@ def test_v4_label_with_all_fields_present_still_verifies(
     assert result.is_ok(), result.unwrap_err()
 
 
-# RACT 0.5.2
+# RACT v0.7.0 - Evidence and Replay

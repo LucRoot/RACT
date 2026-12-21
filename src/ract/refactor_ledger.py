@@ -191,4 +191,4 @@ def _count_lines(content: str) -> int:
     return sum(1 for line in content.splitlines() if line.strip())
 
 
-# RACT v0.6.0 - Interactive Session
+# RACT v0.7.0 - Evidence and Replay

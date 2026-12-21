@@ -971,4 +971,4 @@ def test_sp_q6_verify_proof_shape_only_detects_target_tamper(tmp_path: Path) -> 
     assert ManifestLedger.verify_proof_shape_only(tampered) is False
 
 
-# RACT 0.5.1
+# RACT v0.7.0 - Evidence and Replay

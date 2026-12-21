@@ -32,4 +32,4 @@ def _files_from_report(report: ExecutionReport) -> dict[str, str]:
     return files
 
 
-# RACT v0.6.0 - Interactive Session
+# RACT v0.7.0 - Evidence and Replay

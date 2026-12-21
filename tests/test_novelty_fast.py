@@ -32,4 +32,4 @@ def test_cli_novelty_scan_fast_returns_json(tmp_path):
     assert "scores" in data
 
 
-# RACT 0.1.1 - Trust and tooling
+# RACT v0.7.0 - Evidence and Replay

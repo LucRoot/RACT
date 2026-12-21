@@ -58,4 +58,4 @@ def test_initialize_installs_skill(tmp_path):
     assert skill_path in result.files_written
 
 
-# RACT 0.1.1 - Trust and tooling
+# RACT v0.7.0 - Evidence and Replay

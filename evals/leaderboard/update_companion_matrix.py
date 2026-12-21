@@ -291,4 +291,4 @@ if __name__ == "__main__":  # pragma: no cover — CLI entry
     sys.exit(main())
 
 
-# RACT 0.4.0
+# RACT v0.7.0 - Evidence and Replay

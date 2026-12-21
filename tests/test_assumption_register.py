@@ -44,4 +44,4 @@ def test_build_register_sections():
     assert "Total results: 1" in doc
 
 
-# RACT 0.1.2 - Trust and tooling
+# RACT v0.7.0 - Evidence and Replay

@@ -316,4 +316,4 @@ def test_sp_q4c_soft_refuse_when_branch_moved_since_install(
     assert comp.apply() is False
 
 
-# RACT 0.5.1
+# RACT v0.7.0 - Evidence and Replay

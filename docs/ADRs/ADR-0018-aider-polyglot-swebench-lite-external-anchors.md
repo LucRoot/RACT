@@ -118,4 +118,4 @@ numbers remain readable against the historical subsets.
   corpus operator-facing docs.
 - `evals/LEADERBOARD.md` — the canonical record itself.
 
-RACT 0.4.0
+<!-- RACT v0.7.0 - Evidence and Replay -->

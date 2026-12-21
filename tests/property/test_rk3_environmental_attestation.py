@@ -275,4 +275,4 @@ def test_rk3_hypothesis_holds_after_every_step(
     assert result.is_ok(), result.unwrap_err()
 
 
-# RACT 0.4.0
+# RACT v0.7.0 - Evidence and Replay

@@ -163,4 +163,4 @@ def test_refuse_over_max_defined_in_provider_adapter() -> None:
     assert "seat_state_section" in fn_names
 
 
-# RACT 0.5.1
+# RACT v0.7.0 - Evidence and Replay

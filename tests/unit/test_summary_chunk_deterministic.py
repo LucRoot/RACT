@@ -243,4 +243,4 @@ class TestSummaryDegenerateCases:
         assert "control:" in summary
 
 
-# RACT 0.5.1
+# RACT v0.7.0 - Evidence and Replay

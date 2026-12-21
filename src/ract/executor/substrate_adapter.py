@@ -801,4 +801,4 @@ def _run_via_substrate_steps(
 
 __all__ = ["run_via_substrate"]
 
-# RACT 0.4.0
+# RACT v0.7.0 - Evidence and Replay

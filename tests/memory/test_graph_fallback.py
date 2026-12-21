@@ -174,4 +174,4 @@ def _all_edges(g: GraphIndex):
         yield edge_from(row)
 
 
-# RACT 0.5.0
+# RACT v0.7.0 - Evidence and Replay

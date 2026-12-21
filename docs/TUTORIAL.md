@@ -129,4 +129,4 @@ This keeps the loop moving while keeping you in control of dangerous actions.
 - Read `SKILL_AUTHORING.md` to build reusable prompt templates for your own
   workflows.
 
-<!-- RACT v0.6.0 - Interactive Session -->
+<!-- RACT v0.7.0 - Evidence and Replay -->

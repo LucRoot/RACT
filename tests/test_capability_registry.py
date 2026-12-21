@@ -55,4 +55,4 @@ def test_prefer_set_limits_candidates():
     assert result.unwrap() is a
 
 
-# RACT 0.1.1 - Trust and tooling
+# RACT v0.7.0 - Evidence and Replay

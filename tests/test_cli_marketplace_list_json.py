@@ -48,4 +48,4 @@ def test_cli_marketplace_list_json_reads_catalog(tmp_path):
     assert any(item.get("name") == "demo-skill" for item in data)
 
 
-# RACT 0.1.2 - Trust and tooling
+# RACT v0.7.0 - Evidence and Replay

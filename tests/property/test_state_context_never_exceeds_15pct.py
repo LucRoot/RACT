@@ -113,4 +113,4 @@ def _assert_cap_for(function: str, input_target: int, content: str) -> None:
     assert _ESTIMATOR.estimate(effective) <= cap
 
 
-# RACT 0.5.1
+# RACT v0.7.0 - Evidence and Replay

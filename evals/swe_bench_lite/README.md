@@ -74,4 +74,4 @@ snapshots. See `_BUILD/ract_v0.4.0_substrate/module_07.md`
 "Flagged gaps" for the list of things the module_07 close explicitly
 does not include.
 
-RACT 0.4.0
+<!-- RACT v0.7.0 - Evidence and Replay -->

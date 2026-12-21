@@ -164,4 +164,4 @@ def test_metadata_default_empty_dict_is_backward_compatible() -> None:
     assert spec.metadata == {}
 
 
-# RACT 0.5.0
+# RACT v0.7.0 - Evidence and Replay

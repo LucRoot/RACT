@@ -161,4 +161,4 @@ def test_a_dry_run_needs_no_terminal(tmp_path, monkeypatch):
     assert main([*_project(tmp_path), "--dry-run"]) == 0
 
 
-# RACT 0.1.1 - Trust and Tooling
+# RACT v0.7.0 - Evidence and Replay

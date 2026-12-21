@@ -130,4 +130,4 @@ def root_assert(condition: bool, assumption: str, score: float = 1.0) -> Rooted[
     )
 
 
-# RACT v0.6.0 - Interactive Session
+# RACT v0.7.0 - Evidence and Replay

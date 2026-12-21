@@ -829,5 +829,5 @@ so are MCP resources and prompts: the MCP client in this build sends the
 See [SECURITY.md](../SECURITY.md) for the vulnerability reporting
 policy and PGP key.
 
-<!-- RACT 0.5.2 -->
+<!-- RACT v0.7.0 - Evidence and Replay -->
 

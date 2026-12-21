@@ -222,4 +222,4 @@ def test_build_from_files_populates_store(tmp_path: Path):
         assert store.count() == report.chunks_indexed
 
 
-# RACT 0.5.0
+# RACT v0.7.0 - Evidence and Replay

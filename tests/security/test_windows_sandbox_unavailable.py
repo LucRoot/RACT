@@ -74,4 +74,4 @@ def test_unknown_platform_also_refuses():
         resolve_backend(platform_override="Plan9")
 
 
-# RACT 0.4.0
+# RACT v0.7.0 - Evidence and Replay

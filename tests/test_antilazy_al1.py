@@ -659,4 +659,4 @@ def test_classify_position_deterministic() -> None:
     assert _classify_position("yes and no") == "unknown"
 
 
-# RACT 0.4.0
+# RACT v0.7.0 - Evidence and Replay

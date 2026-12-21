@@ -207,4 +207,4 @@ def test_rename_symbol_skips_missing_reference_node(tmp_path):
     assert any(e.new_text == "assist" for e in edits)
 
 
-# RACT 0.1.1 - Trust and tooling
+# RACT v0.7.0 - Evidence and Replay

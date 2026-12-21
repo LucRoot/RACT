@@ -596,4 +596,4 @@ def write_dual_suite_snapshot(run_dir: Path, dual: DualAcceptanceSuite) -> Path:
     return path
 
 
-# RACT 0.4.0
+# RACT v0.7.0 - Evidence and Replay

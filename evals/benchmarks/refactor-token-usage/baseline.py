@@ -50,4 +50,4 @@ class NaiveLoopRunner:
         return outcomes
 
 
-# RACT 0.3.0
+# RACT v0.7.0 - Evidence and Replay

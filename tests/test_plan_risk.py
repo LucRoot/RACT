@@ -179,4 +179,4 @@ def test_ract_plan_analyze_json_mode(tmp_path: Path, capsys) -> None:
     assert parsed["risk_score"] == 0.1
 
 
-# RACT 0.4.1
+# RACT v0.7.0 - Evidence and Replay

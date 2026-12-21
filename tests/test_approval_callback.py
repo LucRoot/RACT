@@ -55,4 +55,4 @@ def test_auto_approval_callback_is_case_insensitive_for_risk() -> None:
     assert auto_approval_callback(step) is False
 
 
-# RACT 0.1.1 - Trust and tooling
+# RACT v0.7.0 - Evidence and Replay

@@ -176,4 +176,4 @@ def test_migrate_plan_noop_when_already_target():
     assert migrated["schema_version"] == "1.0.0"
 
 
-# RACT 0.2.0
+# RACT v0.7.0 - Evidence and Replay

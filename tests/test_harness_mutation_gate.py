@@ -207,4 +207,4 @@ def test_harness_mutation_gate_run_error_soft_fail(tmp_path, monkeypatch):
     assert "mutation_score" not in report.artifacts
 
 
-# RACT 0.1.1 - Trust and tooling
+# RACT v0.7.0 - Evidence and Replay

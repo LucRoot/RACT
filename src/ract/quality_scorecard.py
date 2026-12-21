@@ -195,4 +195,4 @@ def export_scorecard(scorecard: dict[str, Any], path: str) -> None:
         json.dump(scorecard, f, indent=2)
 
 
-# RACT v0.6.0 - Interactive Session
+# RACT v0.7.0 - Evidence and Replay

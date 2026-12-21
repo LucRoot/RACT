@@ -466,4 +466,4 @@ def _sidecar_path(path: str) -> str:
     return f".{path}.rootknot.json"
 
 
-# RACT 0.4.0
+# RACT v0.7.0 - Evidence and Replay

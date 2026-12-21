@@ -122,4 +122,4 @@ _MODULE_KNOT = _module_knot()
 register_module_knot(__name__, _MODULE_KNOT)
 
 
-# RACT 0.5.0
+# RACT v0.7.0 - Evidence and Replay

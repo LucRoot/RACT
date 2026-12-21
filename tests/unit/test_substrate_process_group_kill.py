@@ -228,4 +228,4 @@ time.sleep(30)
     assert sentinel.exists(), "SIGTERM handler did not fire; grace period is broken"
 
 
-# RACT 0.5.1
+# RACT v0.7.0 - Evidence and Replay

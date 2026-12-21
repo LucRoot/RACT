@@ -43,4 +43,4 @@ def test_cli_run_fingerprint_json_outputs_fingerprint(tmp_path):
     assert data["fingerprint"]
 
 
-# RACT 0.1.2 - Trust and tooling
+# RACT v0.7.0 - Evidence and Replay

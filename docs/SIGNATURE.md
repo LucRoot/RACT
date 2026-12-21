@@ -50,4 +50,4 @@ A file on disk tells you what the code is; a Rootknot tells you where it came fr
 
 *Dr. Lucas Root, Ph.D.*
 
-<!-- RACT 0.2.0 -->
+<!-- RACT v0.7.0 - Evidence and Replay -->

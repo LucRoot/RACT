@@ -232,4 +232,4 @@ def test_to_wsl_path_leaves_unix_path_unchanged():
     )
 
 
-# RACT 0.1.1 - Trust and tooling
+# RACT v0.7.0 - Evidence and Replay

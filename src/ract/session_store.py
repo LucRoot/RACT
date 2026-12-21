@@ -248,4 +248,4 @@ class SessionStore:
         return {"copied": copied, "missing": missing}
 
 
-# RACT 0.1.2 - Trust and tooling
+# RACT v0.7.0 - Evidence and Replay

@@ -65,4 +65,4 @@ def test_memory_verb_registered_in_cli_verbs() -> None:
     assert "memory" in CLI_VERBS
 
 
-# RACT 0.5.0
+# RACT v0.7.0 - Evidence and Replay

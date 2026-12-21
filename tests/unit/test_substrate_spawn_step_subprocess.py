@@ -444,4 +444,4 @@ def test_dispose_success_clears_handles_without_kill(tmp_path: Path) -> None:
     assert loop._active_process_handles == []
 
 
-# RACT 0.5.1
+# RACT v0.7.0 - Evidence and Replay

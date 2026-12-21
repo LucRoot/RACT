@@ -93,4 +93,4 @@ def test_new_adrs_have_canonical_shape(adr_filename: str) -> None:
     assert "rejected" in text.lower()
 
 
-# RACT 0.3.0
+# RACT v0.7.0 - Evidence and Replay

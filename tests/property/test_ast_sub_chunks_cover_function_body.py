@@ -101,4 +101,4 @@ def test_ast_sub_chunks_at_least_two_when_control_flow_present(
     assert len(pieces) >= 2
 
 
-# RACT 0.5.1
+# RACT v0.7.0 - Evidence and Replay

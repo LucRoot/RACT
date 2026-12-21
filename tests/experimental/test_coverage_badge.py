@@ -28,4 +28,4 @@ def test_generate_svg_colors(tmp_path):
     assert "#e05d44" in red.read_text(encoding="utf-8")
 
 
-# RACT 0.1.2 - Trust and tooling
+# RACT v0.7.0 - Evidence and Replay

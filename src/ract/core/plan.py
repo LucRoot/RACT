@@ -307,4 +307,4 @@ def dict_to_plan(data: dict[str, Any]) -> PlanSchema:
     )
 
 
-# RACT 0.2.0
+# RACT v0.7.0 - Evidence and Replay

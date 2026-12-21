@@ -75,4 +75,4 @@ def test_library_preview_install_missing_skill_raises_key_error(tmp_path):
         library.preview_install("missing-skill", registry)
 
 
-# RACT 0.1.1 - Trust and tooling
+# RACT v0.7.0 - Evidence and Replay

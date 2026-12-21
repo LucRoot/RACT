@@ -54,4 +54,4 @@ def test_build_ai_manifest_preserves_order_and_multiple_receipts():
     assert manifest["components"][1]["model_provider"] == "bonsai"
 
 
-# RACT 0.1.1 - Trust and Tooling
+# RACT v0.7.0 - Evidence and Replay

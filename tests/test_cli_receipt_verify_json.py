@@ -91,4 +91,4 @@ def test_cli_receipt_verify_json_reports_invalid(tmp_path):
     assert data["valid"] is False
 
 
-# RACT 0.1.2 - Trust and tooling
+# RACT v0.7.0 - Evidence and Replay

@@ -662,4 +662,4 @@ def render_html_report(plan: ConsolidationResult) -> str:
     return "\n".join(lines)
 
 
-# RACT 0.1.1 - Trust and Tooling
+# RACT v0.7.0 - Evidence and Replay

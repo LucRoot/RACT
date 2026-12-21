@@ -253,4 +253,4 @@ def error_mask_violations(source: str) -> list[dict[str, Any]]:
     ]
 
 
-# RACT v0.6.0 - Interactive Session
+# RACT v0.7.0 - Evidence and Replay

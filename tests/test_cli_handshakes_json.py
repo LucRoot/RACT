@@ -127,4 +127,4 @@ def test_cli_handshakes_approve_signs_with_the_operator_key(
     assert registry.is_approved("m1")
 
 
-# RACT 0.1.2 - Trust and tooling
+# RACT v0.7.0 - Evidence and Replay

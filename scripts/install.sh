@@ -151,4 +151,4 @@ if [[ -n "$VENV_DIR" ]]; then
     # `source` above only affected this script's shell, not the caller's.
     log "activate it in your shell with: source $VENV_DIR/bin/activate"
 fi
-# RACT v0.6.0 - Interactive Session
+# RACT v0.7.0 - Evidence and Replay

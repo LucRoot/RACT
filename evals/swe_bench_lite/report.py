@@ -114,4 +114,4 @@ def write_report(report: SweBenchReport, runs_root: Path) -> tuple[Path, Path]:
     return json_path, md_path
 
 
-# RACT 0.4.0
+# RACT v0.7.0 - Evidence and Replay

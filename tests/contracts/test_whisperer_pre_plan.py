@@ -43,4 +43,4 @@ def test_dialect_brief_shape_is_structured() -> None:
     assert prefix.startswith("## Codebase dialect brief")
 
 
-# RACT 0.4.0
+# RACT v0.7.0 - Evidence and Replay

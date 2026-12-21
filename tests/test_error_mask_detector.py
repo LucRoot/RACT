@@ -147,4 +147,4 @@ except Exception:
     assert matches[0].permitted
 
 
-# RACT 0.1.1 - Trust and tooling
+# RACT v0.7.0 - Evidence and Replay

@@ -413,4 +413,4 @@ def test_enqueue_proposals_stores_metadata(tmp_path: Path) -> None:
     assert item.metadata["reason"] == proposal.reason
 
 
-# RACT 0.1.1 - Trust and Tooling
+# RACT v0.7.0 - Evidence and Replay

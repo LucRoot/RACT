@@ -586,4 +586,4 @@ class MilestoneOracle(ProgressOracle):
         return any(word in combined for word in risky)
 
 
-# RACT v0.6.0 - Interactive Session
+# RACT v0.7.0 - Evidence and Replay

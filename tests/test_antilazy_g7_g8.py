@@ -597,4 +597,4 @@ def test_measure_actual_effort_from_patch():
     assert actual.lines_changed_realized == 4
 
 
-# RACT 0.4.0
+# RACT v0.7.0 - Evidence and Replay

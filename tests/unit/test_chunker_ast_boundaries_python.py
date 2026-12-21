@@ -203,4 +203,4 @@ def test_max_tokens_per_chunk_still_pinned() -> None:
     assert MAX_TOKENS_PER_CHUNK == 500
 
 
-# RACT 0.5.1
+# RACT v0.7.0 - Evidence and Replay

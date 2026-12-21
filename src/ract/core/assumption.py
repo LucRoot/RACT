@@ -99,4 +99,4 @@ class Assumed(Generic[T]):
         return self.value
 
 
-# RACT 0.2.0
+# RACT v0.7.0 - Evidence and Replay

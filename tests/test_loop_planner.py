@@ -188,4 +188,4 @@ def test_generate_backlog_passes_historian_context_to_planner(tmp_project: Path)
     assert "core_helper" in prompt
 
 
-# RACT 0.1.1 - Trust and tooling
+# RACT v0.7.0 - Evidence and Replay

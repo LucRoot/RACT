@@ -114,4 +114,4 @@ They are ordinary JSON skill files, so you can copy one into your project's `.ra
 - Do not put secrets in skill templates.
 - Include a `description` so `ract skills list` remains useful.
 
-<!-- RACT 0.2.0 -->
+<!-- RACT v0.7.0 - Evidence and Replay -->

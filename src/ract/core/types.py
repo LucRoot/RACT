@@ -74,4 +74,4 @@ def digest_bytes(data: bytes) -> Digest:
     return Digest(sha256(data).digest())
 
 
-# RACT 0.2.0
+# RACT v0.7.0 - Evidence and Replay

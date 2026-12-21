@@ -15,4 +15,4 @@ def test_changelog_contains_release_notes():
     assert "CLI verbs" in text
 
 
-# RACT 0.1.1 - Trust and tooling
+# RACT v0.7.0 - Evidence and Replay

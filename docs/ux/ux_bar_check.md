@@ -1,4 +1,4 @@
-# UX bar check (B-054 sweep, integ-check "Merge commit B-054f into work/mason/integ-check")
+# UX bar check (B-054 sweep, integ-check "Merge commit B-054f into the integration branch")
 
 One line per numbered item in `BOARD/UX_BAR.md`: standards 1 to 13 and journeys J1 to J10.
 Each status is backed by a capture or a test, named on the line. Where neither exists,

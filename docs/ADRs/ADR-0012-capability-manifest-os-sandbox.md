@@ -165,4 +165,4 @@ Negative / follow-ups:
   layer this module lives inside.
 - ADR-0013 — Pydantic v2 runtime dependency promotion.
 
-<!-- RACT 0.4.0 -->
+<!-- RACT v0.7.0 - Evidence and Replay -->

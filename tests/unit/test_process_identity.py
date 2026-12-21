@@ -123,4 +123,4 @@ def test_capture_identity_after_process_death_returns_none_or_zero() -> None:
         assert ident.pid == popen.pid
 
 
-# RACT 0.5.2
+# RACT v0.7.0 - Evidence and Replay

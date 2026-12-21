@@ -142,4 +142,4 @@ def test_compiler_accepts_custom_coupling_maps() -> None:
     assert inv.must_also_touch_glob == "CHANGELOG.md"
 
 
-# RACT 0.4.1
+# RACT v0.7.0 - Evidence and Replay

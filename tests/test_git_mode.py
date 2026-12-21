@@ -501,4 +501,4 @@ def test_commit_files_runs_git_in_its_root(tmp_path, monkeypatch):
     assert seen["cwd"] == tmp_path
 
 
-# RACT 0.1.1 - Trust and tooling
+# RACT v0.7.0 - Evidence and Replay

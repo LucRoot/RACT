@@ -23,4 +23,4 @@ class TestArtifactTracker(unittest.TestCase):
         self.assertEqual(tracker.get("id1"), a1)
 
 
-# RACT 0.1.1 - Trust and tooling
+# RACT v0.7.0 - Evidence and Replay

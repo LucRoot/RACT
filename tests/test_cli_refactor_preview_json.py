@@ -41,4 +41,4 @@ def test_cli_refactor_preview_json_outputs_edits(tmp_path):
     assert all("path" in edit for edit in data)
 
 
-# RACT 0.1.2 - Trust and tooling
+# RACT v0.7.0 - Evidence and Replay

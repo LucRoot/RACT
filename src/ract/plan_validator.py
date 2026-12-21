@@ -101,4 +101,4 @@ def migrate_plan(data: dict[str, Any], target_version: str) -> dict[str, Any] | 
     return migrated
 
 
-# RACT 0.2.0
+# RACT v0.7.0 - Evidence and Replay

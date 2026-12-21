@@ -596,4 +596,4 @@ class CompressionNoveltyDetector:
         return result
 
 
-# RACT 0.1.1 - Trust and Tooling
+# RACT v0.7.0 - Evidence and Replay

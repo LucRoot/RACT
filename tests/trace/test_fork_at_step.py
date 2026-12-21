@@ -106,4 +106,4 @@ def test_fork_unknown_step_errors(tmp_path: Path) -> None:
     assert rc == 2
 
 
-# RACT 0.4.0
+# RACT v0.7.0 - Evidence and Replay

@@ -134,4 +134,4 @@ class TestPredicateAvailableProxy:
         assert "bad" in reason
 
 
-# RACT 0.5.1
+# RACT v0.7.0 - Evidence and Replay

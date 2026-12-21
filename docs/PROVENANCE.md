@@ -258,4 +258,4 @@ runs; only the poisoned identifier is discarded.
 
 Regression test: `tests/unit/test_module_06_carryover_folds.py`.
 
-<!-- RACT 0.5.2 -->
+<!-- RACT v0.7.0 - Evidence and Replay -->

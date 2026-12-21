@@ -826,4 +826,4 @@ def bundle_digest(bundle_bytes: bytes) -> Digest:
     return Digest(hashlib.sha256(bundle_bytes).digest())
 
 
-# RACT 0.5.1
+# RACT v0.7.0 - Evidence and Replay

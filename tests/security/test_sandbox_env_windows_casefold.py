@@ -163,4 +163,4 @@ def test_win32_process_env_case_variant_scrubbed_correctly(
     assert result.never_passthrough_denied == 1
 
 
-# RACT 0.5.2
+# RACT v0.7.0 - Evidence and Replay

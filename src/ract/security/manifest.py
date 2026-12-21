@@ -521,4 +521,4 @@ def load_manifest_from_yaml(text: str) -> CapabilityManifest:
     return CapabilityManifest.model_validate(data)
 
 
-# RACT 0.4.0
+# RACT v0.7.0 - Evidence and Replay

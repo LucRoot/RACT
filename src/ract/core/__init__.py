@@ -52,4 +52,4 @@ _CORE_EXPORTS = (
     open_transaction,
 )
 
-# RACT 0.4.0
+# RACT v0.7.0 - Evidence and Replay

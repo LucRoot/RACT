@@ -185,4 +185,4 @@ def test_nomic_embedder_online_returns_768_dim_vectors():
     assert all(len(v) == NOMIC_DIM for v in vecs)
 
 
-# RACT 0.5.0
+# RACT v0.7.0 - Evidence and Replay

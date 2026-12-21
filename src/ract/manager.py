@@ -503,4 +503,4 @@ class Manager:
         )
 
 
-# RACT v0.6.0 - Interactive Session
+# RACT v0.7.0 - Evidence and Replay

@@ -18,4 +18,4 @@ def test_cli_init_list_templates_prints_templates():
     assert result.stdout.strip()
 
 
-# RACT 0.1.1 - Trust and tooling
+# RACT v0.7.0 - Evidence and Replay

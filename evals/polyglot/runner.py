@@ -302,4 +302,4 @@ def run_subset(config: RunConfig) -> list[PolyglotResult]:
     return [run_problem(p["id"], config) for p in problems]
 
 
-# RACT 0.4.0
+# RACT v0.7.0 - Evidence and Replay

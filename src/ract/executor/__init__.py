@@ -76,4 +76,4 @@ _EXECUTOR_EXPORTS = (
     resolve_head_sha,
 )
 
-# RACT 0.4.0
+# RACT v0.7.0 - Evidence and Replay

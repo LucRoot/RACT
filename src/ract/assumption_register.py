@@ -52,4 +52,4 @@ def build_register(
     return "".join(lines)
 
 
-# RACT 0.1.2 - Trust and tooling
+# RACT v0.7.0 - Evidence and Replay

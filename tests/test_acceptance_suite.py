@@ -427,4 +427,4 @@ def test_suite_digest_is_stable_across_serialization():
     assert round_tripped.digest() == suite.digest()
 
 
-# RACT 0.4.0
+# RACT v0.7.0 - Evidence and Replay

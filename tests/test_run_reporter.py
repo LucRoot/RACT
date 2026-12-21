@@ -175,4 +175,4 @@ def test_latest_session_id_picks_most_recent(tmp_path: Path):
     assert reporter._latest_session_id() == "newer"
 
 
-# RACT 0.1.1 - Trust and Tooling
+# RACT v0.7.0 - Evidence and Replay

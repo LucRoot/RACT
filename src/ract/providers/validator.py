@@ -237,4 +237,4 @@ def _emit_response_event(kind: str, payload: dict[str, Any]) -> None:
 __all__ = ["ResponseValidator", "ValidationOutcome"]
 
 
-# RACT 0.4.0
+# RACT v0.7.0 - Evidence and Replay

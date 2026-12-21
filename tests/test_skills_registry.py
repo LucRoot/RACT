@@ -122,4 +122,4 @@ def test_register_refuses_link_under_ract(tmp_path):
         SkillRegistry(base_dir=link)
 
 
-# RACT 0.1.1 - Trust and tooling
+# RACT v0.7.0 - Evidence and Replay

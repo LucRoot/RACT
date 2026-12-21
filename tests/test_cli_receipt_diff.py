@@ -54,4 +54,4 @@ def test_cli_receipt_diff_empty_for_identical_receipts(tmp_path):
     assert data["differences"] == []
 
 
-# RACT 0.1.2 - Trust and tooling
+# RACT v0.7.0 - Evidence and Replay

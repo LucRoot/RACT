@@ -43,4 +43,4 @@ def test_cli_skills_install_without_dry_run_writes_file(tmp_path):
     assert not (tmp_path / "skills" / "library-refactor.json").exists()
 
 
-# RACT 0.1.2 - Trust and tooling
+# RACT v0.7.0 - Evidence and Replay

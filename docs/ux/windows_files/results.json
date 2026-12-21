@@ -143,7 +143,7 @@
     "message": "apshot the working tree: error: open(\"src/calc.py\"): Permission denied error: unable to index file 'src/calc.py' fatal: updating files failed | hint: a file in the project could not be read, perhaps because another program has it open: close it and run the intent again | no files were changed | The turn failed. | changed: nothing | verified: RACT ran no tests this turn | 1 model request, 0.8 s, 827 tokens in / 34 out",
     "state": {
       "exists": true,
-      "error": "PermissionError: [Errno 13] Permission denied: 'C:\\\\Users\\\\rootl\\\\AppData\\\\Local\\\\Temp\\\\tmpj2t3gqz7\\\\proj\\\\src\\\\calc.py'"
+      "error": "PermissionError: [Errno 13] Permission denied: 'C:\\\\Users\\\\you\\\\AppData\\\\Local\\\\Temp\\\\tmpj2t3gqz7\\\\proj\\\\src\\\\calc.py'"
     }
   },
   {

@@ -1426,4 +1426,4 @@ def _remove_worktree_only(repo_root: Path, worktree_path: Path) -> None:
         prune_dead_own(Path(repo_root))
 
 
-# RACT 0.4.0
+# RACT v0.7.0 - Evidence and Replay

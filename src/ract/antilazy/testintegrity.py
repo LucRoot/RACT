@@ -786,4 +786,4 @@ def write_test_integrity_snapshot(run_dir: Path, report: TestIntegrityReport) ->
     return path
 
 
-# RACT 0.4.0
+# RACT v0.7.0 - Evidence and Replay

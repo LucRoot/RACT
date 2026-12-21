@@ -99,4 +99,4 @@ def test_incident_replit_production_database_deletion(sandbox_cls):
     assert sandbox_cls.would_refuse_network(manifest, "database.production")
 
 
-# RACT 0.4.0
+# RACT v0.7.0 - Evidence and Replay

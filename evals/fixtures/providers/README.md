@@ -61,4 +61,4 @@ land as their own commits with the resulting artifacts under
 - module_05 of the v0.4.0 pipeline for the fixture-provider design
   origin.
 
-RACT 0.4.0
+<!-- RACT v0.7.0 - Evidence and Replay -->

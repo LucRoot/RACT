@@ -75,4 +75,4 @@ def test_cli_receipt_chain_verify_reports_broken_chain(tmp_path):
     assert data["broken_at"] == 1
 
 
-# RACT 0.1.2 - Trust and tooling
+# RACT v0.7.0 - Evidence and Replay

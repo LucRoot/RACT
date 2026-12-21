@@ -7,7 +7,7 @@ This page says what has been checked, by whom and when, what RACT trusts, and wh
 | Record | Date | What it covers | Status |
 |--------|------|----------------|--------|
 | Grand audit of the v0.6 workstream | 2026-10-22 | the journeys J1 to J10 on the scripted model server, the outbound request inventory, the commit sites, the diff applier, the secret scanner | findings recorded on the project board; the open ones are gated |
-| Builder audit | 2026-10-22 | dead code, skipped tests, platform assumptions, the repository-supplied execution and egress inventory (S-025) | S-025 is marked done on the board, with its open leaves listed there |
+| Internal audit | 2026-10-22 | dead code, skipped tests, platform assumptions, the repository-supplied execution and egress inventory (S-025) | S-025 is marked done on the board, with its open leaves listed there |
 | Gate economics | 2026-10-22 | the test gate's cost on the development machine | evidence only |
 
 Open at the time of writing (each is a board finding, gated where the board says so):

@@ -81,4 +81,4 @@ def load_plan(path: str | Path) -> Plan:
     return plan_from_json(Path(path).read_text(encoding="utf-8"))
 
 
-# RACT v0.6.0 - Interactive Session
+# RACT v0.7.0 - Evidence and Replay
