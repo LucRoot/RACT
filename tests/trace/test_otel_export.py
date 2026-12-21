@@ -845,7 +845,9 @@ def test_a_protected_folder_in_another_case_is_refused_on_a_disk_that_ignores_ca
     assert not (state / "ract" / "exports" / "run.otel.json").exists()
 
 
-@pytest.mark.parametrize("spelling", ["target through the link", "folder through the link"])
+@pytest.mark.parametrize(
+    "spelling", ["target through the link", "folder through the link"]
+)
 def test_a_protected_folder_reached_through_a_link_is_refused_in_both_spellings(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
