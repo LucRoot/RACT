@@ -366,7 +366,8 @@ def _idle(conn: Any) -> bool:
     """Whether a pooled connection carries no request now (unknown counts as busy)."""
     try:
         return bool(conn.is_idle())
-    except Exception as exc:  # noqa: BLE001 -- busy is the safe answer: shut down, not closed
+    except Exception as exc:  # noqa: BLE001 -- busy is the safe answer
+        # A busy connection is shut down, never closed: nothing is lost.
         print(f"[openai_provider] connection state unread: {exc}", file=sys.stderr)
         return False
 
@@ -388,7 +389,10 @@ def _mark_closed(client: httpx.Client) -> None:
 
 
 def _open_connections(client: httpx.Client) -> list[tuple[Any, Any]]:
-    """(connection, socket) for ``client``'s pooled connections, through wrapping transports."""
+    """(connection, socket) for each of ``client``'s pooled connections.
+
+    The egress ledger's transport wraps httpx's, so a few layers are followed.
+    """
     transport: Any = getattr(client, "_transport", None)
     for _ in range(4):  # the ledger's transport wraps httpx's; follow a few layers
         if transport is None or hasattr(transport, "_pool"):
@@ -402,11 +406,6 @@ def _open_connections(client: httpx.Client) -> list[tuple[Any, Any]]:
         if sock is not None:
             found.append((conn, sock))
     return found
-
-
-def _open_sockets(client: httpx.Client) -> list[Any]:
-    """The sockets of ``client``'s pooled connections, through wrapping transports."""
-    return [sock for _conn, sock in _open_connections(client)]
 
 
 # The output sizes the harness passes as defaults (plan, file and answer calls

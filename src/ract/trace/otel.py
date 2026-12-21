@@ -292,13 +292,16 @@ def _inside_on_disk(path: Path, root: Path) -> bool:
     try:
         if not root.exists():
             return False
-    except OSError:
+    except OSError as exc:
+        # The text test above still decides for this folder.
+        print(f"[otel] protected folder not compared on disk: {exc}", file=sys.stderr)
         return False
     for above in (path, *path.parents):
         try:
             if os.path.lexists(above) and os.path.samefile(above, root):
                 return True
-        except OSError:
+        except OSError as exc:
+            print(f"[otel] folder not compared on disk: {exc}", file=sys.stderr)
             continue
     return False
 
