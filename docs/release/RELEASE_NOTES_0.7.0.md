@@ -391,16 +391,27 @@ together with an enforcing sandbox.
 
 ## Platforms, licence and the release
 
-- The full suite, all shards, ran on commit 2cde8aa, the source this release
-  locks. On Linux (Ubuntu 24.04, arm64, Python 3.12, as a user without admin
-  rights) 13,512 passed and 2 failed. On Windows ARM64 13,457 passed and the
-  same 2 failed. One is the release tag check, which waits for the tag. The
-  other is the source digest check, which waits for the lock.
-- The lock is commit 3f28845, which changes only the pinned digest. On it,
-  on Linux and on Windows, the digest, release surface, release table,
-  document hash, closed term, release command and release script tests were
-  run again: 206 passed, 1 skipped and 1 failed, the release tag check.
-- macOS is type-checked only.
+- Continuous integration runs the full suite on Linux, macOS and Windows,
+  each with Python 3.11 and 3.12. A run on the source before the last fixes
+  failed on all three. Every failure is explained. Four were faults in the
+  product, each now fixed with a test that failed before the fix; the rest
+  were assumptions in the tests about the machine they ran on.
+- On macOS with Python 3.12, a stopped turn could keep its run open until
+  the read timeout, so the model requests that came after it in the same
+  process were refused. The cause, the cancel closing a socket that was
+  still being read, is fixed, and a test with a real socket passes on
+  Windows and on Linux. It was not reproduced on a Mac.
+- The first run of the whole matrix on this release's source is the
+  continuous integration run on the public branch. Its release tag check
+  needs the tags that only the public repository has.
+- The full suite ran here in two shards. On Linux (Ubuntu 24.04, arm64,
+  Python 3.12, as a user without admin rights), on commit 7bac9d0a, 13,517
+  passed and 5 failed. On Windows ARM64, on commit 80df67f0, 13,457 passed
+  and 11 failed. On both, one is the release tag check, which waits for the
+  tag, and one is the source digest check, which waits for the lock. The
+  others passed when their files were run again alone: on Linux the two
+  shards shared one home folder and one memory limit, and on Windows they
+  were timing checks under load.
 - On Windows ARM64 the semantic index is off: lancedb and pyarrow, which it
   needs, have no wheels there, so they are left out of the install.
 - RACT is licensed under the PolyForm Noncommercial License 1.0.0. Commercial

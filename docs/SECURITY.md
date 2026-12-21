@@ -13,8 +13,8 @@ This page says what has been checked, by whom and when, what RACT trusts, and wh
 Open at the time of writing (each is a board finding, gated where the board says so):
 
 - Nothing ran on Linux or macOS in the audit record. Since then the
-  full suite has been run on Linux for 0.7.0 (see the release notes);
-  macOS is type-checked only.
+  full suite has been run on Linux for 0.7.0, and continuous integration
+  runs it on Linux, macOS and Windows (see the release notes).
 - A tier-2 action that requires a handshake is treated as allowed and no handshake is created (S-004).
 - The handshake file is not signed and is not locked (S-005).
 - Sandbox confinement is not enforced on Windows without WSL2 (see below).
