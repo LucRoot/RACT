@@ -380,6 +380,11 @@ def _mark_closed(client: httpx.Client) -> None:
     except Exception as exc:  # noqa: BLE001 -- an httpx without it: close as before
         print(f"[openai_provider] client closed the old way: {exc}", file=sys.stderr)
         client.close()
+        return
+    if not client.is_closed:
+        # An httpx that keeps its state elsewhere: a real close still refuses
+        # every later request, which matters more than the race.
+        client.close()
 
 
 def _open_connections(client: httpx.Client) -> list[tuple[Any, Any]]:
