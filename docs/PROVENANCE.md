@@ -2,7 +2,7 @@
 
 RACT is independent of any private system, and every artifact it writes is
 cryptographically bound to its origin. This document points at commands and
-source symbols rather than prose.
+source symbols.
 
 ## Current state
 
