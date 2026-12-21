@@ -26,21 +26,25 @@ import threading
 from pathlib import Path
 
 _UMASK_LOCK = threading.Lock()
+# Linux keeps the umask here. macOS and Windows have no /proc: there the
+# umask is read the other way, as expected, with nothing printed.
+_STATUS = Path("/proc/self/status")
 
 
 def _umask() -> int:
     """The process umask, read without leaving it changed."""
-    try:
-        for line in Path("/proc/self/status").read_text(encoding="ascii").splitlines():
-            if line.startswith("Umask:"):
-                return int(line.split()[1], 8)
-    except (OSError, ValueError) as exc:
-        # Diagnostics never touch stdout: --json runs parse it.
-        print(
-            f"[atomic_write] umask read the slow way: {exc}",
-            file=sys.stderr,
-            flush=True,
-        )
+    if _STATUS.exists():
+        try:
+            for line in _STATUS.read_text(encoding="ascii").splitlines():
+                if line.startswith("Umask:"):
+                    return int(line.split()[1], 8)
+        except (OSError, ValueError) as exc:
+            # Diagnostics never touch stdout: --json runs parse it.
+            print(
+                f"[atomic_write] umask read the slow way: {exc}",
+                file=sys.stderr,
+                flush=True,
+            )
     with _UMASK_LOCK:
         mask = os.umask(0o022)
         os.umask(mask)

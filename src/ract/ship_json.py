@@ -69,10 +69,12 @@ def check_json(
         print(json.dumps(document, indent=2), file=stream)
         return 2
     if not allowed:
+        from ract.ship_manifest import untrusted_reason  # noqa: PLC0415
+
         document.update(
             {
                 "manifest": "untrusted",
-                "reason": f"{MANIFEST_NAME} is not trusted here (or changed since)",
+                "reason": untrusted_reason(root, hint=False),
                 "gates": [],
                 "exit": 2,
             }

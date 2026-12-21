@@ -77,6 +77,15 @@ def test_s1_sign_shows_the_policy_and_a_no_signs_nothing(
     project = _project(tmp_path, monkeypatch, prompts)
     monkeypatch.chdir(project)
     monkeypatch.setattr(policy_cli, "_confirm", REAL_CONFIRM)  # the real question
+    # A machine whose self-test proved nothing, so the screen says so (a
+    # Linux host with a working bwrap says enforced instead).
+    from ract.security import command_sandbox
+
+    monkeypatch.setattr(
+        command_sandbox,
+        "enforcing_backend",
+        lambda system=None: (None, "the self-test proved nothing"),
+    )
 
     def read_line(_question: str) -> str:
         if answer is None:

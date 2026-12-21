@@ -191,6 +191,30 @@ def _export(*argv: str) -> int:
     return _trace_command(["export", *argv])
 
 
+def _said(capsys: pytest.CaptureFixture[str]) -> str:
+    """What the export said on stderr, unfolded.
+
+    A refusal names the path and folds to the screen width; a long
+    temporary path (macOS's /private/var/folders/...) can fold it inside
+    the reason, so the words are read with the line breaks taken out.
+    """
+    return " ".join(capsys.readouterr().err.split())
+
+
+def _link_folder(real: Path, link: Path) -> None:
+    """*link* names the folder *real*: a symbolic link, or a junction on Windows."""
+    import os
+
+    try:
+        link.symlink_to(real, target_is_directory=True)
+    except OSError:
+        if os.name != "nt":
+            raise
+        import _winapi
+
+        _winapi.CreateJunction(str(real), str(link))
+
+
 def _value(raw: dict[str, Any]) -> Any:
     if "stringValue" in raw:
         return raw["stringValue"]
@@ -777,7 +801,84 @@ def test_a_target_inside_a_protected_folder_is_refused(
     assert _export(str(trace), "--otel", str(out)) == 2
 
     assert not out.exists()
-    assert "is inside the" in capsys.readouterr().err
+    assert "is inside the" in _said(capsys)
+
+
+def test_a_protected_folder_in_another_case_is_refused_on_a_disk_that_ignores_case(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # macOS: the disk ignores case, but resolve() keeps the case it is given
+    # and normcase() changes nothing, so STATE and state read as two folders
+    # while they are one. Here the disk ignores case (Windows, or macOS) and
+    # the two macOS behaviours are put in place.
+    import os
+    import pathlib
+
+    probe = tmp_path / "casecheck"
+    probe.mkdir()
+    if not (tmp_path / "CASECHECK").exists():
+        pytest.skip("this disk tells case apart, so STATE is another folder")
+    from ract.trace import otel
+
+    state = tmp_path / "state"
+    (state / "ract" / "exports").mkdir(parents=True)
+    out = tmp_path / "STATE" / "ract" / "exports" / "run.otel.json"
+    monkeypatch.setattr(
+        pathlib.Path,
+        "resolve",
+        lambda self, strict=False: pathlib.Path(os.path.abspath(self)),
+    )
+    monkeypatch.setattr(os.path, "normcase", lambda text: text)
+    try:
+        otel.check_local_target(
+            str(out), protected=[("user state folder", state / "ract")]
+        )
+    except otel.ExportRefused as exc:
+        refusal = str(exc)
+    else:
+        refusal = ""
+    monkeypatch.undo()
+
+    assert "is inside the user state folder" in refusal
+    assert not (state / "ract" / "exports" / "run.otel.json").exists()
+
+
+@pytest.mark.parametrize(
+    "spelling", ["target through the link", "folder through the link"]
+)
+def test_a_protected_folder_reached_through_a_link_is_refused_in_both_spellings(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    spelling: str,
+) -> None:
+    # macOS: /var is a link to /private/var, so a temporary folder has two
+    # spellings. The state folder named one way and the target the other way
+    # are still the same folder, and the target is refused.
+    import os
+
+    trace = _write_trace(tmp_path / "t1" / "events.jsonl")
+    (tmp_path / "private" / "state").mkdir(parents=True)
+    _link_folder(tmp_path / "private", tmp_path / "var")
+    real = tmp_path / "private" / "state"
+    linked = tmp_path / "var" / "state"
+    variable = "LOCALAPPDATA" if os.name == "nt" else "XDG_STATE_HOME"
+    if spelling == "target through the link":
+        monkeypatch.setenv(variable, str(real))
+        folder = linked / "ract" / "exports"
+    else:
+        monkeypatch.setenv(variable, str(linked))
+        folder = real / "ract" / "exports"
+    folder.mkdir(parents=True, exist_ok=True)
+    out = folder / "run.otel.json"
+
+    assert _export(str(trace), "--otel", str(out)) == 2
+
+    assert not out.exists()
+    assert not (real / "ract" / "exports" / "run.otel.json").exists()
+    assert "is inside the" in _said(capsys)
 
 
 def test_an_existing_file_is_refused_and_kept(
@@ -993,7 +1094,7 @@ def test_a_colon_after_the_drive_names_a_data_stream_and_is_refused(
 
     assert _export(str(trace), "--otel", target) == 2
 
-    assert "names a data stream" in capsys.readouterr().err
+    assert "names a data stream" in _said(capsys)
     assert not os.path.exists(target)
     assert trace.read_bytes() == trace_bytes
     if case == "existing file":

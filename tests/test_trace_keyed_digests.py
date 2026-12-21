@@ -277,6 +277,80 @@ def test_a_key_error_names_the_path(repo: Path) -> None:
     assert str(key) in str(caught.value)
 
 
+def _same_account(ace_sid: str, user_sid: str) -> bool:
+    """Whether an access list entry's account, as SDDL writes it, is this user.
+
+    SDDL writes some well-known accounts as two letters: the built-in
+    Administrator account (RID 500, a CI runner's user) is ``LA``, not its
+    ``S-1-5-21-...-500`` number. Both are read back to a SID and compared.
+    """
+    import ctypes
+    from ctypes import wintypes
+
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    advapi32.ConvertStringSidToSidW.argtypes = [
+        wintypes.LPCWSTR,
+        ctypes.POINTER(ctypes.c_void_p),
+    ]
+    advapi32.EqualSid.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+    sids = []
+    try:
+        for text in (ace_sid, user_sid):
+            sid = ctypes.c_void_p()
+            if not advapi32.ConvertStringSidToSidW(text, ctypes.byref(sid)):
+                return False
+            sids.append(sid)
+        return bool(advapi32.EqualSid(sids[0], sids[1]))
+    finally:
+        for sid in sids:
+            kernel32.LocalFree(sid)
+
+
+def _my_sid() -> str:
+    import subprocess
+
+    done = subprocess.run(
+        ["whoami", "/user", "/fo", "csv", "/nh"],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
+    )
+    return done.stdout.strip().split(",")[-1].strip('"')
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows account names")
+def test_an_account_sddl_writes_in_letters_is_read_as_its_sid() -> None:
+    import ctypes
+    from ctypes import wintypes
+
+    # The built-in Administrator account, as SDDL writes it and by number.
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    advapi32.ConvertStringSidToSidW.argtypes = [
+        wintypes.LPCWSTR,
+        ctypes.POINTER(ctypes.c_void_p),
+    ]
+    advapi32.ConvertSidToStringSidW.argtypes = [
+        ctypes.c_void_p,
+        ctypes.POINTER(wintypes.LPWSTR),
+    ]
+    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+    sid = ctypes.c_void_p()
+    assert advapi32.ConvertStringSidToSidW("LA", ctypes.byref(sid))
+    text = wintypes.LPWSTR()
+    assert advapi32.ConvertSidToStringSidW(sid, ctypes.byref(text))
+    number = str(text.value)
+    kernel32.LocalFree(text)
+    kernel32.LocalFree(sid)
+    assert number.startswith("S-1-5-21-") and number.endswith("-500")
+    assert _same_account("LA", number)
+    assert _same_account(number, number)
+    assert not _same_account("LA", "S-1-5-18")  # the system account
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="a Windows access list")
 def test_the_key_folder_has_an_owner_only_protected_access_list(
     repo: Path,
@@ -310,7 +384,10 @@ def test_the_key_folder_has_an_owner_only_protected_access_list(
     assert sddl.startswith("D:P")
     aces = sddl[3:].strip("()").split(")(")
     sids = {ace.split(";")[-1] for ace in aces}
-    assert len(sids) == 1 and sids.pop().startswith("S-1-5-")
+    # One entry, for this user: a number for most accounts, letters for a
+    # well-known one (the built-in Administrator account is LA).
+    assert len(sids) == 1, sddl
+    assert _same_account(sids.pop(), _my_sid()), sddl
 
 
 # -- the manifest check -------------------------------------------------------

@@ -257,6 +257,45 @@ def _first_line(exc: Exception) -> str:
     return str(exc).splitlines()[0][:200] if str(exc) else type(exc).__name__
 
 
+def untrusted_reason(root: Path | str, *, hint: bool = True) -> str:
+    """Why ``ract ship`` will not run an untrusted manifest, in plain words.
+
+    The trust screen refuses a manifest it cannot show whole (too many
+    gates, an argv over its cap) or whose gates hold hidden characters.
+    Such a manifest is never trusted, whatever the operator answers, so the
+    reason is named instead of pointing at ``ract trust``, which could not
+    help. Otherwise the manifest is not trusted here or changed since; with
+    *hint* the way to trust it follows.
+    """
+    import sys  # noqa: PLC0415
+
+    from ract import trust  # noqa: PLC0415
+
+    try:
+        items = trust.trust_items(Path(root))
+    except Exception as exc:  # noqa: BLE001 -- only the wording depends on it
+        print(
+            f"[ship] the manifest's trust item was not read: {type(exc).__name__}",
+            file=sys.stderr,
+        )
+        items = []
+    mark = "(refused: "
+    for item in items:
+        if item.kind != "ship" or not item.refused:
+            continue
+        detail = item.detail
+        if mark in detail:
+            detail = detail[detail.index(mark) + len(mark) :].removesuffix(")")
+        return (
+            f"{MANIFEST_NAME} cannot be trusted as it is: {detail}; "
+            "trusting it does not change that"
+        )
+    plain = f"{MANIFEST_NAME} is not trusted here (or changed since)"
+    if not hint:
+        return plain
+    return f"{plain}; review it, then run `ract trust`, or pass --trust-project for this run"
+
+
 __all__ = [
     "Gate",
     "KINDS",
@@ -270,4 +309,5 @@ __all__ = [
     "manifest_path",
     "parse_manifest",
     "read_manifest_bytes",
+    "untrusted_reason",
 ]

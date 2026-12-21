@@ -159,14 +159,25 @@ def test_doctor_prints_and_emits_the_sandbox_facts(tmp_path: Path) -> None:
     ws.mkdir()
     rb._configure(ws, "http://127.0.0.1:9/v1", "fake-coder")
 
+    # The doctor runs as its own process, so it reports this machine: a
+    # Linux host with a working bwrap is enforced, others are best effort.
+    # The test asks the same self-test here and expects the same answer.
+    from ract.policy.grant import sandbox_confines_commands
+
+    confined = sandbox_confines_commands()
+    state = "enforced" if confined else "not enforced in this build"
+
     text = _doctor(ws).stdout
-    # B-225: the posture screen; this machine confines nothing, so best effort.
-    assert "sandbox: best effort, not enforced on this machine" in text
-    assert "filesystem: not enforced in this build" in text
+    # B-225: the posture screen says what this machine does.
+    if confined:
+        assert "sandbox: enforced on this machine" in text
+    else:
+        assert "sandbox: best effort, not enforced on this machine" in text
+    assert f"filesystem: {state}" in text
 
     data = json.loads(_doctor(ws, "--json").stdout)
-    assert data["sandbox"]["executes_commands"] is False
-    assert data["sandbox"]["properties"]["network"] == "not enforced in this build"
+    assert data["sandbox"]["executes_commands"] is confined
+    assert data["sandbox"]["properties"]["network"] == state
 
 
 @pytest.mark.parametrize("system", ["Linux", "Darwin", "Windows"])

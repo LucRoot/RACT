@@ -423,7 +423,10 @@ def test_the_bounded_parser_answers_and_refuses() -> None:
     ]:
         with pytest.raises(Unparsed, match=reason):
             parse(kind, text)
-    with pytest.raises(Unparsed, match="stopped"):
+    # A hostile file is refused, however it ends: stopped at the time limit
+    # or by a crash on a slow machine, or refused at once where the reader
+    # gives up on the depth first (as on a fast Linux runner).
+    with pytest.raises(Unparsed, match="stopped|not readable: RecursionError"):
         parse("toml", _DOTTED_KEY, seconds=1.0)
 
 

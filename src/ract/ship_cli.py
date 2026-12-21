@@ -20,7 +20,13 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from ract.ship_check import EXIT_INVALID, CheckResult, builtin_ids, run_check
-from ract.ship_manifest import MANIFEST_NAME, Manifest, ManifestError, load_manifest
+from ract.ship_manifest import (
+    MANIFEST_NAME,
+    Manifest,
+    ManifestError,
+    load_manifest,
+    untrusted_reason,
+)
 
 WIDTH = 60
 # A gate's note is indented four spaces and wraps at 40 columns at most (SCREEN_SPEC_SHIP golden).
@@ -371,13 +377,7 @@ def check_project(
             width,
         )
     if not allowed:
-        return _manifest_refused(
-            out,
-            "untrusted",
-            f"{MANIFEST_NAME} is not trusted here (or changed since); review it, then run "
-            "`ract trust`, or pass --trust-project for this run",
-            width,
-        )
+        return _manifest_refused(out, "untrusted", untrusted_reason(root), width)
     result = run_check(
         root,
         manifest,

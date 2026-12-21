@@ -48,8 +48,17 @@ def test_the_provenance_notice_says_what_it_is_in_plain_words():
     assert "Rootknot" not in text and "not wired" not in text
 
 
-def test_permissions_answers_what_may_change_or_be_sent(tmp_path):
+def test_permissions_answers_what_may_change_or_be_sent(tmp_path, monkeypatch):
     # Standard 13: /permissions answers "what is it allowed to do" in one screen.
+    # A machine whose self-test proved nothing (a Linux host with a working
+    # bwrap says enforced instead).
+    from ract.security import command_sandbox
+
+    monkeypatch.setattr(
+        command_sandbox,
+        "enforcing_backend",
+        lambda system=None: (None, "the self-test proved nothing"),
+    )
     console = _Console()
     session = _session(tmp_path, console)
     session.state.auto = True  # a terminal session starts in default mode (repl.py)
