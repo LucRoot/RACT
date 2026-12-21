@@ -84,6 +84,23 @@ def test_without_allow_commands_no_configured_command_runs(tmp_path: Path) -> No
         assert "--allow-commands" in note
 
 
+def test_an_argv_too_long_to_show_is_refused_with_its_reason(tmp_path: Path) -> None:
+    # The trust screen shows an argv whole or refuses it. A refused manifest
+    # can never be trusted, so the refusal names that reason instead of
+    # sending the operator to `ract trust`, which could not help.
+    root, cov, mut = _project(tmp_path)
+    long = "x" * 300
+    config = (root / "ract.yaml").read_text(encoding="utf-8")
+    config = config.replace("write('ran')", f"write('ran') or {long!r}", 1)
+    (root / "ract.yaml").write_text(config, encoding="utf-8", newline="\n")
+    code, doc = _check(root, "--allow-commands")
+    assert code == 2
+    assert not cov.exists() and not mut.exists()
+    flat = json.dumps(doc)
+    assert "too long to show" in flat and "cannot be trusted as it is" in flat
+    assert "ract trust`" not in flat
+
+
 def test_with_allow_commands_the_configured_commands_run(tmp_path: Path) -> None:
     root, cov, mut = _project(tmp_path)
     code, doc = _check(root, "--allow-commands")

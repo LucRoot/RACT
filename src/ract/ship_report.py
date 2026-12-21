@@ -217,13 +217,9 @@ def report(
             EXIT_INVALID, message=f"the project's trust items cannot be read ({exc})"
         )
     if not allowed:
-        return ReportOutcome(
-            EXIT_INVALID,
-            message=(
-                f"{MANIFEST_NAME} is not trusted here (or changed since); review it, then "
-                "run `ract trust`, or pass --trust-project for this run"
-            ),
-        )
+        from ract.ship_manifest import untrusted_reason  # noqa: PLC0415
+
+        return ReportOutcome(EXIT_INVALID, message=untrusted_reason(root))
     captured = io.StringIO()
     with contextlib.redirect_stdout(captured):
         result = run_check(
