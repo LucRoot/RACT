@@ -323,25 +323,67 @@ def _aborter(client: httpx.Client):  # type: ignore[no-untyped-def]
     step worktree still listed (B-146, G-249). Each open connection's socket
     is shut down (which wakes the read on Linux) and closed (which wakes it
     on Windows); the client's close follows.
+
+    LR:: Off Windows the socket of a connection in use is shut down and
+    never closed here. macOS waits on a read through kqueue, and closing the
+    descriptor drops the wake the shutdown queued: when the close lands
+    before the reader looks again, the reader sleeps out the whole read
+    timeout (600 s for a local server) and its run stays open, so every
+    model request made outside a run in the process is denied meanwhile.
+    The reader's own error path closes that connection; idle connections
+    are closed here, and the client is marked closed, so a request started
+    after the cancel still fails at once.
     """
 
     def abort() -> None:
         import socket
 
-        for sock in _open_sockets(client):
+        if os.name == "nt":
+            for _conn, sock in _open_connections(client):
+                try:
+                    sock.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    sock.close()  # already shut or never connected: the close ends it
+                    continue
+                sock.close()
+            client.close()
+            return
+        for conn, sock in _open_connections(client):
+            if _idle(conn):
+                sock.close()  # nothing reads it: closing wakes no one and leaks nothing
+                continue
             try:
                 sock.shutdown(socket.SHUT_RDWR)
-            except OSError:
-                sock.close()  # already shut or never connected: the close ends it
-                continue
-            sock.close()
-        client.close()
+            except OSError as exc:
+                # Not connected: a read on it ends at once on its own.
+                print(f"[openai_provider] shutdown at cancel: {exc}", file=sys.stderr)
+        _mark_closed(client)
 
     return abort
 
 
-def _open_sockets(client: httpx.Client) -> list[Any]:
-    """The sockets of ``client``'s pooled connections, through wrapping transports."""
+def _idle(conn: Any) -> bool:
+    """Whether a pooled connection carries no request now (unknown counts as busy)."""
+    try:
+        return bool(conn.is_idle())
+    except Exception as exc:  # noqa: BLE001 -- busy is the safe answer: shut down, not closed
+        print(f"[openai_provider] connection state unread: {exc}", file=sys.stderr)
+        return False
+
+
+def _mark_closed(client: httpx.Client) -> None:
+    """Refuse every later request on ``client`` without closing a socket in use."""
+    try:
+        from httpx._client import ClientState  # noqa: PLC0415
+
+        client._state = ClientState.CLOSED  # noqa: SLF001
+    except Exception as exc:  # noqa: BLE001 -- an httpx without it: close as before
+        print(f"[openai_provider] client closed the old way: {exc}", file=sys.stderr)
+        client.close()
+
+
+def _open_connections(client: httpx.Client) -> list[tuple[Any, Any]]:
+    """(connection, socket) for ``client``'s pooled connections, through wrapping transports."""
     transport: Any = getattr(client, "_transport", None)
     for _ in range(4):  # the ledger's transport wraps httpx's; follow a few layers
         if transport is None or hasattr(transport, "_pool"):
@@ -353,8 +395,13 @@ def _open_sockets(client: httpx.Client) -> list[Any]:
         stream = getattr(getattr(conn, "_connection", None), "_network_stream", None)
         sock = getattr(stream, "_sock", None)
         if sock is not None:
-            found.append(sock)
+            found.append((conn, sock))
     return found
+
+
+def _open_sockets(client: httpx.Client) -> list[Any]:
+    """The sockets of ``client``'s pooled connections, through wrapping transports."""
+    return [sock for _conn, sock in _open_connections(client)]
 
 
 # The output sizes the harness passes as defaults (plan, file and answer calls

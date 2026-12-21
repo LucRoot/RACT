@@ -109,6 +109,62 @@ def test_the_sweep_prunes_a_registration_whose_folder_is_gone(tmp_path: Path) ->
     assert _listed(ws) == 1
 
 
+def test_off_windows_the_cancel_abort_never_closes_a_socket_in_use(
+    monkeypatch: "pytest.MonkeyPatch",  # noqa: F821 -- imported in the body
+) -> None:
+    # macOS waits on a read through kqueue: a descriptor closed from another
+    # thread drops the wake its shutdown queued, and the reader sleeps out
+    # the read timeout with its run open. So off Windows the socket of a
+    # busy connection is shut down only; an idle one is closed; the client
+    # refuses any later request at once.
+    import types
+
+    import httpx
+    import pytest
+
+    from ract.providers import openai_provider
+
+    calls: dict[str, list[str]] = {"busy": [], "idle": []}
+
+    class Sock:
+        def __init__(self, name: str) -> None:
+            self.name = name
+
+        def shutdown(self, how: int) -> None:
+            calls[self.name].append("shutdown")
+
+        def close(self) -> None:
+            calls[self.name].append("close")
+
+    def conn(name: str, idle: bool) -> object:
+        stream = types.SimpleNamespace(_sock=Sock(name))
+        return types.SimpleNamespace(
+            _connection=types.SimpleNamespace(_network_stream=stream),
+            is_idle=lambda: idle,
+        )
+
+    class Wrapping(httpx.BaseTransport):
+        def __init__(self) -> None:
+            pool = types.SimpleNamespace(
+                connections=[conn("busy", False), conn("idle", True)]
+            )
+            self._inner = types.SimpleNamespace(_pool=pool)
+
+        def handle_request(self, request: httpx.Request) -> httpx.Response:
+            raise AssertionError("no request may be sent after the cancel")
+
+    client = httpx.Client(transport=Wrapping())
+    monkeypatch.setattr(openai_provider, "os", types.SimpleNamespace(name="posix"))
+    openai_provider._aborter(client)()
+    monkeypatch.undo()
+
+    assert calls["busy"] == ["shutdown"]
+    assert calls["idle"] == ["close"]
+    assert client.is_closed
+    with pytest.raises(RuntimeError):
+        client.get("http://127.0.0.1:9/")
+
+
 def test_the_cancel_abort_ends_a_read_blocked_on_a_stalled_stream() -> None:
     import socket
     import threading
