@@ -24,7 +24,11 @@ from ract.ship_gates import GATES
 
 
 def _marker_cmd(marker: Path) -> str:
-    code = f"open({str(marker)!r}, 'w').write('ran')"
+    # The command runs in the project folder and the marker sits beside it,
+    # so a short relative name reaches it. A full temporary path made the
+    # argv longer than the trust screen shows whole on a machine with long
+    # paths (a CI runner), and a manifest that cannot be shown is refused.
+    code = f"open({'../' + marker.name!r}, 'w').write('ran')"
     return f"[{sys.executable!r}, '-c', {code!r}]"
 
 
