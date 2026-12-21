@@ -129,6 +129,15 @@ def test_sign_names_each_policy_problem(
 def test_a_grant_that_claims_enforcement_holds_nothing(
     tmp_path: Path, user_config: Path, typed: list[str], capsys, monkeypatch
 ) -> None:
+    # A machine whose self-test proved nothing (a Linux host with a
+    # working bwrap would confine, and there the grant holds).
+    from ract.security import command_sandbox
+
+    monkeypatch.setattr(
+        command_sandbox,
+        "enforcing_backend",
+        lambda system=None: (None, "the self-test proved nothing"),
+    )
     policy_cli.policy_command(["keygen"])
     key = load_public()
     project = tmp_path / "project"

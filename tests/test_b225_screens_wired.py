@@ -103,7 +103,13 @@ def test_doctor_prints_the_sandbox_posture_screen(columns: str, tmp_path) -> Non
     lines = done.stdout.splitlines()
     start = [line.strip() for line in lines].index("sandbox")
     section = lines[start : start + 3]
-    assert "best effort, not enforced on this machine" in " ".join(
-        " ".join(section).split()
+    # The doctor reports this machine; the same self-test here says which.
+    from ract.policy.grant import sandbox_confines_commands
+
+    expected = (
+        "enforced on this machine"
+        if sandbox_confines_commands()
+        else "best effort, not enforced on this machine"
     )
+    assert expected in " ".join(" ".join(section).split())
     assert all(len(line) <= int(columns) for line in section), section

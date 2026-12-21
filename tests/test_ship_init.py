@@ -354,7 +354,10 @@ def test_a_folder_that_cannot_be_written_is_a_plain_refusal(
     code, text = _init(root)
     err = capsys.readouterr().err
     assert code == 2 and text == "" and "Traceback" not in err
-    assert "not written" in err and "Permission denied" in err
+    # The line folds to the screen width; a long temporary path (as on CI)
+    # can fold it inside the reason, so the words are read unfolded.
+    flat = " ".join(err.split())
+    assert "not written" in flat and "Permission denied" in flat
     assert sorted(p.name for p in root.iterdir()) == ["ract.yaml"]
 
 
