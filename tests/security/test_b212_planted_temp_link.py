@@ -82,6 +82,32 @@ def test_a_plain_file_keeps_its_mode(tmp_path: Path) -> None:
     assert stat.S_IMODE(path.stat().st_mode) == 0o644
 
 
+def test_no_proc_folder_reads_the_umask_quietly(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # macOS has no /proc: the umask is read the other way and nothing is
+    # printed (the note once showed on every macOS screen that wrote a file).
+    from ract import atomic_write
+
+    monkeypatch.setattr(atomic_write, "_STATUS", tmp_path / "no-proc" / "status")
+    old = os.umask(0o027)
+    try:
+        # What this system keeps of 0o027 (Windows keeps only some bits).
+        kept = os.umask(0o027)
+        got = atomic_write._umask()
+        still = os.umask(old)
+    except BaseException:
+        os.umask(old)
+        raise
+    assert got == kept
+    assert still == kept
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == ""
+
+
 @posix_only
 def test_a_new_file_gets_the_umask_default(tmp_path: Path) -> None:
     old = os.umask(0o027)
