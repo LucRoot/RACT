@@ -26,8 +26,26 @@ from ract.hook_system import HookManager
 from ract.mcp_adapter import McpToolRegistry
 
 
-# Names a Windows child process sets for itself at start, not passed by RACT.
-ADDED_BY_THE_CHILD = {"PROCESSOR_ARCHITECTURE", "__PYVENV_LAUNCHER__"}
+# Names a child process sets for itself at start, not passed by RACT: two
+# on Windows, and on macOS the text encoding name every process started
+# there is given (the cut never passes it: see the test below).
+ADDED_BY_THE_CHILD = {
+    "PROCESSOR_ARCHITECTURE",
+    "__PYVENV_LAUNCHER__",
+    "__CF_USER_TEXT_ENCODING",
+}
+
+
+def test_the_cut_never_passes_the_names_a_child_sets_for_itself() -> None:
+    host = {name: "from the parent" for name in ADDED_BY_THE_CHILD}
+    host["PATH"] = "/usr/bin"
+    declared, refused = parse_permissions({"env": []}, kind="hook")
+    assert declared is not None, refused
+    env = extension_manifest.cut_env_to_declaration(host, declared, {})
+    assert env["PATH"] == "/usr/bin"
+    assert not {k.upper() for k in env} & ADDED_BY_THE_CHILD
+
+
 # The run marker the cut adds last, so the repository's code is never taken
 # for a person at a terminal (terminal_gate.mark_not_a_person).
 ADDED_BY_THE_CUT = {"RACT_RUN_ID"}
