@@ -280,6 +280,29 @@ def _same_or_inside(path: str, root: str) -> bool:
     return a == b or a.startswith(b + os.sep) or a.startswith(b + "/")
 
 
+def _inside_on_disk(path: Path, root: Path) -> bool:
+    """Whether *path* or a folder above it is *root* itself, by identity on disk.
+
+    The text test above misses a spelling the disk treats as the same
+    folder: macOS disks ignore case and accept either Unicode form of a
+    name (``STATE`` for ``state``), and neither ``resolve`` nor
+    ``normcase`` changes that there. Each existing folder on the way up is
+    compared with *root* as a file, so any spelling of it is caught.
+    """
+    try:
+        if not root.exists():
+            return False
+    except OSError:
+        return False
+    for above in (path, *path.parents):
+        try:
+            if os.path.lexists(above) and os.path.samefile(above, root):
+                return True
+        except OSError:
+            continue
+    return False
+
+
 def check_local_target(
     target: str,
     *,
@@ -361,7 +384,7 @@ def check_local_target(
             root_text = str(Path(root).resolve(strict=False))
         except (OSError, RuntimeError, ValueError):
             root_text = os.path.abspath(root)
-        if _same_or_inside(text, root_text):
+        if _same_or_inside(text, root_text) or _inside_on_disk(resolved, Path(root)):
             raise ExportRefused(
                 f"{shown} is inside the {label} ({root_text}); not written"
             )

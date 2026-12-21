@@ -804,6 +804,47 @@ def test_a_target_inside_a_protected_folder_is_refused(
     assert "is inside the" in _said(capsys)
 
 
+def test_a_protected_folder_in_another_case_is_refused_on_a_disk_that_ignores_case(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # macOS: the disk ignores case, but resolve() keeps the case it is given
+    # and normcase() changes nothing, so STATE and state read as two folders
+    # while they are one. Here the disk ignores case (Windows, or macOS) and
+    # the two macOS behaviours are put in place.
+    import os
+    import pathlib
+
+    probe = tmp_path / "casecheck"
+    probe.mkdir()
+    if not (tmp_path / "CASECHECK").exists():
+        pytest.skip("this disk tells case apart, so STATE is another folder")
+    from ract.trace import otel
+
+    state = tmp_path / "state"
+    (state / "ract" / "exports").mkdir(parents=True)
+    out = tmp_path / "STATE" / "ract" / "exports" / "run.otel.json"
+    monkeypatch.setattr(
+        pathlib.Path,
+        "resolve",
+        lambda self, strict=False: pathlib.Path(os.path.abspath(self)),
+    )
+    monkeypatch.setattr(os.path, "normcase", lambda text: text)
+    try:
+        otel.check_local_target(
+            str(out), protected=[("user state folder", state / "ract")]
+        )
+    except otel.ExportRefused as exc:
+        refusal = str(exc)
+    else:
+        refusal = ""
+    monkeypatch.undo()
+
+    assert "is inside the user state folder" in refusal
+    assert not (state / "ract" / "exports" / "run.otel.json").exists()
+
+
 @pytest.mark.parametrize("spelling", ["target through the link", "folder through the link"])
 def test_a_protected_folder_reached_through_a_link_is_refused_in_both_spellings(
     tmp_path: Path,
