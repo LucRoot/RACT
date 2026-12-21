@@ -180,6 +180,17 @@ def test_the_loop_s_test_run_starts_with_no_usable_input(tmp_path: Path) -> None
 
         return Done()
 
-    with patch("ract.loop_controller.subprocess.run", side_effect=fake_run):
+    # Replace the loop module's own name for subprocess, not the process-wide
+    # subprocess.run: another module's child (the user config parse) must
+    # still run for real and never reach this fake.
+    from types import SimpleNamespace
+
+    own = SimpleNamespace(
+        run=fake_run,
+        DEVNULL=subprocess.DEVNULL,
+        TimeoutExpired=subprocess.TimeoutExpired,
+    )
+    with patch("ract.loop_controller.subprocess", own):
         LoopController(config)._run_tests()
+    assert seen, "the loop's own test run was never reached"
     assert seen.get("stdin") is subprocess.DEVNULL
