@@ -245,7 +245,7 @@ def _session_request(
         return user_message
     try:
         return str(store.load(session_id).get("intent", user_message))
-    except (OSError, SessionCorruptedError) as exc:
+    except (KeyError, OSError, SessionCorruptedError) as exc:
         print(f"[ract] the stored request was not read: {exc}", flush=True)
         return user_message
 
