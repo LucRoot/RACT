@@ -1617,6 +1617,8 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
 
 ### Fixed
 
+- A second request in the same interactive session now reaches the
+  planner; since 0.6.0 it repeated the first.
 - A test file that exists with no bytes, such as the empty
   `tests/__init__.py` a first loop iteration leaves, is now judged as
   a new file at that path: an ordinary write, not tier 2. Before, the

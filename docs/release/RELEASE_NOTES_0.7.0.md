@@ -92,6 +92,8 @@ off and on the novelty budget of the last milestone. An earlier run had
 stopped on a plan whose steps named each other's files; such a plan now
 runs in the order listed (below), and did in that last run.
 
+- A second request in the same interactive session now reaches the
+  planner; since 0.6.0 it repeated the first.
 - **The step agent loop is on for a model that can call tools.** After its
   health check, `ract setup` sends one tool-calling request. A model that
   thinks first may have its check reply cut at the check's small token
