@@ -233,13 +233,15 @@ def test_run_ract_resume_loads_prior_session(tmp_path: Path) -> None:
         return_value=Rooted(value=mock_harness, assumption="loaded", confidence=1.0),
     ):
         result = run_ract(
-            config_path, "ignored", dry_run=True, session_id="s1", resume=True
+            config_path, "the next request", dry_run=True, session_id="s1", resume=True
         )
 
     assert result.is_ok()
     called_intent = mock_harness.planner.plan.call_args[0][0]
     assert "Resuming session 's1'" in called_intent
-    assert "original intent" in called_intent
+    assert "This request: the next request" in called_intent
+    assert "Earlier request:" in called_intent
+    assert "Continue with original intent" not in called_intent
     assert "step a -> c" in called_intent
 
 

@@ -209,6 +209,9 @@ def _resume_intent(
 ) -> tuple[str, Plan | None]:
     """Load a prior session and prepend its summary to the intent.
 
+    A new line is the request and the earlier one is context; with no new
+    text the stored request is continued.
+
     Returns the augmented intent and the previously stored plan (if any).
     """
     state = store.load(session_id)
@@ -225,8 +228,26 @@ def _resume_intent(
         summary_parts.append(f"Prior artifacts: {', '.join(artifacts[:5])}.")
 
     augmented = "\n".join(summary_parts)
-    augmented += f"\n\nContinue with original intent: {prior_intent}"
+    if intent.strip():
+        augmented += f"\n\nEarlier request: {prior_intent}"
+        augmented += f"\n\nThis request: {intent}"
+    else:
+        augmented += f"\n\nContinue with original intent: {prior_intent}"
     return augmented, prior_plan
+
+
+def _session_request(
+    session_id: str | None, store: SessionStore, user_message: str
+) -> str:
+    """The request a session record keeps: the line the person typed, or
+    the stored request when a resume brought no new text."""
+    if user_message.strip() or session_id is None or not store.exists(session_id):
+        return user_message
+    try:
+        return str(store.load(session_id).get("intent", user_message))
+    except (KeyError, OSError, SessionCorruptedError) as exc:
+        print(f"[ract] the stored request was not read: {exc}", flush=True)
+        return user_message
 
 
 def _snapshot_finished() -> bool:
@@ -1118,6 +1139,8 @@ def _run_ract(
     # The user's own message, before any summary, document or memory is added:
     # the only text of the run the advisory reviewer is sent besides the action.
     user_message = intent
+    # What the session record keeps (read before this run saves over it).
+    session_request = _session_request(session_id, store, user_message)
 
     if resume and resumed_plan is None:
         assert session_id is not None  # guarded by the resume check above
@@ -1195,7 +1218,7 @@ def _run_ract(
             if memory_arena is not None:
                 assert session_id is not None  # guarded by _memory_arena_for
                 memory_arena.save(_memory_arena_path(config_path, session_id))
-            _save_session(session_id, store, intent, result)
+            _save_session(session_id, store, session_request, result)
         return result
 
     approval_callback: Callable[[Step], bool] | None = None
@@ -1391,7 +1414,7 @@ def _run_ract(
         if memory_arena is not None:
             assert session_id is not None
             memory_arena.save(_memory_arena_path(config_path, session_id))
-        _save_session(session_id, store, intent, result)
+        _save_session(session_id, store, session_request, result)
     return result
 
 
