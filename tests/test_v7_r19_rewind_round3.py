@@ -71,7 +71,12 @@ def _held_elsewhere(store: Path) -> subprocess.Popen[str]:
         stdout=subprocess.PIPE,
         text=True,
     )
-    assert proc.stdout is not None and proc.stdout.readline().strip() == "held"
+    try:
+        assert proc.stdout is not None and proc.stdout.readline().strip() == "held"
+    except BaseException:
+        proc.kill()
+        proc.communicate(timeout=30)
+        raise
     return proc
 
 
@@ -90,7 +95,7 @@ def test_a_lock_held_by_another_process_ends_in_busy(
     worker.start()
     worker.join(timeout=10)
     holder.kill()
-    holder.wait(30)
+    holder.communicate(timeout=30)
     assert not worker.is_alive(), "the lock loop never ended"
     assert box and not box[0].taken and "another RACT" in (box[0].reason or "")
 
@@ -179,7 +184,7 @@ def test_a_lock_is_released_only_by_its_holder(
         assert not tree_snapshot.take(ws).taken
     finally:
         holder.kill()
-        holder.wait(30)
+        holder.communicate(timeout=30)
     assert tree_snapshot.take(ws).taken
 
 

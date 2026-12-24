@@ -14,6 +14,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -36,12 +37,15 @@ if mode == "hold":
         print("held", flush=True)
         time.sleep(600)
 else:
-    log = Path(sys.argv[4])
+    log, go = Path(sys.argv[4]), Path(sys.argv[5])
+    print("ready", flush=True)
+    while not go.exists():  # both start their turns together
+        time.sleep(0.005)
     for _ in range(int(mode)):
         with tree_snapshot._store_lock(store):
             with open(log, "a", encoding="utf-8") as out:
                 out.write(f"in {os.getpid()}\\n")
-            time.sleep(0.03)
+            time.sleep(0.1)
             with open(log, "a", encoding="utf-8") as out:
                 out.write(f"out {os.getpid()}\\n")
 """
@@ -61,20 +65,38 @@ def _store(tmp_path: Path) -> Path:
     return store
 
 
+_started: list[subprocess.Popen[str]] = []
+
+
+@pytest.fixture(autouse=True)
+def _end_holders() -> Iterator[None]:
+    """Every holder this test started ends with it, pass or fail."""
+    yield
+    while _started:
+        proc = _started.pop()
+        proc.kill()
+        proc.communicate(timeout=_WAIT)
+
+
 def _holder(store: Path, *args: str) -> subprocess.Popen[str]:
-    return subprocess.Popen(
+    proc = subprocess.Popen(
         [sys.executable, "-c", _HOLDER, _SRC, str(store), *args],
         stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
         text=True,
     )
+    _started.append(proc)
+    return proc
+
+
+def _says(proc: subprocess.Popen[str], word: str) -> None:
+    assert proc.stdout is not None
+    assert proc.stdout.readline().strip() == word
 
 
 def _held_by(store: Path) -> subprocess.Popen[str]:
     proc = _holder(store, "hold")
-    assert proc.stdout is not None
-    line = proc.stdout.readline()
-    assert line.strip() == "held", proc.stderr.read() if proc.stderr else ""
+    _says(proc, "held")
     return proc
 
 
@@ -109,10 +131,13 @@ def test_a_lock_held_by_another_process_blocks_for_its_wait(
 
 def test_two_processes_get_in_one_at_a_time(tmp_path: Path) -> None:
     store = _store(tmp_path)
-    log = tmp_path / "turns.txt"
-    procs = [_holder(store, "8", str(log)) for _ in range(2)]
+    log, go = tmp_path / "turns.txt", tmp_path / "go"
+    procs = [_holder(store, "8", str(log), str(go)) for _ in range(2)]
     for proc in procs:
-        assert proc.wait(_WAIT * 2) == 0, proc.stderr.read() if proc.stderr else ""
+        _says(proc, "ready")
+    go.write_text("", encoding="utf-8")
+    for proc in procs:
+        assert proc.wait(_WAIT * 2) == 0
     words = log.read_text(encoding="utf-8").split()
     turns = [words[i : i + 4] for i in range(0, len(words), 4)]
     assert len(turns) == 2 * 8  # every turn of both processes, none torn
@@ -216,3 +241,70 @@ def test_a_link_at_the_lock_file_is_not_followed(tmp_path: Path) -> None:
         with tree_snapshot._store_lock(store):
             pass
     assert target.read_text(encoding="utf-8") == "keep\n"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="an open file cannot be removed")
+def test_a_lock_file_replaced_while_it_is_taken_is_not_shared(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The holder ends up holding the file at the name, so a newcomer that
+    locks that file is kept out rather than let in beside it."""
+    store = _store(tmp_path)
+    monkeypatch.setattr(tree_snapshot, "LOCK_WAIT_SECONDS", 0.3)
+    real_take = tree_snapshot._take_lock
+    swapped: list[bool] = []
+
+    def take_then_swap(fd: int, deadline: float) -> None:
+        real_take(fd, deadline)
+        if not swapped:  # the file is replaced just after it was locked
+            swapped.append(True)
+            path = store / tree_snapshot.STORE_LOCK_NAME
+            path.unlink()
+            path.write_bytes(b"")
+
+    monkeypatch.setattr(tree_snapshot, "_take_lock", take_then_swap)
+    seen: list[str] = []
+
+    def other() -> None:
+        try:
+            with tree_snapshot._store_lock(store):
+                seen.append("in")
+        except tree_snapshot.StoreBusy:
+            seen.append("busy")
+
+    with tree_snapshot._store_lock(store):
+        worker = threading.Thread(target=other)
+        worker.start()
+        worker.join(_WAIT)
+    assert swapped and seen == ["busy"]
+
+
+def test_a_store_that_cannot_be_made_is_busy_not_a_crash(tmp_path: Path) -> None:
+    blocker = tmp_path / "file"
+    blocker.write_text("x", encoding="utf-8")
+    with pytest.raises(tree_snapshot.StoreBusy, match="cannot be locked"):
+        with tree_snapshot._store_lock(blocker / "store"):
+            pass
+
+
+def test_a_lock_file_that_never_stays_the_same_ends_in_busy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Checking that the locked file is the one at the name is bounded too."""
+    store = _store(tmp_path)
+    monkeypatch.setattr(tree_snapshot, "LOCK_WAIT_SECONDS", 0.3)
+    monkeypatch.setattr(tree_snapshot, "_same_file", lambda _fd, _path: False)
+    box: list[BaseException] = []
+
+    def take() -> None:
+        try:
+            with tree_snapshot._store_lock(store):
+                pass
+        except tree_snapshot.StoreBusy as exc:
+            box.append(exc)
+
+    worker = threading.Thread(target=take, daemon=True)
+    worker.start()
+    worker.join(10)
+    assert not worker.is_alive(), "the lock loop never ended"
+    assert box and "try again" in str(box[0])

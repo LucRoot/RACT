@@ -381,18 +381,64 @@ def _store_lock(store: Path) -> Iterator[None]:
         finally:
             depth[key] -= 1
         return
-    _private_dir(store)
-    fd = _open_lock_file(store / STORE_LOCK_NAME)
+    fd = _locked_file(store)
     try:
-        _take_lock(fd)
-        depth[key] = 1
         try:
+            depth[key] = 1
             yield
         finally:
             depth[key] = 0
             file_lock.unlock(fd, what="the snapshot store")
     finally:
+        _close(fd)
+
+
+def _locked_file(store: Path) -> int:
+    """Open and lock the store's lock file; the open file stays locked.
+
+    A file removed or replaced while it was being locked is not the store's
+    lock any more, so it is let go and the one now at the name is tried.
+    """
+    deadline = time.monotonic() + LOCK_WAIT_SECONDS
+    path = store / STORE_LOCK_NAME
+    while True:
+        try:
+            _private_dir(store)
+        except OSError as exc:
+            print(f"[tree_snapshot] the store was not made: {_masked(exc)}", flush=True)
+            raise StoreBusy(
+                "this project's snapshot store cannot be locked; see the log"
+            ) from None
+        fd = _open_lock_file(path)
+        try:
+            _take_lock(fd, deadline)
+            if _same_file(fd, path):
+                return fd
+            file_lock.unlock(fd, what="a replaced snapshot store lock")
+        except BaseException:
+            _close(fd)
+            raise
+        _close(fd)
+        if time.monotonic() >= deadline:
+            raise StoreBusy("another RACT is using this project's snapshots; try again")
+        time.sleep(_LOCK_PAUSE_SECONDS)
+
+
+def _same_file(fd: int, path: Path) -> bool:
+    try:
+        held, named = os.stat(fd), os.stat(path, follow_symlinks=False)
+    except OSError:
+        return False
+    return (held.st_dev, held.st_ino) == (named.st_dev, named.st_ino)
+
+
+def _close(fd: int) -> None:
+    try:
         os.close(fd)
+    except OSError as exc:
+        print(
+            f"[tree_snapshot] the store lock was not closed: {_masked(exc)}", flush=True
+        )
 
 
 def _open_lock_file(path: Path) -> int:
@@ -412,9 +458,8 @@ def _open_lock_file(path: Path) -> int:
         ) from None
 
 
-def _take_lock(fd: int) -> None:
-    """Try for the lock until LOCK_WAIT_SECONDS have passed by the clock."""
-    deadline = time.monotonic() + LOCK_WAIT_SECONDS
+def _take_lock(fd: int, deadline: float) -> None:
+    """Try for the lock until *deadline* (time.monotonic) has passed."""
     while True:
         try:
             file_lock.lock_exclusive(fd, contended=_Contended, retries=1)
