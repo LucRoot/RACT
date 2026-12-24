@@ -1617,6 +1617,10 @@ hardening. The release notes are `docs/release/RELEASE_NOTES_0.7.0.md`.
 
 ### Fixed
 
+- The snapshot store lock is now an operating-system file lock: it is
+  released when its holder dies, so a killed RACT no longer leaves the
+  project busy, and several RACT processes taking it at once no longer
+  fail.
 - A second request in the same interactive session now reaches the
   planner; since 0.6.0 it repeated the first.
 - A test file that exists with no bytes, such as the empty

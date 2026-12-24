@@ -59,6 +59,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from ract import file_lock
 from ract.undo_backup import check_entry, repository_key, require_name
 from ract.workspace_path import SSH_KEY_NAMES
 
@@ -77,13 +78,14 @@ MAX_CONVERSATION_BYTES = 4 * 1024 * 1024
 MAX_REQUEST_CHARS = 4000
 # Lists in an event: at most this many entries, then a count of the rest.
 EVENT_LIST_LIMIT = 200
-# The store lock: a holder older than this is taken to have died.
-LOCK_STALE_SECONDS = 120.0
+# The store lock: a file in the store, held with the system's file lock.
+STORE_LOCK_NAME = "store.lock"
+# A taker waits this long for the store lock, then is told to try again.
 LOCK_WAIT_SECONDS = 15.0
+# Between two tries for the store lock.
+_LOCK_PAUSE_SECONDS = 0.05
 # git ls-files must list the tree within this, or no snapshot is taken.
 GIT_LIST_TIMEOUT_SECONDS = 60.0
-# The holder touches the lock this often, so a live holder never looks stale.
-LOCK_REFRESH_SECONDS = 5.0
 
 _OBJECT_NAME = re.compile(r"^[0-9a-f]{64}$")
 _MANIFEST_NAME = re.compile(r"^\d{8}T\d{12}Z-[0-9a-f]{6}\.json$")
@@ -361,7 +363,14 @@ _held = threading.local()
 
 @contextmanager
 def _store_lock(store: Path) -> Iterator[None]:
-    """Hold the store for take, prune and rewind; re-entrant within a thread."""
+    """Hold the store for take, prune and rewind; re-entrant within a thread.
+
+    The lock is the operating system's exclusive lock on the file
+    ``store.lock`` (``file_lock``, as for RACT's other state files). The
+    system lets go of it when its holder ends, however it ends, so there is
+    no stale lock to judge or break and no clock to trust. A ``lock``
+    folder left by an earlier build is not looked at.
+    """
     depth: dict[str, int] = getattr(_held, "depth", None) or {}
     _held.depth = depth
     key = os.fspath(store)
@@ -373,110 +382,56 @@ def _store_lock(store: Path) -> Iterator[None]:
             depth[key] -= 1
         return
     _private_dir(store)
-    lock = store / "lock"
-    token = uuid.uuid4().hex
+    fd = _open_lock_file(store / STORE_LOCK_NAME)
+    try:
+        _take_lock(fd)
+        depth[key] = 1
+        try:
+            yield
+        finally:
+            depth[key] = 0
+            file_lock.unlock(fd, what="the snapshot store")
+    finally:
+        os.close(fd)
+
+
+def _open_lock_file(path: Path) -> int:
+    """Open the store's lock file, made if missing; a link is never followed."""
+    try:
+        if _is_link(path):
+            raise OSError(f"{path.name} is a link")
+        flags = os.O_RDWR | os.O_CREAT
+        flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+        return os.open(path, flags, 0o600)
+    except OSError as exc:
+        print(
+            f"[tree_snapshot] the store lock was not opened: {_masked(exc)}", flush=True
+        )
+        raise StoreBusy(
+            "this project's snapshot store cannot be locked; see the log"
+        ) from None
+
+
+def _take_lock(fd: int) -> None:
+    """Try for the lock until LOCK_WAIT_SECONDS have passed by the clock."""
     deadline = time.monotonic() + LOCK_WAIT_SECONDS
     while True:
         try:
-            lock.mkdir()
-        except FileExistsError:
-            if _stale(lock) and _break_stale(store, lock):
-                continue  # broken and removed: try to take it at once
-            if time.monotonic() > deadline:
+            file_lock.lock_exclusive(fd, contended=_Contended, retries=1)
+            return
+        except _Contended:
+            if time.monotonic() >= deadline:
                 raise StoreBusy(
                     "another RACT is using this project's snapshots; try again"
                 ) from None
-            time.sleep(0.05)
-            continue
-        try:
-            owner = {"pid": os.getpid(), "token": token, "started": time.time()}
-            (lock / "owner").write_text(json.dumps(owner), encoding="utf-8")
-        except OSError:
-            _remove_lock(lock)
-            raise
-        break
-    stop = threading.Event()
-    refresher = threading.Thread(
-        target=_refresh_lock, args=(lock, token, stop), daemon=True
-    )
-    refresher.start()
-    depth[key] = 1
-    try:
-        yield
-    finally:
-        depth[key] = 0
-        stop.set()
-        refresher.join(timeout=LOCK_REFRESH_SECONDS)
-        if _lock_token(lock) == token:
-            _remove_lock(lock)
-        else:
-            print("[tree_snapshot] the lock is not ours now; it stays", flush=True)
+            time.sleep(_LOCK_PAUSE_SECONDS)
 
 
-def _lock_token(lock: Path) -> str | None:
-    try:
-        data = json.loads((lock / "owner").read_text(encoding="utf-8"))
-    except (OSError, ValueError, RecursionError):
-        return None
-    token = data.get("token") if isinstance(data, dict) else None
-    return token if isinstance(token, str) else None
+class _Contended(Exception):
+    """One try for the store lock found it held."""
 
-
-def _refresh_lock(lock: Path, token: str, stop: threading.Event) -> None:
-    """Touch the lock while it is held and ours, so it never looks stale."""
-    while not stop.wait(LOCK_REFRESH_SECONDS):
-        if _lock_token(lock) != token:
-            return
-        try:
-            os.utime(lock)
-        except OSError as exc:
-            print(
-                f"[tree_snapshot] the lock was not refreshed: {_masked(exc)}",
-                flush=True,
-            )
-
-
-def _stale(lock: Path) -> bool:
-    """Not refreshed for LOCK_STALE_SECONDS, or refreshed in the future (a wrong clock)."""
-    try:
-        if _is_link(lock):
-            return False
-        age = time.time() - lock.stat().st_mtime
-    except OSError:
-        return False
-    return age > LOCK_STALE_SECONDS or age < -LOCK_REFRESH_SECONDS
-
-
-def _remove_lock(lock: Path) -> None:
-    try:
-        (lock / "owner").unlink(missing_ok=True)
-        lock.rmdir()
-    except OSError as exc:
-        print(f"[tree_snapshot] the lock stays: {_masked(exc)}", flush=True)
-
-
-def _break_stale(store: Path, lock: Path) -> bool:
-    """Move a stale lock aside, check it is still stale, and remove it; True when removed.
-
-    The move is one rename, so of two that try only one succeeds. A lock
-    refreshed in between is put back. Any failure leaves the caller waiting.
-    """
-    aside = store / f"lock.stale-{uuid.uuid4().hex}"
-    try:
-        os.rename(lock, aside)
-    except OSError:
-        return False
-    if not _stale(aside):
-        try:
-            os.rename(aside, lock)
-        except OSError as exc:
-            print(
-                f"[tree_snapshot] a live lock was moved aside: {_masked(exc)}",
-                flush=True,
-            )
-        return False
-    _remove_lock(aside)
-    return not aside.exists()
+    def __init__(self, tries: int) -> None:
+        super().__init__(f"held after {tries} try")
 
 
 # ------------------------------------------------------------------ rules
