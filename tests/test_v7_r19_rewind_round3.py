@@ -53,27 +53,49 @@ def _manifest(ws: Path, snap_id: str) -> dict[str, Any]:
 # ------------------------------------------------------------ the lock ends
 
 
-def test_a_stale_lock_that_cannot_be_removed_ends_in_busy(
+_HOLD = """
+import sys, time
+sys.path.insert(0, sys.argv[1])
+from pathlib import Path
+from ract import tree_snapshot
+with tree_snapshot._store_lock(Path(sys.argv[2])):
+    print("held", flush=True)
+    time.sleep(600)
+"""
+
+
+def _held_elsewhere(store: Path) -> subprocess.Popen[str]:
+    src = str(Path(tree_snapshot.__file__).resolve().parents[1])
+    proc = subprocess.Popen(
+        [sys.executable, "-c", _HOLD, src, str(store)],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert proc.stdout is not None and proc.stdout.readline().strip() == "held"
+    except BaseException:
+        proc.kill()
+        proc.communicate(timeout=30)
+        raise
+    return proc
+
+
+def test_a_lock_held_by_another_process_ends_in_busy(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     ws = _repo(tmp_path)
     monkeypatch.setattr(tree_snapshot, "LOCK_WAIT_SECONDS", 0.3)
-    lock = tree_snapshot.store_dir(ws) / "lock"
-    lock.mkdir(parents=True)
-    old = time.time() - 3600
-    os.utime(lock, (old, old))
-
-    def refuse(*_a: Any, **_k: Any) -> None:
-        raise PermissionError(13, "Access is denied")
-
-    monkeypatch.setattr(os, "rename", refuse)
-    monkeypatch.setattr(Path, "rmdir", refuse)
+    store = tree_snapshot.store_dir(ws)
+    store.mkdir(parents=True)
+    holder = _held_elsewhere(store)
     box: list[Any] = []
     worker = threading.Thread(
         target=lambda: box.append(tree_snapshot.take(ws)), daemon=True
     )
     worker.start()
     worker.join(timeout=10)
+    holder.kill()
+    holder.communicate(timeout=30)
     assert not worker.is_alive(), "the lock loop never ended"
     assert box and not box[0].taken and "another RACT" in (box[0].reason or "")
 
@@ -109,13 +131,11 @@ def test_two_breakers_never_hold_the_lock_together(tmp_path: Path) -> None:
     assert most == 1
 
 
-def test_a_live_holder_past_the_stale_age_is_not_broken(
+def test_a_live_holder_is_not_broken_however_long_it_holds(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     ws = _repo(tmp_path)
     store = tree_snapshot.store_dir(ws)
-    monkeypatch.setattr(tree_snapshot, "LOCK_STALE_SECONDS", 0.6)
-    monkeypatch.setattr(tree_snapshot, "LOCK_REFRESH_SECONDS", 0.1)
     monkeypatch.setattr(tree_snapshot, "LOCK_WAIT_SECONDS", 1.0)
     held = threading.Event()
     release = threading.Event()
@@ -129,7 +149,7 @@ def test_a_live_holder_past_the_stale_age_is_not_broken(
     holder.start()
     held.wait(5)
     try:
-        other = tree_snapshot.take(ws)  # waits 1.0 s, past the 0.6 s stale age
+        other = tree_snapshot.take(ws)  # waits its whole 1.0 s
         assert not other.taken and "another RACT" in (other.reason or "")
     finally:
         release.set()
@@ -145,12 +165,27 @@ def test_a_lock_dated_in_the_future_does_not_block(tmp_path: Path) -> None:
     assert tree_snapshot.take(ws).taken
 
 
-def test_release_leaves_a_lock_that_is_not_ours(tmp_path: Path) -> None:
+def test_a_lock_is_released_only_by_its_holder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ract import file_lock
+
     ws = _repo(tmp_path)
     store = tree_snapshot.store_dir(ws)
-    with tree_snapshot._store_lock(store):
-        (store / "lock" / "owner").write_text(json.dumps({"token": "theirs"}))
-    assert (store / "lock").is_dir()
+    store.mkdir(parents=True)
+    monkeypatch.setattr(tree_snapshot, "LOCK_WAIT_SECONDS", 0.2)
+    holder = _held_elsewhere(store)
+    try:
+        fd = os.open(store / tree_snapshot.STORE_LOCK_NAME, os.O_RDWR)
+        try:
+            file_lock.unlock(fd, what="a test")  # not the holder: no effect
+        finally:
+            os.close(fd)
+        assert not tree_snapshot.take(ws).taken
+    finally:
+        holder.kill()
+        holder.communicate(timeout=30)
+    assert tree_snapshot.take(ws).taken
 
 
 # ------------------------------------------------------ changed during it

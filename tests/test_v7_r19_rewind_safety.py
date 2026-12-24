@@ -14,7 +14,6 @@ import json
 import os
 import subprocess
 import sys
-import time
 from pathlib import Path
 from typing import Any
 
@@ -302,19 +301,35 @@ def test_another_sessions_conversation_is_not_rewound(tmp_path: Path) -> None:
     assert tree_snapshot.snapshots(ws)[-1]["session"] == "other"
 
 
-def test_the_store_lock_waits_and_a_stale_lock_is_taken(
+def test_the_store_lock_waits_and_a_freed_lock_is_taken(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     ws = _repo(tmp_path)
     monkeypatch.setattr(tree_snapshot, "LOCK_WAIT_SECONDS", 0.2)
-    lock = tree_snapshot.store_dir(ws) / "lock"
-    lock.mkdir(parents=True)
-    busy = tree_snapshot.take(ws)
-    assert not busy.taken and "another RACT" in (busy.reason or "")
-    old = time.time() - 3600
-    os.utime(lock, (old, old))
+    store = tree_snapshot.store_dir(ws)
+    store.mkdir(parents=True)
+    src = str(Path(tree_snapshot.__file__).resolve().parents[1])
+    hold = (
+        "import sys, time; sys.path.insert(0, sys.argv[1]);"
+        "from pathlib import Path; from ract import tree_snapshot\n"
+        "with tree_snapshot._store_lock(Path(sys.argv[2])):\n"
+        "    print('held', flush=True); time.sleep(600)\n"
+    )
+    holder = subprocess.Popen(
+        [sys.executable, "-c", hold, src, str(store)],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert holder.stdout is not None
+        assert holder.stdout.readline().strip() == "held"
+        busy = tree_snapshot.take(ws)
+        assert not busy.taken and "another RACT" in (busy.reason or "")
+    finally:
+        holder.kill()  # ends however it ends: the system frees the lock
+        holder.wait(30)
     assert tree_snapshot.take(ws).taken
-    assert not lock.exists()
+    assert not (store / "lock").exists()  # no lock folder is made any more
 
 
 # ------------------------------------------------------------ P2-5
