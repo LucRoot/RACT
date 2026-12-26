@@ -1,5 +1,25 @@
 # Upgrading RACT
 
+## From 0.7.0 to 0.7.1
+
+0.7.1 is a patch release. It needs no migration step: install it over 0.7.0
+and keep your `ract.yaml`, your sessions and your `.ract` folder as they are.
+No command, flag, config key or file format changed.
+
+What changed for a person using it is listed in the 0.7.1 section of
+CHANGELOG.md. The install text now leads with the released wheel. The doctor's
+provider check waits the provider's own timeout. A resumed run shows your
+request as the step title and in the approval line. A setup line reads
+differently, the short `--no-network` help says what the switch does, and
+`ract report` with no choice names its two options. None of these needs you
+to do anything.
+
+One change can be felt: `ract doctor`'s provider check now waits the timeout
+set for that provider in `ract.yaml` (60 seconds when it is not set, 600 for a
+local server), not a fixed 15 seconds. A slow server gets longer to answer, and
+a very high `timeout` makes `ract doctor` wait that long. Lowering `timeout` is
+optional.
+
 ## From 0.6 to 0.7
 
 What you must change, from the 0.7.0 section of CHANGELOG.md:

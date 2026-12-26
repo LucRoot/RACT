@@ -8,6 +8,55 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-26
+
+RACT v0.7.1 - Evidence and Replay.
+
+A patch release. It fixes small faults found after 0.7.0 and changes no
+command, flag or file format. Nothing to migrate: see
+`docs/UPGRADING.md`. The release notes are
+`docs/release/RELEASE_NOTES_0.7.1.md`.
+
+### Fixed
+
+- The provider check in `ract doctor` waits for the provider's own timeout
+  from `ract.yaml` (60 seconds when not set) instead of a fixed 15 seconds. An unknown answer is still shown as unknown,
+  not as a failure. The provider's model is on its own line.
+- The install text leads with the released wheel, because RACT is not on
+  PyPI yet. The source install follows. Tests check that the install
+  lines say only what works today.
+- The advisory review request escapes `&` and `<` in each field, so no field
+  can close its tag early.
+- An answer step writes no file, so a plan is no longer refused as a cycle
+  because of it.
+- A resumed run shows the person's own request as the step title, in the plan
+  list, the checklist, the step line and the approval line. The model still
+  gets the whole action.
+- The short `--no-network` help (`ract --help`) and the row in
+  `docs/FLAGS.md` said "send nothing over the network". The switch refuses
+  every host that is not this machine; a model server on localhost still
+  works. The wording now says that.
+- Setup's "Next:" line suggests `ract -p --no-stdin --ask ...` when stdin is
+  not a terminal, so the suggestion works from a script. At a terminal the
+  line is unchanged.
+- When setup's chat check gets a reply it cannot count as an answer (reasoning
+  text only, or a reply cut off by the check's token limit), the health line
+  now reads "the model replied, but ..." and says what the reply was. It used
+  to say "the model answered", which suggested an answer had come.
+- A reply cut off before any text says plainly what happened.
+- `ract report` with no choice says it needs `--last` or `--session <id>`.
+- Only real lock contention reads as busy. Other lock faults show their own
+  reason on the main run paths; a few rare paths still show the raw error and
+  are for the next release. The replay test accepts an honest reset.
+
+### Documentation
+
+- `docs/PRESET_MODELS.md` has a status column for each cloud preset. The
+  Anthropic default is unconfirmed: nobody has made a live call for it yet.
+  A row whose date is more than 90 days old fails `tests/test_preset_models_doc.py`.
+- `docs/FIRST_RUN_TROUBLESHOOTING.md` gives, for each first-run message it
+  lists, the one command that moves you on.
+
 ## [0.7.0] - 2026-12-14
 
 RACT v0.7.0 - Evidence and Replay.
