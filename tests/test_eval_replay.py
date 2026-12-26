@@ -564,7 +564,15 @@ def test_a_stream_that_broke_mid_reply_replays_as_it_broke(
     ]
     assert len(kept) == recorded
     broken = [k for k in kept if k["failure"] is not None]
-    assert broken and all(k["status"] == 200 for k in broken)
+    # The status comes from the response headers. A reset can drop the headers
+    # before the client reads them: then no status and no body reached the
+    # caller, which the record must say. Otherwise the headers arrived: status 200.
+    assert broken
+    for k in broken:
+        if k["status"] is None:
+            assert k["body"] == "", "a body reached the caller but no status was kept"
+        else:
+            assert k["status"] == 200, k["status"]
     code, out, err = _replay(ws, run_id)
     assert code == 0, err + out
     assert _doc(out)["requests_replayed"] == recorded

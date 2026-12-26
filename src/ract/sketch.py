@@ -101,6 +101,13 @@ class _locked:
                 retries=100,
                 backoff_s=0.05,
             )
+        except SketchError:
+            os.close(self._fd)
+            raise
+        except OSError as exc:
+            # A fault that is not contention: say what it was, as a SketchError.
+            os.close(self._fd)
+            raise SketchError(f"the held list cannot be locked: {exc}") from None
         except BaseException:
             os.close(self._fd)
             raise

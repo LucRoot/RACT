@@ -11,6 +11,7 @@ position, so the position is moved to 0 and put back.
 
 from __future__ import annotations
 
+import errno
 import os
 import sys
 import time
@@ -20,6 +21,22 @@ if sys.platform == "win32":
     import msvcrt  # type: ignore[import-not-found]
 else:
     import fcntl  # type: ignore[import-not-found,unused-ignore]
+
+
+# The errors that mean "another process holds the lock": retry, then busy.
+# Anything else (a bad descriptor, an invalid argument, a full lock table) is not
+# contention, and surfaces with its own reason.
+if sys.platform == "win32":
+    _CONTENTION_ERRNOS = frozenset({errno.EACCES, errno.EDEADLOCK})
+else:
+    _CONTENTION_ERRNOS = frozenset({errno.EAGAIN, errno.EWOULDBLOCK, errno.EACCES})
+
+
+def _is_contention(exc: OSError) -> bool:
+    # BlockingIOError is "would block" by definition, on every platform.
+    if isinstance(exc, BlockingIOError):
+        return True
+    return exc.errno in _CONTENTION_ERRNOS
 
 
 def _try_lock(fd: int) -> None:
@@ -45,7 +62,10 @@ def lock_exclusive(
             try:
                 _try_lock(fd)
                 return
-            except OSError:
+            except OSError as exc:
+                if not _is_contention(exc):
+                    # Not contention: the caller sees the real error and its reason.
+                    raise
                 if attempt == retries - 1:
                     raise contended(retries) from None
                 time.sleep(backoff_s)

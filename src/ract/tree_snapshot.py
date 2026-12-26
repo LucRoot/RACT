@@ -470,6 +470,13 @@ def _take_lock(fd: int, deadline: float) -> None:
                     "another RACT is using this project's snapshots; try again"
                 ) from None
             time.sleep(_LOCK_PAUSE_SECONDS)
+        except OSError as exc:
+            # A lock fault that is not contention: log the masked reason, then
+            # the same clean StoreBusy the folder path gives.
+            print(f"[tree_snapshot] the store lock failed: {_masked(exc)}", flush=True)
+            raise StoreBusy(
+                "this project's snapshot store cannot be locked; see the log"
+            ) from None
 
 
 class _Contended(Exception):

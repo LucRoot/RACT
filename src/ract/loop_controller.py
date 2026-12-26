@@ -1504,9 +1504,10 @@ class LoopController:
             try:
                 try:
                     self._acquire_marker_lock(fd)
-                except TimeoutError as exc:
-                    # B-207: another process holds the marker; it writes the
-                    # id, so read it instead of writing one unlocked.
+                except (TimeoutError, OSError) as exc:
+                    # B-207: another process holds the marker, or the lock
+                    # faults; the marker is best effort, so read the id it
+                    # holds (or mint one) instead of writing one unlocked.
                     print(f"[loop] {exc}; reading its run id", flush=True)
                     try:
                         held = marker.read_text(encoding="utf-8").strip()
