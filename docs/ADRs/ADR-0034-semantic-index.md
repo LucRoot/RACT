@@ -97,7 +97,7 @@ packing greedily by relevance, not by first-fit-then-stop).
 ## Offline install path
 
 The `sentence-transformers` runtime dep is an optional extra
-(`pip install ract[embedding]`), not a hard runtime dep. Callers
+(from a checkout: `pip install -e ".[embedding]"`), not a hard runtime dep. Callers
 who do not need real embeddings (offline CI, `--offline` flag,
 first-run before download) can construct a
 `SyntheticHashEmbedding` and open the store; the vectors are

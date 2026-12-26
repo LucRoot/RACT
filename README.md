@@ -67,8 +67,11 @@ Earlier releases: [CHANGELOG.md](CHANGELOG.md). Open work: `docs/ROADMAP.md`.
 
 ## Install
 
+Install the released wheel:
+
 ```bash
-pip install ract
+# Needs Python 3.11 or newer. RACT is not on PyPI yet, so a plain pip install of the name fails.
+pip install https://github.com/LucRoot/RACT/releases/download/v0.7.0/ract-0.7.0-py3-none-any.whl
 ```
 
 Or from source (run from Git Bash or WSL on Windows):

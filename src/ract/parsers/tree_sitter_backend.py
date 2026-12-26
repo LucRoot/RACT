@@ -120,8 +120,8 @@ def _load_grammar(language: Language) -> Any | None:
     except ImportError:
         _LOG.warning(
             "tree_sitter core package unavailable; polyglot parse for %s "
-            "will fall through to no-op. Install `ract[polyglot]` to "
-            "enable.",
+            "will fall through to no-op. From a checkout: pip install -e "
+            '".[polyglot]" to enable.',
             language.value,
         )
         _GRAMMAR_UNAVAILABLE.add(language)
@@ -158,7 +158,8 @@ def _load_grammar(language: Language) -> Any | None:
     except ImportError as e:
         _LOG.warning(
             "tree-sitter grammar for %s unavailable: %s. Install the "
-            "matching `tree-sitter-%s` package or `ract[polyglot]`.",
+            "matching `tree-sitter-%s` package, or from a checkout: "
+            'pip install -e ".[polyglot]".',
             language.value,
             e,
             language.value,

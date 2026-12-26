@@ -14,7 +14,7 @@ A tiny `greet` library with one function, one test, and one CLI entry point.
 ## Prerequisites
 
 - Python 3.11 or newer
-- RACT installed: `pip install ract`
+- RACT installed from the released wheel (`pip install https://github.com/LucRoot/RACT/releases/download/v0.7.0/ract-0.7.0-py3-none-any.whl`; RACT is not on PyPI yet)
 - A local LLM server running on `http://127.0.0.1:11434/v1` (or edit the provider
   preset to match your endpoint)
 

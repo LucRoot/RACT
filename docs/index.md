@@ -11,8 +11,11 @@ The current release is RACT v0.7.0 - Evidence and Replay.
 
 ## Install
 
+RACT is not on PyPI yet, so the PyPI name does not install it. Install the
+released wheel:
+
 ```bash
-pip install ract
+pip install https://github.com/LucRoot/RACT/releases/download/v0.7.0/ract-0.7.0-py3-none-any.whl
 ```
 
 Or scaffold a project in one command:

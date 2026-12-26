@@ -286,7 +286,7 @@ Direct API consumers may catch:
 
 ### Migration steps (typical operator path)
 
-1. `pip install -U ract` (or your preferred install mechanism).
+1. Install the new release's wheel (RACT is not on PyPI yet; see the README Install section), or your preferred install mechanism.
 2. Confirm the version bump: `ract --version` prints
    `RACT 0.5.2`.
 3. (Optional) Regenerate cached memory indexes if you have not

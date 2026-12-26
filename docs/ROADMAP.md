@@ -216,7 +216,7 @@ audit and Lens 3's cross-family first-user simulation.
   addressed by `ract setup` (B-015), which checks Python, git, memory and
   disk on the machine itself and says what is missing. The install
   sections still name prerequisites separately. Lens 3
-  reviewer noted that `pip install ract`, the source install, and the
+  reviewer noted that the wheel install, the source install, and the
   in-source editable path all name different prerequisites in
   different sections. Consolidate into a single "Before you install"
   block in README + QUICKSTART that lists Python 3.11+, git repo

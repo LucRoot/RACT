@@ -97,19 +97,19 @@
 
         <div class="card">
             <h2>Install</h2>
-            <pre><code>pip install ract</code></pre>
+            <pre><code>pip install https://github.com/LucRoot/RACT/releases/download/v0.7.0/ract-0.7.0-py3-none-any.whl</code></pre>
             <p>Then scaffold a project for your favorite provider:</p>
-            <pre><code>ract --init-provider local
-ract --init-provider anthropic
-ract --init-provider openai
-ract --init-provider zai
-ract --init-provider moonshot
-ract --init-provider openrouter</code></pre>
+            <pre><code>ract config init-provider local
+ract config init-provider anthropic
+ract config init-provider openai
+ract config init-provider zai
+ract config init-provider moonshot
+ract config init-provider openrouter</code></pre>
         </div>
 
         <div class="card">
             <h2>Run a Root-Knot-anchored loop</h2>
-            <pre><code>ract 'refactor the config loader to use dataclasses' --loop</code></pre>
+            <pre><code>ract 'refactor the config loader to use dataclasses' --loop --yolo</code></pre>
             <p>
                 Every generated file is meant to carry a signed <strong>Rootknot</strong>. The signing library and verifier exist; in this release normal runs do not sign yet, and each run names the files it wrote without one.
             </p>

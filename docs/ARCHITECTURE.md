@@ -1174,7 +1174,7 @@ method-kind rows against their class-container line ranges
 unused since module_02 and lands its first writer here).
 
 Offline install path: ``sentence-transformers`` is an OPTIONAL
-extra (``pip install ract[embedding]``). Callers who want a real
+extra (from a checkout: ``pip install -e ".[embedding]"``). Callers who want a real
 BGE / Nomic model set either ``RACT_EMBED_ONLINE=1`` to allow the
 HuggingFace download or point
 ``RACT_EMBED_MODEL_ROOT=<dir>`` at a directory containing

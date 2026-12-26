@@ -24,11 +24,11 @@ curl -sSL https://raw.githubusercontent.com/LucRoot/RACT/main/scripts/install.sh
 
 ### Any platform (pip)
 
-This line works after the release is published to PyPI. It is not published yet,
-so use "From source" below until then.
+RACT is not on PyPI yet, so the PyPI name does not install it. Install the
+released wheel instead; it works in a fresh virtual environment.
 
 ```bash
-pip install ract
+pip install https://github.com/LucRoot/RACT/releases/download/v0.7.0/ract-0.7.0-py3-none-any.whl
 ```
 
 ### From source
@@ -206,7 +206,7 @@ prints one line about the loop, and waits up to 2 minutes for the tool
 reply. It sends that request after a first-setup reply that shows a chat
 server that answered something (also one cut at the check's small limit,
 or with reasoning text only), never for `ract setup --add-provider`.
-`ract --init-provider` makes no request and only prints that line.
+`ract config init-provider <preset>` only writes a starter `ract.yaml` and `prompts/manager.txt`; it makes no request.
 Setup never downloads a model and never asks for an
 API key: the config refers to the key's environment variable. An existing
 `ract.yaml` is never overwritten; `ract setup --reconfigure` writes

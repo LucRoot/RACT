@@ -468,7 +468,7 @@ class MutmutSource:
         except ImportError as exc:
             raise RuntimeError(
                 "mutmut is not installed. Install the dev extras "
-                "(pip install ract[dev]) or inject a different "
+                '(from a checkout: pip install -e ".[dev]") or inject a different '
                 "MutantSource. See ADR-0019."
             ) from exc
         # A production wiring of mutmut belongs in the hardening pass
