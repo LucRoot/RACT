@@ -102,7 +102,7 @@ Each flag is listed once, with the first command that accepts it and the first l
 | `--no-anonymize` | `ract receipt-export` | Include identifying fields in the export. |
 | `--no-color` | `ract` | Print without color (NO_COLOR=1 too). |
 | `--no-disk-check` | `ract memory verify-consistency` | Skip the missing-symbol-file check (only useful in CI where paths are synthetic). |
-| `--no-network` | `ract` | Send nothing over the network; a step that would is refused. |
+| `--no-network` | `ract` | refuse every request to a host that is not this machine; a model server on localhost still works. |
 | `--no-prompt` | `ract -p` | deny and list every action that would ask a person (as ract -p already does; refuses flags that approve in advance) |
 | `--no-stdin` | `ract -p` | Do not read stdin (for a parent that leaves it open). |
 | `--old` | `ract refactor` | Current symbol name. |

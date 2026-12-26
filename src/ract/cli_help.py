@@ -249,7 +249,7 @@ def build_discovery_parser(cli_verbs: Iterable[str]) -> argparse.ArgumentParser:
     parser.add_argument(
         "--no-network",
         action="store_true",
-        help="Send nothing over the network; a step that would is refused.",
+        help="refuse every request to a host that is not this machine; a model server on localhost still works.",
     )
     return parser
 
