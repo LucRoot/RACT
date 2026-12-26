@@ -272,15 +272,18 @@ def health_check(
                 else ""
             )
             return Health(False, seconds, judged.detail + step)
+        # FT-19: every unsure shape reads "the model replied, but ..." and says
+        # what the reply was, so the branches read the same (test_chat_reply_shapes).
         if judged is not None and judged.verdict == "reasoning_only":
-            return Health(True, seconds, f"the model answered ({judged.detail})", tools)
+            seen = "its reply had reasoning text only and no answer"
+            return Health(True, seconds, f"the model replied, but {seen}", tools)
         if judged is not None and judged.verdict == "answered_cut":
             seen = "the reply was cut at this check's 8 token limit"
-            return Health(True, seconds, f"the model answered ({seen})", tools)
+            return Health(True, seconds, f"the model replied, but {seen}", tools)
         if judged is not None and judged.verdict != "answered":
             # Cut by the check's 8 tokens, as a model that thinks first can be.
             seen = judged.detail or "the reply hit this check's 8 token limit"
-            return Health(True, seconds, f"the model answered but cut ({seen})", tools)
+            return Health(True, seconds, f"the model replied, but {seen}", tools)
         return Health(True, seconds, "the model answered", tools)
     return Health(False, seconds, result.error or "the request failed")
 
@@ -1001,10 +1004,31 @@ def _run(
     if opens_session:
         io.say(f"Opening the session. Try: {_first_request(directory)}")
     else:
-        io.say(
-            'Next: run `ract` to open a session here, or try: ract -p --ask "what does this project do?"'
-        )
+        io.say(f"Next: run `ract` to open a session here, or try: {_ask_form()}")
     return code
+
+
+def _stdin_is_terminal() -> bool:
+    """True when stdin is a terminal. No stdin, or one that cannot say, is not."""
+    stream = sys.stdin
+    if stream is None:
+        return False
+    try:
+        return bool(stream.isatty())
+    except (ValueError, OSError):
+        return False
+
+
+def _ask_form() -> str:
+    """The ask command the Next line suggests (FT-21).
+
+    With no terminal on stdin, ``ract -p`` would read it, so the suggestion
+    carries --no-stdin. At a terminal the plain form is right.
+    """
+    question = '"what does this project do?"'
+    if _stdin_is_terminal():
+        return f"ract -p --ask {question}"
+    return f"ract -p --no-stdin --ask {question}"
 
 
 def _say_grant_line(directory: Path, io: Any) -> None:

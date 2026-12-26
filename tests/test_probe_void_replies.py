@@ -1,7 +1,7 @@
 """A cut or empty reply is void for the bounded calls (output limits).
 
 The capability probe reports "unknown", not "not supported" or "failed"; the
-setup health check says the model answered but cut.
+setup health check says the model replied, but the reply was cut.
 """
 
 from __future__ import annotations
@@ -144,7 +144,7 @@ def test_a_reply_with_text_and_no_call_is_still_not_supported() -> None:
     assert _finding(probe, "tool calling").status == "not supported"
 
 
-def test_the_health_check_says_answered_but_cut_for_a_cut_or_empty_reply() -> None:
+def test_the_health_check_says_the_model_replied_but_for_a_cut_or_empty_reply() -> None:
     assert wizard._void_reply(CUT) is True
     assert wizard._void_reply(EMPTY) is True
     assert wizard._void_reply(_reply("ready")) is False
@@ -177,7 +177,7 @@ def test_the_health_check_text_for_a_cut_reply(tmp_path, monkeypatch) -> None:
 
     monkeypatch.setattr(LocalHttpProvider, "complete", complete)
     health = wizard.health_check(config)
-    assert health.ok and health.detail.startswith("the model answered but cut")
+    assert health.ok and health.detail.startswith("the model replied, but")
 
     def whole(self, messages, **_kwargs):
         return Rooted(value=_reply("ready"), assumption="a", confidence=1.0)

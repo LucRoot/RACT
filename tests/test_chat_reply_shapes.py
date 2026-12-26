@@ -172,9 +172,13 @@ def test_setup_words_each_unsure_shape_as_it_was_seen(
     for shape in ("reasoning_only", "cut", "empty"):
         path = _config(tmp_path / shape, _serve(fake_model_server, shape).base_url)
         said[shape] = wizard.health_check(path).detail
-    assert "reasoning text only" in said["reasoning_only"]
-    assert "answered but cut" not in said["reasoning_only"]
-    assert "answered but cut" in said["cut"]
+    assert (
+        "the model replied, but its reply had reasoning text only"
+        in said["reasoning_only"]
+    )
+    assert "the model answered" not in said["reasoning_only"]
+    assert "the model replied, but the reply was cut off before any text" in said["cut"]
+    assert "the model answered" not in said["cut"]
     assert "no text and no reasoning" in said["empty"]
     assert "check that the model name is right" in said["empty"]
 
@@ -315,5 +319,5 @@ def test_setup_words_a_cut_reply_with_text_as_an_answer(
     health = wizard.health_check(_config(tmp_path, "http://127.0.0.1:9/v1"))
     assert health.ok
     assert health.detail == (
-        "the model answered (the reply was cut at this check's 8 token limit)"
+        "the model replied, but the reply was cut at this check's 8 token limit"
     )
