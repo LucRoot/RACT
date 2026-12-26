@@ -51,6 +51,30 @@ _VERDICTS = {
 }
 _MAX_FILE_CHARS = 40
 
+# A resumed run's step action starts with the resume summary (ract_runner._resume_intent).
+_RESUME_START = "Resuming session '"
+_NEW_LINE_SEP = "\n\nThis request: "
+_NO_NEW_LINE_SEP = "Continue with original intent: "
+
+
+def shown_step_title(action: str) -> str:
+    """The title a person reads for a step. The model still gets the whole action.
+
+    A resumed run's action carries the resume summary; show the user's own
+    request instead: the text after the first "This request: " line, or after
+    "Continue with original intent: " when no new line was typed. The first
+    separator is the one RACT added, so a request that repeats the words still
+    shows in full. Any other action is returned unchanged.
+    """
+    if not action.startswith(_RESUME_START):
+        return action
+    if _NEW_LINE_SEP in action:
+        return action.split(_NEW_LINE_SEP, 1)[1]
+    if _NO_NEW_LINE_SEP in action:
+        return action.split(_NO_NEW_LINE_SEP, 1)[1]
+    return action
+
+
 # The plain renderer prints the first heartbeat after 2 s and then one every
 # 10 s. A line every 2 s would be the right sign of life for a person
 # watching, but in a log or for a screen reader it is noise; the interactive
@@ -270,7 +294,8 @@ class PlainRenderer:
             self._line(f"  assumes: {d['assumption']}")
         for step in steps:
             target = f" -> {step['target']}" if step.get("target") else ""
-            self._line(f"  {step.get('n')}. {step.get('action', '')}{target}")
+            title = shown_step_title(str(step.get("action", "")))
+            self._line(f"  {step.get('n')}. {title}{target}")
 
     def _start_checklist(self, d: dict[str, Any], steps: list[dict[str, Any]]) -> None:
         self._checklist = {
@@ -308,7 +333,7 @@ class PlainRenderer:
             tail = f" ({step['seconds']:.1f}s) {word}"
         head = f"{mark} {n}. "
         rest = f" -> {where}{tail}"
-        action = safe_text(str(step["action"]))
+        action = safe_text(shown_step_title(str(step["action"])))
         room = self._width - len(head) - len(rest)
         if len(action) > room:
             action = action[: max(room - 3, 0)] + "..."
@@ -324,7 +349,8 @@ class PlainRenderer:
             self._line(self._checklist_line(d["n"]))
             return
         target = f" -> {d['target']}" if d.get("target") else ""
-        self._line(f"[step {d.get('n')}] {d.get('action', '')}{target}")
+        title = shown_step_title(str(d.get("action", "")))
+        self._line(f"[step {d.get('n')}] {title}{target}")
 
     def _on_step_finished(self, d: dict[str, Any]) -> None:
         self._text_target = None
@@ -494,7 +520,8 @@ class PlainRenderer:
             self._line(f"  checkpoint {d.get('checkpoint')}")
 
     def _on_approval_requested(self, d: dict[str, Any]) -> None:
-        self._line(f"? approval needed [{d.get('tier')}]: {d.get('action')}")
+        action = shown_step_title(str(d.get("action", "")))
+        self._line(f"? approval needed [{d.get('tier')}]: {action}")
         if d.get("reason"):
             self._line(f"  model's reason: {d['reason']}")
         self._line("  choices: " + ", ".join(d.get("choices", [])))
