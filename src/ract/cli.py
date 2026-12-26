@@ -917,7 +917,9 @@ def _report_command(args: list[str]) -> int:
     LR:: Supports both human-readable text and JSON output, with optional file
     export, so the run report can be consumed by humans, scripts, or CI.
     """
-    parser = argparse.ArgumentParser(prog="ract report")
+    parser = argparse.ArgumentParser(
+        prog="ract report", description="Give --last or --session <id>."
+    )
     parser.add_argument(
         "--last", action="store_true", help="Show the last loop report."
     )
@@ -2168,13 +2170,9 @@ def _print_provider_probe(probe: Any) -> None:
     from ract.session_events import safe_text
 
     named = "  (named by this repository's ract.yaml)" if probe.repo_named else ""
-    console.print(
-        escape(
-            safe_text(
-                f"provider {probe.name} ({probe.url})  model: {probe.model}{named}"
-            )
-        )
-    )
+    # The model gets its own line: a long URL must not wrap across "model:".
+    console.print(escape(safe_text(f"provider {probe.name} ({probe.url})")))
+    console.print(escape(safe_text(f"  model: {probe.model}{named}")))
     for finding in probe.findings:
         label = f"  {finding.label}:"
         status = finding.status
