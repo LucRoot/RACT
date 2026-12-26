@@ -26,7 +26,9 @@ def test_public_doc_exists(filename: str) -> None:
 
 def test_quickstart_covers_installation_and_first_run() -> None:
     text = (DOCS_DIR / "QUICKSTART.md").read_text(encoding="utf-8")
-    assert "pip install ract" in text
+    # ract is not on PyPI: the install lines are the release wheel and the source.
+    assert "releases/download/v" in text and ".whl" in text
+    assert "./scripts/install.sh --local --venv" in text
     assert "ract.yaml" in text
     assert "--dry-run" in text
     assert "--session" in text

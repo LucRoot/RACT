@@ -1,6 +1,7 @@
 """FT-08: each install line in the quickstart says whether it works today.
 
-The curl line and the pip line need a published release, which does not exist yet.
+The curl line needs a published release, which does not exist yet. The pip section
+names the release wheel instead, which works now, because the PyPI name is not published.
 The from-source line works now: scripts/install.sh has the --local and --venv options
 (tests/test_install_script.py covers the script itself).
 """
@@ -19,12 +20,16 @@ def _quickstart() -> str:
     )
 
 
-def test_the_curl_and_pip_lines_say_they_wait_for_the_release() -> None:
+def test_the_curl_line_waits_for_the_release_and_the_pip_section_is_the_wheel() -> None:
     text = _quickstart()
     curl = text.index("### macOS / Linux (one-line)")
     assert "works after the release is published" in text[curl : curl + 200]
     pip = text.index("### Any platform (pip)")
-    assert "works after the release is published to PyPI" in text[pip : pip + 200]
+    # RACT is not on PyPI: the pip section says so, names the release wheel, and
+    # the wheel line comes before the source install.
+    assert "RACT is not on PyPI yet" in text[pip : pip + 200]
+    wheel = text.index("releases/download/v", pip)
+    assert wheel < text.index("### From source")
 
 
 def test_the_from_source_line_says_it_works_now_and_its_options_exist() -> None:

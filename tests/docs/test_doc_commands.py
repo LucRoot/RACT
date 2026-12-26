@@ -175,7 +175,10 @@ def test_the_whole_scan_finishes_inside_two_minutes():
         ("ract trust --list", "run"),
         ("ract setup --print-defaults", "run"),
         ("ract run --config ract.yaml", "flag"),
-        ("pip install ract", "never"),
+        (
+            "pip install https://github.com/LucRoot/RACT/releases/download/v0.7.1/ract-0.7.1-py3-none-any.whl",
+            "never",
+        ),
         ("git clone https://github.com/x/y", "never"),
         ("ract run 'a' | tee log", "never"),
     ],
