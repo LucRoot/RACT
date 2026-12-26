@@ -68,9 +68,15 @@ def test_every_cloud_preset_default_is_listed_with_a_date() -> None:
 
 
 def test_a_row_older_than_90_days_fails_with_a_fixed_clock() -> None:
+    # Each row ages from its own date in the file, not from a shared date.
     assert stale_rows(date(2026, 12, 16)) == []
-    assert stale_rows(date(2027, 3, 16)) == []  # day 90
-    assert stale_rows(date(2027, 3, 17)) == sorted(_cloud_defaults())  # day 91
+    assert stale_rows(date(2027, 3, 16)) == []  # day 90 for the 2026-12-16 rows
+    assert stale_rows(date(2027, 3, 17)) == ["glm", "openrouter", "zai"]  # day 91
+    assert stale_rows(date(2027, 3, 25)) == ["glm", "openrouter", "zai"]
+    assert stale_rows(date(2027, 3, 26)) == ["glm", "openrouter", "zai"]  # day 90
+    assert stale_rows(date(2027, 3, 27)) == sorted(
+        _cloud_defaults()
+    )  # day 91 for 2026-12-26
 
 
 def test_no_row_is_stale_today() -> None:
