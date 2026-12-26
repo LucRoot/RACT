@@ -45,13 +45,14 @@ The failed request says which of these happened:
 - `could not connect to <url>`: a server on another machine could not be reached
   (wrong host name, no route, or refused).
 
-`ract doctor` checks a provider with its own wait of 15 s, whatever `timeout` is
-set to: it says `did not answer within 15 s` for the streaming check. For the
-chat and tool calling checks, a server that took the connection but did not
-answer gives `unknown`, not a failure, with `did not answer within 15 s; the
-route may be busy, run doctor again`. A chat check that cannot connect in that
-time fails with `could not connect within 15 s; check that the server is
-running and the url is right`.
+`ract doctor` checks a provider with the same wait, the provider's `timeout`,
+and names it as N s: it says `did not answer within N s` for the streaming
+check. For the chat and tool calling checks, a server that took the connection
+but did not answer gives `unknown`, not a failure, with `did not answer within
+N s; the route may be busy, run doctor again`, and its next step says to raise
+`timeout` for a slow model. A chat check that cannot connect in that time fails
+with `could not connect within N s; check that the server is running and the
+url is right`.
 
 ## Thermal throttling during long runs
 

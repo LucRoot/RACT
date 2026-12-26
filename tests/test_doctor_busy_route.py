@@ -1,9 +1,9 @@
 """A chat probe that gets no answer in time is unknown, not failed.
 
 A busy cloud route can take longer than doctor's short wait right after
-setup, which waited longer and passed. The check cannot say the route is
-broken, so its row passes and the exit code stays 0. A real HTTP error
-still fails the row.
+setup, which waited longer and passed. The check waits the provider's
+timeout from ract.yaml and cannot say the route is broken, so its row
+passes and the exit code stays 0. A real HTTP error still fails the row.
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ from tests.fixtures.fake_model_server import FakeModelServer, Scenario
 WORDS = "did not answer within 15 s; the route may be busy, run doctor again"
 
 
-def _config(tmp_path: Path, url: str) -> Path:
+def _config(tmp_path: Path, url: str, timeout: float = 15) -> Path:
     path = tmp_path / "ract.yaml"
     path.write_text(
         "project:\n  name: demo\n"
@@ -34,6 +34,7 @@ def _config(tmp_path: Path, url: str) -> Path:
         "    model: fake-coder\n"
         "    api_key: k\n"
         "    max_retries: 0\n"
+        f"    timeout: {timeout:g}\n"
         "prompts_dir: prompts\n",
         encoding="utf-8",
     )
@@ -55,10 +56,9 @@ def test_a_chat_that_never_answers_is_unknown_and_exits_zero(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    monkeypatch.setattr(capability_probe, "PROBE_TIMEOUT_S", 0.5)
     first = {"kind": "fault", "fault": "never_respond", "hold_seconds": 600}
     with FakeModelServer(_scenario(first)) as server:
-        config = _config(tmp_path, server.base_url)
+        config = _config(tmp_path, server.base_url, 0.5)
         doctor = RactDoctor(config)
         results = doctor.diagnose(check_providers=True)
         code = cli._doctor_command(["--config", str(config), "--check-providers"])

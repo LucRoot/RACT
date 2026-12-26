@@ -379,17 +379,21 @@ def test_setup_gives_up_after_its_own_timeout(
     assert _loop_lines(said) == [unknown_line("the check got no clear answer")]
 
 
-def test_the_doctor_probe_keeps_its_own_timeout(
+def test_the_doctor_probe_waits_the_provider_timeout_not_setups(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from ract.providers import capability_probe
     from ract.providers.openai_provider import OpenAICompatibleProvider
 
-    monkeypatch.setattr(capability_probe, "PROBE_TIMEOUT_S", 0.3)
     monkeypatch.setattr(capability_probe, "SETUP_TOOL_PROBE_TIMEOUT_S", 3.0)
     with FakeModelServer(_slow_scenario(1.0)) as server:
         provider = OpenAICompatibleProvider(
-            {"url": server.base_url, "model": "fake-model", "max_retries": 0}
+            {
+                "url": server.base_url,
+                "model": "fake-model",
+                "max_retries": 0,
+                "timeout": 0.3,
+            }
         )
         try:
             finding = capability_probe.probe_tool_calling(

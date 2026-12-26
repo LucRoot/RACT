@@ -390,20 +390,18 @@ def _slow(on_tools_only: bool) -> Any:
 @pytest.mark.parametrize(
     ("label", "on_tools_only"), [("chat", False), ("tool calling", True)]
 )
-def test_a_slow_server_hint_names_the_probe_wait_not_the_yaml_timeout(
+def test_a_slow_server_hint_names_the_yaml_timeout_and_says_to_raise_it(
     label: str, on_tools_only: bool
 ) -> None:
-    # The probe waits PROBE_TIMEOUT_S whatever the provider's timeout is, so
-    # raising timeout in ract.yaml would change nothing here.
-    from ract.providers.capability_probe import PROBE_TIMEOUT_S
-
+    # The probe waits the provider's timeout from ract.yaml, so raising it is
+    # the fix the hint names, with the wait it used.
     provider = _provider(_slow(on_tools_only))
     provider.timeout = 600.0
     probe = probe_provider("local", provider, url=URL, model=MODEL)
     hint = _finding(probe, label).next_step
-    assert f"waits {PROBE_TIMEOUT_S:g} s" in hint
-    assert "whatever" in hint and "timeout" in hint
-    assert "raise timeout" not in hint
+    assert "waits timeout from ract.yaml (600 s)" in hint
+    assert "raise timeout" in hint
+    assert "whatever" not in hint
 
     # The doctor block that prints it fits 80, 60 and 40 columns.
     import io

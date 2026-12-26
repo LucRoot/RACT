@@ -15,6 +15,7 @@ and any copy of it that a server echoes back is replaced before the report.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import time
@@ -43,15 +44,34 @@ from ract.retry_policy import RetryConfig, RetryPolicy
 from ract.trust import repository_named_host
 
 PROBE_TIMEOUT_S = 15.0
-# Every probe request waits PROBE_TIMEOUT_S, not the provider's timeout, so a
-# slow server's next step names this wait and never says to raise timeout.
-SLOW_CHAT_NEXT_STEP = (
-    f"this check waits {PROBE_TIMEOUT_S:g} s, whatever timeout is set to; "
-    "check that the server is not busy"
-)
-# Setup's one tool request waits longer: a slow local model that thinks first
-# needs time for up to TOOL_PROBE_MAX_TOKENS tokens. Doctor keeps PROBE_TIMEOUT_S.
+# Each doctor probe request waits the provider's timeout from ract.yaml (see
+# probe_wait), so a slow server's next step says to raise it. PROBE_TIMEOUT_S
+# is the wait only for an adapter that has no usable timeout of its own.
+# Setup's one tool request waits SETUP_TOOL_PROBE_TIMEOUT_S, whatever timeout
+# is set to: a slow local model that thinks first needs time for up to
+# TOOL_PROBE_MAX_TOKENS tokens before setup has a timeout to go by.
 SETUP_TOOL_PROBE_TIMEOUT_S = 120.0
+
+
+def probe_wait(adapter: Any) -> float:
+    """The seconds a doctor probe request waits: the provider's timeout.
+
+    PROBE_TIMEOUT_S when the adapter has none, or one that is not a positive
+    finite number.
+    """
+    value = getattr(adapter, "timeout", None)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return PROBE_TIMEOUT_S
+    wait = float(value)
+    return wait if math.isfinite(wait) and wait > 0 else PROBE_TIMEOUT_S
+
+
+def slow_chat_next_step(wait: float) -> str:
+    """The next step when the chat probe got no answer in *wait* seconds."""
+    return (
+        f"this check waits timeout from ract.yaml ({wait:g} s); raise timeout "
+        "for a slow model, or check that the server is not busy"
+    )
 
 
 def busy_route_detail(wait: float) -> str:
@@ -72,7 +92,17 @@ def _connected_timeout(exc: Exception) -> bool:
     return isinstance(exc, (httpx.ReadTimeout, httpx.WriteTimeout))
 
 
-def slow_tools_next_step(timeout: float) -> str:
+def slow_tools_next_step(timeout: float, *, from_yaml: bool = False) -> str:
+    """The next step when the tool probe got no answer in *timeout* seconds.
+
+    *from_yaml* is True when the wait was the provider's timeout (doctor),
+    False when it was a fixed wait of its own (setup).
+    """
+    if from_yaml:
+        return (
+            f"this check waits timeout from ract.yaml ({timeout:g} s); raise "
+            "timeout for a server slower than that to start a tool call"
+        )
     return (
         f"this check waits {timeout:g} s, whatever timeout is set to; "
         "a server slower than that to start a tool call shows unknown here"
@@ -206,7 +236,8 @@ def probe_tool_calling(
 ) -> Finding:
     """The tool-calling probe alone: one request, no retry (setup uses it).
 
-    Waits *timeout* seconds (``PROBE_TIMEOUT_S`` when None).
+    Waits *timeout* seconds (the provider's timeout, see :func:`probe_wait`,
+    when None).
     Recorded in the egress ledger with the purpose "probe", like the full probe.
     """
     with egress_ledger.purpose("probe"):
@@ -226,10 +257,11 @@ def probe_provider(name: str, adapter: Any, *, url: str, model: str) -> Provider
 def _run_probes(name: str, adapter: Any, *, url: str, model: str) -> ProviderProbe:
     probe = ProviderProbe(name=name, url=url, model=model)
     scrub = _Scrubber(getattr(adapter, "api_key", ""))
+    wait = probe_wait(adapter)
 
     started = time.perf_counter()
     try:
-        reply = _post(adapter, name, _chat_payload(model, CHAT_PROMPT, 8))
+        reply = _post(adapter, name, _chat_payload(model, CHAT_PROMPT, 8), wait)
         judged = judge_chat_reply(reply)
         if judged.verdict == "not_chat":
             raise ValueError(judged.detail)
@@ -256,17 +288,17 @@ def _run_probes(name: str, adapter: Any, *, url: str, model: str) -> ProviderPro
         # cloud route can be right after setup passed it. Unknown, not failed.
         timed_out = _connected_timeout(exc)
         if timed_out:
-            detail = busy_route_detail(PROBE_TIMEOUT_S)
+            detail = busy_route_detail(wait)
         elif isinstance(exc, httpx.TimeoutException):
-            detail = no_connection_detail(PROBE_TIMEOUT_S)
+            detail = no_connection_detail(wait)
         else:
-            detail = _explain(exc, adapter, scrub)
+            detail = _explain(exc, adapter, scrub, wait)
         probe.findings.append(
             Finding(
                 "chat",
                 "unknown" if timed_out else "failed",
                 detail,
-                _chat_next_step(exc),
+                _chat_next_step(exc, wait),
             )
         )
         for label in ("streaming", "tool calling", "reasoning text", "context window"):
@@ -359,7 +391,7 @@ def _message(reply: dict[str, Any]) -> dict[str, Any]:
     return message if isinstance(message, dict) else {}
 
 
-def _chat_next_step(exc: Exception) -> str:
+def _chat_next_step(exc: Exception, wait: float = PROBE_TIMEOUT_S) -> str:
     """The plain next step for a failed chat request."""
     if isinstance(exc, httpx.HTTPStatusError):
         code = exc.response.status_code
@@ -374,7 +406,7 @@ def _chat_next_step(exc: Exception) -> str:
             )
         return "read the server log for this request"
     if _connected_timeout(exc):
-        return SLOW_CHAT_NEXT_STEP
+        return slow_chat_next_step(wait)
     if isinstance(exc, httpx.RequestError):
         return "start your model server, or fix the provider url in ract.yaml"
     return "the url in ract.yaml must serve the OpenAI chat format"
@@ -432,7 +464,10 @@ def _probe_streaming(adapter: Any, name: str, model: str, scrub: _Scrubber) -> F
             "Use a non-streaming setup for this server, or check its stream settings.",
         )
     except Exception as exc:  # noqa: BLE001 - every failure becomes a finding
-        return Finding("streaming", "failed", _explain(exc, adapter, scrub))
+        # The stream goes through the provider's own client, which waits the
+        # provider's timeout: name that wait.
+        detail = _explain(exc, adapter, scrub, probe_wait(adapter))
+        return Finding("streaming", "failed", detail)
     finally:
         adapter._retry_policy = policy
 
@@ -444,7 +479,8 @@ def _probe_tools(
     scrub: _Scrubber,
     timeout: float | None = None,
 ) -> Finding:
-    wait = PROBE_TIMEOUT_S if timeout is None else timeout
+    from_yaml = timeout is None
+    wait = probe_wait(adapter) if timeout is None else timeout
     payload = _chat_payload(model, TOOL_PROMPT, TOOL_PROBE_MAX_TOKENS)
     payload["tools"] = [ECHO_TOOL]
     payload["tool_choice"] = "auto"
@@ -468,7 +504,7 @@ def _probe_tools(
             busy_route_detail(wait)
             if _connected_timeout(exc)
             else no_connection_detail(wait),
-            slow_tools_next_step(wait),
+            slow_tools_next_step(wait, from_yaml=from_yaml),
         )
     except Exception as exc:  # noqa: BLE001 - every failure becomes a finding
         return Finding("tool calling", "failed", _explain(exc, adapter, scrub, wait))
@@ -524,29 +560,31 @@ def _reasoning_finding(message: dict[str, Any]) -> Finding:
     return Finding("reasoning text", "not returned")
 
 
-def read_models_listing(adapter: Any) -> Any:
+def read_models_listing(adapter: Any, timeout: float | None = None) -> Any:
     """The decoded answer to ``GET <url>/models``; raises when it fails.
 
-    Shared by the context-window probe and the setup check of the model id.
+    Shared by the context-window probe, which passes the provider's timeout,
+    and the setup check of the model id, which waits PROBE_TIMEOUT_S.
     """
     adapter._notify_withheld_key()
     response = adapter.client.get(
         f"{adapter.url}/models",
         headers=adapter._stream_headers(),
-        timeout=PROBE_TIMEOUT_S,
+        timeout=PROBE_TIMEOUT_S if timeout is None else timeout,
     )
     response.raise_for_status()
     return response.json()
 
 
 def _probe_context(adapter: Any, model: str, scrub: _Scrubber) -> Finding:
+    wait = probe_wait(adapter)
     try:
-        listing = read_models_listing(adapter)
+        listing = read_models_listing(adapter, wait)
     except Exception as exc:  # noqa: BLE001 - every failure becomes a finding
         return Finding(
             "context window",
             "unknown",
-            f"could not read /models: {_explain(exc, adapter, scrub)}",
+            f"could not read /models: {_explain(exc, adapter, scrub, wait)}",
             CONTEXT_NEXT_STEP,
         )
     entries = listing.get("data") if isinstance(listing, dict) else None

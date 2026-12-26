@@ -57,6 +57,8 @@ def test_a_tool_call_timeout_is_unknown_and_not_failed() -> None:
             "model": "m",
             "api_key": "k",
             "max_retries": 0,
+            # The probe waits the provider's timeout and names it.
+            "timeout": 15,
         }
     )
     provider._client = httpx.Client(

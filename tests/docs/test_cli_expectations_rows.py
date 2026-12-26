@@ -112,13 +112,16 @@ def test_the_troubleshooting_guide_tells_a_timeout_from_a_refusal() -> None:
         )
         assert f"`{shown}`" in section, (name, shown)
 
-    # The doctor probe has its own wait, whatever the provider's timeout is.
+    # The doctor probe waits the provider's timeout and names it.
     from ract.providers import capability_probe, openai_provider
 
-    wait = f"{capability_probe.PROBE_TIMEOUT_S:g} s"
-    assert f"`did not answer within {wait}`" in section
-    busy = capability_probe.busy_route_detail(capability_probe.PROBE_TIMEOUT_S)
+    assert "the provider's `timeout`" in section
+    assert "`did not answer within N s`" in section
+    busy = capability_probe.busy_route_detail(30).replace("30 s", "N s")
     assert f"`{busy}`" in section
+    lost = capability_probe.no_connection_detail(30).replace("30 s", "N s")
+    assert f"`{lost}`" in section
+    assert "15 s" not in section
     half = openai_provider._LOOPBACK_CONNECT_TIMEOUT
     assert half == 0.5 and "within half a second" in section
 
