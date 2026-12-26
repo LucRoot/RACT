@@ -207,10 +207,12 @@ The request holds the user's message for the run (as typed, before any
 summary, project document or memory is added) and the proposed action as
 the question shows it: the tool id and arguments, the change (the text a
 proposed write or edit puts in a file is part of it), the command, the
-plan, or the step's own description. Both are masked for secrets first.
-Tool output and the files the agent read are not sent. An input longer
-than 4000 characters after masking is not sent at all: the review fails
-("too long to review whole"), so the reviewer never judges an action
+plan, or the step's own description. Both are masked for secrets first,
+then each `&` and `<` in them is written as `&amp;` and `&lt;`, so no text
+in a field can end its tag or pass for the user's words. Tool output and
+the files the agent read are not sent. An input longer than 4000
+characters after masking and that escaping is not sent at all: the review
+fails ("too long to review whole"), so the reviewer never judges an action
 without its end. The request goes through the slot's own adapter, as every
 model request does: an HTTP request is recorded in the egress ledger
 (purpose `role:advisory_reviewer`) and counts against the run's token
