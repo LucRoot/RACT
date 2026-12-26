@@ -36,7 +36,9 @@ class DependencyGraph:
             artifact = step.expected_artifact
             action_lower = step.action.lower()
             for other in all_artifacts:
-                if other == artifact:
+                # An answer step's artifact is empty: it writes no file, so no
+                # step depends on it (and "" is part of every action text).
+                if not other or other == artifact:
                     continue
                 if other.lower() in action_lower:
                     self._add_edge(artifact, other)
