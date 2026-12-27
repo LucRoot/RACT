@@ -116,7 +116,7 @@ ract run "add a test for the hello-world script" --config ract.yaml
 ract run "refactor the greeting module" --config ract.yaml --loop --yolo --max-iterations 5
 ```
 
-Indexes need `RACT_EMBED_MODEL_ROOT` or `RACT_EMBED_ONLINE=1`.
+Indexes need `RACT_EMBED_MODEL_ROOT` or `RACT_EMBED_ONLINE=1`. With `RACT_RUN_ID` set, a process counts as RACT-started: the consent verbs and `ract repl` refuse to run.
 
 Memory index notes: [docs/NOVELTY_AND_MEMORY.md](docs/NOVELTY_AND_MEMORY.md).
 
