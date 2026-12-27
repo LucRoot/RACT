@@ -81,4 +81,4 @@ def test_transaction_permits_non_delete_action_without_ticket() -> None:
     assert txn.step_id is not None
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

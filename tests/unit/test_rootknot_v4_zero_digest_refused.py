@@ -161,4 +161,4 @@ def test_zero_digest_refused_at_verify_via_deserialization_bypass() -> None:
         assert "workspace_digest" in violation.detail
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

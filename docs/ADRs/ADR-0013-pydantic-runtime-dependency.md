@@ -105,4 +105,4 @@ Negative / follow-ups:
 - ADR-0012 (capability manifest as allowlist enforced at the OS layer)
   — the primary consumer of this dependency.
 
-<!-- RACT v0.7.0 - Evidence and Replay -->
+<!-- RACT v0.7.1 - Evidence and Replay -->

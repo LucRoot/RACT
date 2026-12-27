@@ -82,4 +82,4 @@ class SkillMarketplace:
         raise KeyError(f"Skill '{name}' not found in marketplace catalog")
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

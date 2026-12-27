@@ -2,7 +2,7 @@ ship report: sample project
 
 commit: 3f2a9c1d8e40 (HEAD)
 tree: clean
-RACT version: 0.7.0
+RACT version: 0.7.1
 manifest hash: 7d1e0a4c9b25
 gates: 3 pass, 1 fail, 1 not_run
 findings: 2 medium, 1 low

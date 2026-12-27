@@ -17,4 +17,4 @@ def test_readme_contains_cli_verb_index():
     assert "ract plan diff" in text
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

@@ -71,4 +71,4 @@ def test_cli_session_export_import_roundtrip(tmp_path):
     assert imported["intent"] == "test intent"
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

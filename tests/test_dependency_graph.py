@@ -74,4 +74,4 @@ def test_export_json_writes_to_file(tmp_path):
     assert data == {"model.pkl": []}
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

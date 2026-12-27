@@ -101,4 +101,4 @@ class ProjectDocument:
         return f"ProjectDocument(goal={self._sections.get('goal')}, sections={list(self._sections.keys())})"
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

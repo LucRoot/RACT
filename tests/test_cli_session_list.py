@@ -54,4 +54,4 @@ def test_cli_session_list_empty_store(tmp_path):
     assert "No sessions found" in result.stdout
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

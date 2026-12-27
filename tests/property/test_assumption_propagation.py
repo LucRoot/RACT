@@ -59,4 +59,4 @@ def test_discharged_assumption_survives_violation_of_unrelated() -> None:
     assert loaded.state == AssumptionState.DISCHARGED
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

@@ -120,4 +120,4 @@ def test_retrieval_no_action_prints_help(tmp_path: Path, capsys):
     assert "usage" in captured.out.lower()
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

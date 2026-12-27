@@ -45,4 +45,4 @@ def test_cli_report_last_html_writes_output_file(tmp_path):
     assert "ok" in text
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

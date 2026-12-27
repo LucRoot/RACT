@@ -396,4 +396,4 @@ def test_commit_failure_reaps_tree(tmp_path: Path) -> None:
     assert loop._active_process_handles == []
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

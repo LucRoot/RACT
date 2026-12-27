@@ -7,4 +7,4 @@ benchmark uses. See ``pyproject.toml`` ``[tool.pytest.ini_options]
 pythonpath``.
 """
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

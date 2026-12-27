@@ -192,4 +192,4 @@ def test_save_raises_on_write_error(tmp_path, monkeypatch):
         arena.save(path)
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

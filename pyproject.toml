@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "ract"
-version = "0.7.0"
+version = "0.7.1"
 description = "RACT — a claim-and-verify agentic coding tool with signed provenance."
 readme = "README.md"
 license = { text = "PolyForm Noncommercial License 1.0.0" }
@@ -108,4 +108,4 @@ include = [
 testpaths = ["tests"]
 pythonpath = ["src", "."]
 addopts = "--cov=ract --cov-report=term-missing"
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

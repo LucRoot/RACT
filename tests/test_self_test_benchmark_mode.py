@@ -149,4 +149,4 @@ def test_report_without_benchmarks() -> None:
     assert "No benchmarks recorded." in report.summary
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

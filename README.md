@@ -4,38 +4,33 @@
 ![Coverage](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/LucRoot/RACT/main/docs/coverage-badge.json)
 ![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-blue)
 ![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue)
-![Version](https://img.shields.io/badge/version-0.7.0-blue)
+![Version](https://img.shields.io/badge/version-0.7.1-blue)
 
 RACT is a model-agnostic, local-first agentic coding tool built around three ideas: signed provenance capabilities (*rootknots*) on every artifact (see `docs/PROVENANCE.md`), explicit assumptions for every plan step, and milestone-halting recursion instead of fixed iteration counts.
 
-## What 0.7.0 is
+## What 0.7.1 is
 
-v0.7.0 is the Evidence and Replay release: every run leaves a trace you
-can check, replay and compare, and a ship check says what passed, what
-failed and what could not run. Highlights:
+v0.7.1, Evidence and Replay, is a patch release on 0.7.0. It fixes small faults found after 0.7.0
+and adds no code feature. It changes no command, flag or file format, so
+there is nothing to migrate. Highlights:
 
-- A trace for every run: it holds digests and counts of what the model
-  saw; the request text is kept beside it only when you ask. `ract trace
-  inspect`, `verify`, `replay` and `ract eval compare` work on it.
-- Ship checks and outside verifiers; a gate that could not run is
-  never a pass.
-- A governed extension seam: a hook or MCP server declares what it
-  needs, and one that declares nothing is not run.
-- A terminal test for the verbs that record consent: without a person
-  at a terminal they change nothing.
-  With `RACT_RUN_ID` set, a process counts as RACT-started: those verbs
-  refuse.
-- A reply the provider reports as cut at its output limit is never used or
-  applied as complete; a reply with no finish reason is shown as it came for
-  answers, a file reply that parses is written marked unverified, and a diff
-  with none is not applied.
-- The release rule: nothing in a run, a ship or a session publishes,
-  pushes, tags, deploys or merges on its own.
+- `ract doctor` waits for each provider's own `timeout` from `ract.yaml`
+  (60 seconds when not set), not a fixed 15 seconds.
+- The install text leads with the released wheel, because RACT is not on
+  PyPI yet.
+- A resumed run shows your own request as the step title and in the
+  approval line.
+- The `--no-network` help says the switch refuses every host that is not
+  this machine.
+- Setup's "Next:" line works from a script, and an unsure chat reply reads
+  "the model replied, but ...".
+- Only real lock contention reads as busy.
 
-Changes: [CHANGELOG.md](./CHANGELOG.md#070---2026-12-14).
+Changes: [CHANGELOG.md](./CHANGELOG.md#071---2026-12-26).
 Release notes:
-[docs/release/RELEASE_NOTES_0.7.0.md](./docs/release/RELEASE_NOTES_0.7.0.md).
-Migration: [docs/UPGRADING.md](./docs/UPGRADING.md), "From 0.6 to 0.7".
+[docs/release/RELEASE_NOTES_0.7.1.md](./docs/release/RELEASE_NOTES_0.7.1.md).
+Earlier: [docs/release/RELEASE_NOTES_0.7.0.md](./docs/release/RELEASE_NOTES_0.7.0.md).
+Migration: [docs/UPGRADING.md](./docs/UPGRADING.md), "From 0.7.0 to 0.7.1".
 Instruction files such as AGENTS.md:
 [docs/INSTRUCTION_FILES.md](./docs/INSTRUCTION_FILES.md).
 
@@ -71,7 +66,7 @@ Install the released wheel:
 
 ```bash
 # Needs Python 3.11 or newer. RACT is not on PyPI yet, so a plain pip install of the name fails.
-pip install https://github.com/LucRoot/RACT/releases/download/v0.7.0/ract-0.7.0-py3-none-any.whl
+pip install https://github.com/LucRoot/RACT/releases/download/v0.7.1/ract-0.7.1-py3-none-any.whl
 ```
 
 Or from source (run from Git Bash or WSL on Windows):
@@ -348,4 +343,4 @@ License: PolyForm Noncommercial 1.0.0. Measurements: take them as one data point
 
 **Author:** Dr. Lucas Root, Ph.D., [info@lucasroot.com](mailto:info@lucasroot.com)
 
-<!-- RACT v0.7.0 - Evidence and Replay -->
+<!-- RACT v0.7.1 - Evidence and Replay -->

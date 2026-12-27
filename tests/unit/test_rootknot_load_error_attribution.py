@@ -199,4 +199,4 @@ def test_verify_workspace_routes_non_schema_load_failure_to_unreadable() -> None
         assert violation.predicate == "RK-SIDECAR-UNREADABLE"
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

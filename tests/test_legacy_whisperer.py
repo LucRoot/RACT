@@ -202,4 +202,4 @@ def test_candidate_paths_falls_back_to_keyword_search(tmp_path: Path):
     assert any("widget.py" in str(p) for p in paths)
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

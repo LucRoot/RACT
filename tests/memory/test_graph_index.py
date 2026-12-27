@@ -429,4 +429,4 @@ def test_edges_for_file_ordering_is_insertion_order():
         assert rows[1].source_symbol_id == 3
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

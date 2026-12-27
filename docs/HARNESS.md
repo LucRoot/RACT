@@ -447,4 +447,4 @@ refused when standard input is not a terminal.
 
 The harness is the primary integration surface and is covered by end-to-end CLI and unit tests. See `docs/ARCHITECTURE.md` for the system boundaries and contracts.
 
-<!-- RACT v0.7.0 - Evidence and Replay -->
+<!-- RACT v0.7.1 - Evidence and Replay -->

@@ -186,4 +186,4 @@ def test_chunk_symbol_no_signature_still_produces_chunk():
     assert chunks[0].signature == ""
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

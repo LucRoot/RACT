@@ -117,4 +117,4 @@ dispatching to the composer.
   repository `https://github.com/containers/bubblewrap`.
 - macOS `sandbox-exec` (Seatbelt) — public Apple documentation.
 
-<!-- RACT v0.7.0 - Evidence and Replay -->
+<!-- RACT v0.7.1 - Evidence and Replay -->

@@ -1594,4 +1594,4 @@ the module fragment.
   via `_resolve_or_mint_run_id` (marker file + basename + fresh-
   mint fallback for compaction survival). See v0.5.1 module_06.
 
-<!-- RACT v0.7.0 - Evidence and Replay -->
+<!-- RACT v0.7.1 - Evidence and Replay -->

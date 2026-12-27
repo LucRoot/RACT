@@ -301,4 +301,4 @@ def test_windows_stub_shape_no_sandbox_env_falls_through(
         )
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

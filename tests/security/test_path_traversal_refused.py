@@ -73,4 +73,4 @@ def test_denied_wins_over_write(sandbox_cls):
     assert sandbox_cls.would_refuse_write(manifest, "/workspace/secrets")
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

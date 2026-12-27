@@ -33,4 +33,4 @@ def test_cli_auction_html_report_writes_file(tmp_path):
     assert "Dead Code" in html
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

@@ -888,4 +888,4 @@ ADR pins.
   flagged gap). v0.5.1 emits `subagent.disposed` only; v0.6 lands
   the spawn / dispose pair together for trace-graph symmetry.
 
-<!-- RACT v0.7.0 - Evidence and Replay -->
+<!-- RACT v0.7.1 - Evidence and Replay -->

@@ -43,4 +43,4 @@ def test_multiple_change_types() -> None:
     assert "modified 1 file(s)" in out
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

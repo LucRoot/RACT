@@ -21,4 +21,4 @@
 - Same-family pairings are refused even when scores clear the floor — shared training regimes share blind spots (ALM §3.7 rejected alternative: same-provider companion).
 - The `single_provider_advisory` deployment mode (lateral chain branch D) opts a run into advisory-only companion findings without changing this matrix.
 
-<!-- RACT v0.7.0 - Evidence and Replay -->
+<!-- RACT v0.7.1 - Evidence and Replay -->

@@ -80,4 +80,4 @@ def test_harness_streaming_collects_and_calls_callback(tmp_path):
     assert received == ["abc", "def"]
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

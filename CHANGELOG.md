@@ -4655,4 +4655,4 @@ option added by either pipeline appears in the bullets below.
 ## 0.1.0
 
 - Initial public release of RACT.
-<!-- RACT v0.7.0 - Evidence and Replay -->
+<!-- RACT v0.7.1 - Evidence and Replay -->

@@ -101,4 +101,4 @@ def test_welcome_renders_logo_and_body(capsys) -> None:
     assert "Dr. Lucas Root" in out
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

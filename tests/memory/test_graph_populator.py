@@ -247,4 +247,4 @@ def test_populator_falls_back_when_lsp_missing(tmp_path: Path):
             assert cur["n"] >= 1
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

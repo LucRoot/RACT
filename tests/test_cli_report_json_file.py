@@ -43,4 +43,4 @@ def test_cli_report_last_json_writes_output_file(tmp_path):
     assert data["final_decision"] == "done"
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

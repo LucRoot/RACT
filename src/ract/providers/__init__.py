@@ -86,4 +86,4 @@ __all__ = [
     "to_openai_structured_outputs",
     "write_report",
 ]
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

@@ -219,4 +219,4 @@ def test_accountant_refuse_if_over_max_raises_new_subclass_type() -> None:
     assert isinstance(err, BudgetExceededError)  # subclass invariant
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

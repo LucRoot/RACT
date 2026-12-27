@@ -78,4 +78,4 @@ def test_generator_respects_custom_output_dir(tmp_path):
     assert (custom / "index.md").is_file()
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

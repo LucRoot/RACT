@@ -253,4 +253,4 @@ def test_record_verdict_stores_breakdown():
     assert "total" in scores[0]
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

@@ -25,4 +25,4 @@ def test_cli_skills_list_json_outputs_skills():
     assert all("name" in item and "description" in item for item in data)
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

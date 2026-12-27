@@ -645,4 +645,4 @@ def load_suite_from_run_dir(run_dir: Path | str) -> AcceptanceSuite:
     return suite_from_canonical(payload)
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

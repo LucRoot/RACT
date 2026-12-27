@@ -122,4 +122,4 @@ def test_allow_overwrite_with_force_flag(tmp_path):
     assert auth.allowed
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

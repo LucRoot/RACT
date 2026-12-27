@@ -53,4 +53,4 @@ def test_allow_host_glob(sandbox_cls):
     assert sandbox_cls.would_refuse_network(manifest, "example.org")
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

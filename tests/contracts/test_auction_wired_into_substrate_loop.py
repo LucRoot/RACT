@@ -181,4 +181,4 @@ def test_auction_sweep_uses_real_config_gate(tmp_path: Path) -> None:
     assert record.outcome.name == "COMMITTED"
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

@@ -155,4 +155,4 @@ def test_load_manifest_from_yaml():
     assert m.network.allow_hosts == ("example.com",)
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

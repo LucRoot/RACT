@@ -22,4 +22,4 @@
 - The rerun proves the ALM gates fire cleanly on the FakeProvider path — no false positive violations.
 - Live-provider reruns are the interesting delta; the FakeProvider path is the smoke surface.
 
-<!-- RACT v0.7.0 - Evidence and Replay -->
+<!-- RACT v0.7.1 - Evidence and Replay -->

@@ -144,4 +144,4 @@ def test_sandbox_env_scrubbed_in_event_kind_literal() -> None:
     )
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

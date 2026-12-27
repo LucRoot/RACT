@@ -339,4 +339,4 @@ def structural_similarity_normalized(norm_a: str, norm_b: str) -> float:
     return SequenceMatcher(None, norm_a, norm_b).ratio()
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

@@ -123,4 +123,4 @@ def test_sp_q5c_empty_stack_drain_still_resyncs(tmp_path: Path) -> None:
     assert loop.parent_snapshot == initial
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

@@ -95,4 +95,4 @@ Validation: thresholds outside the allowed range raise `click.BadParameter`; `--
 
 ---
 This specification is concrete enough to be implemented in the next development loop, providing a clear roadmap for code, tests, and CLI integration.
-<!-- RACT v0.7.0 - Evidence and Replay -->
+<!-- RACT v0.7.1 - Evidence and Replay -->

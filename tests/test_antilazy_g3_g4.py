@@ -571,4 +571,4 @@ def test_proportional_budget_guarantees_min_one_per_function() -> None:
     assert all(count >= 1 for count in allocation.values())
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

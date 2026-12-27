@@ -22,4 +22,4 @@ def test_cli_doctor_json_returns_valid_checks():
     assert any(check.get("check") == "config_exists" for check in data["checks"])
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

@@ -109,4 +109,4 @@ def test_diff_apply_failure(tmp_path: Path, capsys):
     assert "FAILED" in captured.out
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

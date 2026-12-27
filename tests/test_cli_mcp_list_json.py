@@ -32,4 +32,4 @@ def test_cli_mcp_list_json_empty_config(tmp_path):
     assert isinstance(data, list)
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

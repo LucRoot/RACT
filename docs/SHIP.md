@@ -357,7 +357,7 @@ prints a summary, the report digest in two halves, and the closing sentence:
 ```text
 commit: xxxxxxxxxxxx (HEAD)
 tree: clean
-RACT version: 0.7.0
+RACT version: 0.7.1
 manifest hash: xxxxxxxxxxxx
 gates: 4 pass
 findings: none

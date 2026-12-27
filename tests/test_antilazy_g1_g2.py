@@ -540,4 +540,4 @@ def test_held_out_predicate_id_redacted_from_predicate_evaluated_event(
     )
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

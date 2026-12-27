@@ -79,4 +79,4 @@ def test_demo_cast_commands_are_current_cli_verbs() -> None:
     )
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

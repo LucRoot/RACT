@@ -75,4 +75,4 @@ def test_cli_plan_diff_reports_added_and_removed_steps(tmp_path):
     assert "old.py" in removed
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

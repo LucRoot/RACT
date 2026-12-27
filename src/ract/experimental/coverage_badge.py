@@ -44,4 +44,4 @@ def generate_svg(coverage_pct: float, output_path: Path | str) -> Path:
     return output_path
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

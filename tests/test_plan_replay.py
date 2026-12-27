@@ -87,4 +87,4 @@ def test_result_key_is_serializable() -> None:
     assert json.loads(json.dumps(key)) == key
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

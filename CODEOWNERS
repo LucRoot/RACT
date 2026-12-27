@@ -11,4 +11,4 @@ src/ract/core/ @LucRoot
 # Eval changes should keep reproducibility intact.
 evals/ @LucRoot
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

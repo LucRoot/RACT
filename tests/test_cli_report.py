@@ -85,4 +85,4 @@ def test_report_missing_loop_json_is_empty_object(tmp_path: Path, capsys):
     assert captured.out.strip() == "{}"
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

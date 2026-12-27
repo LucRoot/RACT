@@ -221,4 +221,4 @@ def test_env_absent_from_result_unless_allowlisted(
             assert name not in result.env
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

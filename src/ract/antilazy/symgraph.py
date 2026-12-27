@@ -789,4 +789,4 @@ def write_under_edit_snapshot(run_dir: Path, report: UnderEditReport) -> Path:
     return path
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

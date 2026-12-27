@@ -214,4 +214,4 @@ def test_all_three_backends_emit_identical_env_scrubbed_payload_shape(
         assert event.details["allowlist_source"] in {"manifest", "file", "default"}
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

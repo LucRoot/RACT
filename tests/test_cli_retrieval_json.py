@@ -39,4 +39,4 @@ def test_cli_retrieval_search_json_finds_query_term(tmp_path):
     assert any("greeting" in item.get("content", "") for item in data)
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

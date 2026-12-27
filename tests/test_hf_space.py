@@ -38,4 +38,4 @@ def test_hf_space_readme_exists():
     assert (_hf_space_dir() / "README.md").is_file()
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

@@ -196,4 +196,4 @@ def test_oracle_evaluates_with_plan_report(tmp_path: Path):
     assert result.unwrap().verdict == "proceed"
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

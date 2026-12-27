@@ -125,4 +125,4 @@ def test_verifier_side_refuses_unknown_via_construction_bypass() -> None:
         assert "schema_version=9" in violation.detail
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

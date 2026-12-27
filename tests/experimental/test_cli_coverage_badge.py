@@ -54,4 +54,4 @@ def test_cli_coverage_badge_writes_shields_json(tmp_path):
     assert "%" in data["message"]
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

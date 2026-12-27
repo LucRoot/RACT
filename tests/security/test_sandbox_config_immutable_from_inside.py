@@ -71,4 +71,4 @@ def test_seccomp_profile_name_survives_render(tmp_path, linux_sandbox):
     assert rendered.seccomp_profile == "strict"
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

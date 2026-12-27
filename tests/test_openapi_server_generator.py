@@ -97,4 +97,4 @@ def test_rejects_invalid_spec(tmp_path):
         OpenApiServerGenerator(spec_path).generate(tmp_path / "server.py")
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

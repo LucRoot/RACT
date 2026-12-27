@@ -615,4 +615,4 @@ def test_register_dedupes_by_identity_not_equality(tmp_path: Path) -> None:
     )
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

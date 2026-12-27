@@ -257,4 +257,4 @@ def test_multiple_attestations_chain_across_manifests(
     assert result.tail_valid_count == 3
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

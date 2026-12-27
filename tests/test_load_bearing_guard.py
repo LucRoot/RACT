@@ -228,4 +228,4 @@ def test_executor_allows_new_file_even_with_annotation(tmp_path):
     assert result.is_ok()
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

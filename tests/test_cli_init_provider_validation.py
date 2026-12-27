@@ -45,4 +45,4 @@ def test_cli_init_provider_invalid_prints_error(tmp_path):
     assert "Traceback" not in result.stderr
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

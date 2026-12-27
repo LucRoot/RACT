@@ -130,4 +130,4 @@ def test_enter_emits_sandbox_env_scrubbed_event(
     assert scrubbed.details["never_passthrough_denied"] >= 1
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

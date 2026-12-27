@@ -35,4 +35,4 @@ def compute_scorecard(receipts: Iterable[dict], min_samples: int = 10) -> dict:
     return result
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

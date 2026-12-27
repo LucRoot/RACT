@@ -137,4 +137,4 @@ def test_to_snake_case() -> None:
     assert to_snake_case("GetUserProfile") == "get_user_profile"
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

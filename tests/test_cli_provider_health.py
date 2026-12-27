@@ -53,4 +53,4 @@ def test_cli_provider_health_fails_with_no_providers(tmp_path):
     assert result.returncode == 1, result.stdout
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

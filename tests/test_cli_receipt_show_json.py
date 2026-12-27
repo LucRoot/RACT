@@ -40,4 +40,4 @@ def test_cli_receipt_show_json_outputs_receipt_fields(tmp_path):
     assert data["plan_hash"] == "abc"
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

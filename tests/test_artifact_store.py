@@ -130,4 +130,4 @@ def test_serialize_deserialize_round_trip():
     assert restored == original
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

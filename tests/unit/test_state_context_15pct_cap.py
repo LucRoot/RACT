@@ -323,4 +323,4 @@ def test_cap_computed_correctly_for_each_shipped_function(
     assert _state_cap_tokens(decl) == expected_cap
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

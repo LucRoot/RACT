@@ -30,4 +30,4 @@ def test_load_receipts_returns_empty_list_for_empty_directory(tmp_path):
     assert data == []
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

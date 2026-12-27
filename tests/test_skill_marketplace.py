@@ -165,4 +165,4 @@ def test_cli_skills_marketplace_install(tmp_path: Path) -> None:
     assert not (project_dir / "skills" / "demo.json").exists()
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

@@ -279,4 +279,4 @@ def test_doctor_skill_found_at_legacy_root_skills(tmp_path):
     assert ".ract" in check.message
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

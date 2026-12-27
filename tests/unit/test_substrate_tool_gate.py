@@ -318,4 +318,4 @@ def test_args_repr_bounded_to_prevent_secret_leak() -> None:
     assert len(args_repr) <= 512
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay

@@ -42,4 +42,4 @@ def test_stub_oracle_returns_verdict():
     assert result.unwrap() == verdict
 
 
-# RACT v0.7.0 - Evidence and Replay
+# RACT v0.7.1 - Evidence and Replay
