@@ -52,7 +52,7 @@ Grade is Flesch-Kincaid, target about 6; above 8.0 is a failure to card.
 | 0.5 | Skipped the health check (check: false). |
 | 1.9 | git could not be run here, so setup skips the git steps |
 | 5.2 | Opening the session. Try: x |
-| 5.2 | Next: run `ract` to open a session here, or try: ract -p --ask "what does this project do?" |
+| 2.6 | Next: run `ract` to open a session here, or try: x |
 | 2.2 | A test grant exists here but does not hold. To see why, run: |
 | 1.3 | ract doctor --tier3 |
 | 2.9 | no test runner found here, so there is nothing to grant yet. |
