@@ -52,9 +52,9 @@ Nothing needs migrating: see `docs/UPGRADING.md`.
   shown in terminal scrollback, logs or CI output, so check those too. Then
   delete `.ract/loop_report.json` in that project. In a git repository, `ract
   run` (with or without `--loop`) adds `.ract/` to `.git/info/exclude`, a local
-  file git reads, not to `.gitignore`; a folder that is not a git repository, or
-  a copy of the project, has no such entry, so check `git status` before you
-  commit, and do not commit `.ract/`.
+  file git reads, not to `.gitignore`; a folder that is not a git repository, a
+  fresh clone or a copy of the project has no such entry, so check `git status`
+  before you commit, and do not commit `.ract/`.
 - In a trusted repository, the loop's planning request now meets the
   repository's before-request and after-request hooks, as every other model
   request does, so a policy hook can refuse it.

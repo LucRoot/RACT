@@ -63,9 +63,9 @@ Nothing to migrate: see `docs/UPGRADING.md`. The release notes are
   shown in terminal scrollback, logs or CI output, so check those too. Then
   delete `.ract/loop_report.json` in that project. In a git repository, `ract
   run` (with or without `--loop`) adds `.ract/` to `.git/info/exclude`, a local
-  file git reads, not to `.gitignore`; a folder that is not a git repository, or
-  a copy of the project, has no such entry, so check `git status` before you
-  commit, and do not commit `.ract/`.
+  file git reads, not to `.gitignore`; a folder that is not a git repository, a
+  fresh clone or a copy of the project has no such entry, so check `git status`
+  before you commit, and do not commit `.ract/`.
 
 By design, `ract mutation run`, `ract coverage --run`, `ract --self-test`, a
 loop's test step and a run's verification tests still run the repository's own
