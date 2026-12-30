@@ -37,14 +37,15 @@ Nothing needs migrating: see `docs/UPGRADING.md`.
   code 2, not a traceback; and the loop report's error, reflection and summary
   are redacted before they are written, which hides the key shapes RACT knows
   and the keys it read in that run. Fields that hold a name or a path (a
-  provider, a skill, a model, a URL) are shown by design, so do not write a key
-  there.
+  provider, a skill, a project, a model, an owner, a repository, a channel, a
+  path, a URL) are shown by design, so do not write a key there.
 
-  Tested versions: with a key in a YAML file that did not parse, 0.4.1, 0.5.0,
-  0.5.1, 0.5.2, 0.6.0, 0.7.0 and 0.7.1 showed it on the terminal and wrote it to
-  `.ract/loop_report.json`; with a key in a provider's `timeout`, the same
-  versions showed it on the terminal, and 0.6.0, 0.7.0 and 0.7.1 also wrote it
-  to the report. The other fields were tested on the code just before this fix.
+  Tested versions, with a key in `ract.yaml`: on 0.4.1, 0.5.0, 0.5.1, 0.5.2,
+  0.6.0, 0.7.0 and 0.7.1, each shape tested showed the key on the terminal: an
+  alias, a tag, a tag handle, a merge (`<<: *...`), a value its tag could not
+  convert (`!!int ...`) and a key in a provider's `timeout`. The first four also
+  wrote it to `.ract/loop_report.json` on each of those versions; the `timeout`
+  shape wrote it there on 0.6.0, 0.7.0 and 0.7.1, and the `!!int` shape on none.
   Earlier versions were not all tested.
 
   If you ran one of these versions on such a file, revoke that key at the
