@@ -10,23 +10,23 @@ RACT is a model-agnostic, local-first agentic coding tool built around three ide
 
 ## What 0.7.2 is
 
-v0.7.2, Evidence and Replay, is a patch release on 0.7.1 with two security
-fixes and five changes in behaviour, listed in the CHANGELOG. It adds no
-command, flag, config key or file format. One change needs a look: a number
-field in `ract.yaml` that holds `true` or `false` is now refused by `ract run`;
-write the number instead.
+v0.7.2, Evidence and Replay, is a patch release on 0.7.1 with two security fixes
+and five behaviour changes (see the CHANGELOG). It adds no command, flag, config
+key or file format. `ract run` now refuses a number field in `ract.yaml` holding
+`true` or `false`: write the number.
 
 - `ract run --loop`, `ract whisper`, `ract fence inspect`,
   `ract provider health`, `ract router health`, `ract retrieval search` and
-  `ract doctor --check-providers` read the repository's settings before the
-  folder-trust check. In a repository you had not trusted, `--loop` could
-  start its configured MCP server; `--loop`, `whisper` and `fence inspect`
-  could run its provider command; and each could send a request to a model or
-  search host the repository names. They now decide trust first, for the
-  config they read. Affected: 0.6.0, 0.7.0 and 0.7.1. Upgrade, and until then
-  avoid these commands in a repository you have not trusted.
-- An error about a YAML file or a setting RACT could not use no longer shows
-  text or a value from the file, so a key there is not shown or saved.
+  `ract doctor --check-providers` read an untrusted repository's settings before
+  the trust check: `--loop` could start its MCP server, `--loop`, `whisper` and
+  `fence inspect` could run its provider command, and each could call a model or
+  search host it names. They now decide trust first. Affected: 0.6.0, 0.7.0 and
+  0.7.1; until you upgrade, avoid them in untrusted repositories.
+- Errors about a broken YAML file or an unusable setting no longer show the
+  file's text or values, so a key there is neither shown nor saved. Affected:
+  0.4.1 to 0.7.1 (the versions tested). If a key was ever on a config line that
+  did not load, revoke it at the provider, make a new one and delete
+  `.ract/loop_report.json` in that project (details in the CHANGELOG).
 
 Changes: [CHANGELOG.md](./CHANGELOG.md#072---2026-12-29).
 Release notes:
