@@ -6,9 +6,9 @@ RACT v0.7.2 - Evidence and Replay. A patch release on 0.7.1.
 
 This release has two security fixes. It adds no feature, command, flag, config
 key or file format. Two commands can now exit 1 where they printed an empty
-brief, a loop at a terminal in an untrusted repository asks a new question, and
-a loop that ran without the repository's commands ends with one more line; each
-is below.
+brief, a loop at a terminal in an untrusted repository asks a new question, a
+loop that ran without the repository's commands ends with one more line, and a
+number field holding `true` or `false` is refused; each is below.
 Nothing needs migrating: see `docs/UPGRADING.md`.
 
 - **Fixed:** `ract run --loop`, `ract whisper`, `ract fence inspect`,
@@ -69,6 +69,11 @@ Nothing needs migrating: see `docs/UPGRADING.md`.
   host you chose, they run as before.
 - A model host whose name ends in `.localhost` now needs trust, like any other
   host a repository names; `localhost` and loopback addresses still do not.
+- A number field in `ract.yaml` that holds `true` or `false` (a provider's
+  `timeout`, `context_budget_tokens` and the like) was read as 1 or 0; it is now
+  refused, naming the field. Write the number instead. An empty or `null` number
+  field is still read as before where 0.7.1 read it, and is refused, naming the
+  field, where 0.7.1 stopped with a traceback or refused it.
 
 By design, `ract mutation run`, `ract coverage --run`, `ract --self-test`, a
 loop's test step and a run's verification tests still run the repository's own

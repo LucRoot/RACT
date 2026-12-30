@@ -2,19 +2,20 @@
 
 ## From 0.7.1 to 0.7.2
 
-0.7.2 is a patch release with one security fix. It needs no migration step:
-install it over 0.7.1 or 0.7.0 and keep your `ract.yaml`, your sessions and your
-`.ract` folder as they are. No command, flag, config key or file format was
-added or removed; the CHANGELOG lists the exit code, question and note that
-changed.
+0.7.2 is a patch release with two security fixes. It needs no migration step,
+unless a number field in your `ract.yaml` holds `true` or `false`, which 0.7.2
+refuses: write the number instead. Otherwise install it over 0.7.1 or 0.7.0 and
+keep your `ract.yaml`, your sessions and your `.ract` folder as they are. No
+command, flag, config key or file format was added or removed; the CHANGELOG
+lists the exit code, question, note and number check that changed.
 
-The fix is listed in the 0.7.2 section of CHANGELOG.md. In a repository you have
-not trusted, `ract run --loop`, `ract whisper`, `ract fence inspect`,
-`ract provider health`, `ract router health`, `ract retrieval search` and
-`ract doctor --check-providers` now decide trust first, for the config they
-read: at a terminal they ask, and without one they skip the repository's own
-commands and the hosts it names. In a trusted repository they work as before,
-with one difference: the loop's planning request now meets the repository's
+The trust fix is listed in the 0.7.2 section of CHANGELOG.md. In a repository
+you have not trusted, `ract run --loop`, `ract whisper`, `ract fence inspect`,
+`ract provider health`, `ract router health`, `ract retrieval search` and `ract
+doctor --check-providers` now decide trust first, for the config they read: at a
+terminal they ask, and without one they skip the repository's own commands and
+the hosts it names. In a trusted repository they work as before, with one
+difference: the loop's planning request now meets the repository's
 before-request and after-request hooks, so a policy hook can refuse it.
 
 Releases 0.6.0, 0.7.0 and 0.7.1 are affected. Releases before 0.6.0 had no

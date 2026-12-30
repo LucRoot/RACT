@@ -12,11 +12,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 RACT v0.7.2 - Evidence and Replay.
 
-A patch release with two security fixes. It adds no command, flag, config key
-or file format. Two commands can now exit 1 where they printed an empty brief, a
-loop at a terminal in an untrusted repository asks a new question, and a loop
-that ran without the repository's commands ends with one more line; each is
-listed under Changed.
+A patch release with two security fixes. It adds no command, flag, config key or
+file format. Two commands can now exit 1 where they printed an empty brief, a
+loop at a terminal in an untrusted repository asks a new question, a loop that
+ran without the repository's commands ends with one more line, and a number
+field holding `true` or `false` is refused; each is listed under Changed.
 Nothing to migrate: see `docs/UPGRADING.md`. The release notes are
 `docs/release/RELEASE_NOTES_0.7.2.md`.
 
@@ -87,6 +87,11 @@ tests and scripts, as running them yourself would; see `docs/SECURITY.md`.
   host you chose, they run as before.
 - A model host whose name ends in `.localhost` now needs trust, like any other
   host a repository names; `localhost` and loopback addresses still do not.
+- A number field in `ract.yaml` that holds `true` or `false` (a provider's
+  `timeout`, `context_budget_tokens` and the like) was read as 1 or 0; it is now
+  refused, naming the field. Write the number instead. An empty or `null` number
+  field is still read as before where 0.7.1 read it, and is refused, naming the
+  field, where 0.7.1 stopped with a traceback or refused it.
 
 ## [0.7.1] - 2026-12-26
 
