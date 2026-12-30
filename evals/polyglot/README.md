@@ -85,4 +85,4 @@ upstream copyright and out-of-date snapshots. See
 `_BUILD/ract_v0.4.0_substrate/module_07.md` "Flagged gaps" for the
 list of things the module_07 close explicitly does not include.
 
-<!-- RACT v0.7.1 - Evidence and Replay -->
+<!-- RACT v0.7.2 - Evidence and Replay -->

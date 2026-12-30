@@ -205,4 +205,4 @@ def test_intake_hard_refuses_when_seated_over_input_max(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

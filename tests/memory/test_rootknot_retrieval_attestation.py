@@ -179,4 +179,4 @@ def test_sign_preserves_attestation() -> None:
     assert signed.retrieval_attestation == att
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

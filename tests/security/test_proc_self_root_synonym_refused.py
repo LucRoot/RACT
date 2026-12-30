@@ -70,4 +70,4 @@ def test_ona_synonym_refused_even_without_explicit_deny(sandbox_cls):
     assert sandbox_cls.would_refuse_write(manifest, "/proc/self/root/usr/bin/npx")
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

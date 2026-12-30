@@ -252,4 +252,4 @@ def test_kill_tree_bare_pid_ungarded_when_no_identity(
             pass
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

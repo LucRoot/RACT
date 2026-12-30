@@ -89,4 +89,4 @@ def test_plan_rewritten_not_emitted_when_identical(tmp_path: Path) -> None:
         clear_writer()
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

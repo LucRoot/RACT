@@ -73,4 +73,4 @@ def test_cli_novelty_scan_default_fast_finishes_before_timeout(capsys, tmp_path:
     assert "scores" in payload
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

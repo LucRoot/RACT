@@ -88,4 +88,4 @@ def test_cli_rot_baseline_second_run_has_deltas(tmp_path: Path):
     assert payload["slope"] is not None
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

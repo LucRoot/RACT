@@ -43,4 +43,4 @@ By submitting a pull request or other Contribution to the Project, You agree to 
 ---
 
 *RACT v0.6.0 - Interactive Session*
-<!-- RACT v0.7.1 - Evidence and Replay -->
+<!-- RACT v0.7.2 - Evidence and Replay -->

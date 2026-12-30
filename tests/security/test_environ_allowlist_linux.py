@@ -200,4 +200,4 @@ def test_render_benign_passthrough_still_works(
     assert rendered.env_result.never_passthrough_denied == 0
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

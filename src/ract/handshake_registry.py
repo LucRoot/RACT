@@ -528,4 +528,4 @@ def _emit_handshake_event(kind: str, item: HandshakeItem, *, reason: str) -> Non
         pass
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

@@ -81,4 +81,4 @@ def test_build_diversity_prompt_includes_alternative_cases(tmp_path):
     assert "Native GUI" not in prompt
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

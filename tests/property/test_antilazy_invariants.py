@@ -313,4 +313,4 @@ def test_property_al1_3_partial_taint_requires_accept(
         assert result.unwrap_err().predicate == "AL-1.3"
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

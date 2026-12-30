@@ -141,4 +141,4 @@ def test_rootknotschemaviolation_is_valueerror() -> None:
     assert issubclass(RootknotSchemaViolation, ValueError)
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

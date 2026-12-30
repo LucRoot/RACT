@@ -235,4 +235,4 @@ def test_dispose_is_idempotent_after_hardening(tmp_path: Path) -> None:
             pass
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

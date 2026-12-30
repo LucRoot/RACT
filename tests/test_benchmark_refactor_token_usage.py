@@ -76,4 +76,4 @@ def test_benchmark_report_files_exist() -> None:
     assert "refactor-function" in data["task"]
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

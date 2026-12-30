@@ -627,7 +627,7 @@ def test_version_matches_across_files() -> None:
     """
     from packaging.version import Version
 
-    expected = Version("0.7.1")
+    expected = Version("0.7.2")
 
     version_text = (_REPO_ROOT / "VERSION").read_text(encoding="utf-8").strip()
     # Extract the semver token from the VERSION file's human-friendly
@@ -668,12 +668,12 @@ def test_ract_version_cli_reports_aligned_identity() -> None:
     import ract
 
     module_version = Version(ract.__version__)
-    expected = Version("0.7.1")
+    expected = Version("0.7.2")
     assert module_version == expected, (
         f"ract.__version__ {ract.__version__!r} != expected {expected!r}"
     )
-    # And the aligned PEP 440 canonical form is the literal `0.7.1`.
-    assert str(expected) == "0.7.1"
+    # And the aligned PEP 440 canonical form is the literal `0.7.2`.
+    assert str(expected) == "0.7.2"
 
 
 def test_changelog_has_0_4_0_entry_with_module_bullets() -> None:
@@ -1428,3 +1428,47 @@ def test_memory_discipline_spec_flags_dspy_and_lewm_deferral() -> None:
         "missing ADR-0044 deferral callout. spec-completeness "
         "module_01 wired this; re-add if dropped."
     )
+
+
+_OLD_VERSION_ALLOWED = ("CHANGELOG.md", "docs/UPGRADING.md", "docs/release/")
+_FOOTER = re.compile(r"RACT v(\d+\.\d+\.\d+) - [A-Z]")
+_VERSION_LINE = re.compile(r"RACT version: (\d+\.\d+\.\d+)")
+
+
+def _previous_release() -> str:
+    """The release before this one: the second version section of the changelog."""
+    text = (_REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    versions = re.findall(r"^## \[(\d+\.\d+\.\d+)\]", text, flags=re.MULTILINE)
+    return versions[1]
+
+
+def test_no_footer_or_version_line_still_names_the_previous_release() -> None:
+    """A release bump leaves no file footer or "RACT version:" line on the old version.
+
+    The changelog, the upgrade notes and the release notes name older releases by
+    design; every other tracked text file shows the version only where it is current.
+    """
+    previous = _previous_release()
+    listed = subprocess.run(
+        ["git", "ls-files", "-z"],
+        cwd=_REPO_ROOT,
+        capture_output=True,
+        check=True,
+    ).stdout.decode("utf-8")
+    stale: list[str] = []
+    for name in filter(None, listed.split("\0")):
+        if name.startswith(_OLD_VERSION_ALLOWED):
+            continue
+        try:
+            text = (_REPO_ROOT / name).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        lines = [line for line in text.splitlines() if line.strip()]
+        footer = _FOOTER.search(lines[-1]) if lines else None
+        if footer and footer.group(1) == previous:
+            stale.append(f"{name}: footer")
+        for number, line in enumerate(text.splitlines(), 1):
+            found = _VERSION_LINE.search(line)
+            if found and found.group(1) == previous:
+                stale.append(f"{name}:{number}")
+    assert stale == [], stale

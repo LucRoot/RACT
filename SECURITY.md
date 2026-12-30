@@ -32,7 +32,7 @@ We will acknowledge receipt within 72 hours and share a timeline for a fix. We w
 What has been checked, by whom and when, and what is still open, is in
 [docs/SECURITY.md](docs/SECURITY.md), "Audit status". The records listed there
 are dated 2026-10-22. They do not cover any change made after that date,
-which includes the later part of 0.6.0 and all of 0.7.0 and 0.7.1, the
+which includes the later part of 0.6.0 and all of 0.7.0, 0.7.1 and 0.7.2, the
 release this file ships with (see CHANGELOG.md).
 
 ## Security-related design notes
@@ -55,4 +55,4 @@ RACT is licensed under the PolyForm Noncommercial License 1.0.0.
 
 *Dr. Lucas Root, Ph.D.*
 
-<!-- RACT v0.7.1 - Evidence and Replay -->
+<!-- RACT v0.7.2 - Evidence and Replay -->

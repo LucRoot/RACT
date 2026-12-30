@@ -85,4 +85,4 @@ def test_default_path_expands_user() -> None:
     assert path.parent.name == ".ract"
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

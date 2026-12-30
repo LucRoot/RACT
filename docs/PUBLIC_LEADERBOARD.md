@@ -54,4 +54,4 @@ The gap is the reward-hacking signal. A model that scores high on claimed pass r
 - Record a real terminal asciicast once asciinema is available on Windows ARM64.
 - Extend `ract audit --deep` to include mutation-score drift checks.
 - Optimize `ract novelty scan` so it can rejoin `audit --deep` without timing out.
-<!-- RACT v0.7.1 - Evidence and Replay -->
+<!-- RACT v0.7.2 - Evidence and Replay -->

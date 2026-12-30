@@ -142,4 +142,4 @@ def list_templates() -> list[str]:
     return sorted(p.stem for p in templates_dir.glob("*.json"))
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

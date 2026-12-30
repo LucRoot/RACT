@@ -245,4 +245,4 @@ def run_instances(config: RunConfig) -> list[SweBenchResult]:
     return [run_instance(inst, config) for inst in instances]
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

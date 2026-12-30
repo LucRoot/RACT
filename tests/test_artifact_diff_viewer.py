@@ -55,4 +55,4 @@ def test_multiple_change_types() -> None:
     assert "+++" in out
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

@@ -40,4 +40,4 @@ Respond with ONLY a JSON object. Two examples:
     {"action": "explain where the config loader reads ract.yaml and how errors are reported", "provider_hint": "local", "expected_artifact": ""}
   ]
 }
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

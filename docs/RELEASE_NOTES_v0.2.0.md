@@ -99,4 +99,4 @@ ract provider health
 - Replace `Rooted[T]` with `Assumed[T]`.
 - The `_ROOT_KNOT` sentinel is retained as a legacy fallback through 0.2.0 and will be removed in 0.3.0.
 
-<!-- RACT v0.7.1 - Evidence and Replay -->
+<!-- RACT v0.7.2 - Evidence and Replay -->

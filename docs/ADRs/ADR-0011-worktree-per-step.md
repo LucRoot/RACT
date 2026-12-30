@@ -135,4 +135,4 @@ Negative / follow-ups:
 - v0.3 `HandshakeRegistry` (source: `src/ract/handshake_registry.py`) as
   the pre-substrate baseline that this ADR extends.
 
-<!-- RACT v0.7.1 - Evidence and Replay -->
+<!-- RACT v0.7.2 - Evidence and Replay -->

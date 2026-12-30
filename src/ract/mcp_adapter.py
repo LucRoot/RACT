@@ -1610,4 +1610,4 @@ def health_check(adapter: McpAdapter) -> dict[str, Any]:
     return {"ok": False, "tools": 0, "error": "no tools configured"}
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

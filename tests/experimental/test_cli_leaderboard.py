@@ -73,4 +73,4 @@ def test_cli_leaderboard_json_and_html(tmp_path):
     assert "qwen" in result_html.stdout
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

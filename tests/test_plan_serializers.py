@@ -97,4 +97,4 @@ def test_plan_with_tool_call_round_trip():
     assert restored == plan
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

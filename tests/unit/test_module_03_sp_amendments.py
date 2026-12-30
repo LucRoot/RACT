@@ -240,4 +240,4 @@ def test_orphan_reaped_event_untruncated_when_below_cap() -> None:
     assert payload["pids_truncated"] is False
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

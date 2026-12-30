@@ -1066,4 +1066,4 @@ def test_per_file_mutation_gate_missing_target_hard_fails(tmp_project, monkeypat
     assert "src/ract/missing.py" in (report_rooted.error or "")
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

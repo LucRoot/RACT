@@ -86,4 +86,4 @@ except Exception:
     assert not any(v["rule"] == "except-pass" for v in violations)
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

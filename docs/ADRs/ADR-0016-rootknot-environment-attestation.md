@@ -89,4 +89,4 @@ rootknot; it is unsanctioned output.
 - v0.3.1 hardening precedent for self-contained sidecars
   (``_BUILD/ract_v0.3.1_hardening/module_02.md``), subsumed here.
 
-<!-- RACT v0.7.1 - Evidence and Replay -->
+<!-- RACT v0.7.2 - Evidence and Replay -->

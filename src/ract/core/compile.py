@@ -551,4 +551,4 @@ def _touched_surface_matches(paths: tuple[str, ...], glob: str) -> bool:
     return bool(_fnmatch_hits(canonical, glob))
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

@@ -143,4 +143,4 @@ def test_root_assert_uses_default_score():
     assert result.confidence == 1.0
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

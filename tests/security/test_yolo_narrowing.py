@@ -76,4 +76,4 @@ def test_yolo_widen_of_tier_3_manifest_is_refused_by_validator():
     assert any(v.code == "tier_3_compile_time_denied" for v in violations)
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

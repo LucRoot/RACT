@@ -65,4 +65,4 @@ def test_runtime_dirs_are_gitignored() -> None:
         )
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

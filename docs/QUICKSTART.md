@@ -28,7 +28,7 @@ RACT is not on PyPI yet, so the PyPI name does not install it. Install the
 released wheel instead; it works in a fresh virtual environment.
 
 ```bash
-pip install https://github.com/LucRoot/RACT/releases/download/v0.7.1/ract-0.7.1-py3-none-any.whl
+pip install https://github.com/LucRoot/RACT/releases/download/v0.7.2/ract-0.7.2-py3-none-any.whl
 ```
 
 ### From source
@@ -592,4 +592,4 @@ ract handshakes defer <milestone-id>
 - Read `PROVIDER_SETUP.md` to connect your preferred LLM.
 - Read `SKILL_AUTHORING.md` to create reusable skill templates.
 
-<!-- RACT v0.7.1 - Evidence and Replay -->
+<!-- RACT v0.7.2 - Evidence and Replay -->

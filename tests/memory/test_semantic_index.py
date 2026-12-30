@@ -520,4 +520,4 @@ def test_enrich_with_graph_includes_symbol_only_when_opted_in(tmp_path: Path):
     graph.close()
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

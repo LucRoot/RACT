@@ -59,4 +59,4 @@ def test_missing_command_reports_not_found(tmp_path: Path) -> None:
     assert results[0]["returncode"] == 127
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

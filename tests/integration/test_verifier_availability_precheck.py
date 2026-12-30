@@ -336,4 +336,4 @@ def test_build_loop_state_admits_healthy_predicates(
     assert len(state.suite.required()) == 5
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

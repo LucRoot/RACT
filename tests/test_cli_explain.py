@@ -110,4 +110,4 @@ def test_explain_missing_plan_file(tmp_path: Path, capsys):
     assert "failed to load plan" in captured.err
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

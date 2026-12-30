@@ -68,4 +68,4 @@ The leaderboard update script picks up the most recent report per
 regenerator is idempotent — a no-op nightly run produces no commit
 (Lateral Chain branch D, module_07).
 
-<!-- RACT v0.7.1 - Evidence and Replay -->
+<!-- RACT v0.7.2 - Evidence and Replay -->

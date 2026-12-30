@@ -64,4 +64,4 @@ def test_cli_leaderboard_json_explicit_and_overrides_html(tmp_path):
     assert any(r.get("run_id") == "run-a" for r in data2)
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

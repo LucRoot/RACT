@@ -409,4 +409,4 @@ def test_npm_config_cafile_still_denied_after_prefix_drop() -> None:
     assert "NPM_CONFIG_CAFILE" not in result.env
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

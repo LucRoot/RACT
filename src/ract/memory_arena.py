@@ -266,4 +266,4 @@ def _record_shape_ok(item: dict[str, Any]) -> bool:
     return True
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

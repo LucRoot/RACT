@@ -100,4 +100,4 @@ def test_calculate_delay_zero_for_first_attempt():
     assert policy.calculate_delay(0) == 0.0
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

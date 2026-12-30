@@ -60,4 +60,4 @@ def test_render_file_diff_reports_no_changes_when_equal():
     assert diff == "No changes detected."
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

@@ -84,4 +84,4 @@ def test_parse_mypy_line():
     assert issue.line == 10
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

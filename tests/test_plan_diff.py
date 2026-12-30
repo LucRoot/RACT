@@ -148,4 +148,4 @@ def test_diff_manager_plans_dedups_duplicate_content() -> None:
     assert diff.added_step_ids == ()
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

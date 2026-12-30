@@ -69,4 +69,4 @@ def test_cli_rename_preview_missing_file_fails(tmp_path):
     assert "file not found" in result.stderr.lower()
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

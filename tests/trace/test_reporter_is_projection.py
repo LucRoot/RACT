@@ -150,4 +150,4 @@ def test_render_projected_events_renders_human_text(tmp_path: Path) -> None:
     assert "ROLLED_BACK" in rendered
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

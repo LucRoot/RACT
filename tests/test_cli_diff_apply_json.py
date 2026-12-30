@@ -76,4 +76,4 @@ def test_cli_diff_apply_json_reports_failed(tmp_path):
     assert any(item["applied"] is False for item in data)
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

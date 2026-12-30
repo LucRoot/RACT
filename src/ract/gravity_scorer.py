@@ -255,4 +255,4 @@ def _attr_to_name(node: ast.Attribute) -> str | None:
     return None
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

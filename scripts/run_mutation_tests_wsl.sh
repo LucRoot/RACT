@@ -94,4 +94,4 @@ python3 -m mutmut run \
 echo ""
 echo "=== Mutation testing complete ==="
 python3 -m mutmut results
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

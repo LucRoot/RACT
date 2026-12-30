@@ -81,4 +81,4 @@ def test_list_sink_hash_chain_verified() -> None:
         replay.append(forged)
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

@@ -28,4 +28,4 @@ Please include a brief description of how you plan to use RACT, the size of your
 ---
 
 *RACT v0.6.0 - Interactive Session*
-<!-- RACT v0.7.1 - Evidence and Replay -->
+<!-- RACT v0.7.2 - Evidence and Replay -->

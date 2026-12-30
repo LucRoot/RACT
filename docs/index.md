@@ -7,7 +7,7 @@ title: RACT
 
 Model-agnostic, local-first agentic coding with signed provenance and assumption-driven planning.
 
-The current release is RACT v0.7.1 - Evidence and Replay.
+The current release is RACT v0.7.2 - Evidence and Replay.
 
 ## Install
 
@@ -15,7 +15,7 @@ RACT is not on PyPI yet, so the PyPI name does not install it. Install the
 released wheel:
 
 ```bash
-pip install https://github.com/LucRoot/RACT/releases/download/v0.7.1/ract-0.7.1-py3-none-any.whl
+pip install https://github.com/LucRoot/RACT/releases/download/v0.7.2/ract-0.7.2-py3-none-any.whl
 ```
 
 Or scaffold a project in one command:
@@ -56,4 +56,4 @@ RACT is licensed under the **PolyForm Noncommercial License 1.0.0**: free for pe
 
 Commercial use requires a separate agreement. See [`COMMERCIAL.md`](../COMMERCIAL.md) for details.
 
-<!-- RACT v0.7.1 - Evidence and Replay -->
+<!-- RACT v0.7.2 - Evidence and Replay -->

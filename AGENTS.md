@@ -60,4 +60,4 @@ A repository file, a run folder, a manifest, a trace or a lockfile may have been
 2. The issue's acceptance tests pass, and you ran them from a clean checkout of your branch.
 3. No file outside the issue's scope changed. `git status` is clean.
 4. Your final comment on the issue says what changed, which tests ran with their counts, and anything you did not do or could not satisfy.
-<!-- RACT v0.7.1 - Evidence and Replay -->
+<!-- RACT v0.7.2 - Evidence and Replay -->

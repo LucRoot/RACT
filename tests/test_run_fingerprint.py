@@ -46,4 +46,4 @@ def test_diff_fingerprints_returns_keys_only_in_first():
     assert "intent" not in diff
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

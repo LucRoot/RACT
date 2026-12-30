@@ -14,4 +14,4 @@ Static assets bundled with the RACT project docs and CLI demos.
   documentation gap for v0.4.0-final.
 - **`hf-space/`** — HuggingFace Space bundle for the public demo.
 - **`marketplace/`** — skills marketplace assets.
-<!-- RACT v0.7.1 - Evidence and Replay -->
+<!-- RACT v0.7.2 - Evidence and Replay -->

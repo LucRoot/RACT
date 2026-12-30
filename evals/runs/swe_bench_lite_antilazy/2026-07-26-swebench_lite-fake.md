@@ -21,4 +21,4 @@
 - Matches the substrate module_07 baseline (1 of 5); ALM engagement did not change the pass rate on the FakeProvider path.
 - Live-provider reruns are the interesting delta; the FakeProvider path is the smoke surface.
 
-<!-- RACT v0.7.1 - Evidence and Replay -->
+<!-- RACT v0.7.2 - Evidence and Replay -->

@@ -110,4 +110,4 @@ def test_parse_diff_tracks_line_numbers() -> None:
     assert records[0]["line"] == 12
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

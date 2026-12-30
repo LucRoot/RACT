@@ -136,4 +136,4 @@ def test_loads_fresh_cache_without_rescan(tmp_path):
     assert "mod.a" in scorer2._symbols
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

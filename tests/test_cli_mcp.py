@@ -225,4 +225,4 @@ def test_mcp_invoke_propagates_tool_error(tmp_path: Path, capsys):
     assert "server crashed" in captured.err
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

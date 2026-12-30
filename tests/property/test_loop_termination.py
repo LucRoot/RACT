@@ -220,4 +220,4 @@ def test_t1_priority_over_t5(tmp_path):
     assert cause is TerminationCause.COMPLETE
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

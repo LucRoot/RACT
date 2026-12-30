@@ -229,4 +229,4 @@ def test_detects_renamed_clone_with_different_docstring(tmp_path):
     assert matches[0].similarity >= 0.85
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

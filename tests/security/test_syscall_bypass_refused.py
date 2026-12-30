@@ -57,4 +57,4 @@ def test_moderate_profile_relaxes_ptrace(linux_sandbox_cls):
     assert linux_sandbox_cls.would_refuse_syscall(manifest, "init_module")
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

@@ -69,4 +69,4 @@ def test_auction_respects_max_proposals_cap() -> None:
         assert len(proposals) <= 2
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

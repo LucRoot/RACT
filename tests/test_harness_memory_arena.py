@@ -107,4 +107,4 @@ def test_harness_records_outcomes_in_arena(tmp_path):
     assert "write tests -> tests/test_x.py" in replay
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

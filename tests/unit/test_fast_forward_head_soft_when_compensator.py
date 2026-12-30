@@ -143,4 +143,4 @@ def test_default_soft_kwarg_is_false_for_backward_compat(tmp_path: Path) -> None
     assert not (repo / "wip.txt").is_file()
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

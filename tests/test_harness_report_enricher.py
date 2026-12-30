@@ -93,4 +93,4 @@ def test_enrich_harness_run_no_steps() -> None:
     assert result.unwrap().artifacts["file_diff"] != ""
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

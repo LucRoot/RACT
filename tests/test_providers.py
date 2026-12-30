@@ -632,4 +632,4 @@ def test_router_fallback_chain_fallback_to_first_when_registry_empty():
     assert not chain[0].is_ok()
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

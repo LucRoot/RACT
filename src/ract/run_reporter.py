@@ -487,4 +487,4 @@ def export_report(report: dict[str, Any], path: Path | str) -> None:
     Path(path).write_text(json.dumps(report, indent=2), encoding="utf-8")
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

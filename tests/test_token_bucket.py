@@ -72,4 +72,4 @@ def test_bucket_rejects_acquire_larger_than_capacity() -> None:
         b.acquire(3, timeout=0.01)
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

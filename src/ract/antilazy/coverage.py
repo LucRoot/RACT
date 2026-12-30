@@ -390,4 +390,4 @@ def write_coverage_delta_snapshot(run_dir: Path, report: CoverageDeltaReport) ->
     return path
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

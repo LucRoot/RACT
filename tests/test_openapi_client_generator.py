@@ -169,4 +169,4 @@ def test_safe_name_prefixes_leading_digit() -> None:
     assert gen._safe_name("123abc") == "_123abc"
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

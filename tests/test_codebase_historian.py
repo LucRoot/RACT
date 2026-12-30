@@ -217,4 +217,4 @@ def test_blame_runs_once_per_file_and_again_only_after_a_change(tmp_path, monkey
     assert len(blames) == 2  # the file changed
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

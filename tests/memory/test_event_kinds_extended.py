@@ -100,4 +100,4 @@ def test_no_duplicate_event_kinds_after_bump() -> None:
     assert len(LEGAL_EVENT_KINDS) >= 32
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

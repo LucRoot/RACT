@@ -4,33 +4,31 @@
 ![Coverage](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/LucRoot/RACT/main/docs/coverage-badge.json)
 ![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-blue)
 ![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue)
-![Version](https://img.shields.io/badge/version-0.7.1-blue)
+![Version](https://img.shields.io/badge/version-0.7.2-blue)
 
 RACT is a model-agnostic, local-first agentic coding tool built around three ideas: signed provenance capabilities (*rootknots*) on every artifact (see `docs/PROVENANCE.md`), explicit assumptions for every plan step, and milestone-halting recursion instead of fixed iteration counts.
 
-## What 0.7.1 is
+## What 0.7.2 is
 
-v0.7.1, Evidence and Replay, is a patch release on 0.7.0. It fixes small faults found after 0.7.0
-and adds no code feature. It changes no command, flag or file format, so
-there is nothing to migrate. Highlights:
+v0.7.2, Evidence and Replay, is a patch release on 0.7.1 with one security
+fix. It changes no command, flag or file format, so there is nothing to migrate.
 
-- `ract doctor` waits for each provider's own `timeout` from `ract.yaml`
-  (60 seconds when not set), not a fixed 15 seconds.
-- The install text leads with the released wheel, because RACT is not on
-  PyPI yet.
-- A resumed run shows your own request as the step title and in the
-  approval line.
-- The `--no-network` help says the switch refuses every host that is not
-  this machine.
-- Setup's "Next:" line works from a script, and an unsure chat reply reads
-  "the model replied, but ...".
-- Only real lock contention reads as busy.
+- `ract run --loop`, `ract whisper`, `ract fence inspect`,
+  `ract provider health`, `ract router health`, `ract retrieval search` and
+  `ract doctor --check-providers` read the repository's settings before the
+  folder-trust check. In a repository you had not trusted, `--loop` could
+  start its configured MCP server; `--loop`, `whisper` and `fence inspect`
+  could run its provider command; and each could send a request to a model or
+  search host the repository names. They now decide trust first, for the
+  config they read. Affected: 0.6.0, 0.7.0 and 0.7.1. Upgrade, and until then
+  avoid these commands in a repository you have not trusted.
 
-Changes: [CHANGELOG.md](./CHANGELOG.md#071---2026-12-26).
+Changes: [CHANGELOG.md](./CHANGELOG.md#072---2026-12-29).
 Release notes:
-[docs/release/RELEASE_NOTES_0.7.1.md](./docs/release/RELEASE_NOTES_0.7.1.md).
-Earlier: [docs/release/RELEASE_NOTES_0.7.0.md](./docs/release/RELEASE_NOTES_0.7.0.md).
-Migration: [docs/UPGRADING.md](./docs/UPGRADING.md), "From 0.7.0 to 0.7.1".
+[docs/release/RELEASE_NOTES_0.7.2.md](./docs/release/RELEASE_NOTES_0.7.2.md).
+Earlier: [docs/release/RELEASE_NOTES_0.7.1.md](./docs/release/RELEASE_NOTES_0.7.1.md),
+[docs/release/RELEASE_NOTES_0.7.0.md](./docs/release/RELEASE_NOTES_0.7.0.md).
+Migration: [docs/UPGRADING.md](./docs/UPGRADING.md), "From 0.7.1 to 0.7.2".
 Instruction files such as AGENTS.md:
 [docs/INSTRUCTION_FILES.md](./docs/INSTRUCTION_FILES.md).
 
@@ -66,7 +64,7 @@ Install the released wheel:
 
 ```bash
 # Needs Python 3.11 or newer. RACT is not on PyPI yet, so a plain pip install of the name fails.
-pip install https://github.com/LucRoot/RACT/releases/download/v0.7.1/ract-0.7.1-py3-none-any.whl
+pip install https://github.com/LucRoot/RACT/releases/download/v0.7.2/ract-0.7.2-py3-none-any.whl
 ```
 
 Or from source (run from Git Bash or WSL on Windows):
@@ -343,4 +341,4 @@ License: PolyForm Noncommercial 1.0.0. Measurements: take them as one data point
 
 **Author:** Dr. Lucas Root, Ph.D., [info@lucasroot.com](mailto:info@lucasroot.com)
 
-<!-- RACT v0.7.1 - Evidence and Replay -->
+<!-- RACT v0.7.2 - Evidence and Replay -->

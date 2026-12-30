@@ -197,4 +197,4 @@ def test_update_handles_no_reports_gracefully(tmp_path: Path) -> None:
     assert "_no reports yet_" in text
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

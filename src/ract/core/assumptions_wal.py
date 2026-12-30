@@ -460,4 +460,4 @@ def lock_hold(wal: AssumptionWal) -> ContextManager["_WalLockHold"]:
     return _WalLockHold(wal)
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay

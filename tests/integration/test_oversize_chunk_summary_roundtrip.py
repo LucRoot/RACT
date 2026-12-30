@@ -321,4 +321,4 @@ def test_infer_language_from_path_suffixes() -> None:
     assert _infer_language_from_path("/repo/README.md") is None
 
 
-# RACT v0.7.1 - Evidence and Replay
+# RACT v0.7.2 - Evidence and Replay
