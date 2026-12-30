@@ -10,9 +10,11 @@ RACT is a model-agnostic, local-first agentic coding tool built around three ide
 
 ## What 0.7.2 is
 
-v0.7.2, Evidence and Replay, is a patch release on 0.7.1 with one security
-fix. It adds no command, flag, config key or file format, so there is nothing to
-migrate; what a user sees change is listed in the CHANGELOG.
+v0.7.2, Evidence and Replay, is a patch release on 0.7.1 with two security
+fixes and five changes in behaviour, listed in the CHANGELOG. It adds no
+command, flag, config key or file format. One change needs a look: a number
+field in `ract.yaml` that holds `true` or `false` is now refused by `ract run`;
+write the number instead.
 
 - `ract run --loop`, `ract whisper`, `ract fence inspect`,
   `ract provider health`, `ract router health`, `ract retrieval search` and
@@ -23,6 +25,8 @@ migrate; what a user sees change is listed in the CHANGELOG.
   search host the repository names. They now decide trust first, for the
   config they read. Affected: 0.6.0, 0.7.0 and 0.7.1. Upgrade, and until then
   avoid these commands in a repository you have not trusted.
+- An error about a YAML file or a setting RACT could not use no longer shows
+  text or a value from the file, so a key there is not shown or saved.
 
 Changes: [CHANGELOG.md](./CHANGELOG.md#072---2026-12-29).
 Release notes:
