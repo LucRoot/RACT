@@ -1179,12 +1179,17 @@ def confirm_loop(
             file=sys.stderr,
             flush=True,
         )
+    # One question covers the tests and the repository's own items: the answer
+    # is kept for the trust decision the loop makes next, so it is not asked again.
+    ask_items = bool(items) and not refused_items(items)
+    question = (
+        "Run the tests? [y]es, without its own commands; [r]un once with them; "
+        "[t]rust this repository; [N]o: "
+        if ask_items
+        else "Run them? [y]es, or [t]rust this repository, [N]o: "
+    )
     try:
-        answer = (
-            str(ask("Run them? [y]es, or [t]rust this repository, [N]o: "))
-            .strip()
-            .lower()
-        )
+        answer = str(ask(question)).strip().lower()
     except (EOFError, KeyboardInterrupt):
         answer = "n"
     if answer in {"t", "trust"}:
@@ -1194,7 +1199,27 @@ def confirm_loop(
             print(f"not trusted: {exc}", file=sys.stderr, flush=True)
             return False
         return True
-    return answer in {"y", "yes"}
+    memo_key = (_store_key(root, config_path), shown)
+    if ask_items and answer in {"r", "run", "run once"}:
+        if digest(root, config_path=config_path) != shown:
+            print(
+                "skipped: the repository changed after its list was shown",
+                file=sys.stderr,
+                flush=True,
+            )
+            return False
+        _DECIDED[memo_key] = True
+        return True
+    if answer in {"y", "yes"}:
+        if ask_items:
+            _DECIDED[memo_key] = False
+            print(
+                "the tests run; the repository's own commands stay off this run",
+                file=sys.stderr,
+                flush=True,
+            )
+        return True
+    return False
 
 
 def trust(
@@ -1282,6 +1307,21 @@ def decide(
     )
     _DECIDED[memo_key] = allowed
     return allowed
+
+
+def skipped_this_run(
+    root: Path | str, *, config_path: Path | str | None = None
+) -> bool:
+    """True when this process ran without the repository's own items.
+
+    The repository asks for something, is not trusted, and no answer in this
+    process allowed it (a "run once" at the prompt).
+    """
+    items = trust_items(root, config_path=config_path)
+    if not items or is_trusted(root, config_path=config_path):
+        return False
+    key = _store_key(root, config_path)
+    return not any(allowed for (k, _), allowed in _DECIDED.items() if k == key)
 
 
 def allowed_with(

@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 
+import contextlib
 import functools
 import sys
 import time
 from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Iterator, cast
 
 from ract import (
     advisory_reviewer,
@@ -863,19 +864,48 @@ def _trusted_run(
         with undo_backup.turn(
             root, announce=lambda line: print(f"note: {line}", flush=True)
         ):
-            if turn_context.extensions_off():
-                return _run_ract(config_path, intent, **kwargs)
-            interactive = trust.may_ask_trust()
-            config_file = Path(config_path).resolve()
-            if trust.decide(root, interactive=interactive, config_path=config_file):
-                from ract.security.sandbox_env import trusted_repository_allowlist
-
-                with trusted_repository_allowlist(root, config_file):
-                    return _run_ract(config_path, intent, **kwargs)
-            with turn_context.repository_extensions_off():
+            with repository_gate(config_path):
                 return _run_ract(config_path, intent, **kwargs)
     finally:
         tree_snapshot.finish_turn_snapshot(snapshot)
+
+
+@contextlib.contextmanager
+def repository_gate(config_path: Path | str) -> Iterator[None]:
+    """Decide the repository's trust once, and load its extensions in the block only if trusted.
+
+    Every path that builds a harness from a project's config builds it inside this
+    gate: trusted (or nothing to trust) loads the repository's hooks, MCP servers and
+    other commands as configured; otherwise a terminal is asked once per process, and
+    anything else turns them off for the block. A caller that already decided (headless
+    runs, --bare) has turned them off, and is not asked again.
+    """
+    if turn_context.extensions_off():
+        yield
+        return
+    root = Path(config_path).resolve().parent
+    interactive = trust.may_ask_trust()
+    config_file = Path(config_path).resolve()
+    try:
+        allowed = trust.decide(root, interactive=interactive, config_path=config_file)
+    except Exception as exc:  # noqa: BLE001
+        # A decision that cannot be made is a no: the block runs with the
+        # repository's commands and endpoints off.
+        print(
+            f"note: trust could not be decided ({exc}); this repository's own "
+            "commands and endpoints are off for this run",
+            file=sys.stderr,
+            flush=True,
+        )
+        allowed = False
+    if allowed:
+        from ract.security.sandbox_env import trusted_repository_allowlist
+
+        with trusted_repository_allowlist(root, config_file):
+            yield
+        return
+    with turn_context.repository_extensions_off():
+        yield
 
 
 def _run_ract(

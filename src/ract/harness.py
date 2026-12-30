@@ -295,6 +295,10 @@ def _build_retrieval_adapter(
         )
         return KeywordRetrievalAdapter(project_dir, extensions=extensions)
     if adapter_type == "web":
+        # The endpoint and key come from the repository's ract.yaml: while the
+        # repository is not trusted, the query is sent nowhere it names.
+        if turn_context.extensions_off():
+            return None
         return WebSearchAdapter(
             api_key=retrieval.get("api_key"),
             endpoint=retrieval.get("endpoint"),

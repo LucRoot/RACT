@@ -3116,7 +3116,12 @@ class LoopController:
                 ["backlog not read", f"{unread}; {aside}", "starting without it"]
             )
         try:
-            with self._heartbeat():
+            from ract.ract_runner import repository_gate  # noqa: PLC0415
+
+            # The repository's trust is decided before the heartbeat starts, so
+            # its question is not printed over; the planner's own gate then
+            # reuses the answer.
+            with repository_gate(Path(self.config_path)), self._heartbeat():
                 rooted = self.planner.generate_backlog(intent)
         except Exception as exc:  # noqa: BLE001
             self._say_no_plan(f"{type(exc).__name__}: {exc}")

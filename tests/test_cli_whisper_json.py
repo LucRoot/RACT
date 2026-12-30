@@ -29,6 +29,11 @@ def test_cli_whisper_json_outputs_brief(tmp_path):
     )
     src = tmp_path / "module.py"
     src.write_text("def foo():\n    pass\n", encoding="utf-8")
+    # The provider is a command from this repository, so it runs only once the
+    # repository is trusted (the test's own state folder holds the record).
+    from ract import trust
+
+    trust.trust(tmp_path, config_path=config)
 
     result = subprocess.run(
         [

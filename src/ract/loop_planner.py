@@ -280,7 +280,20 @@ class LoopPlanner:
         )
 
     def generate_backlog(self, intent: str) -> Rooted[list[Milestone]]:
-        """Ask the configured management LM for a milestone backlog."""
+        """Ask the configured management LM for a milestone backlog.
+
+        The harness is built, and the request made, inside the repository's trust gate,
+        as for every other run: an untrusted repository's MCP servers, hooks and other
+        commands are not loaded. The request meets the run's model-request hooks.
+        """
+        from ract.ract_runner import repository_gate  # noqa: PLC0415
+
+        with repository_gate(self.config_path):
+            return self._generate_backlog(intent)
+
+    def _generate_backlog(self, intent: str) -> Rooted[list[Milestone]]:
+        from ract import model_hooks  # noqa: PLC0415
+
         harness_rooted = Harness.from_config_path(self.config_path)
         if not harness_rooted.is_ok():
             return Rooted(
@@ -296,9 +309,11 @@ class LoopPlanner:
         # asks for a "milestones" JSON object rather than a plan with steps. The
         # Planner would reject a response with no steps; we parse the raw result
         # ourselves below.
-        reply_rooted = harness.manager.ask_text(
-            self._planner_prompt(intent, historian_context), intent=intent
-        )
+        question = getattr(getattr(harness, "executor", None), "policy_question", None)
+        with model_hooks.bound(getattr(harness, "hook_manager", None), question):
+            reply_rooted = harness.manager.ask_text(
+                self._planner_prompt(intent, historian_context), intent=intent
+            )
         if not reply_rooted.is_ok():
             return Rooted(
                 value=None,

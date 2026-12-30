@@ -63,12 +63,25 @@ least eight characters; a shorter secret is not masked by value, only by the sec
 What a repository names is hashed when the operator approves it, and a change
 makes it inert until the operator approves it again.
 
-- **Commands and endpoints.** Hook files (their bytes), every MCP server
-  entry (byte for byte, in canonical form), an internal provider command, the
+- **Commands and endpoints.** Hook files (their bytes), every MCP server entry
+  (byte for byte, in canonical form), an internal provider command, the
   coverage and mutation gate commands, a model or search endpoint the
   repository chose, and the sandbox allowlist are trust items. A change to any
   of them makes the repository untrusted until `ract trust` or a "run once"
-  answer at a terminal; the prompt lists every item, escaped.
+  answer at a terminal; the prompt lists every item, escaped. `ract run` (with
+  or without `--loop`), `ract whisper`, `ract fence inspect`,
+  `ract provider health`, `ract router health`, `ract retrieval search`,
+  `ract doctor --check-providers` and the `ract mcp` commands decide trust
+  first, for the config they read, before they build anything from it. A test
+  runs every command in a repository never trusted and checks that none starts
+  a repository command or sends to a host the repository names.
+- **The repository's own tests.** `ract mutation run`, `ract coverage --run`,
+  a loop's test step and a run's verification tests run the repository's tests
+  and scripts, as running them yourself would. That is by design, and is not a
+  trust item.
+- **A loop without a terminal.** In a repository not trusted, `--loop` with no
+  terminal to ask goes on with the repository's own commands and endpoints
+  off, as a headless run does, and its summary repeats the `ract trust` hint.
 - **Notify hooks at the terminal.** A notify hook on `approval.requested`
   runs just before RACT asks you for an approval. RACT never takes a
   hook's output as an answer; before each question it stops the hook's

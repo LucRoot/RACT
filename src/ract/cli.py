@@ -4,6 +4,7 @@ from __future__ import annotations
 """Command-line interface for RACT."""
 
 import argparse
+import contextlib
 import json
 import os
 import sys
@@ -842,6 +843,15 @@ def _retrieval_command(args: list[str]) -> int:
     if parsed.query is None:
         parser.error("query is required for search")
 
+    from ract.ract_runner import repository_gate  # noqa: PLC0415
+
+    # Trust is decided for the config this parser read, the one the command loads.
+    with repository_gate(parsed.config):
+        return _retrieval_in_gate(parsed)
+
+
+def _retrieval_in_gate(parsed: argparse.Namespace) -> int:
+    """The rest of `ract retrieval search`, run inside the repository's trust gate."""
     if not parsed.config.is_file():
         _config_not_found(parsed.config)
         return 1
@@ -861,6 +871,16 @@ def _retrieval_command(args: list[str]) -> int:
     from ract.harness import _build_retrieval_adapter  # B-087: on first use
 
     adapter = _build_retrieval_adapter(config, project_dir)
+    if adapter is None and (config.get("retrieval") or {}).get("adapter") == "web":
+        print(
+            "note: web retrieval sends the query to an endpoint this repository's "
+            "ract.yaml names, and the repository is not trusted; using keyword "
+            "search. To allow it: run `ract trust` here.",
+            file=sys.stderr,
+        )
+        from ract.retrieval_adapter import KeywordRetrievalAdapter
+
+        adapter = KeywordRetrievalAdapter(project_dir)
     if adapter is None:
         if not parsed.json_output:
             print("No retrieval adapter configured. Falling back to keyword search.")
@@ -2286,8 +2306,17 @@ def _doctor_command(args: list[str]) -> int:
         pruned = prune_step_branches(project_root, parsed.prune_days)
     step_branches = list_step_branches(project_root)
 
-    doctor = RactDoctor(parsed.config)
-    results = doctor.diagnose(check_providers=parsed.check_providers)
+    from ract.ract_runner import repository_gate  # noqa: PLC0415
+
+    # Contacting the providers sends requests to the hosts the project's config
+    # names: inside the trust gate, as a run does.
+    with (
+        repository_gate(Path(parsed.config))
+        if parsed.check_providers and Path(parsed.config).is_file()
+        else contextlib.nullcontext()
+    ):
+        doctor = RactDoctor(parsed.config)
+        results = doctor.diagnose(check_providers=parsed.check_providers)
     sandbox = sandbox_status()
     passed = sum(1 for r in results if r.passed)
     total = len(results)
@@ -3090,6 +3119,34 @@ def _mutation_command(args: list[str]) -> int:
     return 0
 
 
+def _untrusted_provider_refusal(provider: Any) -> str | None:
+    """Why the manager provider will be sent nothing here, or None when it may run.
+
+    In a repository not trusted, an internal provider's command is not run and a
+    model host the repository names is sent nothing. A command that needs the
+    model stops on this one line instead of reporting an empty result.
+    """
+    from ract import turn_context  # noqa: PLC0415
+    from ract.providers.internal_provider import InternalProvider  # noqa: PLC0415
+    from ract.providers.openai_provider import OpenAICompatibleProvider  # noqa: PLC0415
+
+    if not turn_context.extensions_off():
+        return None
+    if isinstance(provider, InternalProvider):
+        reason = (
+            "the manager provider runs a command from this repository's ract.yaml, "
+            "and the repository is not trusted"
+        )
+    elif isinstance(provider, OpenAICompatibleProvider):
+        refusal = provider._untrusted_host_refusal()
+        if refusal is None:
+            return None
+        reason = str(refusal.error).removeprefix("refused: ")
+    else:
+        return None
+    return f"{reason}. hint: run `ract trust` here to allow it"
+
+
 def _whisper_command(args: list[str]) -> int:
     """Handle 'ract whisper --intent <text> [--paths p1,p2] [--config <path>]'.
 
@@ -3111,6 +3168,15 @@ def _whisper_command(args: list[str]) -> int:
     )
     parser.add_argument("--config", type=Path, default=Path("ract.yaml"))
     parsed = parser.parse_args(args)
+    from ract.ract_runner import repository_gate  # noqa: PLC0415
+
+    # Trust is decided for the config this parser read, the one the command loads.
+    with repository_gate(parsed.config):
+        return _whisper_in_gate(parsed)
+
+
+def _whisper_in_gate(parsed: argparse.Namespace) -> int:
+    """The rest of `ract whisper`, run inside the repository's trust gate."""
 
     if not parsed.config.is_file():
         _config_not_found(parsed.config)
@@ -3138,6 +3204,10 @@ def _whisper_command(args: list[str]) -> int:
             f"[ract] failed to load provider '{manager_provider}': {adapter_rooted.error}",
             file=sys.stderr,
         )
+        return 1
+    refused = _untrusted_provider_refusal(adapter_rooted.unwrap())
+    if refused:
+        print(f"[ract] whisper not run: {refused}", file=sys.stderr)
         return 1
 
     whisperer = LegacyWhisperer(
@@ -3332,6 +3402,15 @@ def _fence_command(args: list[str]) -> int:
         help="Emit Markdown output",
     )
     parsed = parser.parse_args(args)
+    from ract.ract_runner import repository_gate  # noqa: PLC0415
+
+    # Trust is decided for the config this parser read, the one the command loads.
+    with repository_gate(parsed.config):
+        return _fence_in_gate(parsed)
+
+
+def _fence_in_gate(parsed: argparse.Namespace) -> int:
+    """The rest of `ract fence`, run inside the repository's trust gate."""
 
     if not parsed.config.is_file():
         _config_not_found(parsed.config)
@@ -3399,6 +3478,10 @@ def _fence_command(args: list[str]) -> int:
             f"[ract] failed to load provider '{manager_provider}': {adapter_rooted.error}",
             file=sys.stderr,
         )
+        return 1
+    refused = _untrusted_provider_refusal(adapter_rooted.unwrap())
+    if refused:
+        print(f"[ract] fence inspect not run: {refused}", file=sys.stderr)
         return 1
 
     lines: tuple[int, int] | None = None
@@ -4627,51 +4710,67 @@ def _provider_command(args: list[str]) -> int:
     parsed = parser.parse_args(args)
 
     if parsed.action == "health":
-        if not parsed.config.is_file():
-            _config_not_found(parsed.config)
-            return 1
-        cfg = yaml.safe_load(parsed.config.read_text(encoding="utf-8")) or {}
-        providers = cfg.get("providers")
-        if not isinstance(providers, dict) or not providers:
-            print("[ract] no providers configured", file=sys.stderr)
-            return 1
-        router = ProviderRouter(providers)
-        results: dict[str, bool] = {}
-        for name in providers:
-            check = router.health_check(name)
-            results[name] = bool(check.is_ok() and check.unwrap())
-        healthy = all(results.values())
-        output: dict[str, Any] = dict(results)
-        output["providers"] = dict(results)
-        output["healthy"] = healthy
-        print(json.dumps(output, indent=2))
-        return 0 if healthy else 1
+        from ract.ract_runner import repository_gate  # noqa: PLC0415
+
+        # Trust is decided for the config this parser read, the one the command loads.
+        with repository_gate(parsed.config):
+            return _provider_health_in_gate(parsed)
 
     if parsed.action == "scorecard":
-        from ract.experimental.leaderboard_loader import (
-            load_receipts as _load_leaderboard_receipts,
-        )
-        from ract.experimental.provider_scorecard import compute_scorecard
+        return _provider_scorecard(parsed)
 
-        receipts = _load_leaderboard_receipts(str(parsed.receipts_dir))
-        scorecard = compute_scorecard(receipts)
-        if parsed.json_output:
-            print(json.dumps(scorecard, indent=2))
-        elif parsed.csv_output:
+    return 1
+
+
+def _provider_health_in_gate(parsed: argparse.Namespace) -> int:
+    """`ract provider health`, run inside the repository's trust gate."""
+    if not parsed.config.is_file():
+        _config_not_found(parsed.config)
+        return 1
+    cfg = yaml.safe_load(parsed.config.read_text(encoding="utf-8")) or {}
+    providers = cfg.get("providers")
+    if not isinstance(providers, dict) or not providers:
+        print("[ract] no providers configured", file=sys.stderr)
+        return 1
+    router = ProviderRouter(providers)
+    results: dict[str, bool] = {}
+    for name in providers:
+        check = router.health_check(name)
+        results[name] = bool(check.is_ok() and check.unwrap())
+    healthy = all(results.values())
+    output: dict[str, Any] = dict(results)
+    output["providers"] = dict(results)
+    output["healthy"] = healthy
+    print(json.dumps(output, indent=2))
+    return 0 if healthy else 1
+
+
+def _provider_scorecard(parsed: argparse.Namespace) -> int:
+    """`ract provider scorecard`: reads receipts only."""
+    from ract.experimental.leaderboard_loader import (
+        load_receipts as _load_leaderboard_receipts,
+    )
+    from ract.experimental.provider_scorecard import compute_scorecard
+
+    receipts = _load_leaderboard_receipts(str(parsed.receipts_dir))
+    scorecard = compute_scorecard(receipts)
+    if parsed.json_output:
+        print(json.dumps(scorecard, indent=2))
+    elif parsed.csv_output:
+        print(
+            "provider,success_rate,median_latency,median_quality,total_cost,sample_count"
+        )
+        for provider, stats in scorecard.items():
             print(
-                "provider,success_rate,median_latency,median_quality,total_cost,sample_count"
+                f"{provider},{stats['success_rate']},{stats['median_latency']},"
+                f"{stats['median_quality']},{stats['total_cost']},{stats['sample_count']}"
             )
-            for provider, stats in scorecard.items():
-                print(
-                    f"{provider},{stats['success_rate']},{stats['median_latency']},"
-                    f"{stats['median_quality']},{stats['total_cost']},{stats['sample_count']}"
-                )
-        else:
-            for provider, stats in scorecard.items():
-                print(f"{provider}:")
-                for key, value in stats.items():
-                    print(f"  {key}: {value}")
-        return 0
+    else:
+        for provider, stats in scorecard.items():
+            print(f"{provider}:")
+            for key, value in stats.items():
+                print(f"  {key}: {value}")
+    return 0
 
     return 1
 
@@ -4745,7 +4844,15 @@ def _router_command(args: list[str]) -> int:
     )
 
     parsed = parser.parse_args(args)
+    from ract.ract_runner import repository_gate  # noqa: PLC0415
 
+    # Trust is decided for the config this parser read, the one the command loads.
+    with repository_gate(parsed.config):
+        return _router_in_gate(parsed)
+
+
+def _router_in_gate(parsed: argparse.Namespace) -> int:
+    """The rest of `ract router`, run inside the repository's trust gate."""
     if not parsed.config.is_file():
         _config_not_found(parsed.config)
         return 1
@@ -6423,6 +6530,15 @@ def main(argv: list[str] | None = None) -> int:
             console.info(stop_line)
         report_path = controller.write_report(loop_result)
         console.info(f"loop report written to {report_path}")
+        from ract import trust  # noqa: PLC0415
+
+        loop_root = args.config.resolve().parent
+        if trust.skipped_this_run(loop_root, config_path=args.config.resolve()):
+            console.info(
+                "note: this repository is not trusted, so the loop ran none of its "
+                "own commands or endpoints. To allow them: "
+                f"{trust.trust_hint(loop_root, args.config.resolve())}"
+            )
         if loop_result.cause is None:
             return 0 if loop_result.final_decision != "regression" else 1
         # B-122 (D-122): the exit code is the termination cause's.

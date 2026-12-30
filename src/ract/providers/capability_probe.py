@@ -249,7 +249,12 @@ def probe_provider(name: str, adapter: Any, *, url: str, model: str) -> Provider
     """Send the probe requests to one OpenAI-compatible provider.
 
     Every request is recorded in the egress ledger with the purpose "probe".
+    A host the repository names is sent nothing while the repository is not
+    trusted, as for every other request the adapter makes.
     """
+    refusal = adapter._untrusted_host_refusal()
+    if refusal is not None:
+        return not_tried(name, url, model, f"{refusal.error}; {refusal.hint}")
     with egress_ledger.purpose("probe"):
         return _run_probes(name, adapter, url=url, model=model)
 
