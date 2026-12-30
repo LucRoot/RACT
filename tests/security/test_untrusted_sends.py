@@ -369,6 +369,10 @@ def _verbs() -> list[str]:
                 for v in values
                 if isinstance(v, ast.Constant) and isinstance(v.value, str)
             )
+    # The walk must reach the dispatch itself: a wrapper or a rename that
+    # leaves this function without it would empty the sweep and pass.
+    assert len(verbs) >= 60, sorted(verbs)
+    assert {"run", "doctor", "trust", "config", "provider", "memory"} <= verbs
     return sorted(verbs)
 
 

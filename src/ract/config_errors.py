@@ -164,14 +164,7 @@ def safe_loader() -> Any:
                     return super().construct_object(node, deep=deep)
                 except yaml.YAMLError:
                     raise
-                except (
-                    ValueError,
-                    TypeError,
-                    OverflowError,
-                    KeyError,  # !!bool <text>: PyYAML looks the text up
-                    IndexError,
-                    AttributeError,  # !!timestamp <text>
-                ):
+                except Exception:  # any tag's failure: never its value
                     if not isinstance(node, yaml.ScalarNode):
                         raise
                     raise TagValueError(

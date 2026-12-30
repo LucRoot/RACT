@@ -35,6 +35,8 @@ def _slot(**fields: object) -> dict[str, object]:
         ({"max_tokens": {SENTINEL: 1}}, "'max_tokens'"),
         ({"max_retries": SENTINEL + " " + "z" * 300}, "'max_retries'"),
         ({"timeout": SENTINEL.encode()}, "'timeout'"),
+        ({"timeout": [[SENTINEL]]}, "'timeout'"),
+        ({"retry_delay": "Q7"}, "'retry_delay'"),
         ({"reasoning_effort": SENTINEL}, "'reasoning_effort'"),
         ({"rate_limit": {"capacity": SENTINEL, "refill_rate_per_sec": 1}}, "capacity"),
     ],
