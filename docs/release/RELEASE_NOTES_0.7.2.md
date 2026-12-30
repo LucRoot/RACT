@@ -4,9 +4,12 @@ RACT v0.7.2 - Evidence and Replay. A patch release on 0.7.1.
 
 ## What changed
 
-This release has one security fix. It adds no feature and changes no command,
-flag, config key or file format. Nothing needs migrating: see
-`docs/UPGRADING.md`.
+This release has one security fix. It adds no feature, command, flag, config
+key or file format. Two commands can now exit 1 where they printed an empty
+brief, a loop at a terminal in an untrusted repository asks a new question, and
+a loop that ran without the repository's commands ends with one more line; each
+is below.
+Nothing needs migrating: see `docs/UPGRADING.md`.
 
 - **Fixed:** `ract run --loop`, `ract whisper`, `ract fence inspect`,
   `ract provider health`, `ract router health`, `ract retrieval search` and
@@ -23,8 +26,17 @@ flag, config key or file format. Nothing needs migrating: see
 - At a terminal, `--loop` in an untrusted repository asks one question for its
   tests and the repository's own commands, and a loop that ran without them
   ends by repeating the `ract trust` hint.
-- In a repository not trusted, `ract whisper` and `ract fence inspect` stop
-  with exit 1 and one line naming `ract trust`, instead of an empty brief.
+- In a repository not trusted, when the manager provider is the repository's
+  own command or a model host only the repository names, `ract whisper` and
+  `ract fence inspect` stop with exit 1 and one line naming the `ract trust`
+  command to run, instead of an empty brief. With a model on this machine or a
+  host you chose, they run as before.
+- A model host whose name ends in `.localhost` now needs trust, like any other
+  host a repository names; `localhost` and loopback addresses still do not.
+
+By design, `ract mutation run`, `ract coverage --run`, `ract --self-test`, a
+loop's test step and a run's verification tests still run the repository's own
+tests and scripts, as running them yourself would; see `docs/SECURITY.md`.
 
 ## Install
 

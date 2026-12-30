@@ -872,10 +872,12 @@ def _retrieval_in_gate(parsed: argparse.Namespace) -> int:
 
     adapter = _build_retrieval_adapter(config, project_dir)
     if adapter is None and (config.get("retrieval") or {}).get("adapter") == "web":
+        from ract import trust  # noqa: PLC0415
+
         print(
             "note: web retrieval sends the query to an endpoint this repository's "
             "ract.yaml names, and the repository is not trusted; using keyword "
-            "search. To allow it: run `ract trust` here.",
+            f"search. To allow it: run `{trust.trust_hint(project_dir, parsed.config)}`.",
             file=sys.stderr,
         )
         from ract.retrieval_adapter import KeywordRetrievalAdapter
@@ -3119,7 +3121,7 @@ def _mutation_command(args: list[str]) -> int:
     return 0
 
 
-def _untrusted_provider_refusal(provider: Any) -> str | None:
+def _untrusted_provider_refusal(provider: Any, config_path: Path) -> str | None:
     """Why the manager provider will be sent nothing here, or None when it may run.
 
     In a repository not trusted, an internal provider's command is not run and a
@@ -3144,7 +3146,10 @@ def _untrusted_provider_refusal(provider: Any) -> str | None:
         reason = str(refusal.error).removeprefix("refused: ")
     else:
         return None
-    return f"{reason}. hint: run `ract trust` here to allow it"
+    from ract import trust  # noqa: PLC0415
+
+    hint = trust.trust_hint(config_path.resolve().parent, config_path)
+    return f"{reason}. hint: run `{hint}` to allow it"
 
 
 def _whisper_command(args: list[str]) -> int:
@@ -3205,7 +3210,7 @@ def _whisper_in_gate(parsed: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 1
-    refused = _untrusted_provider_refusal(adapter_rooted.unwrap())
+    refused = _untrusted_provider_refusal(adapter_rooted.unwrap(), parsed.config)
     if refused:
         print(f"[ract] whisper not run: {refused}", file=sys.stderr)
         return 1
@@ -3479,7 +3484,7 @@ def _fence_in_gate(parsed: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 1
-    refused = _untrusted_provider_refusal(adapter_rooted.unwrap())
+    refused = _untrusted_provider_refusal(adapter_rooted.unwrap(), parsed.config)
     if refused:
         print(f"[ract] fence inspect not run: {refused}", file=sys.stderr)
         return 1

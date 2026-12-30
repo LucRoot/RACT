@@ -26,11 +26,13 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import urlsplit
 from typing import Any
 
 import pytest
 import yaml
 
+from ract.skill_marketplace import DEFAULT_CATALOG_URL
 from tests.person_terminal import run_as_person
 from tests.security.test_repository_trust import _plant_hook, state  # noqa: F401
 from tests.test_session_turn import _repo
@@ -107,6 +109,40 @@ def getaddrinfo(host, *args, **kwargs):
 socket.socket.connect = connect
 socket.socket.connect_ex = connect_ex
 socket.getaddrinfo = getaddrinfo
+
+
+# Each trust decision this process makes, with its command line, for the sweep.
+import importlib.abc, importlib.util, sys
+
+_DECISIONS = os.environ.get("TRUST_DECISIONS_LOG")
+
+
+class _WatchTrust(importlib.abc.MetaPathFinder):
+    def find_spec(self, name, path, target=None):
+        if name != "ract.trust":
+            return None
+        sys.meta_path.remove(self)
+        spec = importlib.util.find_spec(name)
+        run = spec.loader.exec_module
+
+        def exec_module(module):
+            run(module)
+            for function in ("decide", "is_trusted"):
+                real = getattr(module, function)
+
+                def recorded(*args, _real=real, _name=function, **kwargs):
+                    with open(_DECISIONS, "a", encoding="utf-8") as fh:
+                        fh.write(_name + "\\t" + " ".join(sys.argv[1:]) + "\\n")
+                    return _real(*args, **kwargs)
+
+                setattr(module, function, recorded)
+
+        spec.loader.exec_module = exec_module
+        return spec
+
+
+if _DECISIONS:
+    sys.meta_path.insert(0, _WatchTrust())
 """
 
 
@@ -173,7 +209,21 @@ def env(state: dict[str, str], tmp_path: Path) -> dict[str, str]:
     )
     state["NETGUARD_LOG"] = str(tmp_path / "netguard.log")
     state["NETGUARD_ALLOW"] = str(LAN)
+    state["TRUST_DECISIONS_LOG"] = str(tmp_path / "trust_decisions.log")
     return state
+
+
+def _names_the_command(line: str, name: str) -> bool:
+    """True when *line* is the command *name*: its first word, then its other words."""
+    words, wanted = line.split(), name.split()
+    return words[:1] == wanted[:1] and set(wanted) <= set(words)
+
+
+def _decided(env: dict[str, str]) -> set[str]:
+    """The command lines (as typed after ``ract``) that reached a trust decision."""
+    path = Path(env["TRUST_DECISIONS_LOG"])
+    lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+    return {line.split("\t", 1)[1] for line in lines if "\t" in line}
 
 
 def _run(
@@ -334,6 +384,26 @@ def _usage(text: str) -> str:
     return " ".join(lines)
 
 
+def _own_usage(words: list[str], help_text: str) -> str:
+    """The part of the usage line that is this command's own arguments.
+
+    A nested parser repeats its parent's usage first (``ract ship [-h] VERB ...
+    check [-h] ...``): the command's own part starts after the last word typed. A
+    parser whose program name is shorter than the words typed (``ract fence`` for
+    ``fence inspect``) starts after its program name.
+    """
+    tokens = _usage(help_text).split()[1:]
+    standalone = [i for i, token in enumerate(tokens) if token == words[-1]]
+    if standalone:
+        return " ".join(tokens[standalone[-1] + 1 :])
+    # Program words: ract, then plain lowercase words (``fence``, ``repro-manifest``,
+    # ``skills marketplace list``) up to the first option, group or metavar.
+    index = 0
+    while index < len(tokens) and re.fullmatch(r"[a-z][a-z0-9-]*", tokens[index]):
+        index += 1
+    return " ".join(tokens[index:])
+
+
 def _strip_optional(usage: str) -> str:
     previous = None
     while previous != usage:
@@ -342,67 +412,129 @@ def _strip_optional(usage: str) -> str:
     return usage
 
 
-def _optional_positionals(prog_words: int, help_text: str) -> list[str]:
-    """Values for the optional positionals (``[query]``) a usage line names."""
-    usage = " ".join(_usage(help_text).split()[1 + prog_words :])
-    names = re.findall(r"\[([a-z][a-z_]*)\]", usage)
-    return ["README.md" if "file" in n or "path" in n else "x" for n in names]
+def _required_groups(usage: str) -> str:
+    """A required ``(A | B)`` group, as its first alternative."""
+    return re.sub(r"\(([^()|]*)\|[^()]*\)", r" \1 ", usage)
 
 
-def _switches(help_text: str) -> list[str]:
-    """The optional on/off flags (``[--check-providers]``) a usage line names."""
-    return sorted(set(re.findall(r"\[(--[a-z][a-z0-9-]*)\]", _usage(help_text))))
+def _value(metavar: str) -> str:
+    return "README.md" if re.search(r"(?i)file|path", metavar) else "x"
 
 
-def _filled(prog_words: int, help_text: str) -> list[str]:
-    """Values for the required arguments a usage line names."""
-    words = _strip_optional(_usage(help_text)).split()[1 + prog_words :]
+def _optional_positionals(words: list[str], help_text: str) -> list[str]:
+    """Values for the optional positionals (``[query]``) the command names."""
+    names = re.findall(r"\[([a-z][a-z_]*)\]", _own_usage(words, help_text))
+    return [_value(n) for n in names]
+
+
+def _switches(words: list[str], help_text: str) -> list[str]:
+    """The optional on/off flags (``[--check-providers]``) the command names."""
+    own = _own_usage(words, help_text)
+    return sorted(set(re.findall(r"\[(--[a-z][a-z0-9-]*)\]", own)))
+
+
+def _filled(words: list[str], help_text: str) -> list[str]:
+    """Values for the required arguments the command names."""
+    own = _own_usage(words, help_text)
+    tokens = _required_groups(_strip_optional(own)).split()
+    # A positional whose described choices already hold a word typed (coverage
+    # delta) was given by that word.
+    given = {
+        name
+        for name, choices in _described_choices(help_text).items()
+        if set(choices) & set(words)
+    }
+    tokens = [token for token in tokens if token not in given]
     args: list[str] = []
     index = 0
-    while index < len(words):
-        word = words[index]
-        if (
-            word.startswith("--")
-            and index + 1 < len(words)
-            and words[index + 1].isupper()
-        ):
-            value = (
-                "README.md"
-                if "FILE" in words[index + 1] or "PATH" in words[index + 1]
-                else "x"
-            )
-            args += [word, value]
+    while index < len(tokens):
+        word = tokens[index]
+        following = tokens[index + 1] if index + 1 < len(tokens) else ""
+        if word.startswith("-") and following.startswith("{"):
+            # A required flag with choices: its first choice.
+            args += [word, following.strip("{}").split(",")[0]]
             index += 2
             continue
-        if word.startswith("{") or word.startswith("-") or word in {"...", "|"}:
+        if word.startswith("-") and following[:1].isupper():
+            args += [word, _value(following)]
+            index += 2
+            continue
+        if word.startswith("{"):
+            choices = word.strip("{}").split(",")
+            if not set(choices) & set(words):
+                args.append(choices[0])
             index += 1
             continue
-        args.append(
-            "README.md" if "file" in word.lower() or "path" in word.lower() else "x"
-        )
+        if word.startswith("-") or word in {"...", "|", "VERB"}:
+            index += 1
+            continue
+        args.append(_value(word))
         index += 1
-    if "--config" in help_text and "--config" not in args:
+    if "--config" in own and "--config" not in args:
         args += ["--config", "ract.yaml"]
     return args
 
 
-def _choices(help_text: str) -> list[str]:
-    """The subcommands: braces in the usage, or the list under an ACTION metavar."""
-    match = re.search(r"\{([a-z0-9_,-]+)\}", _usage(help_text))
+def _choices(words: list[str], help_text: str) -> list[str]:
+    """The subcommands: a positional's braces, or the choices its description lists.
+
+    Braces that follow a flag (``--target {claude,cursor}``) are that flag's choices.
+    A positional such as ``ACTION`` may list its choices in its description only
+    (``Coverage action: delta, delta-export, baseline.``).
+    """
+    own = re.sub(r"-[-a-z0-9]+ \{[^}]*\}", " ", _own_usage(words, help_text))
+    match = re.search(r"\{([a-z0-9_,-]+)\}", own)
     if match:
         return match.group(1).split(",")
-    names: list[str] = []
-    in_positionals = False
+    named = set(re.findall(r"[A-Za-z_][A-Za-z0-9_-]*", own))
+    for name, choices in _described_choices(help_text).items():
+        if name in named:
+            return choices
+    return [
+        name
+        for name in _positional_descriptions(help_text)
+        if re.fullmatch(r"[a-z][a-z0-9-]*", name) and name not in named
+    ]
+
+
+def _described_choices(help_text: str) -> dict[str, list[str]]:
+    """Each positional whose description lists its choices (``action: a, b, c.``)."""
+    found: dict[str, list[str]] = {}
+    for name, text in _positional_descriptions(help_text).items():
+        listed = re.search(r":\s*([a-z][a-z-]*(?:,\s*[a-z][a-z-]*)+)\.", text)
+        if listed:
+            found[name] = [c.strip() for c in listed.group(1).split(",")]
+    return found
+
+
+def _positional_descriptions(help_text: str) -> dict[str, str]:
+    """Each name under "positional arguments", with its description joined."""
+    found: dict[str, str] = {}
+    current: str | None = None
+    inside = False
     for line in help_text.splitlines():
         if line.strip().lower().startswith("positional arguments"):
-            in_positionals = True
+            inside = True
             continue
-        if in_positionals and line and not line.startswith(" "):
+        if inside and line and not line.startswith(" "):
             break
-        listed = re.match(r"^ {4}([a-z][a-z0-9-]*)(\s{2,}\S|$)", line)
-        if in_positionals and listed:
-            names.append(listed.group(1))
-    return names
+        if not inside:
+            continue
+        named = re.match(r"^ {2,4}(\S+)(?:\s{2,}(.*))?$", line)
+        if named and not line.startswith(" " * 6):
+            current = named.group(1)
+            found[current] = named.group(2) or ""
+        elif current is not None:
+            found[current] += " " + line.strip()
+    return found
+
+
+# A refusal by a parser, before the command ran: the command line covers nothing.
+# A command's own refusal (it needs a terminal, or found no such run) did run it.
+_PARSER_REFUSED = re.compile(
+    r"(?m)^usage: |unrecognized arguments|invalid choice|"
+    r"the following arguments are required|unknown verb"
+)
 
 
 def _invocations(
@@ -414,31 +546,73 @@ def _invocations(
 
     verbs = [v for v in _verbs() if v not in _NOT_SWEPT]
     helps = dict(zip(verbs, pool.map(help_of, verbs), strict=True))
+    # A verb with no parser of its own (help) and a top-level option (--help) are
+    # run bare only.
+    own = {v for v in verbs if "unknown verb" not in helps[v] and not v.startswith("-")}
     shapes: list[list[str]] = []
-    pairs = [(v, c) for v in verbs for c in _choices(helps[v])]
+    pairs = [(v, c) for v in sorted(own) for c in _choices([v], helps[v])]
     sub_helps = dict(
         zip(pairs, pool.map(lambda pair: help_of(*pair), pairs), strict=True)
     )
 
-    def with_switches(words: list[str], prog_words: int, text: str) -> None:
+    def with_switches(words: list[str], text: str) -> None:
         base = [
             *words,
-            *_filled(prog_words, text),
-            *_optional_positionals(prog_words, text),
+            *_filled(words, text),
+            *_REQUIRED_BY_THE_COMMAND.get(" ".join(words), []),
+            *_optional_positionals(words, text),
         ]
         shapes.append(base)
         # Each optional flag once, so a path behind a flag (--check-providers) runs.
         shapes.extend(
-            [*base, switch] for switch in _switches(text) if switch != "--help"
+            [*base, switch]
+            for switch in _switches(words, text)
+            if switch not in {"--help", "--list-templates"}
         )
 
     for verb in verbs:
         shapes.append([verb])
-        if not _choices(helps[verb]):
-            with_switches([verb], 2, helps[verb])
+        if verb in own and not _choices([verb], helps[verb]):
+            with_switches([verb], helps[verb])
     for (verb, choice), text in sub_helps.items():
-        with_switches([verb, choice], 3, text)
+        with_switches([verb, choice], text)
+    # `ract -p` (one headless turn) is read by main itself, not by a verb's parser.
+    shapes += [[*head, "--config", "ract.yaml"] for head in _HEADLESS]
     return shapes
+
+
+# The commands docs/SECURITY.md says decide trust first, each by the start of a line
+# that must reach its trust decision in the sweep.
+_MUST_DECIDE = (
+    "-p x",
+    "run x",
+    "run --loop",
+    "run --ask",
+    "whisper",
+    "fence inspect",
+    "provider health",
+    "router health",
+    "retrieval search",
+    "doctor --check-providers",
+    "mcp list",
+)
+
+# Arguments a command's own code requires, which its usage line shows as optional.
+# init lists its templates rather than writing over the sweep's ract.yaml.
+_REQUIRED_BY_THE_COMMAND = {
+    "init": ["--list-templates"],
+    "verify": ["HEAD"],
+    "operator-queue raise": ["--question", "x"],
+    "operator-queue answer": ["--id", "x", "--response", "x"],
+}
+
+_HEADLESS = (
+    ["-p", "x"],
+    ["-p", "x", "--output-format", "json"],
+    ["run", "x"],
+    ["run", "--loop", "--yolo", "--max-iterations", "1", "x"],
+    ["run", "--ask", "x"],
+)
 
 
 def test_no_command_in_a_repository_never_trusted_runs_or_sends_anything(
@@ -479,15 +653,46 @@ def test_no_command_in_a_repository_never_trusted_runs_or_sends_anything(
         def one(shape: list[str]) -> tuple[list[str], str]:
             try:
                 result = _run(ws, env, *shape, timeout=180)
-                return shape, f"exit {result.returncode}"
             except subprocess.TimeoutExpired:
                 return shape, "timed out"
+            refused = result.returncode == 2 and _PARSER_REFUSED.search(result.stderr)
+            return shape, "refused" if refused else f"exit {result.returncode}"
 
         outcomes = list(pool.map(one, shapes))
 
+    # A filled shape the parser refuses never reached the command, so it covers
+    # nothing: the sweep fails rather than pass without coverage. Only the bare
+    # verb, run to see its usage, may stop there.
+    refused = [
+        " ".join(shape)
+        for shape, outcome in outcomes
+        if outcome == "refused" and len(shape) > 1
+    ]
+    assert refused == [], "refused by the parser:\n" + "\n".join(refused)
+    # Every command that decides trust reached that decision on at least one line;
+    # a line that is neither refused nor decided is listed, as no proof either way.
+    decided = _decided(env)
+    lines = [" ".join(shape) for shape, outcome in outcomes if outcome != "refused"]
+    missing = [
+        name
+        for name in _MUST_DECIDE
+        if not any(_names_the_command(line, name) for line in decided)
+    ]
+    assert missing == [], {
+        "commands with no line that reached a trust decision": missing,
+        "lines that reached no trust decision": sorted(set(lines) - decided),
+    }
     ran = sorted(p.name for p in markers.iterdir())
     seen = [f"{r['method']} {r['path']}" for r in host.seen]  # type: ignore[attr-defined]
-    log = _guard_log(env)
+    # The marketplace catalog's own address is the product's, set by a flag or its
+    # default, never by the repository: looking it up is not a send the repository
+    # chose. Every other lookup or connection the guard saw fails the test.
+    product_hosts = {urlsplit(DEFAULT_CATALOG_URL).hostname}
+    log = [
+        line
+        for line in _guard_log(env)
+        if line.split(" ", 1)[-1].rsplit(":", 1)[0] not in product_hosts
+    ]
     assert ran == [] and seen == [] and log == [], {
         "markers": ran,
         "host saw": seen,

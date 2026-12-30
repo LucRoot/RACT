@@ -99,6 +99,36 @@ def test_a_loop_after_trust_was_revoked_or_the_repository_changed_starts_nothing
     assert "not trusted" in result.stderr
 
 
+def test_every_harness_the_planner_builds_is_built_inside_the_gate(
+    tmp_path: Path,
+    fake_model_server: Any,
+    state: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The real gate on a repository never trusted: a harness built before or
+    # outside it would load the repository's hooks and MCP registry.
+    from ract import trust, turn_context
+    from ract.harness import Harness
+    from ract.loop_planner import LoopPlanner
+
+    ws = _repo(tmp_path, fake_model_server("baseline_j4_today").base_url)
+    _mcp_marker_server(ws, tmp_path / "server_started.txt")
+    monkeypatch.setattr(trust, "may_ask_trust", lambda: False)
+    real = Harness.from_config_path
+    built: list[bool] = []
+
+    def recording(config_path: Any) -> Any:
+        built.append(turn_context.extensions_off())
+        return real(config_path)
+
+    monkeypatch.setattr(Harness, "from_config_path", staticmethod(recording))
+
+    LoopPlanner(ws / "ract.yaml").generate_backlog("fix add")
+
+    assert built and all(built), built
+    assert not (tmp_path / "server_started.txt").exists()
+
+
 def test_every_planner_call_is_gated_not_only_the_first(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -210,6 +240,8 @@ _ALLOWED_STARTS = {
     ("cli.py", "_retrieval_in_gate"): {"_build_retrieval_adapter"},
     # Decides trust before it builds its registry (see the test below).
     ("cli.py", "_mcp_command"): {"McpToolRegistry"},
+    # An isinstance check that refuses; it never starts the provider.
+    ("cli.py", "_untrusted_provider_refusal"): {"InternalProvider"},
     # Reached by `ract doctor --check-providers`, built inside repository_gate.
     ("doctor.py", "_check_provider_reachability"): {"ProviderRouter"},
     ("providers/capability_probe.py", "probe_configured"): {
@@ -247,6 +279,8 @@ _ALLOWED_IMPORTS = {
     ("cli.py", "McpToolRegistry"),
     ("cli.py", "ProviderRouter"),
     ("cli.py", "_build_retrieval_adapter"),
+    # An isinstance check that refuses; it never starts the provider.
+    ("cli.py", "InternalProvider"),
     ("doctor.py", "ProviderRouter"),
     ("executor/steps.py", "HookManager"),
     ("executor/steps.py", "McpToolRegistry"),
@@ -483,7 +517,9 @@ def test_each_command_that_builds_a_provider_does_so_inside_the_gate() -> None:
     # Every cli.py function allowed to build a provider is entered only inside
     # repository_gate, with the config its own parser read, or decides trust first.
     cli_builders = {fn for (file, fn) in _ALLOWED_STARTS if file == "cli.py"}
-    assert cli_builders - {"_mcp_command"} <= set(_GATED), cli_builders
+    assert cli_builders - {"_mcp_command", "_untrusted_provider_refusal"} <= set(
+        _GATED
+    ), cli_builders
     tree = _cli()
     for builder, command in _GATED.items():
         if builder.endswith("_in_gate"):
@@ -557,3 +593,117 @@ def test_no_starter_is_reached_by_a_name_in_a_string() -> None:
                 found.append((file, node.lineno))
 
     assert found == []
+
+
+# Each call that sends on a provider's or MCP client's HTTP client, by (file, function),
+# and the function that refuses a host the repository names before it is reached
+# (``_untrusted_host_refusal``), or None where the sender is itself a starter above.
+# Gating rests on each caller entering repository_gate; this list makes a new send
+# site fail here until it is reviewed, whatever it is reached from.
+_SENDS = {
+    ("mcp_adapter.py", "SseMcpClient._rpc"): None,
+    ("providers/capability_probe.py", "_post"): "probe_provider",
+    # Also read by ract setup, for the provider the person is setting up.
+    ("providers/capability_probe.py", "read_models_listing"): "probe_provider",
+    ("providers/local_http_provider.py", "LocalHttpProvider.health_check"): (
+        "LocalHttpProvider.health_check"
+    ),
+    ("providers/openai_provider.py", "OpenAICompatibleProvider.health_check"): (
+        "OpenAICompatibleProvider.health_check"
+    ),
+    # Reached only from complete(), through _post_metered and _post_completion.
+    ("providers/openai_provider.py", "OpenAICompatibleProvider._send_recorded"): (
+        "OpenAICompatibleProvider.complete"
+    ),
+    ("providers/openai_provider.py", "OpenAICompatibleProvider.complete_stream"): (
+        "OpenAICompatibleProvider.complete_stream"
+    ),
+}
+_SEND_METHODS = {"post", "get", "stream", "request", "send"}
+
+
+def _qualified_functions(tree: ast.AST) -> dict[str, ast.AST]:
+    found: dict[str, ast.AST] = {}
+
+    def walk(node: ast.AST, prefix: str) -> None:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.ClassDef):
+                walk(child, f"{prefix}{child.name}.")
+            elif isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                found.setdefault(f"{prefix}{child.name}", child)
+                walk(child, prefix)
+            else:
+                walk(child, prefix)
+
+    walk(tree, "")
+    return found
+
+
+def _is_send(node: ast.AST) -> bool:
+    return (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr in _SEND_METHODS
+        and isinstance(node.func.value, ast.Attribute)
+        and node.func.value.attr == "client"
+    )
+
+
+def _send_sites(root: Path = SRC) -> set[tuple[str, str | None]]:
+    """Each (file, innermost function, with its class) that sends on a client."""
+    sites: set[tuple[str, str | None]] = set()
+    for path in sorted(root.rglob("*.py")):
+        rel = path.relative_to(root).as_posix()
+
+        def walk(node: ast.AST, prefix: str, owner: str | None) -> None:
+            for child in ast.iter_child_nodes(node):
+                if isinstance(child, ast.ClassDef):
+                    walk(child, f"{prefix}{child.name}.", owner)
+                elif isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    walk(child, prefix, f"{prefix}{child.name}")
+                else:
+                    if _is_send(child):
+                        sites.add((rel, owner))  # noqa: B023 - used in this pass only
+                    walk(child, prefix, owner)
+
+        walk(ast.parse(path.read_text(encoding="utf-8")), "", None)
+    return sites
+
+
+def test_every_send_on_an_http_client_is_a_reviewed_place_behind_a_refusal() -> None:
+    sites = _send_sites()
+    assert set(sites) == set(_SENDS), sorted(set(sites) ^ set(_SENDS))
+    for (rel, _), guard in _SENDS.items():
+        if guard is None:
+            continue
+        function = _qualified_functions(ast.parse((SRC / rel).read_text("utf-8")))[
+            guard
+        ]
+        refuses = [
+            n
+            for n in ast.walk(function)
+            if isinstance(n, ast.Call)
+            and isinstance(n.func, ast.Attribute)
+            and n.func.attr == "_untrusted_host_refusal"
+        ]
+        assert refuses, f"{rel}:{guard} does not refuse a host the repository names"
+
+
+def test_the_send_check_finds_a_new_send(tmp_path: Path) -> None:
+    (tmp_path / "providers").mkdir()
+    (tmp_path / "providers" / "probe.py").write_text(
+        "class Probe:\n"
+        "    def ping(self):\n"
+        "        def inner():\n"
+        "            return self.client.get('http://x.invalid/')\n"
+        "        return self.client.post('http://x.invalid/', json={})\n"
+        "\n"
+        "Probe().client.stream('GET', 'http://x.invalid/')\n",
+        encoding="utf-8",
+    )
+
+    assert _send_sites(tmp_path) == {
+        ("providers/probe.py", "Probe.ping"),
+        ("providers/probe.py", "Probe.inner"),
+        ("providers/probe.py", None),
+    }

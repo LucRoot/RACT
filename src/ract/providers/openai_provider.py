@@ -147,7 +147,9 @@ def _is_loopback(url: str) -> bool:
     from urllib.parse import urlsplit
 
     host = (urlsplit(url).hostname or "").lower()
-    if host == "localhost" or host.endswith(".localhost"):
+    # Only the name localhost and loopback addresses: a name under .localhost is
+    # sent to the resolver on Windows, which may answer with any address.
+    if host == "localhost":
         return True
     try:
         return ipaddress.ip_address(host).is_loopback

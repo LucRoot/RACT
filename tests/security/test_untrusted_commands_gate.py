@@ -331,5 +331,45 @@ def test_an_untrusted_command_that_needs_the_model_stops_on_one_line(
 
     assert result.returncode == 1, result.stdout + result.stderr
     lines = [line for line in result.stderr.splitlines() if " not run: " in line]
-    assert len(lines) == 1 and "run `ract trust` here" in lines[0], result.stderr
+    assert len(lines) == 1 and "run `ract trust` to allow it" in lines[0], result.stderr
     assert "Chesterton's Fence brief" not in result.stdout
+
+
+@pytest.mark.parametrize("name", CALLS_THE_MANAGER)
+def test_an_untrusted_command_with_a_model_on_this_machine_runs(
+    tmp_path: Path, fake_model_server: Any, env: dict[str, str], name: str
+) -> None:
+    # A loopback model host stays on this machine: it needs no trust, so the
+    # command runs as before instead of stopping.
+    ws = _repo(tmp_path, fake_model_server("baseline_j4_today").base_url)
+    (ws / "README.md").write_text("# demo\n", encoding="utf-8")
+
+    result = _ract(ws, env, *COMMANDS[name])
+
+    assert " not run: " not in result.stderr, result.stderr
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("name", CALLS_THE_MANAGER)
+def test_the_refusal_names_the_config_by_a_path_from_here(
+    tmp_path: Path, fake_model_server: Any, env: dict[str, str], name: str
+) -> None:
+    # ract trust reads --config from the current folder, so the hint names the
+    # config the command read, by its path from where the command was typed.
+    ws = _repo(tmp_path, fake_model_server("baseline_j4_today").base_url)
+    marker = tmp_path / "provider_command_ran.txt"
+    _internal(ws, marker)
+    from_here = {name: str(Path(ws.name) / name) for name in ("ract.yaml", "README.md")}
+    args = [from_here.get(arg, arg) for arg in COMMANDS[name]]
+
+    result = _ract(ws.parent, env, *args)
+
+    hint = f"ract trust --config {Path(ws.name) / 'ract.yaml'}"
+    assert f"run `{hint}` to allow it" in result.stderr, result.stderr
+    assert not marker.exists()
+    # Following the hint as printed trusts the config the command read: the same
+    # line then runs, with no refusal.
+    assert run_as_person(ws.parent, env, *hint.split()[1:]).returncode == 0
+    again = _ract(ws.parent, env, *args)
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert " not run: " not in again.stderr, again.stderr

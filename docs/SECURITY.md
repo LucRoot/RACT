@@ -68,17 +68,21 @@ makes it inert until the operator approves it again.
   coverage and mutation gate commands, a model or search endpoint the
   repository chose, and the sandbox allowlist are trust items. A change to any
   of them makes the repository untrusted until `ract trust` or a "run once"
-  answer at a terminal; the prompt lists every item, escaped. `ract run` (with
-  or without `--loop`), `ract whisper`, `ract fence inspect`,
+  answer at a terminal; the prompt lists every item, escaped. `ract -p`,
+  `ract run` (with or without `--loop`), `ract whisper`, `ract fence inspect`,
   `ract provider health`, `ract router health`, `ract retrieval search`,
   `ract doctor --check-providers` and the `ract mcp` commands decide trust
   first, for the config they read, before they build anything from it. A test
-  runs every command in a repository never trusted and checks that none starts
-  a repository command or sends to a host the repository names.
+  runs every command in a repository never trusted, each with a command line its
+  parser accepts (a line it refuses fails the test), and checks that none starts
+  a repository command or sends to a host the repository names. It also records
+  each trust decision the commands make: each command listed here must reach its
+  decision on at least one of its lines, or the test fails and lists every line
+  that reached none.
 - **The repository's own tests.** `ract mutation run`, `ract coverage --run`,
-  a loop's test step and a run's verification tests run the repository's tests
-  and scripts, as running them yourself would. That is by design, and is not a
-  trust item.
+  `ract --self-test`, a loop's test step and a run's verification tests run the
+  repository's tests and scripts, as running them yourself would. That is by
+  design, and is not a trust item.
 - **A loop without a terminal.** In a repository not trusted, `--loop` with no
   terminal to ask goes on with the repository's own commands and endpoints
   off, as a headless run does, and its summary repeats the `ract trust` hint.
@@ -128,8 +132,10 @@ makes it inert until the operator approves it again.
   recorded as `mcp.tool_definitions.decided` in the run's trace.
   `ract trust --remove` drops the approved definitions with the trust.
 - **Before trust.** In an untrusted repository no command it names is run,
-  and no endpoint only it chose is contacted (a loopback address, or a host
-  the operator chose, is not an item). Its instruction files are hashed for
+  and no endpoint only it chose is contacted (a loopback address, the name
+  `localhost`, or a host the operator chose, is not an item; a name ending in
+  `.localhost` is, because the system may resolve it anywhere). Its
+  instruction files are hashed for
   the trust decision and shown to the operator, escaped, in the trust prompt;
   none reaches the model as instructions.
 

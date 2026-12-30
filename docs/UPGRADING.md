@@ -4,7 +4,9 @@
 
 0.7.2 is a patch release with one security fix. It needs no migration step:
 install it over 0.7.1 or 0.7.0 and keep your `ract.yaml`, your sessions and your
-`.ract` folder as they are. No command, flag, config key or file format changed.
+`.ract` folder as they are. No command, flag, config key or file format was
+added or removed; the CHANGELOG lists the exit code, question and note that
+changed.
 
 The fix is listed in the 0.7.2 section of CHANGELOG.md. In a repository you have
 not trusted, `ract run --loop`, `ract whisper`, `ract fence inspect`,

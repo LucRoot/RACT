@@ -1049,10 +1049,26 @@ def mcp_entry_digests(config: dict[str, Any]) -> dict[str, str]:
 
 
 def trust_hint(root: Path | str, config_path: Path | str | None = None) -> str:
-    """The command that trusts this repository with this config."""
-    if config_path is None or _is_default_config(root, config_path):
+    """The command that trusts this repository with this config, typed where one is.
+
+    ``ract trust`` reads ``--config`` from the current folder (``ract.yaml`` when it is
+    left out) and trusts that file's folder, so the hint names the config by a path
+    that works from here: nothing for this folder's ``ract.yaml``, otherwise the path
+    from here, or the full path on another drive.
+    """
+    config = Path(root) / "ract.yaml" if config_path is None else Path(config_path)
+    real = os.path.realpath(config)
+    here = os.path.realpath(os.getcwd())
+    if os.path.normcase(real) == os.path.normcase(os.path.join(here, "ract.yaml")):
         return "ract trust"
-    return f"ract trust --config {visible(Path(config_path).name)}"
+    try:
+        shown = os.path.relpath(real, here)
+    except ValueError:  # another drive: no path from here
+        shown = real
+    shown = visible(shown)
+    if any(c.isspace() for c in shown):
+        shown = f'"{shown}"'
+    return f"ract trust --config {shown}"
 
 
 def store_path() -> Path:
@@ -1067,7 +1083,9 @@ def _read_store() -> dict[str, str]:
         return {}
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
+        # A store nested too deep to read is unreadable like any other: no record
+        # in it is honoured, so every repository is treated as not trusted.
         print(f"[trust] ignoring unreadable trust store {path}: {exc}", file=sys.stderr)
         return {}
     return {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else {}

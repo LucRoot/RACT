@@ -11,7 +11,8 @@ RACT is a model-agnostic, local-first agentic coding tool built around three ide
 ## What 0.7.2 is
 
 v0.7.2, Evidence and Replay, is a patch release on 0.7.1 with one security
-fix. It changes no command, flag or file format, so there is nothing to migrate.
+fix. It adds no command, flag, config key or file format, so there is nothing to
+migrate; what a user sees change is listed in the CHANGELOG.
 
 - `ract run --loop`, `ract whisper`, `ract fence inspect`,
   `ract provider health`, `ract router health`, `ract retrieval search` and
