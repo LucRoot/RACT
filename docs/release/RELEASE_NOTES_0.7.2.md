@@ -4,12 +4,10 @@ RACT v0.7.2 - Evidence and Replay. A patch release on 0.7.1.
 
 ## What changed
 
-This release has two security fixes. It adds no feature, command, flag, config
-key or file format. Two commands can now exit 1 where they printed an empty
-brief, a loop at a terminal in an untrusted repository asks a new question, a
-loop that ran without the repository's commands ends with one more line, and a
-number field holding `true` or `false` is refused; each is below.
-Nothing needs migrating: see `docs/UPGRADING.md`.
+This release has two security fixes and five changes in behaviour, each below.
+It adds no feature, command, flag, config key or file format.
+Nothing needs migrating unless a number field holds `true` or `false`: see
+`docs/UPGRADING.md`.
 
 - **Fixed:** `ract run --loop`, `ract whisper`, `ract fence inspect`,
   `ract provider health`, `ract router health`, `ract retrieval search` and
@@ -69,9 +67,11 @@ Nothing needs migrating: see `docs/UPGRADING.md`.
   host you chose, they run as before.
 - A model host whose name ends in `.localhost` now needs trust, like any other
   host a repository names; `localhost` and loopback addresses still do not.
-- A number field in `ract.yaml` that holds `true` or `false` (a provider's
-  `timeout`, `context_budget_tokens` and the like) was read as 1 or 0; it is now
-  refused, naming the field. Write the number instead. An empty or `null` number
+- A number field in `ract.yaml` that holds `true` or `false` was accepted and
+  read as 1 or 0; `ract run` now refuses it, naming the field. `ract config
+  validate` and `ract doctor` still report such a config as valid. The fields
+  tested were a provider's `timeout`, `retry_delay` and `max_retries`, and
+  `context_budget_tokens`. Write the number instead. An empty or `null` number
   field is still read as before where 0.7.1 read it, and is refused, naming the
   field, where 0.7.1 stopped with a traceback or refused it.
 

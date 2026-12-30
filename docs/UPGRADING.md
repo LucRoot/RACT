@@ -3,11 +3,12 @@
 ## From 0.7.1 to 0.7.2
 
 0.7.2 is a patch release with two security fixes. It needs no migration step,
-unless a number field in your `ract.yaml` holds `true` or `false`, which 0.7.2
-refuses: write the number instead. Otherwise install it over 0.7.1 or 0.7.0 and
-keep your `ract.yaml`, your sessions and your `.ract` folder as they are. No
-command, flag, config key or file format was added or removed; the CHANGELOG
-lists the exit code, question, note and number check that changed.
+unless a number field in your `ract.yaml` holds `true` or `false`: `ract run` in
+0.7.2 refuses it (`ract config validate` and `ract doctor` still pass it), so
+write the number instead. Otherwise install it over 0.7.1 or 0.7.0 and keep your
+`ract.yaml`, your sessions and your `.ract` folder as they are. No command,
+flag, config key or file format was added or removed; the CHANGELOG lists the
+five changes in behaviour.
 
 The trust fix is listed in the 0.7.2 section of CHANGELOG.md. In a repository
 you have not trusted, `ract run --loop`, `ract whisper`, `ract fence inspect`,
