@@ -62,6 +62,7 @@ from ract.rooted import Rooted
 from ract.session_events import HEARTBEAT_SECONDS
 from ract.test_failure_diagnoser import TestFailureDiagnoser
 from ract.workspace_state import check_state_path
+from ract.config_errors import load_yaml
 
 
 @dataclass(frozen=True)
@@ -375,17 +376,17 @@ def _no_change_words(error: str) -> str:
 def _provider_name(config_path: Path) -> str:
     """The configured manager provider's name, or "the model provider"."""
     try:
-        import yaml
-
         from ract.config_check import resolve_manager_provider
 
-        data = yaml.safe_load(Path(config_path).read_text(encoding="utf-8"))
+        data = load_yaml(Path(config_path).read_text(encoding="utf-8"))
         if isinstance(data, dict):
             name, _error = resolve_manager_provider(data)
             if name:
                 return name
     except Exception as exc:  # noqa: BLE001 - the stop lines must still print
-        print(f"[loop] the provider name was not read: {exc}", flush=True)
+        from ract.config_errors import yaml_problem
+
+        print(f"[loop] the provider name was not read: {yaml_problem(exc)}", flush=True)
     return "the model provider"
 
 
@@ -3804,6 +3805,13 @@ class LoopController:
         target = Path(path) if path else self.project_dir / ".ract" / "loop_report.json"
         check_state_path(target)  # B-213: never through a link
         target.parent.mkdir(parents=True, exist_ok=True)
+        # An error or reflection can carry a config problem's words; they are
+        # redacted before they are kept in the project folder.
+        from ract.redaction import redact
+
+        def kept(text: str | None) -> str | None:
+            return redact(text) if isinstance(text, str) else text
+
         iterations_data = [
             {
                 "index": it.index,
@@ -3812,9 +3820,9 @@ class LoopController:
                 "test_summary": it.test_summary,
                 "test_output": it.test_output,
                 "quality_score": it.quality_score,
-                "reflection": it.reflection,
+                "reflection": kept(it.reflection),
                 "decision": it.decision,
-                "error": it.error,
+                "error": kept(it.error),
                 "assumptions": it.assumptions,
                 "repair_attempt": it.repair_attempt,
                 "metrics": it.metrics,
@@ -3845,7 +3853,7 @@ class LoopController:
         rollup["total_cost"] = round(rollup["total_cost"], 6)
         data = {
             "final_decision": result.final_decision,
-            "summary": result.summary,
+            "summary": kept(result.summary),
             "handshake_milestones": result.handshake_milestones,
             "metrics": rollup,
             "iterations": iterations_data,

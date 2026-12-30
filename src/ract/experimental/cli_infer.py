@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Dict
 
 from ract.inference_router import InferenceRouter
+from ract.config_errors import load_yaml
 
 
 def _default_call_fn(endpoint: Dict[str, Any], **kwargs: Any) -> Dict[str, Any]:
@@ -25,11 +26,19 @@ def _default_call_fn(endpoint: Dict[str, Any], **kwargs: Any) -> Dict[str, Any]:
 
 def _load_router_config(config_path: Path) -> Dict[str, Any]:
     """Load the ``inference_router`` section from a RACT config file."""
-    import yaml
 
     if not config_path.is_file():
         raise FileNotFoundError(f"config not found: {config_path}")
-    data = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
+    import yaml
+
+    from ract.config_errors import yaml_problem
+
+    try:
+        data = load_yaml(config_path.read_text(encoding="utf-8")) or {}
+    except yaml.YAMLError as exc:
+        raise ValueError(
+            f"config {config_path.name} could not be read: {yaml_problem(exc)}"
+        ) from None
     router_cfg = data.get("inference_router")
     if not isinstance(router_cfg, dict):
         raise ValueError("config is missing the 'inference_router' section")

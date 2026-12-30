@@ -486,7 +486,12 @@ def _decide(kind: str, action: str) -> tuple[Verdict, str]:
         )
     except _TooLong as exc:
         return Verdict("failed", str(exc)), slot_name
-    seconds = float(entry.get("timeout_seconds", DEFAULT_TIMEOUT_SECONDS))
+    from ract.config_errors import config_number
+
+    seconds = config_number(
+        entry.get("timeout_seconds", DEFAULT_TIMEOUT_SECONDS),
+        "advisory_reviewer.timeout_seconds",
+    )
     try:
         flag, reason = _request_verdict(adapter.unwrap(), request, seconds, hooks)
     except ValueError as exc:

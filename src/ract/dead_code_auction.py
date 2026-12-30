@@ -81,8 +81,12 @@ class DeadCodeAuction:
     ) -> None:
         self.project_dir = Path(project_dir)
         self.config = config or {}
-        self.min_age_days = int(
-            self.config.get("min_age_days", self.DEFAULT_MIN_AGE_DAYS)
+        from ract.config_errors import config_number
+
+        self.min_age_days = config_number(
+            self.config.get("min_age_days", self.DEFAULT_MIN_AGE_DAYS),
+            "dead_code_auction.min_age_days",
+            whole=True,
         )
         self.include_tests = bool(
             self.config.get("include_tests", self.DEFAULT_INCLUDE_TESTS)

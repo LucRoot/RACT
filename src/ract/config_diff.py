@@ -6,9 +6,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-import yaml
 
 from ract import redaction
+from ract.config_errors import load_yaml
 
 _CREDENTIAL_WORDS = (
     "key",
@@ -33,10 +33,24 @@ def _flatten(d: dict[str, Any], prefix: str = "") -> dict[str, str]:
     return out
 
 
+def _load_config_file(path: Path) -> Any:
+    """One config file's data; a file that does not parse is named by its place."""
+    import yaml
+
+    from ract.config_errors import yaml_problem
+
+    try:
+        return load_yaml(path.read_text(encoding="utf-8")) or {}
+    except yaml.YAMLError as exc:
+        raise ValueError(
+            f"{path.name} could not be read: {yaml_problem(exc)}"
+        ) from None
+
+
 def diff_configs(path_a: Path | str, path_b: Path | str) -> dict[str, Any]:
     """Compare two YAML config files and return added/removed/changed/unchanged."""
-    a = yaml.safe_load(Path(path_a).read_text(encoding="utf-8")) or {}
-    b = yaml.safe_load(Path(path_b).read_text(encoding="utf-8")) or {}
+    a = _load_config_file(Path(path_a))
+    b = _load_config_file(Path(path_b))
     flat_a = _flatten(a)
     flat_b = _flatten(b)
 

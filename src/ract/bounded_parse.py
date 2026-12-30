@@ -15,6 +15,7 @@ started with ``-I`` (isolated mode), so neither the current folder, the script's
 
 from __future__ import annotations
 
+import functools
 import json
 import subprocess
 import sys
@@ -172,6 +173,30 @@ class DuplicateKey(ValueError):
     """A mapping gives one key twice; the message names the key and its line."""
 
 
+@functools.cache
+def _config_errors() -> Any:
+    """``ract.config_errors``, read from its file beside this one.
+
+    The child is this file run alone with ``-I``: it cannot import ``ract``
+    (an installed RACT of another version would answer instead). That file
+    imports only the standard library and ``yaml``, so loading it by its path
+    keeps the child's imports to those, with one loader and one wording of a
+    YAML problem for both sides.
+    """
+    if __package__:
+        from ract import config_errors
+
+        return config_errors
+    import importlib.util
+
+    path = Path(__file__).resolve().with_name("config_errors.py")
+    spec = importlib.util.spec_from_file_location("_ract_config_errors", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def unique_key_loader() -> Any:
     """``yaml.SafeLoader`` that refuses a key given twice in one mapping.
 
@@ -180,7 +205,9 @@ def unique_key_loader() -> Any:
     """
     import yaml
 
-    class UniqueKeys(yaml.SafeLoader):
+    safe_loader = _config_errors().safe_loader
+
+    class UniqueKeys(safe_loader()):  # type: ignore[misc]
         def construct_mapping(self, node: Any, deep: bool = False) -> Any:
             seen: set[str] = set()
             for key, _value in node.value:
@@ -245,9 +272,10 @@ def _yaml_config(
     ``_EXPANSION_PER_CHAR`` nodes per character, or whose aliases loop
     back on themselves, is refused with "aliases are not followed".
     """
-    import yaml
 
-    loader = (loader_class or yaml.SafeLoader)(text)
+    safe_loader = _config_errors().safe_loader
+
+    loader = (loader_class or safe_loader())(text)
     try:
         root = loader.get_single_node()
         if root is None:
@@ -305,7 +333,7 @@ def _child(kind: str, text: str, with_scalars: bool = False) -> dict[str, Any]:
         if kind == "yaml":
             import yaml
 
-            return {"data": yaml.safe_load(text)}
+            return {"data": _config_errors().load_yaml(text)}
         if kind in ("yaml-config", "yaml-definition"):
             import yaml
 
@@ -317,12 +345,8 @@ def _child(kind: str, text: str, with_scalars: bool = False) -> dict[str, Any]:
                     return {"data": data, "scalars": found}
                 return {"data": _yaml_config(text, loader_class)}
             except yaml.MarkedYAMLError as exc:
-                # The line, column and the parser's own words, never the text.
-                mark = exc.problem_mark
-                if mark is not None and exc.problem:
-                    where = f"line {mark.line + 1}, column {mark.column + 1}"
-                    return {"error": f"{where}: {exc.problem}"}
-                return {"error": f"not readable: {type(exc).__name__}"}
+                # The line, column and the kind of problem, never text from the file.
+                return {"error": _config_errors().yaml_problem(exc)}
         if kind == "workflow-uses":
             return {"data": _workflow_uses(text)}
         return {"error": f"unknown parse kind: {kind}"}

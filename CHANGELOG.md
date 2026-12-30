@@ -12,7 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 RACT v0.7.2 - Evidence and Replay.
 
-A patch release with one security fix. It adds no command, flag, config key
+A patch release with two security fixes. It adds no command, flag, config key
 or file format. Two commands can now exit 1 where they printed an empty brief, a
 loop at a terminal in an untrusted repository asks a new question, and a loop
 that ran without the repository's commands ends with one more line; each is
@@ -31,6 +31,30 @@ Nothing to migrate: see `docs/UPGRADING.md`. The release notes are
   search host the repository names. They now decide trust first, for the
   config they read. Affected: 0.6.0, 0.7.0 and 0.7.1. Upgrade, and until then
   avoid these commands in a repository you have not trusted.
+- When `ract.yaml`, the user config or another YAML file RACT reads did not
+  parse, RACT showed the parser's own words. Those words quote the broken line,
+  or, when a value was written as an alias (`*...`), a tag (`!...`) or a tag
+  handle, the value itself; a value its tag could not convert (`!!int ...`)
+  stopped most commands with a traceback that quoted it; and a few commands
+  (`ract infer`, `ract coverage status`, `ract config diff`) stopped with a
+  traceback that showed the line. So a key on that line could be shown on the
+  terminal, and `ract run --loop` also wrote it into `.ract/loop_report.json` in
+  the project folder, a folder git does not list. Each such error now names the
+  line, column and a fixed description of the problem, never text from the file;
+  a YAML error no command caught ends with that line and exit 2, not a
+  traceback; and the loop report's error, reflection and summary are redacted
+  before they are written, which hides the key shapes RACT knows and the keys it
+  read in that run. The same held for a setting RACT could not use: a key
+  written in a number field (a provider's `timeout`,
+  `coverage_gate.min_percent`, `context_budget_tokens` and others) or in a
+  provider's `adapter` field was shown in the error, which now names the field
+  and never its value. The key on the terminal was confirmed on 0.4.1, 0.5.0,
+  0.5.1, 0.5.2, 0.6.0, 0.7.0 and 0.7.1; the key in `.ract/loop_report.json` was
+  confirmed on the same versions (for a setting it could not use, on 0.6.0,
+  0.7.0 and 0.7.1). Earlier versions were not all tested. If a run of any
+  earlier version stopped on a YAML file that did not parse, or on a setting it
+  could not use, while that file held a key, delete `.ract/loop_report.json` in
+  that project and change the key.
 
 By design, `ract mutation run`, `ract coverage --run`, `ract --self-test`, a
 loop's test step and a run's verification tests still run the repository's own

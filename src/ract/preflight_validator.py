@@ -11,6 +11,7 @@ import yaml
 
 from ract import config_errors
 from ract.manager import Plan, Step
+from ract.config_errors import load_yaml
 
 
 class _SentinelType:
@@ -52,7 +53,7 @@ class PreflightValidator:
 
         try:
             raw = self.config_path.read_text(encoding="utf-8")
-            config = yaml.safe_load(raw)
+            config = load_yaml(raw)
         except yaml.YAMLError as exc:
             errors.append(
                 {

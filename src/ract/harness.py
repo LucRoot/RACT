@@ -617,13 +617,21 @@ class Harness:
             bool(cg_cfg.get("enabled", False)) and not untrusted
         )
         self.coverage_gate_hard_fail = bool(cg_cfg.get("hard_fail", False))
-        self.coverage_gate_timeout = float(cg_cfg.get("timeout", 300.0))
+        self.coverage_gate_timeout = config_errors.config_number(
+            cg_cfg.get("timeout", 300.0), "coverage_gate.timeout"
+        )
         cg_min = cg_cfg.get("min_percent")
-        self.coverage_gate_min_percent = float(cg_min) if cg_min is not None else None
+        self.coverage_gate_min_percent = (
+            config_errors.config_number(cg_min, "coverage_gate.min_percent")
+            if cg_min is not None
+            else None
+        )
         # Per-file floors let core modules have independent coverage targets while
         # the global floor still applies to the aggregate run.
         self.coverage_gate_per_file: dict[str, float] = {
-            str(k).replace("\\", "/"): float(v)
+            str(k).replace("\\", "/"): config_errors.config_number(
+                v, f"coverage_gate.per_file.{k}"
+            )
             for k, v in (cg_cfg.get("per_file") or {}).items()
         }
         self.coverage_gate_update_baseline = bool(cg_cfg.get("update_baseline", False))
@@ -634,17 +642,24 @@ class Harness:
             bool(mg_cfg.get("enabled", False)) and not untrusted
         )
         self.mutation_gate_hard_fail = bool(mg_cfg.get("hard_fail", False))
-        self.mutation_gate_timeout = float(mg_cfg.get("timeout", 900.0))
+        self.mutation_gate_timeout = config_errors.config_number(
+            mg_cfg.get("timeout", 900.0), "mutation_gate.timeout"
+        )
         mg_min = mg_cfg.get("min_score")
         # Baseline measured on src/ract/executor.py (328/686 non-suspicious
         # mutants killed = 47.81%). The default floor is enforced even when no
         # per-file config is present.
-        self.mutation_gate_min_score = float(mg_min) if mg_min is not None else 47.81
+        self.mutation_gate_min_score = (
+            config_errors.config_number(mg_min, "mutation_gate.min_score")
+            if mg_min is not None
+            else 47.81
+        )
         # Per-file floors allow core files to have independent targets while the
         # global floor still applies to aggregate runs. Paths are relative to
         # project_dir (e.g. {"src/ract/executor.py": 39.0}).
         self.mutation_gate_per_file: dict[str, float] = {
-            str(k): float(v) for k, v in (mg_cfg.get("per_file") or {}).items()
+            str(k): config_errors.config_number(v, f"mutation_gate.per_file.{k}")
+            for k, v in (mg_cfg.get("per_file") or {}).items()
         }
         self.mutation_gate_script_path = mg_cfg.get("script_path")
         self.mutation_gate_wsl_distro = mg_cfg.get("wsl_distro")
@@ -1022,10 +1037,18 @@ class Harness:
             tools_desc = "\n".join(lines)
         temp_cfg = config.get("temperature", {})
         temperature_router = TemperatureRouter(
-            code_temp=float(temp_cfg.get("code", 0.15)),
-            plan_temp=float(temp_cfg.get("plan", 0.4)),
-            default_temp=float(temp_cfg.get("default", 0.25)),
-            brainstorm_temp=float(temp_cfg.get("brainstorm", 0.55)),
+            code_temp=config_errors.config_number(
+                temp_cfg.get("code", 0.15), "temperature.code"
+            ),
+            plan_temp=config_errors.config_number(
+                temp_cfg.get("plan", 0.4), "temperature.plan"
+            ),
+            default_temp=config_errors.config_number(
+                temp_cfg.get("default", 0.25), "temperature.default"
+            ),
+            brainstorm_temp=config_errors.config_number(
+                temp_cfg.get("brainstorm", 0.55), "temperature.brainstorm"
+            ),
         )
         manager_rooted = Manager.from_path(
             adapter_rooted.unwrap(),
@@ -1080,7 +1103,11 @@ class Harness:
         """Return a formatted retrieval-results block, or '' if no adapter/results."""
         if self.retrieval_adapter is None:
             return ""
-        top_k = int(self.config.get("retrieval", {}).get("top_k", 5))
+        top_k = config_errors.config_number(
+            self.config.get("retrieval", {}).get("top_k", 5),
+            "retrieval.top_k",
+            whole=True,
+        )
         results_rooted = self.retrieval_adapter.search(intent, top_k=top_k)
         if not results_rooted.is_ok():
             return ""
@@ -1227,7 +1254,11 @@ class Harness:
         supports it.  *stream_callback* receives each content delta as it
         arrives.
         """
-        budget = int(self.config.get("context_budget_tokens", CONTEXT_BUDGET_TOKENS))
+        budget = config_errors.config_number(
+            self.config.get("context_budget_tokens", CONTEXT_BUDGET_TOKENS),
+            "context_budget_tokens",
+            whole=True,
+        )
         context_block = _curate_context(
             self.project_dir,
             intent,

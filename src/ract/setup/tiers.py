@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from importlib import resources
 from typing import Any
 
-import yaml
+from ract.config_errors import load_yaml
 
 # Share of TOTAL memory offered by default for the model. The model fits
 # the machine, not the minute: a share of the memory free while other
@@ -43,7 +43,7 @@ def load() -> tuple[str, list[Tier]]:
     text = (resources.files("ract.setup") / "model_tiers.yaml").read_text(
         encoding="utf-8"
     )
-    data: dict[str, Any] = yaml.safe_load(text)
+    data: dict[str, Any] = load_yaml(text)
     tiers = [Tier(**entry) for entry in data["tiers"]]
     return str(data["reviewed"]), sorted(tiers, key=lambda t: t.needs_gb)
 

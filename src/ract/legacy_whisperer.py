@@ -63,8 +63,16 @@ class LegacyWhisperer:
         self.project_dir = Path(project_dir)
         self.provider = provider
         self.config = config or {}
-        self.top_k = int(self.config.get("top_k", 5))
-        self.max_history_lines = int(self.config.get("max_history_lines", 50))
+        from ract.config_errors import config_number
+
+        self.top_k = config_number(
+            self.config.get("top_k", 5), "legacy_whisperer.top_k", whole=True
+        )
+        self.max_history_lines = config_number(
+            self.config.get("max_history_lines", 50),
+            "legacy_whisperer.max_history_lines",
+            whole=True,
+        )
 
     def _symbol_graph(self) -> SymbolGraph | None:
         """Build a symbol graph if the project has Python files."""

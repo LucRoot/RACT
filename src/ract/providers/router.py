@@ -87,14 +87,18 @@ class ProviderRouter:
             )
 
         adapter_name = config.get("adapter", "openai")
-        cls = _ADAPTER_CLASSES.get(adapter_name)
+        cls = (
+            _ADAPTER_CLASSES.get(adapter_name)
+            if isinstance(adapter_name, str)
+            else None
+        )
         if cls is None:
             return Rooted(
                 value=None,
-                assumption=f"Adapter '{adapter_name}' is registered.",
+                assumption=f"Slot '{name}' names a registered adapter.",
                 confidence=0.0,
                 provenance=["router.get_adapter"],
-                error=config_errors.unknown_adapter(adapter_name),
+                error=config_errors.unknown_adapter(adapter_name, _ADAPTER_CLASSES),
             )
 
         try:
@@ -105,7 +109,7 @@ class ProviderRouter:
                 assumption=f"Provider slot '{name}' has a valid configuration.",
                 confidence=0.0,
                 provenance=["router.get_adapter"],
-                error=config_errors.slot_misconfigured(name, exc),
+                error=config_errors.slot_misconfigured(name, exc, config),
             )
         self._adapters[name] = adapter
         return Rooted(

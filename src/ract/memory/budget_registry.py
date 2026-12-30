@@ -29,6 +29,8 @@ import yaml
 from ract import redaction
 from ract.core.module_identity import _module_knot, register_module_knot
 from ract.memory.budget import BudgetDeclaration
+from ract.config_errors import load_yaml
+from ract.config_errors import yaml_problem
 
 
 DEFAULTS_PATH: Path = Path(__file__).resolve().parent / "budget_defaults.yaml"
@@ -180,9 +182,11 @@ def load_defaults(path: Path | None = None) -> dict[str, BudgetDeclaration]:
     if not read_from.is_file():
         raise BudgetSchemaError(f"budget defaults file not found: {read_from}")
     try:
-        raw = yaml.safe_load(read_from.read_text(encoding="utf-8"))
+        raw = load_yaml(read_from.read_text(encoding="utf-8"))
     except yaml.YAMLError as exc:
-        raise BudgetSchemaError(f"budget defaults YAML parse error: {exc}") from exc
+        raise BudgetSchemaError(
+            f"budget defaults YAML parse error: {yaml_problem(exc)}"
+        ) from None
     if not isinstance(raw, dict):
         raise BudgetSchemaError(
             f"budget defaults top-level must be a mapping; got {type(raw).__name__}"

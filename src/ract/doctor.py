@@ -27,6 +27,7 @@ from ract.providers.capability_probe import ProviderProbe, probe_configured
 from ract.providers.openai_provider import _host, key_hosts
 from ract.setup import host_probe
 from ract.providers.router import ProviderRouter
+from ract.config_errors import load_yaml
 
 
 @dataclass
@@ -89,7 +90,7 @@ class RactDoctor:
 
     def _load_config(self, results: list[CheckResult]) -> dict[str, Any] | None:
         try:
-            raw = yaml.safe_load(self.config_path.read_text(encoding="utf-8"))
+            raw = load_yaml(self.config_path.read_text(encoding="utf-8"))
         except yaml.YAMLError as exc:
             results.append(
                 CheckResult(

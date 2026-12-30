@@ -77,6 +77,15 @@ def _merge_usage(seen: object, new: dict[str, Any]) -> dict[str, Any]:
     return merged
 
 
+def _bad_max_tokens() -> ValueError:
+    """The refusal of a max_tokens value, which never repeats the value."""
+    from ract.config_errors import ConfigValueError
+
+    return ConfigValueError(
+        "the ract.yaml field 'max_tokens' must be a positive whole number or 'none'"
+    )
+
+
 def _parse_max_tokens(raw: Any) -> int | None:
     """Return the configured output cap, or ``None`` for "no cap".
 
@@ -92,13 +101,9 @@ def _parse_max_tokens(raw: Any) -> int | None:
         try:
             raw = int(text)
         except ValueError:
-            raise ValueError(
-                f"max_tokens must be a positive integer or 'none', got {raw!r}"
-            ) from None
+            raise _bad_max_tokens() from None
     if isinstance(raw, bool) or not isinstance(raw, int):
-        raise ValueError(
-            f"max_tokens must be a positive integer or 'none', got {raw!r}"
-        )
+        raise _bad_max_tokens()
     if raw <= 0:
         return None
     return raw
@@ -488,19 +493,27 @@ class OpenAICompatibleProvider(ProviderAdapter):
             # V7-05: the resolved key is masked wherever text is redacted (memory only).
             redaction.register_known(self.api_key)
         self.model = config.get("model", "gpt-4o-mini")
-        self.timeout = float(config.get("timeout", 60.0))
-        self.max_retries = int(config.get("max_retries", 3))
-        self.retry_delay = float(config.get("retry_delay", 1.0))
-        self.retry_backoff = float(config.get("retry_backoff", 2.0))
-        self.retry_max_delay = float(config.get("retry_max_delay", 60.0))
+        from ract.config_errors import config_number
+
+        self.timeout = config_number(config.get("timeout", 60.0), "timeout")
+        self.max_retries = config_number(
+            config.get("max_retries", 3), "max_retries", whole=True
+        )
+        self.retry_delay = config_number(config.get("retry_delay", 1.0), "retry_delay")
+        self.retry_backoff = config_number(
+            config.get("retry_backoff", 2.0), "retry_backoff"
+        )
+        self.retry_max_delay = config_number(
+            config.get("retry_max_delay", 60.0), "retry_max_delay"
+        )
         self.retry_on_429 = bool(config.get("retry_on_429", True))
         self._input_cost: float | None = (
-            float(config["input_cost_per_1k"])
+            config_number(config["input_cost_per_1k"], "input_cost_per_1k")
             if "input_cost_per_1k" in config
             else None
         )
         self._output_cost: float | None = (
-            float(config["output_cost_per_1k"])
+            config_number(config["output_cost_per_1k"], "output_cost_per_1k")
             if "output_cost_per_1k" in config
             else None
         )
@@ -521,15 +534,21 @@ class OpenAICompatibleProvider(ProviderAdapter):
         self._rate_bucket: TokenBucket | None = None
         self._rate_acquire_timeout: float = 30.0
         if isinstance(rl_cfg, dict):
-            capacity = int(rl_cfg.get("capacity", 0) or 0)
-            refill = float(rl_cfg.get("refill_rate_per_sec", 0.0) or 0.0)
+            capacity = config_number(
+                rl_cfg.get("capacity", 0) or 0, "rate_limit.capacity", whole=True
+            )
+            refill = config_number(
+                rl_cfg.get("refill_rate_per_sec", 0.0) or 0.0,
+                "rate_limit.refill_rate_per_sec",
+            )
             if capacity > 0 and refill > 0.0:
                 self._rate_bucket = TokenBucket(
                     capacity=capacity,
                     refill_rate_per_sec=refill,
                 )
-                self._rate_acquire_timeout = float(
-                    rl_cfg.get("acquire_timeout_seconds", 30.0)
+                self._rate_acquire_timeout = config_number(
+                    rl_cfg.get("acquire_timeout_seconds", 30.0),
+                    "rate_limit.acquire_timeout_seconds",
                 )
 
     @property

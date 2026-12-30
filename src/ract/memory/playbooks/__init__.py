@@ -30,6 +30,8 @@ from ract.memory.composition_runner import (
     UnknownPlaybookError,
     parse_playbook_payload,
 )
+from ract.config_errors import load_yaml
+from ract.config_errors import yaml_problem
 
 
 PLAYBOOKS_DIR: Path = Path(__file__).resolve().parent
@@ -85,13 +87,13 @@ def load_playbook(name: str) -> PlaybookSpec:
             payload={"source": str(path)},
         ) from exc
     try:
-        payload = yaml.safe_load(raw)
+        payload = load_yaml(raw)
     except yaml.YAMLError as exc:
         raise PlaybookSchemaError(
-            f"playbook file {path.name!r} is not valid YAML: {exc}",
+            f"playbook file {path.name!r} is not valid YAML: {yaml_problem(exc)}",
             function="playbook_load",
             payload={"source": str(path)},
-        ) from exc
+        ) from None
     return parse_playbook_payload(payload, source_label=str(path))
 
 

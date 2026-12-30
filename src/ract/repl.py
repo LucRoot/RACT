@@ -42,6 +42,7 @@ from ract.cell_wrap import wrap_cells
 from ract.console_interrupt import read_line as console_read_line
 from ract.tui import terminal_width
 from ract.workspace_state import StateDirRefused, check_state_path
+from ract.config_errors import load_yaml
 
 # Verbs that accept ``--config`` and should follow the session's config path
 # when the operator did not pass one.
@@ -1711,7 +1712,7 @@ class ReplSession:
         from ract.model_view import model_blocks
 
         try:
-            config = yaml.safe_load(self.state.config.read_text(encoding="utf-8")) or {}
+            config = load_yaml(self.state.config.read_text(encoding="utf-8")) or {}
         except (OSError, yaml.YAMLError) as exc:
             self._console.error(
                 f"could not read {self.state.config}: {config_errors.yaml_problem(exc)}"
@@ -1777,7 +1778,7 @@ class ReplSession:
         from ract.config_check import resolve_manager_provider
 
         try:
-            config = yaml.safe_load(self.state.config.read_text(encoding="utf-8")) or {}
+            config = load_yaml(self.state.config.read_text(encoding="utf-8")) or {}
         except (OSError, yaml.YAMLError) as exc:
             self._console.error(
                 f"could not read {self.state.config}: {config_errors.yaml_problem(exc)}"
@@ -2216,9 +2217,7 @@ class ReplSession:
         model, provider = None, None
         provider_config: dict[str, Any] | None = None
         try:
-            import yaml
-
-            config = yaml.safe_load(self.state.config.read_text(encoding="utf-8")) or {}
+            config = load_yaml(self.state.config.read_text(encoding="utf-8")) or {}
             providers = config.get("providers") or {}
             from ract.config_check import resolve_manager_provider
 

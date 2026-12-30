@@ -116,7 +116,7 @@ def parse_manifest(data: bytes, path: Path, known_builtins: frozenset[str]) -> M
         # Deep nesting (RecursionError) and a huge integer (ValueError) are refusals
         # in words, never a traceback and never exit 1 (D3).
         raise ManifestError(
-            f"{MANIFEST_NAME} is not valid YAML: {_first_line(exc)}"
+            f"{MANIFEST_NAME} is not valid YAML: {_yaml_problem(exc)}"
         ) from None
     if len(documents) != 1 or not isinstance(documents[0], dict):
         raise ManifestError(f"{MANIFEST_NAME} must be one YAML mapping")
@@ -203,7 +203,9 @@ def _strict_loader() -> Any:
     """
     import yaml
 
-    class Strict(yaml.SafeLoader):
+    from ract.config_errors import safe_loader  # noqa: PLC0415
+
+    class Strict(safe_loader()):  # type: ignore[misc]
         def compose_node(self, parent: Any, index: Any) -> Any:
             if self.check_event(yaml.AliasEvent):
                 raise ManifestError(
@@ -253,8 +255,10 @@ def _closed(
         raise ManifestError(f"{where}: missing key {', '.join(missing)}")
 
 
-def _first_line(exc: Exception) -> str:
-    return str(exc).splitlines()[0][:200] if str(exc) else type(exc).__name__
+def _yaml_problem(exc: Exception) -> str:
+    from ract.config_errors import yaml_problem  # noqa: PLC0415
+
+    return yaml_problem(exc)
 
 
 def untrusted_reason(root: Path | str, *, hint: bool = True) -> str:

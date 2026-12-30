@@ -43,6 +43,7 @@ from ract.project_document import ProjectDocument
 from ract.rooted import Rooted
 from ract.session_rollback import SessionRollback, SnapshotNotFoundError
 from ract.session_store import SessionCorruptedError, SessionState, SessionStore
+from ract.config_errors import load_yaml
 
 # LR:: Supported run modes. These are intentionally simple: the harness does the
 # heavy lifting; the runner just forwards the selection.
@@ -533,7 +534,7 @@ def _configured_budget(config_path: Path) -> int | None:
     from ract import run_token_budget as token_budget  # noqa: PLC0415
 
     try:
-        data = yaml.safe_load(Path(config_path).read_text(encoding="utf-8")) or {}
+        data = load_yaml(Path(config_path).read_text(encoding="utf-8")) or {}
     except (OSError, UnicodeDecodeError, yaml.YAMLError):
         return None
     if not isinstance(data, dict):
@@ -546,7 +547,7 @@ def _configured_minutes(config_path: Path) -> object:
     import yaml  # noqa: PLC0415 -- read once per run, before the cycle starts
 
     try:
-        data = yaml.safe_load(Path(config_path).read_text(encoding="utf-8")) or {}
+        data = load_yaml(Path(config_path).read_text(encoding="utf-8")) or {}
     except (OSError, UnicodeDecodeError, yaml.YAMLError):
         return None
     limits = data.get("limits") if isinstance(data, dict) else None
@@ -558,7 +559,7 @@ def _configured_keep_prompts(config_path: Path) -> bool:
     import yaml  # noqa: PLC0415 -- read once per run, before the cycle starts
 
     try:
-        data = yaml.safe_load(Path(config_path).read_text(encoding="utf-8")) or {}
+        data = load_yaml(Path(config_path).read_text(encoding="utf-8")) or {}
     except (OSError, UnicodeDecodeError, yaml.YAMLError):
         return False
     trace = data.get("trace") if isinstance(data, dict) else None

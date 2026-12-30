@@ -25,7 +25,10 @@ FIELD = "token_budget"
 STOP_PREFIX = "stopped: this run used"
 
 
-class BudgetConfigError(ValueError):
+from ract.config_errors import ConfigValueError  # noqa: E402
+
+
+class BudgetConfigError(ConfigValueError):
     """``token_budget`` is set to something other than a positive whole number."""
 
 
@@ -35,8 +38,7 @@ def parse(value: object) -> int | None:
         return None
     if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
         raise BudgetConfigError(
-            f"{FIELD} must be a positive whole number, or left out to turn it off; "
-            f"got {value!r}"
+            f"{FIELD} must be a positive whole number, or left out to turn it off"
         )
     return value
 

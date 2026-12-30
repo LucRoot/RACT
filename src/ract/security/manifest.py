@@ -47,6 +47,7 @@ _MODULE_KNOT = _module_knot()
 register_module_knot(__name__, _MODULE_KNOT)
 
 from ract.core.types import Digest
+from ract.config_errors import load_yaml
 
 
 # ---------------------------------------------------------------------------
@@ -513,9 +514,17 @@ def load_manifest_from_yaml(text: str) -> CapabilityManifest:
     author-facing format is YAML for readability. This helper keeps the
     two ends of the pipe wired together.
     """
+
     import yaml
 
-    data = yaml.safe_load(text) or {}
+    from ract.config_errors import yaml_problem
+
+    try:
+        data = load_yaml(text) or {}
+    except yaml.YAMLError as exc:
+        raise ValueError(
+            f"manifest YAML could not be read: {yaml_problem(exc)}"
+        ) from None
     if not isinstance(data, dict):
         raise ValueError("manifest YAML root must be a mapping")
     return CapabilityManifest.model_validate(data)

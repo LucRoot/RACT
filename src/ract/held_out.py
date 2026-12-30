@@ -36,6 +36,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
+from ract.config_errors import load_yaml
 
 CONFIG_CAP_BYTES = 1024 * 1024
 MAX_ENTRIES = 500
@@ -184,12 +185,12 @@ def from_project(root: Path | str | None) -> tuple[str, ...]:
             "verify settings are not known; nothing is shown or run"
         )
     try:
-        config = yaml.safe_load(data.decode("utf-8"))
+        config = load_yaml(data.decode("utf-8"))
     except (UnicodeDecodeError, yaml.YAMLError, ValueError) as exc:
         raise HeldOutConfigError(
             f"ract.yaml does not parse ({type(exc).__name__}), so the verify "
             "settings are not known; nothing is shown or run"
-        ) from exc
+        ) from None
     found = problems(config)
     if found:
         raise HeldOutConfigError(" ".join(found) + " Nothing is shown or run.")

@@ -103,14 +103,14 @@ def test_no_rejected_entry_leaks_as_verb() -> None:
 
 
 def _dispatch_verbs_from_main() -> set[str]:
-    """Walk ``ract.cli.main`` for every ``argv[0] == "..."`` compare.
+    """Walk ``ract.cli._main`` (the commands, under ``main``'s error net) for every ``argv[0] == "..."`` compare.
 
     Returns the lowercased set of literal strings compared against
     ``argv[0]`` (or against ``argv[1:]`` after the ``run`` alias
     stripping). If someone adds a subcommand branch without also
     adding it to ``CLI_VERBS``, this catches the drift.
     """
-    source = inspect.getsource(ract_cli.main)
+    source = inspect.getsource(ract_cli._main)
     tree = ast.parse(source)
     verbs: set[str] = set()
     for node in ast.walk(tree):

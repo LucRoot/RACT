@@ -340,10 +340,12 @@ def test_a_trusted_config_s_host_is_sent_the_request(
 
 
 def _verbs() -> list[str]:
-    """Every top-level verb ``ract.cli.main`` dispatches on."""
+    """Every top-level verb ``ract.cli._main`` (under ``main``'s error net) dispatches on."""
     tree = ast.parse((ROOT / "src" / "ract" / "cli.py").read_text(encoding="utf-8"))
     main = next(
-        n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "main"
+        n
+        for n in ast.walk(tree)
+        if isinstance(n, ast.FunctionDef) and n.name == "_main"
     )
     verbs: set[str] = set()
     for node in ast.walk(main):

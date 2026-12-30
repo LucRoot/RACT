@@ -65,6 +65,7 @@ from typing import Any
 
 from ract.core.module_identity import _module_knot, register_module_knot
 from ract.memory.symbol_index import SymbolIndex, SymbolRow
+from ract.config_errors import load_yaml
 
 
 # ---------------------------------------------------------------------------
@@ -659,13 +660,17 @@ def load_grouping_rules(workspace_root: str | Path) -> GroupingRules:
     try:
         # Local import: yaml is already a shipped dep (ract.yaml,
         # budget config) so no new dep here.
-        import yaml  # type: ignore
+        import yaml  # type: ignore  # noqa: F401 -- only whether it is installed
     except ImportError:  # pragma: no cover - PyYAML is a shipped dep
         return GroupingRules()
     try:
-        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+        raw = load_yaml(path.read_text(encoding="utf-8"))
     except Exception as exc:  # pragma: no cover - yaml parse error
-        raise ValueError(f"load_grouping_rules: failed to parse {path}: {exc}") from exc
+        from ract.config_errors import yaml_problem  # noqa: PLC0415
+
+        raise ValueError(
+            f"load_grouping_rules: failed to parse {path}: {yaml_problem(exc)}"
+        ) from None
     if raw is None:
         return GroupingRules()
     if not isinstance(raw, dict):

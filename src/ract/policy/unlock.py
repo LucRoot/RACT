@@ -19,6 +19,8 @@ from collections.abc import Callable
 from typing import Any
 
 from ract.policy.operator_key import unlock
+from ract.config_errors import load_yaml
+from ract.config_errors import yaml_problem
 
 DEFAULT_CONFINED_MINUTES = 10
 # The longest window a user config may ask for (G-213 U1).
@@ -35,11 +37,11 @@ def window_minutes(sandbox: str, config: Any = None) -> float:
         import yaml
 
         try:
-            data = yaml.safe_load(path.read_text(encoding="utf-8"))
+            data = load_yaml(path.read_text(encoding="utf-8"))
         except (OSError, yaml.YAMLError) as exc:
             # stdout belongs to the --json runs; diagnostics go to stderr.
             print(
-                f"[unlock] the user config cannot be read: {exc}",
+                f"[unlock] the user config cannot be read: {yaml_problem(exc)}",
                 file=sys.stderr,
                 flush=True,
             )
@@ -113,10 +115,10 @@ def window_note(config: Any = None) -> str | None:
     import yaml
 
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        data = load_yaml(path.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as exc:
         print(
-            f"[unlock] the user config cannot be read: {exc}",
+            f"[unlock] the user config cannot be read: {yaml_problem(exc)}",
             file=sys.stderr,
             flush=True,
         )

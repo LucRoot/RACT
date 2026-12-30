@@ -46,6 +46,7 @@ from ract.plan_state import plan_items
 from ract.profiles import FLAG_CHOICES, FLAG_HELP
 from ract.session_events import EventStream, JsonlSink, SessionEvent, safe_text
 from ract.session_render import PlainRenderer
+from ract.config_errors import load_yaml
 
 RESULT_SCHEMA = "ract.result/1"
 EXIT_REFUSED = 3
@@ -84,7 +85,7 @@ def _headless_context_limit(config: Any, provider: str | None) -> int | None:
 
     path = Path(config).resolve()
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        data = load_yaml(path.read_text(encoding="utf-8")) or {}
     except (OSError, yaml.YAMLError) as exc:
         print(
             "[headless] ract.yaml was not read for the context window: "
@@ -383,11 +384,12 @@ def repository_extensions(config: Path) -> list[dict[str, str]]:
         for path in sorted(hooks.glob("*.json")):
             found.append({"kind": "hook", "name": path.stem})
     try:
-        import yaml
-
-        data = yaml.safe_load(config.read_text(encoding="utf-8")) or {}
+        data = load_yaml(config.read_text(encoding="utf-8")) or {}
     except Exception as exc:  # noqa: BLE001 -- the run reports config problems itself
-        print(f"[headless] could not read {config}: {exc}", file=sys.stderr)
+        print(
+            f"[headless] could not read {config}: {config_errors.yaml_problem(exc)}",
+            file=sys.stderr,
+        )
         return found
     if not isinstance(data, dict):
         return found
@@ -1014,14 +1016,15 @@ def _finish(
 def _provider_and_model(config: Path) -> tuple[str, str]:
     """The manager provider's name and model from ract.yaml, or "?"."""
     try:
-        import yaml
-
-        data = yaml.safe_load(config.read_text(encoding="utf-8")) or {}
+        data = load_yaml(config.read_text(encoding="utf-8")) or {}
         providers = data.get("providers") or {}
         name = str(data.get("manager_provider") or next(iter(providers), "?"))
         return name, str((providers.get(name) or {}).get("model", "?"))
     except Exception as exc:  # noqa: BLE001 -- the run reports config problems itself
-        print(f"[headless] could not read {config}: {exc}", file=sys.stderr)
+        print(
+            f"[headless] could not read {config}: {config_errors.yaml_problem(exc)}",
+            file=sys.stderr,
+        )
         return "?", "?"
 
 

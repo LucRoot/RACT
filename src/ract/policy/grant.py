@@ -40,6 +40,8 @@ from pydantic import (
 from ract.atomic_write import write_atomic
 from ract.policy import config_dir, launchers
 from ract.policy.operator_key import PublicKey, pinned
+from ract.config_errors import load_yaml
+from ract.config_errors import yaml_problem
 
 POLICY_FILE = "policy.yaml"
 SIGNATURE_FILE = "policy.yaml.sig"
@@ -298,11 +300,11 @@ def _lines(text: str) -> dict[tuple[Any, ...], int]:
 def parse_policy(text: str, name: str = POLICY_FILE) -> Policy:
     """Validate *text* as policy schema v1; ``PolicyInvalid`` names each problem."""
     try:
-        data = yaml.safe_load(text)
+        data = load_yaml(text)
     except yaml.YAMLError as exc:
         mark = getattr(exc, "problem_mark", None)
         line = f":{mark.line + 1}" if mark is not None else ""
-        raise PolicyInvalid([f"{name}{line}: not YAML: {exc}"]) from exc
+        raise PolicyInvalid([f"{name}{line}: not YAML: {yaml_problem(exc)}"]) from None
     if not isinstance(data, dict):
         raise PolicyInvalid(
             [f"{name}: the policy is a mapping (version, binding, ...)"]

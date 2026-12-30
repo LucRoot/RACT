@@ -32,6 +32,7 @@ from typing import TYPE_CHECKING
 import yaml
 
 from ract.workspace_path import resolve_workspace_path
+from ract.config_errors import load_yaml, load_yaml_all
 
 if TYPE_CHECKING:
     from ract.manager import Plan
@@ -150,7 +151,7 @@ def _parses(kind: str, text: str) -> bool:
         elif kind == "json":
             json.loads(text)
         elif kind == "yaml":
-            yaml.safe_load(text)
+            load_yaml(text)
         elif kind == "toml":
             tomllib.loads(text)
         elif kind == "ini":
@@ -186,7 +187,7 @@ def parses_as_its_type(path: str, text: str) -> bool | None:
     if kind == "yaml":
         # A file of several documents (`---` between them) is valid yaml.
         try:
-            list(yaml.safe_load_all(text))
+            list(load_yaml_all(text))
         except yaml.YAMLError:
             return False
         return True

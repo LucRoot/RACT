@@ -64,6 +64,7 @@ from ract.run_fingerprint import fingerprint_run, diff_fingerprints
 from ract.config_diff import diff_configs, register_config_credentials
 from ract.preflight_validator import PreflightValidator
 from ract.git_run import run_git
+from ract.config_errors import load_yaml
 
 
 def toggle_mode(mode: str) -> str:
@@ -859,7 +860,7 @@ def _retrieval_in_gate(parsed: argparse.Namespace) -> int:
     import yaml
 
     try:
-        config = yaml.safe_load(parsed.config.read_text(encoding="utf-8")) or {}
+        config = load_yaml(parsed.config.read_text(encoding="utf-8")) or {}
     except yaml.YAMLError as exc:
         print(
             f"[ract] failed to parse config: {config_errors.yaml_problem(exc)}",
@@ -2469,7 +2470,7 @@ def _audit_command(args: list[str]) -> int:
         import yaml
 
         try:
-            config = yaml.safe_load(parsed.config.read_text(encoding="utf-8")) or {}
+            config = load_yaml(parsed.config.read_text(encoding="utf-8")) or {}
         except yaml.YAMLError:
             config = None
 
@@ -2564,7 +2565,9 @@ def _audit_command(args: list[str]) -> int:
                 badge = json.loads(badge_path.read_text(encoding="utf-8"))
                 current_text = badge.get("message", "")
                 current_score = float(current_text.rstrip("%"))
-                floor = float(mutation_cfg.get("min_score", 0.0))
+                floor = config_errors.config_number(
+                    mutation_cfg.get("min_score", 0.0), "mutation_gate.min_score"
+                )
                 if current_score < floor:
                     findings.append(
                         {
@@ -2844,6 +2847,22 @@ def _novelty_command(args: list[str]) -> int:
     return 0
 
 
+def _parsed_coverage_config(path: Path) -> dict[str, Any] | None:
+    """The coverage command's config, or None after a line naming its YAML problem."""
+    import yaml
+
+    try:
+        data = load_yaml(path.read_text(encoding="utf-8")) or {}
+    except yaml.YAMLError as exc:
+        print(
+            f"[ract] coverage: {path.name} could not be read: "
+            f"{config_errors.yaml_problem(exc)}",
+            file=sys.stderr,
+        )
+        return None
+    return data if isinstance(data, dict) else {}
+
+
 def _coverage_command(args: list[str]) -> int:
     """Handle 'ract coverage <delta|baseline|status|badge>'.
 
@@ -2896,13 +2915,15 @@ def _coverage_command(args: list[str]) -> int:
         save_coverage_badge,
     )
 
-    import yaml
-
     project_dir = parsed.config.parent.resolve()
-    config = yaml.safe_load(parsed.config.read_text(encoding="utf-8")) or {}
+    config = _parsed_coverage_config(parsed.config)
+    if config is None:
+        return 2
     cg_cfg = config.get("coverage_gate", {})
     per_file_min_percent = {
-        str(k).replace("\\", "/"): float(v)
+        str(k).replace("\\", "/"): config_errors.config_number(
+            v, f"coverage_gate.per_file.{k}"
+        )
         for k, v in (cg_cfg.get("per_file") or {}).items()
     }
     badge_path = parsed.output
@@ -2946,7 +2967,10 @@ def _coverage_command(args: list[str]) -> int:
 
     if parsed.action == "baseline":
         snapshot_rooted = run_snapshot(
-            project_dir, timeout=float(cg_cfg.get("timeout", 300.0))
+            project_dir,
+            timeout=config_errors.config_number(
+                cg_cfg.get("timeout", 300.0), "coverage_gate.timeout"
+            ),
         )
         if not snapshot_rooted.is_ok():
             print(
@@ -2962,7 +2986,10 @@ def _coverage_command(args: list[str]) -> int:
 
     if parsed.action == "badge":
         snapshot_rooted = run_snapshot(
-            project_dir, timeout=float(cg_cfg.get("timeout", 300.0))
+            project_dir,
+            timeout=config_errors.config_number(
+                cg_cfg.get("timeout", 300.0), "coverage_gate.timeout"
+            ),
         )
         if not snapshot_rooted.is_ok():
             print(
@@ -3190,7 +3217,7 @@ def _whisper_in_gate(parsed: argparse.Namespace) -> int:
     import yaml
 
     try:
-        config = yaml.safe_load(parsed.config.read_text(encoding="utf-8")) or {}
+        config = load_yaml(parsed.config.read_text(encoding="utf-8")) or {}
     except yaml.YAMLError as exc:
         print(
             f"[ract] failed to parse config: {config_errors.yaml_problem(exc)}",
@@ -3294,7 +3321,7 @@ def _auction_command(args: list[str]) -> int:
     import yaml
 
     try:
-        config = yaml.safe_load(parsed.config.read_text(encoding="utf-8")) or {}
+        config = load_yaml(parsed.config.read_text(encoding="utf-8")) or {}
     except yaml.YAMLError as exc:
         print(
             f"[ract] failed to parse config: {config_errors.yaml_problem(exc)}",
@@ -3424,7 +3451,7 @@ def _fence_in_gate(parsed: argparse.Namespace) -> int:
     import yaml
 
     try:
-        config = yaml.safe_load(parsed.config.read_text(encoding="utf-8")) or {}
+        config = load_yaml(parsed.config.read_text(encoding="utf-8")) or {}
     except yaml.YAMLError as exc:
         print(
             f"[ract] failed to parse config: {config_errors.yaml_problem(exc)}",
@@ -4016,7 +4043,7 @@ def _release_command(args: list[str]) -> int:
     import yaml
 
     try:
-        config = yaml.safe_load(parsed.config.read_text(encoding="utf-8")) or {}
+        config = load_yaml(parsed.config.read_text(encoding="utf-8")) or {}
     except yaml.YAMLError as exc:
         print(
             f"[ract] failed to parse config: {config_errors.yaml_problem(exc)}",
@@ -4612,7 +4639,7 @@ def _config_command(args: list[str]) -> int:
             return 1
         # The preflight check only covers file shape. Also confirm the manager
         # provider resolves and surface keys that are misplaced or never read.
-        loaded = yaml.safe_load(parsed.config.read_text(encoding="utf-8")) or {}
+        loaded = load_yaml(parsed.config.read_text(encoding="utf-8")) or {}
         _, manager_error = resolve_manager_provider(loaded)
         if manager_error:
             print(f"[ract] manager_provider: {manager_error}", file=sys.stderr)
@@ -4635,7 +4662,7 @@ def _config_command(args: list[str]) -> int:
         # itself stays raw.
         for cfg_path in (Path(baseline), Path(parsed.config)):
             try:
-                loaded_cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
+                loaded_cfg = load_yaml(cfg_path.read_text(encoding="utf-8")) or {}
             except (OSError, yaml.YAMLError):
                 continue
             register_config_credentials(loaded_cfg)
@@ -4732,7 +4759,7 @@ def _provider_health_in_gate(parsed: argparse.Namespace) -> int:
     if not parsed.config.is_file():
         _config_not_found(parsed.config)
         return 1
-    cfg = yaml.safe_load(parsed.config.read_text(encoding="utf-8")) or {}
+    cfg = load_yaml(parsed.config.read_text(encoding="utf-8")) or {}
     providers = cfg.get("providers")
     if not isinstance(providers, dict) or not providers:
         print("[ract] no providers configured", file=sys.stderr)
@@ -4861,7 +4888,7 @@ def _router_in_gate(parsed: argparse.Namespace) -> int:
     if not parsed.config.is_file():
         _config_not_found(parsed.config)
         return 1
-    cfg = yaml.safe_load(parsed.config.read_text(encoding="utf-8")) or {}
+    cfg = load_yaml(parsed.config.read_text(encoding="utf-8")) or {}
     providers = cfg.get("providers")
     if not isinstance(providers, dict) or not providers:
         print("[ract] no providers configured", file=sys.stderr)
@@ -5758,6 +5785,41 @@ def _interruptible(call: Any, *args: Any, **kwargs: Any) -> Any:
 
 def main(argv: list[str] | None = None) -> int:
     """RACT CLI entry point."""
+    try:
+        return _main(argv)
+    except Exception as exc:
+        # A YAML file a command read without its own check: the error is named
+        # by its place and a fixed sentence, never by a traceback, which would
+        # quote the broken line (and a key on it).
+        value_error = _config_value_error_in(exc)
+        if value_error is not None:
+            print(f"[ract] {value_error}", file=sys.stderr)
+            return 2
+        found = config_errors.yaml_error_in(exc)
+        if found is None:
+            raise
+        print(
+            "[ract] a YAML file could not be read: "
+            f"{config_errors.yaml_problem(found)}",
+            file=sys.stderr,
+        )
+        return 2
+
+
+def _config_value_error_in(exc: BaseException) -> BaseException | None:
+    """The :class:`config_errors.ConfigValueError` in *exc*'s chain, or None."""
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        if isinstance(current, config_errors.ConfigValueError):
+            return current
+        seen.add(id(current))
+        current = current.__cause__ or current.__context__
+    return None
+
+
+def _main(argv: list[str] | None) -> int:
+    """The commands, under :func:`main`'s YAML error net."""
     # B-214: no program RACT starts is taken from the current folder.
     programs.no_current_folder_search()
     # B-200: every error line printed to stderr is redacted, whoever prints it.

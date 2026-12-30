@@ -25,6 +25,7 @@ from urllib.parse import urlsplit
 from ract.session_events import safe_text
 
 import yaml
+from ract.config_errors import load_yaml
 
 EFFORT_LEVELS = ("off", "low", "medium", "high")
 FIELD = "reasoning_effort"
@@ -51,7 +52,11 @@ def check_config(value: object) -> str:
     """The level for a ``reasoning_effort`` config value, or ValueError."""
     level = normalise(value)
     if level is None:
-        raise ValueError(f"reasoning_effort must be one of: {', '.join(EFFORT_LEVELS)}")
+        from ract.config_errors import ConfigValueError
+
+        raise ConfigValueError(
+            f"the ract.yaml field 'reasoning_effort' must be one of: {', '.join(EFFORT_LEVELS)}"
+        )
     return level
 
 
@@ -62,7 +67,7 @@ def configured_default(config_path: Path | str) -> str:
     the provider and ``ract doctor`` refuse it with the valid list.
     """
     try:
-        data = yaml.safe_load(Path(config_path).read_text(encoding="utf-8"))
+        data = load_yaml(Path(config_path).read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, yaml.YAMLError):
         return "off"
     if not isinstance(data, dict) or not isinstance(data.get("providers"), dict):

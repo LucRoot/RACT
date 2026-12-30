@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import yaml
+from ract.config_errors import load_yaml
 
 
 @dataclass
@@ -64,7 +64,7 @@ class OpenApiClientGenerator:
     def _load_spec(self) -> dict[str, Any]:
         text = self.spec_path.read_text(encoding="utf-8")
         if self.spec_path.suffix in {".yaml", ".yml"}:
-            return yaml.safe_load(text)
+            return load_yaml(text)
         return json.loads(text)
 
     def _validate_spec(self, spec: dict[str, Any]) -> None:

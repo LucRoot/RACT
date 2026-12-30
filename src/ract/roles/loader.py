@@ -20,6 +20,8 @@ from importlib import resources
 from typing import Any
 
 import yaml
+from ract.config_errors import load_yaml
+from ract.config_errors import yaml_problem
 
 MAX_BYTES = 16 * 1024
 
@@ -75,9 +77,9 @@ def parse_role(text: str, *, name: str) -> Role:
             f"role {name}: file is over the size limit of {MAX_BYTES} bytes"
         )
     try:
-        data = yaml.safe_load(text)
+        data = load_yaml(text)
     except yaml.YAMLError as exc:
-        raise RoleError(f"role {name}: not valid YAML: {exc}") from exc
+        raise RoleError(f"role {name}: not valid YAML: {yaml_problem(exc)}") from None
     if not isinstance(data, dict):
         raise RoleError(f"role {name}: the file must be one mapping of keys")
     for key in sorted(set(data) - REQUIRED_KEYS):

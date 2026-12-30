@@ -8,7 +8,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-import yaml
+from ract.config_errors import load_yaml
 
 VALID_METHODS = {"get", "post", "put", "patch", "delete", "head", "options"}
 
@@ -16,7 +16,17 @@ VALID_METHODS = {"get", "post", "put", "patch", "delete", "head", "options"}
 def load_spec(spec_path: Path) -> dict[str, Any]:
     text = Path(spec_path).read_text(encoding="utf-8")
     if spec_path.suffix in {".yaml", ".yml"}:
-        return yaml.safe_load(text)
+        import yaml
+
+        from ract.config_errors import yaml_problem
+
+        try:
+            return load_yaml(text)
+        except yaml.YAMLError as exc:
+            raise ValueError(
+                f"OpenAPI spec {Path(spec_path).name} could not be read: "
+                f"{yaml_problem(exc)}"
+            ) from None
     return json.loads(text)
 
 

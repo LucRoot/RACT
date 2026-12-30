@@ -41,6 +41,8 @@ from ract.provider_presets import (
 )
 from ract.setup import host_probe, local_probe, tiers
 from ract.tui import terminal_width
+from ract.config_errors import load_yaml
+from ract.config_errors import yaml_problem
 
 EXIT_OK = 0
 EXIT_USAGE = 2
@@ -94,7 +96,12 @@ class Answers:
 
     @classmethod
     def from_yaml(cls, text: str) -> Answers:
-        data = yaml.safe_load(text) or {}
+        try:
+            data = load_yaml(text) or {}
+        except yaml.YAMLError as exc:
+            raise SetupError(
+                f"the answers file could not be read: {yaml_problem(exc)}"
+            ) from None
         if not isinstance(data, dict):
             raise SetupError("the answers file must be a YAML mapping")
         local = data.get("local") or {}
@@ -238,7 +245,12 @@ def health_check(
     from ract.providers.model_reply import judge_chat_reply
     from ract.providers.openai_provider import OpenAICompatibleProvider
 
-    config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    try:
+        config = load_yaml(config_path.read_text(encoding="utf-8"))
+    except yaml.YAMLError as exc:
+        raise SetupError(
+            f"{config_path.name} could not be read: {yaml_problem(exc)}"
+        ) from None
     name = config["manager_provider"]
     settings = dict(config["providers"][name])
     settings.setdefault("max_retries", 1)
@@ -327,7 +339,7 @@ def _set_step_tools(path: Path, tools: str, io: Io, reason: str = "") -> None:
 def _write_step_tools(path: Path) -> bool:
     """Set agent.step_tools in the file, checked and written whole; else nothing."""
     try:
-        config = yaml.safe_load(path.read_text(encoding="utf-8"))
+        config = load_yaml(path.read_text(encoding="utf-8"))
         if not isinstance(config, dict):
             return False
         agent = config.get("agent")
@@ -337,15 +349,25 @@ def _write_step_tools(path: Path) -> bool:
             return False
         config["agent"] = {**agent, "step_tools": True}
         text = yaml.safe_dump(config, sort_keys=False)
-        again = yaml.safe_load(text)
+        again = load_yaml(text)
         if (
             not isinstance(again, dict)
             or again.get("agent", {}).get("step_tools") is not True
         ):
             return False
         _atomic_write(path, text)
-    except (OSError, yaml.YAMLError, ValueError) as exc:
-        print(f"[setup] could not set agent.step_tools: {exc}", flush=True)
+    except OSError as exc:
+        # The file's path and the class of the failure; no text from the file.
+        print(
+            f"[setup] could not set agent.step_tools: {path}: "
+            f"not readable ({type(exc).__name__})",
+            flush=True,
+        )
+        return False
+    except (yaml.YAMLError, ValueError) as exc:
+        print(
+            f"[setup] could not set agent.step_tools: {yaml_problem(exc)}", flush=True
+        )
         return False
     return True
 
@@ -462,8 +484,8 @@ def _rewrite_model(path: Path, old: str, new: str) -> bool:
     value = yaml.safe_dump(new, width=10_000).splitlines()[0]
     changed = text[: hit.start(2)] + value + text[hit.end(2) :]
     try:
-        before = yaml.safe_load(text)
-        after = yaml.safe_load(changed)
+        before = load_yaml(text)
+        after = load_yaml(changed)
         provider = before["manager_provider"]
         before["providers"][provider]["model"] = new
     except (yaml.YAMLError, KeyError, TypeError) as exc:
@@ -481,7 +503,7 @@ def _rewrite_model(path: Path, old: str, new: str) -> bool:
 
 def _scalar(raw: str) -> object:
     try:
-        return yaml.safe_load(raw)
+        return load_yaml(raw)
     except yaml.YAMLError as exc:
         print(f"[setup] model value not read: {type(exc).__name__}", flush=True)
         return None
@@ -1189,7 +1211,12 @@ def _add_provider(directory: Path, answers: Answers, interactive: bool, io: Io) 
             f"{CONFIG_NAME} does not exist here; nothing to add to. Run: ract setup"
         )
     before = target.read_text(encoding="utf-8")
-    existing = yaml.safe_load(before) or {}
+    try:
+        existing = load_yaml(before) or {}
+    except yaml.YAMLError as exc:
+        raise SetupError(
+            f"{CONFIG_NAME} could not be read: {yaml_problem(exc)}"
+        ) from None
     if not isinstance(existing, dict) or not isinstance(
         existing.get("providers"), dict
     ):
@@ -1205,7 +1232,7 @@ def _add_provider(directory: Path, answers: Answers, interactive: bool, io: Io) 
         final, n = f"{name}_{n}", n + 1
     after = _with_provider_block(before, final, entry)
     expected = {**existing["providers"], final: entry}
-    if after is None or (yaml.safe_load(after) or {}).get("providers") != expected:
+    if after is None or (load_yaml(after) or {}).get("providers") != expected:
         # A providers mapping this text edit cannot extend (flow style, odd
         # indentation): the whole file is rewritten, and the user is told.
         merged = dict(existing)
@@ -1364,10 +1391,14 @@ def main(argv: list[str]) -> int:
                 )
             answers = Answers.from_yaml(text)
         except (OSError, SetupError, yaml.YAMLError) as exc:
-            print(
-                f"error: could not use {args.answers}: {config_errors.yaml_problem(exc)}",
-                file=sys.stderr,
+            # Setup's own refusals are RACT's words; a YAML or file error is
+            # named by its place and class, never by text from the file.
+            reason = (
+                str(exc)
+                if isinstance(exc, SetupError)
+                else config_errors.yaml_problem(exc)
             )
+            print(f"error: could not use {args.answers}: {reason}", file=sys.stderr)
             return EXIT_USAGE
         # Without a terminal nobody has looked at the file's address, and setup
         # probes it (and may write it into ract.yaml): only this machine's own.
