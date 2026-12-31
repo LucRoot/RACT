@@ -210,6 +210,9 @@ def env(state: dict[str, str], tmp_path: Path) -> dict[str, str]:
     state["NETGUARD_LOG"] = str(tmp_path / "netguard.log")
     state["NETGUARD_ALLOW"] = str(LAN)
     state["TRUST_DECISIONS_LOG"] = str(tmp_path / "trust_decisions.log")
+    # The sweep reads each verb's --help; a fixed width keeps its usage lines the
+    # same on every machine.
+    state["COLUMNS"] = "200"
     return state
 
 
@@ -439,8 +442,8 @@ def _switches(words: list[str], help_text: str) -> list[str]:
     return sorted(set(re.findall(r"\[(--[a-z][a-z0-9-]*)\]", own)))
 
 
-def _filled(words: list[str], help_text: str) -> list[str]:
-    """Values for the required arguments the command names."""
+def _filled(words: list[str], help_text: str) -> tuple[list[str], list[str]]:
+    """Values for the required arguments the command names: positionals, then flags."""
     own = _own_usage(words, help_text)
     tokens = _required_groups(_strip_optional(own)).split()
     # A positional whose described choices already hold a word typed (coverage
@@ -452,17 +455,18 @@ def _filled(words: list[str], help_text: str) -> list[str]:
     }
     tokens = [token for token in tokens if token not in given]
     args: list[str] = []
+    flags: list[str] = []
     index = 0
     while index < len(tokens):
         word = tokens[index]
         following = tokens[index + 1] if index + 1 < len(tokens) else ""
         if word.startswith("-") and following.startswith("{"):
             # A required flag with choices: its first choice.
-            args += [word, following.strip("{}").split(",")[0]]
+            flags += [word, following.strip("{}").split(",")[0]]
             index += 2
             continue
         if word.startswith("-") and following[:1].isupper():
-            args += [word, _value(following)]
+            flags += [word, _value(following)]
             index += 2
             continue
         if word.startswith("{"):
@@ -476,9 +480,9 @@ def _filled(words: list[str], help_text: str) -> list[str]:
             continue
         args.append(_value(word))
         index += 1
-    if "--config" in own and "--config" not in args:
-        args += ["--config", "ract.yaml"]
-    return args
+    if "--config" in own and "--config" not in flags:
+        flags += ["--config", "ract.yaml"]
+    return args, flags
 
 
 def _choices(words: list[str], help_text: str) -> list[str]:
@@ -562,11 +566,19 @@ def _invocations(
     )
 
     def with_switches(words: list[str], text: str) -> None:
+        # Every positional before the first option: Python 3.11's argparse fills an
+        # optional positional with nothing at the words typed, and then refuses a
+        # value after an option as unrecognized (3.12 accepts either order).
+        positionals, flags = _filled(words, text)
+        extra = _REQUIRED_BY_THE_COMMAND.get(" ".join(words), [])
+        extra_positionals = [] if extra[:1] and extra[0].startswith("-") else extra
         base = [
             *words,
-            *_filled(words, text),
-            *_REQUIRED_BY_THE_COMMAND.get(" ".join(words), []),
+            *positionals,
+            *extra_positionals,
             *_optional_positionals(words, text),
+            *flags,
+            *(extra if not extra_positionals else []),
         ]
         shapes.append(base)
         # Each optional flag once, so a path behind a flag (--check-providers) runs.
