@@ -5,10 +5,29 @@
 0.7.2 is a patch release with two security fixes. It needs no migration step,
 unless a number field in your `ract.yaml` holds `true` or `false`: `ract run` in
 0.7.2 refuses it (`ract config validate` and `ract doctor` still pass it), so
-write the number instead. Otherwise install it over 0.7.1 or 0.7.0 and keep your
-`ract.yaml`, your sessions and your `.ract` folder as they are. No command,
-flag, config key or file format was added or removed; the CHANGELOG lists the
-five changes in behaviour.
+write the number instead. Or unless you ran 0.4.1 to 0.7.1 on a config that held
+a key where RACT could not read it: see the section below. Otherwise install it
+over 0.7.1 or 0.7.0 and keep your `ract.yaml`, your sessions and your `.ract`
+folder as they are. No command, flag, config key or file format was added or
+removed; the CHANGELOG lists the five changes in behaviour.
+
+### If a key may have been shown (0.4.1 to 0.7.1)
+
+Tested versions, with a key in `ract.yaml`: 0.4.1, 0.5.0, 0.5.1, 0.5.2, 0.6.0,
+0.7.0 and 0.7.1. On those versions a broken line in a YAML file, or a setting
+RACT could not use, could show the key on the terminal, and `ract run --loop`
+could also write it to `.ract/loop_report.json`. 0.7.2 stops this for new errors,
+but it does not remove a key that was already shown. Earlier versions were not
+all tested; treat them the same way.
+
+If you ran one of those versions on such a file:
+
+1. Revoke that key at the provider and make a new one.
+2. Check the terminal scrollback, logs and CI output where RACT ran, and remove
+   the old key from them where you can.
+3. Delete `.ract/loop_report.json` in that project.
+4. In a git repository, check `git status` before you commit, and do not commit
+   `.ract/`.
 
 The trust fix is listed in the 0.7.2 section of CHANGELOG.md. In a repository
 you have not trusted, `ract run --loop`, `ract whisper`, `ract fence inspect`,
